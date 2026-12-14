@@ -1,0 +1,242 @@
+package agent
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
+	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/metacensus/library-agents/gen/agent/v1"
+)
+
+func everyRole() *pb.CallModelInput {
+	return &pb.CallModelInput{
+		Model: "claude-sonnet-5-5",
+		Context: &pb.Context{Messages: []*pb.Message{
+			{Role: "system", Content: "be brief"},
+			{Role: "user", Content: "list the repo"},
+			{Role: "assistant", Content: "listing", ToolCalls: []*pb.ToolCall{
+				{Id: "toolu_1", Name: "run", Input: `{"command":"ls"}`},
+				{Id: "toolu_2", Name: "run", Input: `{}`},
+			}},
+			{Role: "tool", ToolOutputs: []*pb.ToolOutput{
+				{ToolCallId: "toolu_1", Output: "ls: permission denied\n[exited 2]"},
+				{ToolCallId: "toolu_2", Output: "run needs command", Error: true},
+			}},
+		}},
+		Tools: &pb.Tools{Tools: []*pb.Tool{{
+			Name: "run", Description: "Run a shell command",
+			InputSchema: `{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`,
+		}}},
+	}
+}
+
+func everyRoleOn(model string) *pb.CallModelInput {
+	req := everyRole()
+	req.Model = model
+	return req
+}
+
+const everyRoleRequest = `{
+	"model": "claude-sonnet-5-5",
+	"max_tokens": 16000,
+	"system": [{"type": "text", "text": "be brief"}],
+	"messages": [
+		{"role": "user", "content": [{"type": "text", "text": "list the repo"}]},
+		{"role": "assistant", "content": [
+			{"type": "text", "text": "listing"},
+			{"type": "tool_use", "id": "toolu_1", "name": "run", "input": {"command": "ls"}},
+			{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {}}
+		]},
+		{"role": "user", "content": [
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "ls: permission denied\n[exited 2]"}], "is_error": false},
+			{"type": "tool_result", "tool_use_id": "toolu_2", "content": [{"type": "text", "text": "run needs command"}], "is_error": true}
+		]}
+	],
+	"tools": [{"name": "run", "description": "Run a shell command", "input_schema": {
+		"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]
+	}}]
+}`
+
+func TestAnthropic_CallModel(t *testing.T) {
+	tests := []struct {
+		name       string
+		req        *pb.CallModelInput
+		drop       bool
+		status     int
+		retryAfter string
+		reply      string
+		want       *pb.CallModelOutput
+		wantErr    string
+		wantRetry  bool
+		wantDelay  time.Duration
+	}{
+		{
+			name:    "error - a message of unknown role",
+			req:     &pb.CallModelInput{Context: &pb.Context{Messages: []*pb.Message{{Role: "narrator"}}}},
+			wantErr: "BadContext",
+		},
+		{
+			name:    "error - a tool schema that is not JSON",
+			req:     &pb.CallModelInput{Tools: &pb.Tools{Tools: []*pb.Tool{{Name: "run", InputSchema: "{"}}}},
+			wantErr: "BadTools",
+		},
+		{
+			name: "success - a tool_use reply carries its calls",
+			req:  everyRole(),
+			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
+				{"type": "text", "text": "listing again"},
+				{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {"command":"ls -a"}}
+			]}`,
+			want: &pb.CallModelOutput{Reply: &pb.Message{
+				Role: "assistant", Content: "listing again",
+				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
+			}},
+		},
+		{
+			name:  "success - an end_turn reply carries its text",
+			req:   everyRole(),
+			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+		},
+		{
+			name:  "success - a snapshot of the requested model is a match",
+			req:   everyRole(),
+			reply: `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+		},
+		{
+			name: "error - a dropped connection retries as it is",
+			req:  everyRole(),
+			drop: true,
+		},
+		{
+			name:       "error - a rate limit retries after the API's retry-after",
+			req:        everyRole(),
+			status:     http.StatusTooManyRequests,
+			retryAfter: "30",
+			reply:      `{"type": "error", "error": {"type": "rate_limit_error", "message": "slow down"}}`,
+			wantErr:    "Unavailable",
+			wantRetry:  true,
+			wantDelay:  30 * time.Second,
+		},
+		{
+			name:      "error - an overload retries on the policy's backoff",
+			req:       everyRole(),
+			status:    529,
+			reply:     `{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}`,
+			wantErr:   "Unavailable",
+			wantRetry: true,
+		},
+		{
+			name:      "error - a proxy's 5xx without an Anthropic body retries",
+			req:       everyRole(),
+			status:    http.StatusBadGateway,
+			reply:     "<html>Bad Gateway</html>",
+			wantErr:   "Unavailable",
+			wantRetry: true,
+		},
+		{
+			name:    "error - a bad request fails at once",
+			req:     everyRole(),
+			status:  http.StatusBadRequest,
+			reply:   `{"type": "error", "error": {"type": "invalid_request_error", "message": "prompt is too long"}}`,
+			wantErr: "Rejected",
+		},
+		{
+			name:    "error - a later model's snapshot is a mismatch",
+			req:     everyRoleOn("claude-sonnet-5"),
+			reply:   `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			wantErr: "ModelMismatch",
+		},
+		{
+			name:    "error - an empty served id is a mismatch",
+			req:     everyRole(),
+			reply:   `{"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			wantErr: "ModelMismatch",
+		},
+		{
+			name:    "error - a refusal fails at once",
+			req:     everyRole(),
+			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "explanation": "no"}, "content": []}`,
+			wantErr: "Refusal",
+		},
+		{
+			name:    "error - a max_tokens stop fails at once",
+			req:     everyRole(),
+			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "max_tokens", "content": [{"type": "text", "text": "and so"}]}`,
+			wantErr: "Truncated",
+		},
+	}
+	var wantRequest map[string]any
+	if err := json.Unmarshal([]byte(everyRoleRequest), &wantRequest); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent []any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				sent = append(sent, body)
+				if tt.drop {
+					conn, _, _ := w.(http.Hijacker).Hijack()
+					_ = conn.Close()
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
+				_, _ = io.WriteString(w, tt.reply)
+			}))
+			a := &Anthropic{client: anthropic.NewClient(option.WithBaseURL(api.URL), option.WithAPIKey("test"))}
+
+			got, err := a.CallModel(t.Context(), tt.req)
+			api.Close()
+			wantRequest["model"] = tt.req.GetModel()
+			wantSent := []any{wantRequest}
+			if tt.reply == "" && !tt.drop {
+				wantSent = nil
+			}
+			if !reflect.DeepEqual(sent, wantSent) {
+				t.Errorf("the API was sent %v, want %v", sent, wantSent)
+			}
+			if tt.drop {
+				var appErr *temporal.ApplicationError
+				if err == nil || errors.As(err, &appErr) {
+					t.Fatalf("got error %v, want one Temporal retries as it is", err)
+				}
+				return
+			}
+			if tt.wantErr != "" {
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) || appErr.Type() != tt.wantErr {
+					t.Fatalf("got error %v, want one of type %s", err, tt.wantErr)
+				}
+				if appErr.NonRetryable() == tt.wantRetry || appErr.NextRetryDelay() != tt.wantDelay {
+					t.Errorf("got retryable %t after %s, want %t after %s",
+						!appErr.NonRetryable(), appErr.NextRetryDelay(), tt.wantRetry, tt.wantDelay)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !proto.Equal(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

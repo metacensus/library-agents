@@ -1,0 +1,69 @@
+[
+  {
+    "name": "read",
+    "description": "Reads a run of a text file's lines, whole and unnumbered, within 32 KiB.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "The file, relative to the working directory."},
+        "offset": {"type": "integer", "description": "The first line, from 1; 1 when unset."},
+        "limit": {"type": "integer", "description": "How many lines; to the end when unset."}
+      },
+      "required": ["path"]
+    }
+  },
+  {
+    "name": "list",
+    "description": "Lists a directory's entries in byte order, a line each: type, size, path relative to the directory, and a link's target. Never enters .git, node_modules, .venv or __pycache__ below path. Within 32 KiB, counting every entry.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "The directory, relative to the working directory; the working directory when unset."},
+        "depth": {"type": "integer", "description": "How many levels down; 1 when unset."},
+        "glob": {"type": "string", "description": "Lists only entries whose name matches, as *.go does."}
+      }
+    }
+  },
+  {
+    "name": "search",
+    "description": "Finds the lines matching a pattern in the text files under a path, by path then line, each as path:line:text, cut at 512 bytes; context lines as path-line-text. Skips binary files, and .git, node_modules, .venv and __pycache__ below path. Past 32 KiB, counts per file in place of lines.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {"type": "string", "description": "A Perl-compatible regular expression, or plain text when literal."},
+        "path": {"type": "string", "description": "A file or directory, relative to the working directory; the working directory when unset."},
+        "glob": {"type": "string", "description": "Searches only files whose name matches, as *.go does."},
+        "literal": {"type": "boolean", "description": "Matches pattern as plain text."},
+        "ignore_case": {"type": "boolean", "description": "Matches regardless of case."},
+        "context": {"type": "integer", "description": "Lines shown before and after each match."}
+      },
+      "required": ["pattern"]
+    }
+  },
+  {
+    "name": "write",
+    "description": "Creates a file and its parents, or replaces a file's whole content in place, keeping its mode.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "The file, relative to the working directory."},
+        "content": {"type": "string", "description": "The whole file."}
+      },
+      "required": ["path", "content"]
+    }
+  },
+  {
+    "name": "edit",
+    "description": "Replaces text in a text file, returning a unified diff. old must occur exactly once, byte for byte, unless all is set.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "The file, relative to the working directory."},
+        "old": {"type": "string", "description": "The text to replace, whitespace and all."},
+        "new": {"type": "string", "description": "The text to put in its place."},
+        "all": {"type": "boolean", "description": "Replaces every occurrence of old."}
+      },
+      "required": ["path", "old", "new"]
+    }
+  }
+]

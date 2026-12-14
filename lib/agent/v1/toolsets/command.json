@@ -1,0 +1,65 @@
+[
+  {
+    "name": "run",
+    "description": "Runs a bash command in a fresh shell; only the working directory carries over from earlier commands. Returns its output if it ends within wait, or else a process handle. An interactive run waits as any run does.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": {"type": "string", "description": "The bash command."},
+        "wait": {"type": "integer", "description": "Seconds to wait for the command to end; 30 when unset, at most about 10 minutes."},
+        "background": {"type": "boolean", "description": "Returns the handle at once, as wait 0 does."},
+        "cwd": {"type": "string", "description": "The directory for this command alone, relative to the working directory."},
+        "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Variables added to the environment for this command alone."},
+        "timeout": {"type": "integer", "description": "Seconds before the command's process group is killed; 0, or past 3600, is 3600."},
+        "interactive": {"type": "boolean", "description": "Holds stdin open for send."},
+        "tty": {"type": "boolean", "description": "Gives the command a terminal, TERM dumb unless env sets it; implies interactive."}
+      },
+      "required": ["command"]
+    }
+  },
+  {
+    "name": "output",
+    "description": "Reads a process's output since the last read.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "process": {"type": "string", "description": "The handle run returned."},
+        "since": {"type": "integer", "description": "The byte to read from, in place of the last read's end."},
+        "tail": {"type": "integer", "description": "Reads only the last tail lines; excludes since."},
+        "wait": {"type": "integer", "description": "Seconds to wait for more output or the process's end; at most about 10 minutes."}
+      },
+      "required": ["process"]
+    }
+  },
+  {
+    "name": "send",
+    "description": "Writes input to an interactive process, then reads its output as output does.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "process": {"type": "string", "description": "The handle run returned."},
+        "input": {"type": "string", "description": "Written as given; no newline is added."},
+        "eof": {"type": "boolean", "description": "Closes stdin after input; on a terminal, types Ctrl-D."},
+        "wait": {"type": "integer", "description": "Seconds to wait before reading, ended early only by the process's end; at most about 10 minutes."}
+      },
+      "required": ["process"]
+    }
+  },
+  {
+    "name": "stop",
+    "description": "Signals a process's group.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "process": {"type": "string", "description": "The handle run returned."},
+        "signal": {"type": "string", "enum": ["interrupt", "term", "kill"], "description": "term when unset, which escalates to kill after a grace."}
+      },
+      "required": ["process"]
+    }
+  },
+  {
+    "name": "processes",
+    "description": "Lists the agent's processes, oldest first.",
+    "input_schema": {"type": "object", "properties": {}}
+  }
+]
