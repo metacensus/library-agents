@@ -403,19 +403,44 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 		}
 		return mounts
 	}
+	// The charts' own labels on each pod, which Pods.Labels never change.
+	chartLabels := map[string]map[string]map[string]string{
+		"container": {"sandbox-sb-1": {"app.kubernetes.io/name": "sandbox", "agents.metacensus.org/sandbox-id": "sb-1"}},
+		"microvm": {
+			"sandbox-sb-1":         {"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sandbox", "agents.metacensus.org/sandbox-id": "sb-1"},
+			"sandbox-sb-1-sidecar": {"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sidecar", "agents.metacensus.org/sandbox-id": "sb-1"},
+		},
+	}
 	for name, typ := range builtinTypes {
 		t.Run(name, func(t *testing.T) {
 			plain, tls := renderPods(t, typ, Pods{}), renderPods(t, typ, secured)
 			var sidecar corev1.Container
 			var secret string
 			var items []string
-			labelled, ownLabelsKept := true, true
-			for i, pod := range tls {
+			labelsHeld := len(plain) == len(chartLabels[name]) && len(tls) == len(plain)
+			for _, pod := range plain {
+				labelsHeld = labelsHeld && maps.Equal(pod.Labels, chartLabels[name][pod.Name])
+			}
+			sandboxOnlyUnlabelled, othersUnconfigured := true, true
+			for _, pod := range tls {
+				runsSidecar := false
 				for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
 					if c.Name == "sidecar" {
-						sidecar = c
+						sidecar, runsSidecar = c, true
+					} else {
+						othersUnconfigured = othersUnconfigured && len(tlsEnv(c)) == 0
 					}
 				}
+				want := maps.Clone(chartLabels[name][pod.Name])
+				if runsSidecar {
+					maps.Copy(want, secured.Labels)
+				} else {
+					for key := range secured.Labels {
+						_, carried := pod.Labels[key]
+						sandboxOnlyUnlabelled = sandboxOnlyUnlabelled && !carried
+					}
+				}
+				labelsHeld = labelsHeld && want != nil && maps.Equal(pod.Labels, want)
 				for _, v := range pod.Spec.Volumes {
 					if v.Secret != nil {
 						secret = v.Secret.SecretName
@@ -424,8 +449,6 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 						}
 					}
 				}
-				labelled = labelled && selects(secured.Labels, pod)
-				ownLabelsKept = ownLabelsKept && selects(plain[i].Labels, pod)
 			}
 			plainEnv := false
 			for _, pod := range plain {
@@ -442,7 +465,9 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 				{"success - the sidecar alone mounts the Secret, read-only at temporalTLSPath", reflect.DeepEqual(secretMounts(tls), map[string]corev1.VolumeMount{"sidecar": {Name: "temporal-tls", MountPath: temporalTLSPath, ReadOnly: true}})},
 				{"success - the volume holds the Secret's ca.crt, tls.crt and tls.key", secret == secured.TemporalTLSSecret && slices.Equal(items, []string{"ca.crt=ca.crt", "tls.crt=tls.crt", "tls.key=tls.key"})},
 				{"success - the sidecar's TEMPORAL_TLS_* name those files and the server name", slices.Equal(tlsEnv(sidecar), wantEnv)},
-				{"success - every pod carries Pods.Labels beside its own", len(tls) == len(plain) && labelled && ownLabelsKept},
+				{"success - no container but the sidecar names TEMPORAL_TLS_*", othersUnconfigured},
+				{"success - each pod keeps the chart's own labels, and a pod running the sidecar adds Pods.Labels", labelsHeld},
+				{"success - a pod running only the sandbox carries none of Pods.Labels", sandboxOnlyUnlabelled},
 			}
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {

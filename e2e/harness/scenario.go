@@ -53,20 +53,28 @@ func registerOperants(types []Type) func(worker.Worker) {
 }
 
 type Scenario struct {
-	t      *testing.T
-	starts int
+	t        *testing.T
+	starts   int
+	temporal client.Client
 }
 
 func New(t *testing.T) *Scenario {
 	if server == nil {
 		t.Fatal("nothing is started; the package's TestMain must call harness.Main")
 	}
-	return &Scenario{t: t}
+	return &Scenario{t: t, temporal: server}
 }
 
-// Temporal is the client every worker and Operant runs on.
+// MutualTLS starts the scenario's Operants in the namespace whose workers, and
+// whose sandboxes' sidecars, reach Temporal only over mutual TLS.
+func (s *Scenario) MutualTLS() *Scenario {
+	s.temporal = mutualTLS
+	return s
+}
+
+// Temporal is the client the scenario's workers and Operants run on.
 func (s *Scenario) Temporal() client.Client {
-	return server
+	return s.temporal
 }
 
 // Agent starts an Operant in a container sandbox, its model giving replies
@@ -99,7 +107,7 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 		id = fmt.Sprintf("%s/%d", id, s.starts)
 	}
 	model.register(s.t, id, replies)
-	_, err := server.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: "operant"},
+	_, err := s.temporal.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: "operant"},
 		name, charter)
 	if err != nil {
 		s.t.Fatal(err)
@@ -109,10 +117,10 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 	s.t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), WaitLimit)
 		defer cancel()
-		_ = server.CancelWorkflow(ctx, id, "")
-		_ = server.GetWorkflow(ctx, id, "").Get(ctx, nil)
+		_ = s.temporal.CancelWorkflow(ctx, id, "")
+		_ = s.temporal.GetWorkflow(ctx, id, "").Get(ctx, nil)
 	})
-	return Run{id: id, t: s.t, step: new(int)}
+	return Run{id: id, t: s.t, step: new(int), temporal: s.temporal}
 }
 
 // Holder starts a workflow named name within the test on a queue no worker
@@ -179,7 +187,7 @@ func (h Holder) Request() {
 func (h Holder) SandboxID() string {
 	h.t.Helper()
 	var in sandboxv1.SandboxAssignInput
-	received(h.t, h.id, sandboxv1.SandboxAssignSignalName, &in)
+	received(h.t, server, h.id, sandboxv1.SandboxAssignSignalName, &in)
 	return in.GetSandboxId()
 }
 
@@ -202,15 +210,16 @@ func (h Holder) signal(workflowID, signal string, input proto.Message) {
 
 // Run is one Operant, at the step its last Message started.
 type Run struct {
-	id   string
-	t    *testing.T
-	step *int
+	id       string
+	t        *testing.T
+	step     *int
+	temporal client.Client
 }
 
 // Message sends text, which starts the next step.
 func (r Run) Message(text string) {
 	r.t.Helper()
-	err := server.SignalWorkflow(r.t.Context(), r.id, "", operant.MessageSignalName, &operantv1.MessageInput{From: "e2e", Text: text})
+	err := r.temporal.SignalWorkflow(r.t.Context(), r.id, "", operant.MessageSignalName, &operantv1.MessageInput{From: "e2e", Text: text})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -246,7 +255,7 @@ func Asleep[O proto.Message](r Run) *operant.Result[O] {
 func await[O proto.Message](r Run, what string, held func(res *operant.Result[O], describe func() *workflowservice.DescribeWorkflowExecutionResponse) bool) *operant.Result[O] {
 	r.t.Helper()
 	describe := func() *workflowservice.DescribeWorkflowExecutionResponse {
-		run, err := server.DescribeWorkflowExecution(r.t.Context(), r.id, "")
+		run, err := r.temporal.DescribeWorkflowExecution(r.t.Context(), r.id, "")
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -254,12 +263,12 @@ func await[O proto.Message](r Run, what string, held func(res *operant.Result[O]
 	}
 	for deadline := time.Now().Add(WaitLimit); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
 		// A query fails until the run's first workflow task completes.
-		res, err := operant.GetResult[O](r.t.Context(), server, r.id)
+		res, err := operant.GetResult[O](r.t.Context(), r.temporal, r.id)
 		if err == nil && res != nil && held(res, describe) {
 			return res
 		}
 		if describe().GetWorkflowExecutionInfo().GetStatus() != enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
-			r.t.Fatalf("the Operant closed without a %s: %v", what, server.GetWorkflow(r.t.Context(), r.id, "").Get(r.t.Context(), nil))
+			r.t.Fatalf("the Operant closed without a %s: %v", what, r.temporal.GetWorkflow(r.t.Context(), r.id, "").Get(r.t.Context(), nil))
 		}
 	}
 	r.t.Fatalf("no %s within %s", what, WaitLimit)
@@ -271,7 +280,7 @@ func await[O proto.Message](r Run, what string, held func(res *operant.Result[O]
 func (r Run) SandboxID() string {
 	r.t.Helper()
 	var in sandboxv1.SandboxLeaseGrantInput
-	received(r.t, r.id, sandboxv1.SandboxLeaseGrantSignalName, &in)
+	received(r.t, r.temporal, r.id, sandboxv1.SandboxLeaseGrantSignalName, &in)
 	return in.GetLease().GetSandboxId()
 }
 
@@ -303,7 +312,7 @@ func (r Run) Results(into ...proto.Message) []int32 {
 	tools, started := map[int64]bool{}, map[int64]int32{}
 	var results []*commonpb.Payloads
 	var attempts []int32
-	history := server.GetWorkflowHistory(r.t.Context(), r.id, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	history := r.temporal.GetWorkflowHistory(r.t.Context(), r.id, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for history.HasNext() {
 		e, err := history.Next()
 		if err != nil {
@@ -332,7 +341,7 @@ func (r Run) Results(into ...proto.Message) []int32 {
 func (r Run) Heartbeat() {
 	r.t.Helper()
 	for deadline := time.Now().Add(WaitLimit); time.Now().Before(deadline); time.Sleep(time.Second) {
-		run, err := server.DescribeWorkflowExecution(r.t.Context(), r.id, "")
+		run, err := r.temporal.DescribeWorkflowExecution(r.t.Context(), r.id, "")
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -347,11 +356,11 @@ func (r Run) Heartbeat() {
 
 // received waits for the workflow's history to record signal, and decodes
 // its input into into.
-func received(t *testing.T, workflowID, signal string, into proto.Message) {
+func received(t *testing.T, temporal client.Client, workflowID, signal string, into proto.Message) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), WaitLimit)
 	defer cancel()
-	history := server.GetWorkflowHistory(ctx, workflowID, "", true, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	history := temporal.GetWorkflowHistory(ctx, workflowID, "", true, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for history.HasNext() {
 		e, err := history.Next()
 		if err != nil {

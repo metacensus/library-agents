@@ -52,7 +52,8 @@ type Pods struct {
 	// reaches Temporal over mutual TLS with, checking TemporalTLSServerName.
 	TemporalTLSSecret     string
 	TemporalTLSServerName string
-	// Labels go on every pod beside the library's own.
+	// Labels go beside the library's own on each pod that runs a sidecar,
+	// saying it may need Temporal.
 	Labels map[string]string
 }
 

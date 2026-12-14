@@ -65,9 +65,19 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `"team=blue sky"`,
 		},
 		{
-			name:    "error - a pod label under app.kubernetes.io",
+			name:    "error - a pod label naming app.kubernetes.io/name",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_POD_LABELS": "app.kubernetes.io/name=other"},
 			wantErr: `"app.kubernetes.io/name"`,
+		},
+		{
+			name:    "error - a pod label naming app.kubernetes.io/component",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_POD_LABELS": "team=blue,app.kubernetes.io/component=other"},
+			wantErr: `"app.kubernetes.io/component"`,
+		},
+		{
+			name:    "error - a pod label under app.kubernetes.io the charts do not set",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_POD_LABELS": "app.kubernetes.io/part-of=other"},
+			wantErr: `"app.kubernetes.io/part-of"`,
 		},
 		{
 			name:    "error - a pod label under agents.metacensus.org",

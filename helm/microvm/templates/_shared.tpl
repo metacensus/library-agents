@@ -1,6 +1,6 @@
 {{- /* Every chart carries this file unchanged; each include sits in a with, so it renders nothing when empty. */ -}}
 
-{{- /* The labels the sandboxes worker puts on every pod beside the chart's own. */ -}}
+{{- /* The labels the sandboxes worker puts beside the chart's own on each pod that runs the sidecar, never on a pod that runs only the sandbox. */ -}}
 {{- define "shared.podLabels" -}}
 {{- with .Values.podLabels }}{{ toYaml . }}{{ end }}
 {{- end -}}
