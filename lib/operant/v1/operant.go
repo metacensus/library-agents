@@ -95,7 +95,8 @@ func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protorefl
 			list := m.Mutable(f).List()
 			list.Append(protoreflect.ValueOfMessage(fill(list.NewElement().Message(), path)))
 		case f.IsList():
-			m.Mutable(f).List().Append(f.Default())
+			list := m.Mutable(f).List()
+			list.Append(list.NewElement())
 		case nested:
 			m.Set(f, protoreflect.ValueOfMessage(fill(m.NewField(f).Message(), path)))
 		}
