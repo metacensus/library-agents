@@ -49,8 +49,8 @@ type ProvidersIn struct {
 // NewProviders is the operant worker's CallModel. It serves the providers
 // MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
 // names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
-// serve as listed, and any group member, listed or not, whose name cannot be
-// such a <NAME>.
+// serve as listed, and any group member, listed or not, that is given twice
+// or whose name cannot be such a <NAME>.
 func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	byName := map[string]Provider{}
 	for _, p := range in.Providers {
