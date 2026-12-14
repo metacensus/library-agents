@@ -216,7 +216,7 @@ func TestOperant_Workflow(t *testing.T) {
 				commands.EXPECT().Stop(mock.Anything, equals(&sandboxv1.StopArgs{Process: "p1"})).Return(&sandboxv1.StopResult{}, nil).Once()
 			},
 			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0, 0}},
-			wantSaid:   map[int][]string{1: {"Gate test failed:\nmake test ran past its 30m0s timeout, and was stopped"}},
+			wantSaid:   map[int][]string{1: {"Gate test failed:\ngate test timed out after 30m"}},
 			wantResult: finished("done"),
 		},
 		{
