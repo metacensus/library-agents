@@ -1,0 +1,271 @@
+//go:build integration
+
+package operant
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/api/temporalproto"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+)
+
+// TestOperant_Record records the histories testdata/replay/Test lacks, on the
+// SDK's dev server over the temporal CLI on PATH:
+//
+//	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/operant/v1/
+func TestOperant_Record(t *testing.T) {
+	if os.Getenv("REPLAY_RECORD") != "1" {
+		t.Skip("REPLAY_RECORD=1 records the missing histories")
+	}
+	const sandboxID, queue = "sb-1", "sandbox-sb-1"
+	lease := func(expiry time.Duration) *sandboxv1.Lease {
+		return &sandboxv1.Lease{
+			SandboxId: sandboxID, TaskQueue: queue, Mode: sandboxv1.Mode_MODE_WRITE,
+			Expiry: timestamppb.New(time.Now().Add(expiry)), RenewBefore: durationpb.New(5 * time.Minute),
+		}
+	}
+	quit := func(reason string) *agentv1.CallModelOutput {
+		return reply("", call("q-"+reason, "quit", `{"reason": "`+reason+`"}`))
+	}
+	bound := make([]*agentv1.CallModelOutput, turnsPerRun)
+	for i := range bound {
+		bound[i] = reply("thinking")
+	}
+	tests := []struct {
+		name    string
+		resumed bool // a run continued as new, its renewal due, its inbox unread
+		turns   []*agentv1.CallModelOutput
+		message string // sent once the first Result stands
+		bounded string // sent while the turn bound's last model call runs
+		want    func(*operantv1.Result) bool
+	}{
+		{
+			name:    "continued-as-new-with-message",
+			turns:   append(bound, quit("resumed")),
+			bounded: "pending",
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
+		},
+		{
+			name:  "gate-failing-then-passing",
+			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:  "quit",
+			turns: []*agentv1.CallModelOutput{quit("blocked")},
+			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			name:    "woken-by-message",
+			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
+			message: "once more",
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
+		},
+		{
+			name: "skill-call",
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("c1", "skill", `{"name": "review"}`), call("c2", "run", `{"command": "ls"}`)),
+				quit("read"),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetQuit() == "read" },
+		},
+		{
+			name:    "resumed",
+			resumed: true,
+			turns:   []*agentv1.CallModelOutput{quit("resumed")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
+		},
+	}
+
+	temporalCLI, err := exec.LookPath("temporal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Stop() }()
+	c := server.Client()
+	ctx := t.Context()
+
+	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID)} {
+		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "unpolled"}, "placeholder"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var gates sync.Map // each gate command's runs so far
+	tools := worker.New(c, queue, worker.Options{})
+	sandboxv1.RegisterRunActivity(tools, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
+		command := in.GetArgs().GetCommand()
+		runs, _ := gates.LoadOrStore(command, new(int))
+		*runs.(*int)++
+		exit := int32(0)
+		if command == "make test" && *runs.(*int) == 1 {
+			exit = 1
+		}
+		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: exit}}, nil
+	})
+	if err := tools.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer tools.Stop()
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join("testdata/replay/Test", tt.name+".json")
+			if _, err := os.Stat(file); err == nil {
+				t.Skipf("%s is recorded", file)
+			}
+
+			operants := worker.New(c, "operant", worker.Options{})
+			Register(operants, definition())
+			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				replies := 0
+				for _, m := range in.GetContext().GetMessages() {
+					if m.GetRole() == "assistant" {
+						replies++
+					}
+				}
+				if replies >= len(tt.turns) {
+					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
+				}
+				if tt.bounded != "" && replies == turnsPerRun-1 {
+					message := &operantv1.MessageInput{From: "alice", Text: tt.bounded}
+					if err := c.SignalWorkflow(ctx, activity.GetInfo(ctx).WorkflowExecution.ID, "", MessageSignalName, message); err != nil {
+						return nil, err
+					}
+				}
+				return tt.turns[replies], nil
+			})
+			if err := operants.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer operants.Stop()
+
+			args := []any{charter(charterJSON)}
+			if tt.resumed {
+				resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
+					Agent: &agentv1.State{Model: "claude-test", Tools: definition().Agent.Offered(), Context: &agentv1.Context{
+						Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}},
+					}},
+					Inbox: []string{"Message from alice:\nresumed"},
+					Lease: lease(-time.Minute),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, converter.NewRawValue(resume))
+			}
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, "Test", args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Get follows continue-as-new; the history recorded is this run's.
+			started := c.GetWorkflow(ctx, run.GetID(), run.GetRunID())
+			if !tt.resumed {
+				asked(t, c, run, sandboxv1.RequestSignalName)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: sandboxID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			asked(t, c, run, sandboxv1.LeaseRequestSignalName)
+			if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.message != "" {
+				resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			resulted(t, c, run, tt.want)
+			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
+				t.Fatalf("want cancelled, got %v", err)
+			}
+			// As `temporal workflow show --output json` writes it.
+			data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, started))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// asked waits until the run has sent signal and gone back to waiting.
+func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string) {
+	t.Helper()
+	for {
+		var sent, delivered int64
+		for _, e := range history(t, c, run).GetEvents() {
+			switch {
+			case e.GetSignalExternalWorkflowExecutionInitiatedEventAttributes().GetSignalName() == signal:
+				sent = e.GetEventId()
+			case sent > 0 && e.GetExternalWorkflowExecutionSignaledEventAttributes().GetInitiatedEventId() == sent:
+				delivered = e.GetEventId()
+			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// resulted waits until the latest run's Result holds, past any continue-as-new.
+func resulted(t *testing.T, c client.Client, run client.WorkflowRun, holds func(*operantv1.Result) bool) {
+	t.Helper()
+	for {
+		value, err := c.QueryWorkflow(t.Context(), run.GetID(), "", GetResultQueryName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r *operantv1.Result
+		if err := value.Get(&r); err != nil {
+			t.Fatal(err)
+		}
+		if holds(r) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.History {
+	t.Helper()
+	var h historypb.History
+	events := c.GetWorkflowHistory(t.Context(), run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for events.HasNext() {
+		e, err := events.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Events = append(h.Events, e)
+	}
+	return &h
+}

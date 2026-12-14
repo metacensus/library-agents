@@ -1,0 +1,151 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
+	"go.temporal.io/sdk/temporal"
+
+	pb "github.com/metacensus/library-agents/gen/agent/v1"
+)
+
+// Anthropic's client reads ANTHROPIC_API_KEY or an `ant auth login` profile.
+type Anthropic struct {
+	client anthropic.Client
+}
+
+func NewAnthropic() *Anthropic {
+	return &Anthropic{client: anthropic.NewClient()}
+}
+
+var snapshotSuffix = regexp.MustCompile(`^(-\d{8})?$`)
+
+// CallModel sends the whole context and returns the next assistant message.
+// The workflow owns the loop and its retries, so this is one request, sent
+// once, never a tool runner.
+func (a *Anthropic) CallModel(ctx context.Context, req *pb.CallModelInput) (*pb.CallModelOutput, error) {
+	system, messages, err := toMessages(req.GetContext())
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError("bad context", "BadContext", err)
+	}
+	tools, err := toTools(req.GetTools())
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError("bad tools", "BadTools", err)
+	}
+	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
+		Model:     req.GetModel(),
+		MaxTokens: 16000,
+		System:    system,
+		Messages:  messages,
+		Tools:     tools,
+	}, option.WithMaxRetries(0))
+	if err != nil {
+		return nil, requestError(err)
+	}
+	if suffix, ok := strings.CutPrefix(resp.Model, req.GetModel()); !ok || !snapshotSuffix.MatchString(suffix) {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("model served: %s, not %s", resp.Model, req.GetModel()), "ModelMismatch", nil)
+	}
+
+	reply := &pb.Message{Role: "assistant"}
+	var text []string
+	for _, block := range resp.Content {
+		switch b := block.AsAny().(type) {
+		case anthropic.TextBlock:
+			text = append(text, b.Text)
+		case anthropic.ToolUseBlock:
+			reply.ToolCalls = append(reply.ToolCalls, &pb.ToolCall{Id: b.ID, Name: b.Name, Input: b.JSON.Input.Raw()})
+		}
+	}
+	reply.Content = strings.Join(text, "\n")
+
+	switch resp.StopReason {
+	case anthropic.StopReasonToolUse, anthropic.StopReasonEndTurn:
+		return &pb.CallModelOutput{Reply: reply}, nil
+	case anthropic.StopReasonRefusal:
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil)
+	default:
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("model stopped: %s", resp.StopReason), "Truncated", nil)
+	}
+}
+
+// requestError decides by status, as a proxy's 5xx may carry no Anthropic error type.
+func requestError(err error) error {
+	var apiErr *anthropic.Error
+	switch {
+	case !errors.As(err, &apiErr):
+		return err
+	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
+		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After"))
+		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
+			Cause: err, NextRetryDelay: time.Duration(seconds) * time.Second,
+		})
+	default:
+		return temporal.NewNonRetryableApplicationError("request rejected", "Rejected", err)
+	}
+}
+
+// toMessages maps the agent's context onto API turns: the system message to
+// the system prompt, assistant turns with tool_use blocks, tool turns as
+// user turns of tool_result blocks.
+func toMessages(c *pb.Context) ([]anthropic.TextBlockParam, []anthropic.MessageParam, error) {
+	var system []anthropic.TextBlockParam
+	var messages []anthropic.MessageParam
+	for _, m := range c.GetMessages() {
+		switch m.GetRole() {
+		case "system":
+			system = append(system, anthropic.TextBlockParam{Text: m.GetContent()})
+		case "user":
+			messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(m.GetContent())))
+		case "assistant":
+			var blocks []anthropic.ContentBlockParamUnion
+			if m.GetContent() != "" {
+				blocks = append(blocks, anthropic.NewTextBlock(m.GetContent()))
+			}
+			for _, call := range m.GetToolCalls() {
+				blocks = append(blocks, anthropic.NewToolUseBlock(call.GetId(), json.RawMessage(call.GetInput()), call.GetName()))
+			}
+			messages = append(messages, anthropic.NewAssistantMessage(blocks...))
+		case "tool":
+			var blocks []anthropic.ContentBlockParamUnion
+			for _, out := range m.GetToolOutputs() {
+				blocks = append(blocks, anthropic.NewToolResultBlock(out.GetToolCallId(), out.GetOutput(), out.GetError()))
+			}
+			messages = append(messages, anthropic.NewUserMessage(blocks...))
+		default:
+			return nil, nil, fmt.Errorf("unknown role %q", m.GetRole())
+		}
+	}
+	return system, messages, nil
+}
+
+func toTools(t *pb.Tools) ([]anthropic.ToolUnionParam, error) {
+	var tools []anthropic.ToolUnionParam
+	for _, tool := range t.GetTools() {
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal([]byte(tool.GetInputSchema()), &schema); err != nil {
+			return nil, fmt.Errorf("tool %s: %w", tool.GetName(), err)
+		}
+		param := anthropic.ToolParam{
+			Name:        tool.GetName(),
+			Description: anthropic.String(tool.GetDescription()),
+			InputSchema: anthropic.ToolInputSchemaParam{Properties: schema.Properties, Required: schema.Required},
+		}
+		tools = append(tools, anthropic.ToolUnionParam{OfTool: &param})
+	}
+	return tools, nil
+}

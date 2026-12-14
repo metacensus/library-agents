@@ -1,0 +1,125 @@
+// Package operant is one Agent, harnessed to deliver one Charter, as
+// spec/operant/v1/operant.md pins it; its workflow is twf/operant/v1/operant.twf.
+package operant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
+)
+
+// The handlers every Operant's workflow holds, named plainly, as a person
+// reads them in Temporal UI.
+const (
+	// MessageSignalName takes an operantv1.MessageInput, and wakes the Agent.
+	MessageSignalName = "Message"
+	// GetResultQueryName answers an operantv1.Result.
+	GetResultQueryName = "GetResult"
+)
+
+type Operant[C Charter, O proto.Message] struct {
+	Name    string
+	Agent   agent.Def
+	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	Gates   []Gate[C]
+}
+
+type Charter = proto.Message
+
+type Result[O proto.Message] struct {
+	Output    O
+	LeftOut   []string
+	Quit      string
+	Artifacts []string
+}
+
+// Register panics, as RegisterWorkflow does, on a definition its workflow
+// cannot run: one Validate refuses, a gate that does not parse, or a
+// template naming a field C lacks.
+func Register[C Charter, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
+	if err := op.validate(); err != nil {
+		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
+	}
+	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
+}
+
+func (op Operant[C, O]) validate() error {
+	if op.Name == "" {
+		return errors.New("no name")
+	}
+	if err := op.Agent.Validate(); err != nil {
+		return err
+	}
+	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
+	if _, err := op.Agent.Prompt.Render(filled); err != nil {
+		return fmt.Errorf("charter template: %w", err)
+	}
+	for _, g := range op.Gates {
+		if _, err := g.render(filled); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fill sets every message field, and gives every list one element, each
+// message type once on a path: a template that fails over it names a field
+// the Charter lacks, never a nil or empty one.
+func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protoreflect.Message {
+	name := m.Descriptor().FullName()
+	path[name] = true
+	defer delete(path, name)
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		f := fields.Get(i)
+		nested := f.Message() != nil && !f.IsMap()
+		switch {
+		case nested && path[f.Message().FullName()]:
+		case f.IsList() && nested:
+			list := m.Mutable(f).List()
+			list.Append(protoreflect.ValueOfMessage(fill(list.NewElement().Message(), path)))
+		case f.IsList():
+			m.Mutable(f).List().Append(f.Default())
+		case nested:
+			m.Set(f, protoreflect.ValueOfMessage(fill(m.NewField(f).Message(), path)))
+		}
+	}
+	return m
+}
+
+func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error) {
+	value, err := c.QueryWorkflow(ctx, workflowID, "", GetResultQueryName)
+	if err != nil {
+		return nil, err
+	}
+	var res *operantv1.Result
+	if err := value.Get(&res); err != nil {
+		return nil, err
+	}
+	if res == nil {
+		return nil, nil
+	}
+	out := &Result[O]{LeftOut: res.GetLeftOut(), Quit: res.GetQuit(), Artifacts: res.GetArtifacts()}
+	if res.GetOutput() != nil {
+		out.Output = newMessage[O]()
+		if err := res.GetOutput().UnmarshalTo(out.Output); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func newMessage[M proto.Message]() M {
+	var zero M
+	return zero.ProtoReflect().New().Interface().(M)
+}
