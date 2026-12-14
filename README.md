@@ -27,9 +27,8 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
-- Charts `sandbox`, `microvm` and `sealed`.
-- Pod labels `app.kubernetes.io/name: sandbox` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them.
+- Charts `sandbox` and `microvm`.
 
 ## Model providers
 
@@ -45,26 +44,6 @@ A Def names its provider and model; the operant worker calls them.
 
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 
-## Chart `sealed`
-
-A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime. Its two pods are the sandbox pod and its sidecar pod, behind a headless Service at execd's port.
-
-- Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
-- Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
-- The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy, and when it does relative to a pod's first packet is the cluster's.
-- The sidecar pod's `data` volume, at `/data`, outlasts the sidecar's restart.
-
-Its pods carry these labels, a contract an application's own policies may select on:
-
-| Pod | `app.kubernetes.io/name` | `app.kubernetes.io/component` | `agents.metacensus.org/sandbox-id` |
-|---|---|---|---|
-| Sandbox | `sandbox` | `sandbox` | the sandbox's id |
-| Sidecar | `sandbox` | `sidecar` | the sandbox's id |
-
-`SANDBOX_POD_LABELS`, comma-separated `key=value` pairs, says a pod may need Temporal: only sidecar pods carry it, so a cluster's policy that opens the way to Temporal selects on it.
-
-NetworkPolicies add: a pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
-
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
@@ -79,14 +58,22 @@ The lease is released once the Agent quits or `After` returns nil, and the sandb
 ## What an image promises
 
 - The sidecar's `data` volume outlasts the sidecar's restart.
-- The sidecar image has `/bin/worker` and `/bin/execd`. The library's charts run it as uid 1001.
+- The sidecar image has `/bin/worker` and `/bin/execd`, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
+
+## Using a release
+
+Each semver tag publishes the module and the four images at that version. A tag with a prerelease suffix does not move `latest`. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+
+- Module: `go get github.com/metacensus/library-agents@<tag>`.
+- Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
+- Each image's provenance is signed by the release run: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
 
 ## Threat model
 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
-- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress. In chart `sealed` it runs in a pod of its own that admits only its sidecar, on execd's port, and denies all egress, DNS included; its sidecar pod admits nothing.
+- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress.
 - **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
 - **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
 

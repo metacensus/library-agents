@@ -3,7 +3,6 @@ package operant
 import (
 	"go.uber.org/fx"
 
-	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
@@ -16,7 +15,7 @@ import (
 var Module = fx.Module("operant-worker",
 	fx.Provide(
 		fx.Annotate(agent.NewAnthropic, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)),
-		fx.Annotate(agent.NewProviders, fx.As(new(agentv1.AgentsActivities))),
+		agent.NewProviders,
 	),
 	fx.Invoke(agent.RegisterActivities),
 )

@@ -41,7 +41,7 @@ func TestNewProviders(t *testing.T) {
 		{
 			name:      "error - no MODEL_PROVIDERS",
 			providers: []Provider{fake("anthropic")},
-			wantErr:   "MODEL_PROVIDERS is required",
+			wantErr:   "MODEL_PROVIDERS lists no provider",
 		},
 		{
 			name:      "error - a listed provider the worker does not have",
@@ -62,6 +62,24 @@ func TestNewProviders(t *testing.T) {
 			wantErr:   "both read MODEL_PROVIDER_MY_LLM_KEY_FILE",
 		},
 		{
+			name:      "error - a provider name no environment variable can hold",
+			providers: []Provider{fake("my.llm")},
+			env:       map[string]string{"MODEL_PROVIDERS": "my.llm"},
+			wantErr:   "a name holds only",
+		},
+		{
+			name:      "error - a provider listed twice",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic,anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key},
+			wantErr:   `lists "anthropic" twice`,
+		},
+		{
+			name:      "error - a list of only commas",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": ","},
+			wantErr:   "MODEL_PROVIDERS lists no provider",
+		},
+		{
 			name:      "error - no key file",
 			providers: []Provider{fake("anthropic")},
 			env:       map[string]string{"MODEL_PROVIDERS": "anthropic"},
@@ -80,9 +98,9 @@ func TestNewProviders(t *testing.T) {
 			wantErr:   "is empty",
 		},
 		{
-			name:      "success - each listed provider has its key file, an unlisted one none",
+			name:      "success - each listed provider has its key file, an unlisted one none, a trailing comma ignored",
 			providers: []Provider{fake("anthropic"), fake("my-llm"), fake("unlisted")},
-			env:       map[string]string{"MODEL_PROVIDERS": "anthropic, my-llm", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key, "MODEL_PROVIDER_MY_LLM_KEY_FILE": key},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic, my-llm,", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key, "MODEL_PROVIDER_MY_LLM_KEY_FILE": key},
 		},
 	}
 	for _, tt := range tests {
