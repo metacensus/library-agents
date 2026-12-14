@@ -11,8 +11,8 @@ import (
 
 func TestImage_RunsEachTool(t *testing.T) {
 	t.Parallel()
-	type tool struct{ command, prints string }
-	tools := []tool{
+	type probe struct{ command, prints string }
+	tools := []probe{
 		{"bash --version", "GNU bash, version"},
 		{"timeout --version", "timeout (GNU coreutils)"},
 		{"grep --version", "grep (GNU grep)"},
