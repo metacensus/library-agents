@@ -95,9 +95,7 @@ func TestRegister_NestedCharter(t *testing.T) {
 	}
 }
 
-// A Charter is any message, so a repeated enum field, at the top or in a
-// repeated message, gets a valid element rather than a panic. The message is
-// built with descriptorpb and dynamicpb: no generated Charter has one.
+// Built with descriptorpb and dynamicpb: no generated Charter has a repeated enum.
 func TestRegister_RepeatedEnum(t *testing.T) {
 	repeatedColors := func(number int32) *descriptorpb.FieldDescriptorProto {
 		return &descriptorpb.FieldDescriptorProto{
