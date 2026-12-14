@@ -53,6 +53,7 @@ lint-proto-check: install-tools-gen
 ## breaking — buf breaking against origin/main
 # buf refuses a ref with no protos, so nothing breaks until main has some.
 breaking: install-tools-gen
+	@git rev-parse --verify -q origin/main >/dev/null || { echo 'origin/main not fetched'; exit 1; }
 	@if git ls-tree -d --name-only origin/main proto | grep -q .; then \
 		$(TOOL_PATH) buf breaking --against '.git#ref=origin/main'; \
 	else echo 'origin/main has no protos; nothing to break'; fi
