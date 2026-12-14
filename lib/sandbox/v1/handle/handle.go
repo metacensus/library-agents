@@ -17,6 +17,9 @@ import (
 // MaxFileBytes caps a file Put or Get moves, under Temporal's 2 MiB payload.
 const MaxFileBytes = 1 << 20
 
+// TimeoutType is the type of the ApplicationError Run returns past its timeout.
+const TimeoutType = "Timeout"
+
 // outputWait is each Output call's wait in seconds, cut to the timeout left.
 const outputWait = 600
 
@@ -25,15 +28,17 @@ type Exit struct {
 	Output string
 }
 
-// Run runs command until it ends. Past timeout it stops the process and
-// returns a non-retryable ApplicationError, type Timeout.
+// Run runs command until it ends. Past timeout, counted once the Run activity
+// returns, it stops the process and returns a non-retryable ApplicationError
+// of TimeoutType.
 func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time.Duration) (*Exit, error) {
 	queue := h.GetTaskQueue()
-	deadline := workflow.Now(ctx).Add(timeout)
 	r, err := sandboxv1.Run(ctx, &sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: command}}, sandboxv1.NewRunActivityOptions().WithTaskQueue(queue))
 	if err != nil {
 		return nil, err
 	}
+	// Counted from Run's return, as recorded gates' Output and Stop were.
+	deadline := workflow.Now(ctx).Add(timeout)
 	exit, cursor := &Exit{State: r.GetState(), Output: r.GetOutput()}, r.GetCursor()
 	for exit.State.GetStatus() == execdv1.Status_STATUS_RUNNING {
 		left := deadline.Sub(workflow.Now(ctx))
@@ -44,7 +49,7 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 			if err != nil && (!errors.As(err, &app) || !app.NonRetryable()) {
 				return nil, err
 			}
-			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s ran past its %v timeout, and was stopped", command, timeout), "Timeout", nil)
+			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("ran past its %v timeout, and was stopped", timeout), TimeoutType, nil)
 		}
 		wait := max(1, min(outputWait, uint32(left.Seconds())))
 		o, err := sandboxv1.Output(ctx, &sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: r.GetProcess(), Wait: wait}, Since: cursor},
@@ -57,7 +62,9 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 	return exit, nil
 }
 
-// Put writes data to path, making its parents.
+// Put writes data to path, making its parents. Each file put enters the
+// workflow's history, so many large files in one run near its history and
+// workflow-task limits.
 func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) error {
 	if err := TooLarge(path, len(data)); err != nil {
 		return err
@@ -66,7 +73,8 @@ func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) er
 	return err
 }
 
-// Get reads path whole.
+// Get reads path whole. Each file got enters the workflow's history, so many
+// large files in one run near its history and workflow-task limits.
 func Get(ctx workflow.Context, h *sandboxv1.Handle, path string) ([]byte, error) {
 	r, err := sandboxv1.GetFile(ctx, &sandboxv1.GetFileInput{Path: path}, sandboxv1.NewGetFileActivityOptions().WithTaskQueue(h.GetTaskQueue()))
 	if err != nil {
