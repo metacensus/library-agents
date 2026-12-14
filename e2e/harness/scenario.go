@@ -32,7 +32,7 @@ func definition(typ string) operant.Operant[*agentv1.Task, *agentv1.Instructions
 	return operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: typ,
 		Agent: agent.Def{
-			Provider: Provider,
+			Provider: model.Name(),
 			Model:    "claude-test",
 			Sandbox:  typ,
 			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},

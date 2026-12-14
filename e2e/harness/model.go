@@ -17,13 +17,6 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-// Provider names the scripted model, which the operant worker serves as it
-// serves any provider, its key read from a file.
-const Provider = "scripted"
-
-// modelKey is the key file's, which each call checks it was handed.
-const modelKey = "e2e-scripted"
-
 // Reply calls tool, or finish when tool is empty.
 type Reply struct {
 	tool  string
@@ -72,8 +65,11 @@ func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, e
 	}}, nil
 }
 
+// stub is the scripted model, served as provider scripted. It answers only
+// the key the harness wrote to that provider's key file.
 type stub struct {
-	mu sync.Mutex
+	key string
+	mu  sync.Mutex
 	// scripts and contexts are keyed by the Operant's workflow ID.
 	scripts map[string][]Reply
 	// contexts holds each script's last context, as the model read it.
@@ -102,11 +98,11 @@ func (s *stub) last(id string) *agentv1.Context {
 	return s.contexts[id]
 }
 
-func (s *stub) Name() string { return Provider }
+func (s *stub) Name() string { return "scripted" }
 
 func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-	if key != modelKey {
-		return nil, temporal.NewNonRetryableApplicationError("the call was not handed the key file's key", "Unscripted", nil)
+	if key != s.key {
+		return nil, temporal.NewNonRetryableApplicationError("the model was given a key not in its key file", "WrongKey", nil)
 	}
 	id, replies := activity.GetInfo(ctx).WorkflowExecution.ID, 0
 	for _, m := range req.GetContext().GetMessages() {

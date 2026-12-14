@@ -1,11 +1,12 @@
 //go:build integration
 
 // Package harness runs Operants through every worker against Temporal and a
-// cluster in containers, with a scripted stub in place of the model.
+// cluster in containers, with a scripted model served as a provider.
 package harness
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -45,7 +46,7 @@ const sandboxNamespace = "default"
 var (
 	server client.Client
 	node   *k3s.K3sContainer
-	model  = &stub{scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+	model  = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
 
 	temporalPod string
 
@@ -131,11 +132,6 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err := os.WriteFile(kubeconfigPath, kubeconfig, 0o600); err != nil {
 		return 1, err
 	}
-	// The scripted model is served as a provider whose key comes from a file.
-	keyPath := filepath.Join(dir, "model-key")
-	if err := errors.Join(os.WriteFile(keyPath, []byte(modelKey), 0o600), os.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyPath)); err != nil {
-		return 1, err
-	}
 
 	var appTypes []Type
 	if app.Types != nil {
@@ -160,32 +156,28 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err := cluster.LoadImages(ctx, images...); err != nil {
 		return 1, err
 	}
-	for _, env := range os.Environ() {
-		if key, _, _ := strings.Cut(env, "="); strings.HasPrefix(key, "ANTHROPIC_") {
-			if err := os.Unsetenv(key); err != nil {
-				return 1, err
-			}
-		}
+	modelKeyFile := filepath.Join(dir, "model-key")
+	if err := os.WriteFile(modelKeyFile, []byte(model.key+"\n"), 0o600); err != nil {
+		return 1, err
 	}
 	if whyNoKataFC == "" {
 		types = append(types, "microvm")
 	}
 	for key, value := range map[string]string{
-		"KUBECONFIG":               kubeconfigPath,
-		"MODEL_PROVIDERS":          Provider,
-		"SANDBOX_NAMESPACE":        sandboxNamespace,
-		"SANDBOX_SIDECAR_IMAGE":    sidecarImage,
-		"SANDBOX_TEMPORAL_ADDRESS": temporalPod + ":7233",
-		"SANDBOX_TYPES":            strings.Join(types, ","),
+		"KUBECONFIG":                       kubeconfigPath,
+		"MODEL_PROVIDERS":                  model.Name(),
+		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
+		"SANDBOX_NAMESPACE":                sandboxNamespace,
+		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
+		"SANDBOX_TYPES":                    strings.Join(types, ","),
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			return 1, err
 		}
 	}
 	for queue, module := range map[string]fx.Option{
-		"operant": fx.Options(operant.Module,
-			fx.Provide(fx.Annotate(func() *stub { return model }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
-			fx.Invoke(registerOperants(appTypes), app.Operants)),
+		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {

@@ -59,15 +59,16 @@ func recorded(id string) afterRun {
 	return afterRun{}
 }
 
-// afterOperant, on a sealed sandbox, puts its Charter's Scope in, and After
-// gets the artifact the Agent made of it.
+// afterOperant puts its Charter's Scope in its sandbox, and After gets the
+// artifact the Agent made of it. Its model is the harness's, served as
+// provider scripted.
 func afterOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 	return operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: "after",
 		Agent: agent.Def{
-			Provider: harness.Provider,
+			Provider: "scripted",
 			Model:    "claude-test",
-			Sandbox:  "sealed",
+			Sandbox:  "container",
 			Tools:    []agent.Toolset{agent.Command},
 			Prompt:   agent.Prompt{Fixed: "Use the run tool.", Charter: "{{.Scope}}"},
 		},

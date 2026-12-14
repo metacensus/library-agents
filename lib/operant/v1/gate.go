@@ -45,6 +45,10 @@ func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle)
 		return feedback(g.name, err.Error()), nil
 	}
 	exit, err := handle.Run(ctx, sandbox, command, gateDeadline)
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.Type() == handle.TimeoutType {
+		return feedback(g.name, fmt.Sprintf("gate %s timed out after %.0fm", g.name, gateDeadline.Minutes())), nil
+	}
 	if err != nil {
 		return refused(g.name, err)
 	}
