@@ -33,7 +33,7 @@ These stay as they are, so an application's configuration and workflow histories
 ## What an image promises
 
 - The sidecar's `data` volume outlasts the sidecar's restart.
-- The sidecar image has `/bin/worker` and `/bin/execd`. The library's charts run it as uid 1001.
+- The sidecar image has `/bin/worker` and `/bin/execd`, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
 
 ## Using a release

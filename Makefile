@@ -106,7 +106,7 @@ kata-fc:
 docker-build:
 	@for w in $(WORKERS); do docker build -f cmd/workers/$$w/Dockerfile -t metacensus/worker-agents-$$w:local . || exit 1; done
 
-## image-check — build the four images and check what each promises
+## image-check — build the images and check what each promises
 image-check: sandbox-image docker-build
 	@./scripts/image-check.sh sandbox-base $(SANDBOX_IMAGE)
 	@for w in $(WORKERS); do ./scripts/image-check.sh worker-agents-$$w metacensus/worker-agents-$$w:local || exit 1; done

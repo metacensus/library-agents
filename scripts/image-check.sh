@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the image promises of #2's Design (Contract 3) against <image>, pulling <ref> when it is not local.
+# Checks <ref> against what the README's "What an image promises" says of <image>.
 set -euo pipefail
 
 image=${1:?usage: image-check.sh <image> <ref>}
@@ -16,6 +16,10 @@ esac
 # A ref that cannot be fetched is not a failed promise.
 if ! docker image inspect "$ref" >/dev/null 2>&1 && ! docker pull -q "$ref" >/dev/null; then
   echo "could not fetch $ref" >&2
+  exit 2
+fi
+if ! docker run --rm --entrypoint sh "$ref" -c true >/dev/null; then
+  echo "could not run $ref" >&2
   exit 2
 fi
 
@@ -36,17 +40,17 @@ expect() {
 no_git='! command -v git && ! command -v git-http-backend && ! test -e /usr/libexec/git-core/git && ! test -e /usr/libexec/git-core/git-http-backend'
 
 case $image in
-  worker-agents-*) expect '/bin/worker exists' 'test -x /bin/worker' ;;
-esac
-
-case $image in
+  worker-agents-sandboxes | worker-agents-infra)
+    expect '/bin/worker exists' 'test -x /bin/worker'
+    ;;
   worker-agents-sidecar)
+    expect '/bin/worker exists' 'test -x /bin/worker'
     expect '/bin/execd exists' 'test -x /bin/execd'
     expect 'has no git or git-http-backend' "$no_git"
     ;;
   sandbox-base)
     expect 'has sh and bash' 'test -x /bin/sh && command -v bash'
-    expect 'has the GNU tools' 'grep --version | grep -q GNU && sed --version | grep -q GNU && find --version | grep -q GNU && awk --version | grep -q GNU && ls --version | grep -q GNU'
+    expect 'has the GNU tools' 'for t in grep sed find awk ls; do "$t" --version | grep -q GNU || { echo "$t is not GNU" >&2; exit 1; }; done'
     expect 'has perl, python3, curl, jq and make' 'perl -v && python3 --version && curl --version && jq --version && make --version'
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
     expect 'has neither git nor gh' "$no_git && ! command -v gh"
