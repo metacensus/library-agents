@@ -85,7 +85,7 @@ type Result struct {
 	Output  *anypb.Any `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
 	LeftOut []string   `protobuf:"bytes,2,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	Quit    string     `protobuf:"bytes,3,opt,name=quit,proto3" json:"quit,omitempty"`
-	// artifacts are absolute sandbox paths, readable while the lease holds.
+	// artifacts are absolute sandbox paths, readable in After.
 	Artifacts     []string `protobuf:"bytes,4,rep,name=artifacts,proto3" json:"artifacts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -154,7 +154,8 @@ type Resume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Agent *v1.State              `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
 	Inbox []string               `protobuf:"bytes,2,rep,name=inbox,proto3" json:"inbox,omitempty"`
-	Lease *v11.Lease             `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
+	// lease is unset while asleep after a release.
+	Lease *v11.Lease `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
 	// result is null until the Agent first stops.
 	Result        *Result `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
 	Running       bool    `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`

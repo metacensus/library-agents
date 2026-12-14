@@ -32,6 +32,9 @@ type Operant[C Charter, O proto.Message] struct {
 	Agent   agent.Def
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
+	// After runs once the gates pass, with the sandbox the Agent worked in.
+	// Its non-retryable ApplicationError is feedback to the Agent.
+	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 }
 
 type Charter = proto.Message
