@@ -49,8 +49,8 @@ Each semver tag publishes the module and the four images at that version. A tag 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
 - **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress.
-- **What holds credentials.** The workers, never the sandbox: the operant worker holds the model's API key, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
-- **What an application must supply.** The model's API key and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
+- **What holds credentials.** The workers, never the sandbox: the operant worker holds each model provider's key file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
+- **What an application must supply.** A key file for each provider in `MODEL_PROVIDERS` and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
 
 ## Building
 
