@@ -51,6 +51,9 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
 // SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default.
+//
+// A type is safe to drop only once the orchestrator has continued as new past
+// the deploy, and every sandbox it started before then has ended.
 func parseTypes(list string) (map[string]sandboxType, error) {
 	types := map[string]sandboxType{}
 	for _, name := range strings.Split(list, ",") {

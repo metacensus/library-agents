@@ -130,6 +130,17 @@ message SandboxInput {
   reserved 3;
   reserved "type";
   string type_name = 4;
+  // spec is type_name as the orchestrator resolved it. A sandbox started
+  // without one resolves type_name from its worker's types.
+  TypeSpec spec = 5;
+}
+
+// TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
+// and the image its sidecar runs, the worker's sidecar image if empty.
+message TypeSpec {
+  string chart = 1;
+  string image = 2;
+  string sidecar_image = 3;
 }
 
 message RequestInput {

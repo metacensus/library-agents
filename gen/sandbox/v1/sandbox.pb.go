@@ -253,9 +253,12 @@ func (x *Lease) GetMode() Mode {
 }
 
 type SandboxInput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
-	TypeName      string                 `protobuf:"bytes,4,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SandboxId string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	TypeName  string                 `protobuf:"bytes,4,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	// spec is type_name as the orchestrator resolved it. A sandbox started
+	// without one resolves type_name from its worker's types.
+	Spec          *TypeSpec `protobuf:"bytes,5,opt,name=spec,proto3" json:"spec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -304,6 +307,75 @@ func (x *SandboxInput) GetTypeName() string {
 	return ""
 }
 
+func (x *SandboxInput) GetSpec() *TypeSpec {
+	if x != nil {
+		return x.Spec
+	}
+	return nil
+}
+
+// TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
+// and the image its sidecar runs, the worker's sidecar image if empty.
+type TypeSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Chart         string                 `protobuf:"bytes,1,opt,name=chart,proto3" json:"chart,omitempty"`
+	Image         string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
+	SidecarImage  string                 `protobuf:"bytes,3,opt,name=sidecar_image,json=sidecarImage,proto3" json:"sidecar_image,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TypeSpec) Reset() {
+	*x = TypeSpec{}
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TypeSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TypeSpec) ProtoMessage() {}
+
+func (x *TypeSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TypeSpec.ProtoReflect.Descriptor instead.
+func (*TypeSpec) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *TypeSpec) GetChart() string {
+	if x != nil {
+		return x.Chart
+	}
+	return ""
+}
+
+func (x *TypeSpec) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *TypeSpec) GetSidecarImage() string {
+	if x != nil {
+		return x.SidecarImage
+	}
+	return ""
+}
+
 type RequestInput struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Requester *Identity              `protobuf:"bytes,1,opt,name=requester,proto3" json:"requester,omitempty"`
@@ -316,7 +388,7 @@ type RequestInput struct {
 
 func (x *RequestInput) Reset() {
 	*x = RequestInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[3]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -328,7 +400,7 @@ func (x *RequestInput) String() string {
 func (*RequestInput) ProtoMessage() {}
 
 func (x *RequestInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[3]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -341,7 +413,7 @@ func (x *RequestInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestInput.ProtoReflect.Descriptor instead.
 func (*RequestInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{3}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RequestInput) GetRequester() *Identity {
@@ -375,7 +447,7 @@ type LeaseRequestInput struct {
 
 func (x *LeaseRequestInput) Reset() {
 	*x = LeaseRequestInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[4]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +459,7 @@ func (x *LeaseRequestInput) String() string {
 func (*LeaseRequestInput) ProtoMessage() {}
 
 func (x *LeaseRequestInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[4]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +472,7 @@ func (x *LeaseRequestInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseRequestInput.ProtoReflect.Descriptor instead.
 func (*LeaseRequestInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{4}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *LeaseRequestInput) GetRequester() *Identity {
@@ -426,7 +498,7 @@ type LeaseReleaseInput struct {
 
 func (x *LeaseReleaseInput) Reset() {
 	*x = LeaseReleaseInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[5]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -438,7 +510,7 @@ func (x *LeaseReleaseInput) String() string {
 func (*LeaseReleaseInput) ProtoMessage() {}
 
 func (x *LeaseReleaseInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[5]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -451,7 +523,7 @@ func (x *LeaseReleaseInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseReleaseInput.ProtoReflect.Descriptor instead.
 func (*LeaseReleaseInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{5}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *LeaseReleaseInput) GetRequester() *Identity {
@@ -470,7 +542,7 @@ type SandboxAssignInput struct {
 
 func (x *SandboxAssignInput) Reset() {
 	*x = SandboxAssignInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[6]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -482,7 +554,7 @@ func (x *SandboxAssignInput) String() string {
 func (*SandboxAssignInput) ProtoMessage() {}
 
 func (x *SandboxAssignInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[6]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -495,7 +567,7 @@ func (x *SandboxAssignInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxAssignInput.ProtoReflect.Descriptor instead.
 func (*SandboxAssignInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{6}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SandboxAssignInput) GetSandboxId() string {
@@ -514,7 +586,7 @@ type SandboxLeaseGrantInput struct {
 
 func (x *SandboxLeaseGrantInput) Reset() {
 	*x = SandboxLeaseGrantInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[7]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +598,7 @@ func (x *SandboxLeaseGrantInput) String() string {
 func (*SandboxLeaseGrantInput) ProtoMessage() {}
 
 func (x *SandboxLeaseGrantInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[7]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +611,7 @@ func (x *SandboxLeaseGrantInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxLeaseGrantInput.ProtoReflect.Descriptor instead.
 func (*SandboxLeaseGrantInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{7}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SandboxLeaseGrantInput) GetLease() *Lease {
@@ -558,7 +630,7 @@ type SandboxLeaseDenyInput struct {
 
 func (x *SandboxLeaseDenyInput) Reset() {
 	*x = SandboxLeaseDenyInput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[8]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -570,7 +642,7 @@ func (x *SandboxLeaseDenyInput) String() string {
 func (*SandboxLeaseDenyInput) ProtoMessage() {}
 
 func (x *SandboxLeaseDenyInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[8]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -583,7 +655,7 @@ func (x *SandboxLeaseDenyInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxLeaseDenyInput.ProtoReflect.Descriptor instead.
 func (*SandboxLeaseDenyInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{8}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SandboxLeaseDenyInput) GetReason() string {
@@ -602,7 +674,7 @@ type GetLeaseOutput struct {
 
 func (x *GetLeaseOutput) Reset() {
 	*x = GetLeaseOutput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[9]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -614,7 +686,7 @@ func (x *GetLeaseOutput) String() string {
 func (*GetLeaseOutput) ProtoMessage() {}
 
 func (x *GetLeaseOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[9]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -627,7 +699,7 @@ func (x *GetLeaseOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLeaseOutput.ProtoReflect.Descriptor instead.
 func (*GetLeaseOutput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{9}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetLeaseOutput) GetLease() *Lease {
@@ -646,7 +718,7 @@ type GetLeasesOutput struct {
 
 func (x *GetLeasesOutput) Reset() {
 	*x = GetLeasesOutput{}
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[10]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +730,7 @@ func (x *GetLeasesOutput) String() string {
 func (*GetLeasesOutput) ProtoMessage() {}
 
 func (x *GetLeasesOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_sandbox_proto_msgTypes[10]
+	mi := &file_sandbox_v1_sandbox_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +743,7 @@ func (x *GetLeasesOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLeasesOutput.ProtoReflect.Descriptor instead.
 func (*GetLeasesOutput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{10}
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetLeasesOutput) GetLeases() []*Lease {
@@ -698,11 +770,16 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\frenew_before\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\vrenewBefore\x12\x1d\n" +
 	"\n" +
 	"task_queue\x18\x05 \x01(\tR\ttaskQueue\x12$\n" +
-	"\x04mode\x18\x06 \x01(\x0e2\x10.sandbox.v1.ModeR\x04mode\"d\n" +
+	"\x04mode\x18\x06 \x01(\x0e2\x10.sandbox.v1.ModeR\x04mode\"\x8e\x01\n" +
 	"\fSandboxInput\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1b\n" +
-	"\ttype_name\x18\x04 \x01(\tR\btypeNameJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"\x9f\x01\n" +
+	"\ttype_name\x18\x04 \x01(\tR\btypeName\x12(\n" +
+	"\x04spec\x18\x05 \x01(\v2\x14.sandbox.v1.TypeSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"[\n" +
+	"\bTypeSpec\x12\x14\n" +
+	"\x05chart\x18\x01 \x01(\tR\x05chart\x12\x14\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\x12#\n" +
+	"\rsidecar_image\x18\x03 \x01(\tR\fsidecarImage\"\x9f\x01\n" +
 	"\fRequestInput\x122\n" +
 	"\trequester\x18\x01 \x01(\v2\x14.sandbox.v1.IdentityR\trequester\x12$\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x10.sandbox.v1.KindR\x04kind\x12\x1b\n" +
@@ -771,65 +848,67 @@ func file_sandbox_v1_sandbox_proto_rawDescGZIP() []byte {
 }
 
 var file_sandbox_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_sandbox_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_sandbox_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_sandbox_v1_sandbox_proto_goTypes = []any{
 	(Kind)(0),                      // 0: sandbox.v1.Kind
 	(Mode)(0),                      // 1: sandbox.v1.Mode
 	(*Identity)(nil),               // 2: sandbox.v1.Identity
 	(*Lease)(nil),                  // 3: sandbox.v1.Lease
 	(*SandboxInput)(nil),           // 4: sandbox.v1.SandboxInput
-	(*RequestInput)(nil),           // 5: sandbox.v1.RequestInput
-	(*LeaseRequestInput)(nil),      // 6: sandbox.v1.LeaseRequestInput
-	(*LeaseReleaseInput)(nil),      // 7: sandbox.v1.LeaseReleaseInput
-	(*SandboxAssignInput)(nil),     // 8: sandbox.v1.SandboxAssignInput
-	(*SandboxLeaseGrantInput)(nil), // 9: sandbox.v1.SandboxLeaseGrantInput
-	(*SandboxLeaseDenyInput)(nil),  // 10: sandbox.v1.SandboxLeaseDenyInput
-	(*GetLeaseOutput)(nil),         // 11: sandbox.v1.GetLeaseOutput
-	(*GetLeasesOutput)(nil),        // 12: sandbox.v1.GetLeasesOutput
-	(*timestamppb.Timestamp)(nil),  // 13: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),    // 14: google.protobuf.Duration
-	(*emptypb.Empty)(nil),          // 15: google.protobuf.Empty
+	(*TypeSpec)(nil),               // 5: sandbox.v1.TypeSpec
+	(*RequestInput)(nil),           // 6: sandbox.v1.RequestInput
+	(*LeaseRequestInput)(nil),      // 7: sandbox.v1.LeaseRequestInput
+	(*LeaseReleaseInput)(nil),      // 8: sandbox.v1.LeaseReleaseInput
+	(*SandboxAssignInput)(nil),     // 9: sandbox.v1.SandboxAssignInput
+	(*SandboxLeaseGrantInput)(nil), // 10: sandbox.v1.SandboxLeaseGrantInput
+	(*SandboxLeaseDenyInput)(nil),  // 11: sandbox.v1.SandboxLeaseDenyInput
+	(*GetLeaseOutput)(nil),         // 12: sandbox.v1.GetLeaseOutput
+	(*GetLeasesOutput)(nil),        // 13: sandbox.v1.GetLeasesOutput
+	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),    // 15: google.protobuf.Duration
+	(*emptypb.Empty)(nil),          // 16: google.protobuf.Empty
 }
 var file_sandbox_v1_sandbox_proto_depIdxs = []int32{
 	2,  // 0: sandbox.v1.Lease.owner:type_name -> sandbox.v1.Identity
-	13, // 1: sandbox.v1.Lease.expiry:type_name -> google.protobuf.Timestamp
-	14, // 2: sandbox.v1.Lease.renew_before:type_name -> google.protobuf.Duration
+	14, // 1: sandbox.v1.Lease.expiry:type_name -> google.protobuf.Timestamp
+	15, // 2: sandbox.v1.Lease.renew_before:type_name -> google.protobuf.Duration
 	1,  // 3: sandbox.v1.Lease.mode:type_name -> sandbox.v1.Mode
-	2,  // 4: sandbox.v1.RequestInput.requester:type_name -> sandbox.v1.Identity
-	0,  // 5: sandbox.v1.RequestInput.kind:type_name -> sandbox.v1.Kind
-	2,  // 6: sandbox.v1.LeaseRequestInput.requester:type_name -> sandbox.v1.Identity
-	1,  // 7: sandbox.v1.LeaseRequestInput.mode:type_name -> sandbox.v1.Mode
-	2,  // 8: sandbox.v1.LeaseReleaseInput.requester:type_name -> sandbox.v1.Identity
-	3,  // 9: sandbox.v1.SandboxLeaseGrantInput.lease:type_name -> sandbox.v1.Lease
-	3,  // 10: sandbox.v1.GetLeaseOutput.lease:type_name -> sandbox.v1.Lease
-	3,  // 11: sandbox.v1.GetLeasesOutput.leases:type_name -> sandbox.v1.Lease
-	15, // 12: sandbox.v1.Sandboxes.SandboxOrchestrator:input_type -> google.protobuf.Empty
-	4,  // 13: sandbox.v1.Sandboxes.Sandbox:input_type -> sandbox.v1.SandboxInput
-	4,  // 14: sandbox.v1.Sandboxes.ReadWriteSandbox:input_type -> sandbox.v1.SandboxInput
-	5,  // 15: sandbox.v1.Sandboxes.Request:input_type -> sandbox.v1.RequestInput
-	6,  // 16: sandbox.v1.Sandboxes.LeaseRequest:input_type -> sandbox.v1.LeaseRequestInput
-	7,  // 17: sandbox.v1.Sandboxes.LeaseRelease:input_type -> sandbox.v1.LeaseReleaseInput
-	8,  // 18: sandbox.v1.Sandboxes.SandboxAssign:input_type -> sandbox.v1.SandboxAssignInput
-	9,  // 19: sandbox.v1.Sandboxes.SandboxLeaseGrant:input_type -> sandbox.v1.SandboxLeaseGrantInput
-	10, // 20: sandbox.v1.Sandboxes.SandboxLeaseDeny:input_type -> sandbox.v1.SandboxLeaseDenyInput
-	15, // 21: sandbox.v1.Sandboxes.GetLease:input_type -> google.protobuf.Empty
-	15, // 22: sandbox.v1.Sandboxes.GetLeases:input_type -> google.protobuf.Empty
-	15, // 23: sandbox.v1.Sandboxes.SandboxOrchestrator:output_type -> google.protobuf.Empty
-	15, // 24: sandbox.v1.Sandboxes.Sandbox:output_type -> google.protobuf.Empty
-	15, // 25: sandbox.v1.Sandboxes.ReadWriteSandbox:output_type -> google.protobuf.Empty
-	15, // 26: sandbox.v1.Sandboxes.Request:output_type -> google.protobuf.Empty
-	15, // 27: sandbox.v1.Sandboxes.LeaseRequest:output_type -> google.protobuf.Empty
-	15, // 28: sandbox.v1.Sandboxes.LeaseRelease:output_type -> google.protobuf.Empty
-	15, // 29: sandbox.v1.Sandboxes.SandboxAssign:output_type -> google.protobuf.Empty
-	15, // 30: sandbox.v1.Sandboxes.SandboxLeaseGrant:output_type -> google.protobuf.Empty
-	15, // 31: sandbox.v1.Sandboxes.SandboxLeaseDeny:output_type -> google.protobuf.Empty
-	11, // 32: sandbox.v1.Sandboxes.GetLease:output_type -> sandbox.v1.GetLeaseOutput
-	12, // 33: sandbox.v1.Sandboxes.GetLeases:output_type -> sandbox.v1.GetLeasesOutput
-	23, // [23:34] is the sub-list for method output_type
-	12, // [12:23] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	5,  // 4: sandbox.v1.SandboxInput.spec:type_name -> sandbox.v1.TypeSpec
+	2,  // 5: sandbox.v1.RequestInput.requester:type_name -> sandbox.v1.Identity
+	0,  // 6: sandbox.v1.RequestInput.kind:type_name -> sandbox.v1.Kind
+	2,  // 7: sandbox.v1.LeaseRequestInput.requester:type_name -> sandbox.v1.Identity
+	1,  // 8: sandbox.v1.LeaseRequestInput.mode:type_name -> sandbox.v1.Mode
+	2,  // 9: sandbox.v1.LeaseReleaseInput.requester:type_name -> sandbox.v1.Identity
+	3,  // 10: sandbox.v1.SandboxLeaseGrantInput.lease:type_name -> sandbox.v1.Lease
+	3,  // 11: sandbox.v1.GetLeaseOutput.lease:type_name -> sandbox.v1.Lease
+	3,  // 12: sandbox.v1.GetLeasesOutput.leases:type_name -> sandbox.v1.Lease
+	16, // 13: sandbox.v1.Sandboxes.SandboxOrchestrator:input_type -> google.protobuf.Empty
+	4,  // 14: sandbox.v1.Sandboxes.Sandbox:input_type -> sandbox.v1.SandboxInput
+	4,  // 15: sandbox.v1.Sandboxes.ReadWriteSandbox:input_type -> sandbox.v1.SandboxInput
+	6,  // 16: sandbox.v1.Sandboxes.Request:input_type -> sandbox.v1.RequestInput
+	7,  // 17: sandbox.v1.Sandboxes.LeaseRequest:input_type -> sandbox.v1.LeaseRequestInput
+	8,  // 18: sandbox.v1.Sandboxes.LeaseRelease:input_type -> sandbox.v1.LeaseReleaseInput
+	9,  // 19: sandbox.v1.Sandboxes.SandboxAssign:input_type -> sandbox.v1.SandboxAssignInput
+	10, // 20: sandbox.v1.Sandboxes.SandboxLeaseGrant:input_type -> sandbox.v1.SandboxLeaseGrantInput
+	11, // 21: sandbox.v1.Sandboxes.SandboxLeaseDeny:input_type -> sandbox.v1.SandboxLeaseDenyInput
+	16, // 22: sandbox.v1.Sandboxes.GetLease:input_type -> google.protobuf.Empty
+	16, // 23: sandbox.v1.Sandboxes.GetLeases:input_type -> google.protobuf.Empty
+	16, // 24: sandbox.v1.Sandboxes.SandboxOrchestrator:output_type -> google.protobuf.Empty
+	16, // 25: sandbox.v1.Sandboxes.Sandbox:output_type -> google.protobuf.Empty
+	16, // 26: sandbox.v1.Sandboxes.ReadWriteSandbox:output_type -> google.protobuf.Empty
+	16, // 27: sandbox.v1.Sandboxes.Request:output_type -> google.protobuf.Empty
+	16, // 28: sandbox.v1.Sandboxes.LeaseRequest:output_type -> google.protobuf.Empty
+	16, // 29: sandbox.v1.Sandboxes.LeaseRelease:output_type -> google.protobuf.Empty
+	16, // 30: sandbox.v1.Sandboxes.SandboxAssign:output_type -> google.protobuf.Empty
+	16, // 31: sandbox.v1.Sandboxes.SandboxLeaseGrant:output_type -> google.protobuf.Empty
+	16, // 32: sandbox.v1.Sandboxes.SandboxLeaseDeny:output_type -> google.protobuf.Empty
+	12, // 33: sandbox.v1.Sandboxes.GetLease:output_type -> sandbox.v1.GetLeaseOutput
+	13, // 34: sandbox.v1.Sandboxes.GetLeases:output_type -> sandbox.v1.GetLeasesOutput
+	24, // [24:35] is the sub-list for method output_type
+	13, // [13:24] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_sandbox_v1_sandbox_proto_init() }
@@ -843,7 +922,7 @@ func file_sandbox_v1_sandbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_v1_sandbox_proto_rawDesc), len(file_sandbox_v1_sandbox_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

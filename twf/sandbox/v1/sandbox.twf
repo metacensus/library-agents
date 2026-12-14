@@ -15,16 +15,17 @@ workflow SandboxOrchestrator():
 	signal Request(requester: Identity, kind: Kind, typeName: string):
 		if (typeName == null):
 			typeName = "container"
-		# The worker's types, recorded so a redeploy never reaches an answered request.
-		if (not workflow.sideEffect(types.has(typeName))):
+		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
+		spec = workflow.sideEffect(types[typeName])
+		if (spec == null):
 			signal operant.Operant.SandboxLeaseDeny("type not served")
 				id: requester.workflowId
 			return
 		sandboxId = newId()
 		if (kind == ReadWrite):
-			detach workflow ReadWriteSandbox(sandboxId, typeName)
+			detach workflow ReadWriteSandbox(sandboxId, typeName, spec)
 		else:
-			detach workflow Sandbox(sandboxId, typeName)
+			detach workflow Sandbox(sandboxId, typeName, spec)
 		signal operant.Operant.SandboxAssign(sandboxId)
 			id: requester.workflowId
 
@@ -36,7 +37,7 @@ workflow SandboxOrchestrator():
 			close continue_as_new
 
 # Exclusive: one lease at a time, whatever mode is asked.
-workflow Sandbox(sandboxId: SandboxId, typeName: string):
+workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	id_scheme: "sandbox/{sandboxId}"
 	# Answered in the main loop once its pods are ready; denied after it.
 	signal LeaseRequest(requester: Identity, mode: Mode):
@@ -56,7 +57,9 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string):
 
 	# pseudo-twf: a failure through Ready skips the main loop.
 	# Chart: sandbox container + sidecar worker polling "sandbox-{sandboxId}".
-	type = types[typeName]
+	type = spec
+	if (type == null):
+		type = types[typeName]
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
@@ -104,7 +107,7 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string):
 
 # Read/write: reads share the sandbox, a write holds it alone, requests wait first in first out.
 # Sandbox's ID scheme and signals, so a holder reaches either kind by sandboxId alone.
-workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
+workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	id_scheme: "sandbox/{sandboxId}"
 	# Waits its turn in the main loop once its pods are ready; denied after it.
 	signal LeaseRequest(requester: Identity, mode: Mode):
@@ -123,7 +126,9 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
 	waiting = []
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	type = types[typeName]
+	type = spec
+	if (type == null):
+		type = types[typeName]
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
