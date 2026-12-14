@@ -198,8 +198,8 @@ func (r *run[C, O]) release(ctx workflow.Context) {
 	r.sandboxID, r.lease = "", nil
 }
 
-// sendRelease ignores its error: a sandbox that is gone holds nothing to
-// release, and one that never granted ignores it.
+// A sandbox that is gone holds nothing to release, and one that never granted
+// ignores it.
 func (r *run[C, O]) sendRelease(ctx workflow.Context) {
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})

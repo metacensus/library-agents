@@ -131,7 +131,7 @@ skill(name: string, file?: Path) -> {output: string}
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
-- Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before it deployed keeps that lease and runs no After until it continues as new
+- Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 
 ## Possible Additions
 
