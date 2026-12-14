@@ -4,7 +4,7 @@ A Go library for running AI agents on Temporal. An Operant is one Agent harnesse
 
 ![Columns are concerns. An application writes the top row, each arrow names the seam it writes against, and the two rows beneath are the library's API and its core.](docs/figures/architecture.svg)
 
-![One Operant run. The workflow leases a sandbox, then each turn calls the model and runs its tool calls as activities on the sandbox's sidecar, until the Agent calls finish and the gates run.](docs/figures/operant-run.svg)
+![One Operant run. The workflow leases a sandbox, then each turn calls the model and runs its tool calls as activities on the sandbox's sidecar, until the Agent calls finish and the gates and After run.](docs/figures/operant-run.svg)
 
 ## Names and layout
 
@@ -27,8 +27,54 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them.
-- Charts `sandbox` and `microvm`.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
+- Charts `sandbox`, `microvm` and `sealed`.
+- Pod labels `app.kubernetes.io/name: sandbox` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
+
+## Model providers
+
+A Def names its provider and model; the operant worker calls them.
+
+- `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
+- `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
+- `anthropic` is built in. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
+
+  ```go
+  fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
+  ```
+
+- A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
+
+## Chart `sealed`
+
+A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime. Its two pods are the sandbox pod and its sidecar pod, behind a headless Service at execd's port.
+
+- Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
+- Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
+- The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy, and when it does relative to a pod's first packet is the cluster's.
+- The sidecar pod's `data` volume, at `/data`, outlasts the sidecar's restart.
+
+Its pods carry these labels, a contract an application's own policies may select on:
+
+| Pod | `app.kubernetes.io/name` | `app.kubernetes.io/component` | `agents.metacensus.org/sandbox-id` |
+|---|---|---|---|
+| Sandbox | `sandbox` | `sandbox` | the sandbox's id |
+| Sidecar | `sandbox` | `sidecar` | the sandbox's id |
+
+`SANDBOX_POD_LABELS`, comma-separated `key=value` pairs, says a pod may need Temporal: only sidecar pods carry it, so a cluster's policy that opens the way to Temporal selects on it.
+
+NetworkPolicies add: a pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
+
+## Reaching a sandbox
+
+Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
+
+An Operant's definition takes the handle at two points:
+
+- `Prepare` runs on each new sandbox, before the Agent's first turn on it.
+- `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
+
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A run past its first lease when `release-on-finish` deploys keeps its lease, and runs no `After`, until it continues as new.
 
 ## What an image promises
 
@@ -48,9 +94,9 @@ Each semver tag publishes the module and the four images at that version. A tag 
 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
-- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress.
-- **What holds credentials.** The workers, never the sandbox: the operant worker holds the model's API key, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
-- **What an application must supply.** The model's API key and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
+- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress. In chart `sealed` it runs in a pod of its own that admits only its sidecar, on execd's port, and denies all egress, DNS included; its sidecar pod admits nothing.
+- **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
+- **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
 
 ## Building
 

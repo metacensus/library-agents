@@ -8,6 +8,7 @@ import "github.com/metacensus/library-agents/twf/sandbox/v1"
 workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	state:
 		condition unread
+		condition leased
 
 	signal Message(message: Message):
 		inbox = inbox + message
@@ -16,8 +17,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	signal SandboxAssign(id: SandboxId):
 		assigned = id
 
-	signal SandboxLeaseGrant(granted: Lease):
-		lease = granted
+	signal SandboxLeaseGrant(grant: Lease):
+		granted = grant
 
 	signal SandboxLeaseDeny(reason: Reason):
 		denied = reason
@@ -45,14 +46,21 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				close fail(LeaseTimeout{"no sandbox assigned"})
 		signal sandbox.Sandbox.LeaseRequest(workflow.id, null)
 			id: "sandbox/{assigned}"
-		await one:
-			signal SandboxLeaseGrant:
-			signal SandboxLeaseDeny:
-				close fail(denied)
-			timer(deadline - workflow.now()):
-				close fail(LeaseTimeout{"no answer to the lease request"})
+		lease = null
+		for (lease == null):
+			await one:
+				signal SandboxLeaseGrant:
+					# A grant from a released sandbox is not this lease's answer.
+					if (granted.sandboxId == assigned):
+						lease = granted
+				signal SandboxLeaseDeny:
+					close fail(denied)
+				timer(deadline - workflow.now()):
+					close fail(LeaseTimeout{"no answer to the lease request"})
+		set leased
 		prepared = false
 		# Recorded once, so a new definition never reaches a run in flight.
+		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
@@ -62,6 +70,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		result = null
 	else:
 		lease = resume.lease
+		if (lease != null):
+			assigned = lease.sandboxId
+			set leased
+		provider = resume.agent.provider
 		model = resume.agent.model
 		tools = resume.agent.tools
 		context = resume.agent.context
@@ -73,13 +85,15 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		running = resume.running
 		result = resume.result
 		prepared = true
+	# pseudo-twf: workflow.GetVersion, read once per run.
+	releases = workflow.getVersion("release-on-finish") == 1
 
 	await one:
 		await all:
 			for:
 				if (not prepared):
-					# pseudo-twf: the definition's Go, calling the sandbox's toolset activities on its queue.
-					definition.prepare(charter, lease)
+					# pseudo-twf: the definition's Go, reaching the sandbox through its handle.
+					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
 					prepared = true
 
 				# Asleep until input is unread: no Operant completes in V0.
@@ -88,10 +102,20 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					await one:
 						unread:
 						timer(1d):
-							close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
+
+				if (lease == null):
+					# pseudo-twf: requested, assigned and granted as at the start, its grant naming the
+					# sandbox assigned, failing as the start fails.
+					lease = leaseSandbox(definition.agent.sandbox)
+					set leased
+					cwd = ""
+					cursors = {}
+					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
+					inbox = [NewSandbox{prepared: definition.prepare != null}] + inbox
 
 				# pseudo-twf: the Agent, an object inside this workflow.
-				# It holds model, context, cwd and cursors, and reaches only the sandbox's queue;
+				# It holds provider, model, context, cwd and cursors, and reaches only the sandbox's queue;
 				# the lease, the inbox and the gates are the Operant's. Running alone, it holds
 				# the sandbox's write lock by the stage sequence.
 				running = true
@@ -104,7 +128,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						unset unread
 
 					# Waits out rate limits and overloads up to 10m.
-					activity agent.CallModel(model, context, tools) -> reply
+					activity agent.CallModel(provider, model, context, tools) -> reply
 						options:
 							schedule_to_close_timeout: 10m
 					context = context + reply
@@ -184,45 +208,67 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					turns = turns + 1
 					if (stop == null and turns >= 50):
 						# pseudo-twf: compaction of context happens here, later.
-						close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
 				running = false
 
-				# Quit is a judgment returned to the delegator, and skips the gates.
+				# Quit is a judgment returned to the delegator, and skips the gates and After.
 				if (stopCall.name == "quit"):
 					result = Result{quit: stop.reason}
-					continue
+				else:
+					failures = []
+					await all:
+						for (gate in definition.gates):
+							# pseudo-twf: handle.Run follows a gate still running past its wait through sandbox.Output,
+							# and past 30m stops it through sandbox.Stop, failing non-retryable as Timeout.
+							activity sandbox.Run(gate.render(charter), "") -> verdict
+								options:
+									task_queue: "sandbox-{lease.sandboxId}"
+							# pseudo-twf: a non-retryable failure, Timeout included, is the gate's feedback.
+							if (verdict.exit != 0):
+								failures = failures + Feedback{gate, verdict.output}
+					if (failures != []):
+						inbox = inbox + failures
+						set unread
+						continue
+					# [] names none; null keeps the last Result's.
+					artifacts = stop.artifacts
+					if (artifacts == null and result != null):
+						artifacts = result.artifacts
+					if (releases and definition.after != null):
+						# pseudo-twf: the definition's Go, reaching the sandbox through its handle; a non-retryable
+						# failure is feedback, as a gate's is, and any other fails the Operant.
+						refusal = definition.after(charter, Result{output: stop.output, artifacts: artifacts}, Handle{lease.sandboxId, lease.taskQueue})
+						if (refusal != null):
+							inbox = inbox + Refused{refusal}
+							set unread
+							continue
+					# LeftOut is the judge's, so empty until one runs.
+					result = Result{output: stop.output, artifacts: artifacts}
 
-				failures = []
-				await all:
-					for (gate in definition.gates):
-						# pseudo-twf: a gate still running past its wait is followed through sandbox.Output until it exits.
-						activity sandbox.Run(gate.render(charter), "") -> verdict
-							options:
-								task_queue: "sandbox-{lease.sandboxId}"
-						if (verdict.exit != 0):
-							failures = failures + Feedback{gate, verdict.output}
-				if (failures != []):
-					inbox = inbox + failures
-					set unread
-					continue
-				# [] names none; null keeps the last Result's.
-				artifacts = stop.artifacts
-				if (artifacts == null and result != null):
-					artifacts = result.artifacts
-				# LeftOut is the judge's, so empty until one runs.
-				result = Result{output: stop.output, artifacts: artifacts}
+				# The sandbox expires on its grace; a Message leases a new one.
+				if (releases):
+					signal sandbox.Sandbox.LeaseRelease(workflow.id)
+						id: "sandbox/{lease.sandboxId}"
+					lease = null
+					unset leased
 		await all:
 			for:
+				await leased
 				await timer(lease.expiry - lease.renewBefore - workflow.now())
 				signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)
 					id: "sandbox/{lease.sandboxId}"
-				await one:
-					signal SandboxLeaseGrant:
-					signal SandboxLeaseDeny:
-						close fail(denied)
-					timer(lease.renewBefore):
-						close fail(LeaseTimeout{"no answer to the lease request"})
+				renewBy = workflow.now() + lease.renewBefore
+				renewed = lease
+				for (lease == renewed):
+					await one:
+						signal SandboxLeaseGrant:
+							if (granted.sandboxId == assigned):
+								lease = granted
+						signal SandboxLeaseDeny:
+							close fail(denied)
+						timer(renewBy - workflow.now()):
+							close fail(LeaseTimeout{"no answer to the lease request"})
 
-	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases; continue_as_new keeps the lease.
+	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{lease.sandboxId}"

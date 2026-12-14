@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/proto"
@@ -182,10 +181,16 @@ func TestAnthropic_CallModel(t *testing.T) {
 	if err := json.Unmarshal([]byte(everyRoleRequest), &wantRequest); err != nil {
 		t.Fatal(err)
 	}
+	// The key given each call is the only one sent: none comes from the environment.
+	t.Setenv("ANTHROPIC_API_KEY", "from-env")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "from-env")
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var sent []any
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if key, auth := r.Header.Get("X-Api-Key"), r.Header.Get("Authorization"); key != "from-file" || auth != "" {
+					t.Errorf("the API was sent key %q and authorization %q, want key from-file alone", key, auth)
+				}
 				var body any
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				sent = append(sent, body)
@@ -201,9 +206,9 @@ func TestAnthropic_CallModel(t *testing.T) {
 				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
 				_, _ = io.WriteString(w, tt.reply)
 			}))
-			a := &Anthropic{client: anthropic.NewClient(option.WithBaseURL(api.URL), option.WithAPIKey("test"))}
+			a := newAnthropic(option.WithBaseURL(api.URL))
 
-			got, err := a.CallModel(t.Context(), tt.req)
+			got, err := a.CallModel(t.Context(), "from-file", tt.req)
 			api.Close()
 			wantRequest["model"] = tt.req.GetModel()
 			wantSent := []any{wantRequest}

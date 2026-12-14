@@ -1384,3 +1384,556 @@ func (o *WriteLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *Wr
 	o.startToCloseTimeout = &d
 	return o
 }
+
+// sandbox.v1.FileTransfers activity names
+const (
+	GetFileActivityName = "sandbox.v1.GetFile"
+	PutFileActivityName = "sandbox.v1.PutFile"
+)
+
+// FileTransfersActivities describes available worker activities
+type FileTransfersActivities interface {
+	// GetFile reads path whole.
+	GetFile(ctx context.Context, req *GetFileInput) (*GetFileResult, error)
+
+	// PutFile writes data over path, making its parents.
+	PutFile(ctx context.Context, req *PutFileInput) (*PutFileResult, error)
+}
+
+// RegisterFileTransfersActivities registers activities with a worker
+func RegisterFileTransfersActivities(r worker.ActivityRegistry, activities FileTransfersActivities) {
+	RegisterGetFileActivity(r, activities.GetFile)
+	RegisterPutFileActivity(r, activities.PutFile)
+}
+
+// RegisterGetFileActivity registers a sandbox.v1.GetFile activity
+func RegisterGetFileActivity(r worker.ActivityRegistry, fn func(context.Context, *GetFileInput) (*GetFileResult, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: GetFileActivityName,
+	})
+}
+
+// GetFileFuture describes a(n) sandbox.v1.GetFile activity execution
+type GetFileFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *GetFileFuture) Get(ctx workflow.Context) (*GetFileResult, error) {
+	var resp GetFileResult
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *GetFileFuture) Select(sel workflow.Selector, fn func(*GetFileFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// GetFile reads path whole.
+func GetFile(ctx workflow.Context, req *GetFileInput, options ...*GetFileActivityOptions) (*GetFileResult, error) {
+	return GetFileAsync(ctx, req, options...).Get(ctx)
+}
+
+// GetFile reads path whole.
+func GetFileAsync(ctx workflow.Context, req *GetFileInput, options ...*GetFileActivityOptions) *GetFileFuture {
+	var o *GetFileActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewGetFileActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &GetFileFuture{Future: errF}
+	}
+	activity := GetFileActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &GetFileFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// GetFile reads path whole.
+func GetFileLocal(ctx workflow.Context, req *GetFileInput, options ...*GetFileLocalActivityOptions) (*GetFileResult, error) {
+	return GetFileLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// GetFile reads path whole.
+func GetFileLocalAsync(ctx workflow.Context, req *GetFileInput, options ...*GetFileLocalActivityOptions) *GetFileFuture {
+	var o *GetFileLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewGetFileLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &GetFileFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = GetFileActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &GetFileFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// GetFileActivityOptions provides configuration for a(n) sandbox.v1.GetFile activity
+type GetFileActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	waitForCancellation    *bool
+}
+
+// NewGetFileActivityOptions initializes a new GetFileActivityOptions value
+func NewGetFileActivityOptions() *GetFileActivityOptions {
+	return &GetFileActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *GetFileActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	} else if opts.ScheduleToStartTimeout == 0 {
+		opts.ScheduleToStartTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 60000000000 // 1 minute
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = workflow.GetInfo(ctx).TaskQueueName
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *GetFileActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *GetFileActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *GetFileActivityOptions) WithDataConverter(dc converter.DataConverter) *GetFileActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *GetFileActivityOptions) WithHeartbeatTimeout(d time.Duration) *GetFileActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *GetFileActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *GetFileActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *GetFileActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *GetFileActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *GetFileActivityOptions) WithScheduleToStartTimeout(d time.Duration) *GetFileActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *GetFileActivityOptions) WithStartToCloseTimeout(d time.Duration) *GetFileActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *GetFileActivityOptions) WithTaskQueue(tq string) *GetFileActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *GetFileActivityOptions) WithWaitForCancellation(wait bool) *GetFileActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// GetFileLocalActivityOptions provides configuration for a(n) sandbox.v1.GetFile activity
+type GetFileLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *GetFileInput) (*GetFileResult, error)
+}
+
+// NewGetFileLocalActivityOptions initializes a new GetFileLocalActivityOptions value
+func NewGetFileLocalActivityOptions() *GetFileLocalActivityOptions {
+	return &GetFileLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *GetFileLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 60000000000 // 1 minute
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom sandbox.v1.GetFile implementation
+func (o *GetFileLocalActivityOptions) Local(fn func(context.Context, *GetFileInput) (*GetFileResult, error)) *GetFileLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *GetFileLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *GetFileLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *GetFileLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *GetFileLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *GetFileLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *GetFileLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *GetFileLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *GetFileLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *GetFileLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *GetFileLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// RegisterPutFileActivity registers a sandbox.v1.PutFile activity
+func RegisterPutFileActivity(r worker.ActivityRegistry, fn func(context.Context, *PutFileInput) (*PutFileResult, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: PutFileActivityName,
+	})
+}
+
+// PutFileFuture describes a(n) sandbox.v1.PutFile activity execution
+type PutFileFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *PutFileFuture) Get(ctx workflow.Context) (*PutFileResult, error) {
+	var resp PutFileResult
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *PutFileFuture) Select(sel workflow.Selector, fn func(*PutFileFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// PutFile writes data over path, making its parents.
+func PutFile(ctx workflow.Context, req *PutFileInput, options ...*PutFileActivityOptions) (*PutFileResult, error) {
+	return PutFileAsync(ctx, req, options...).Get(ctx)
+}
+
+// PutFile writes data over path, making its parents.
+func PutFileAsync(ctx workflow.Context, req *PutFileInput, options ...*PutFileActivityOptions) *PutFileFuture {
+	var o *PutFileActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewPutFileActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &PutFileFuture{Future: errF}
+	}
+	activity := PutFileActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &PutFileFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// PutFile writes data over path, making its parents.
+func PutFileLocal(ctx workflow.Context, req *PutFileInput, options ...*PutFileLocalActivityOptions) (*PutFileResult, error) {
+	return PutFileLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// PutFile writes data over path, making its parents.
+func PutFileLocalAsync(ctx workflow.Context, req *PutFileInput, options ...*PutFileLocalActivityOptions) *PutFileFuture {
+	var o *PutFileLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewPutFileLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &PutFileFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = PutFileActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &PutFileFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// PutFileActivityOptions provides configuration for a(n) sandbox.v1.PutFile activity
+type PutFileActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	waitForCancellation    *bool
+}
+
+// NewPutFileActivityOptions initializes a new PutFileActivityOptions value
+func NewPutFileActivityOptions() *PutFileActivityOptions {
+	return &PutFileActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *PutFileActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	} else if opts.ScheduleToStartTimeout == 0 {
+		opts.ScheduleToStartTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 60000000000 // 1 minute
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = workflow.GetInfo(ctx).TaskQueueName
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *PutFileActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *PutFileActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *PutFileActivityOptions) WithDataConverter(dc converter.DataConverter) *PutFileActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *PutFileActivityOptions) WithHeartbeatTimeout(d time.Duration) *PutFileActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *PutFileActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *PutFileActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *PutFileActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *PutFileActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *PutFileActivityOptions) WithScheduleToStartTimeout(d time.Duration) *PutFileActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *PutFileActivityOptions) WithStartToCloseTimeout(d time.Duration) *PutFileActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *PutFileActivityOptions) WithTaskQueue(tq string) *PutFileActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *PutFileActivityOptions) WithWaitForCancellation(wait bool) *PutFileActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// PutFileLocalActivityOptions provides configuration for a(n) sandbox.v1.PutFile activity
+type PutFileLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *PutFileInput) (*PutFileResult, error)
+}
+
+// NewPutFileLocalActivityOptions initializes a new PutFileLocalActivityOptions value
+func NewPutFileLocalActivityOptions() *PutFileLocalActivityOptions {
+	return &PutFileLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *PutFileLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 60000000000 // 1 minute
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom sandbox.v1.PutFile implementation
+func (o *PutFileLocalActivityOptions) Local(fn func(context.Context, *PutFileInput) (*PutFileResult, error)) *PutFileLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *PutFileLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *PutFileLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *PutFileLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *PutFileLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *PutFileLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *PutFileLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *PutFileLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *PutFileLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *PutFileLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *PutFileLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}

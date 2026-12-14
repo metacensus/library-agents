@@ -14,7 +14,7 @@
 - **Charter:** what an Operant is handed: the Task and the choices it owns
 - **Result:** what the Operant delivers, read through `GetResult`
 - **Gate:** a check the Operant must pass before its Result stands
-- **Lease:** the Operant's, taken at creation, renewed asleep, released at its end; the Agent holds a lock under it
+- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Agent quits or After returns nil; the Agent holds a lock under it
 
 ## Type
 
@@ -24,9 +24,15 @@ package operant // lib/operant/v1
 type Operant[C Charter, O proto.Message] struct {
 	Name  string
 	Agent agent.Def
-	// Prepare runs once, after the lease is granted, under its renewals; nil skips it.
-	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	// Prepare runs on each new sandbox, after its lease is granted, under its
+	// renewals; nil skips it.
+	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
+	// After runs once the gates pass, with the sandbox the Agent worked in. Its
+	// non-retryable ApplicationError, one from an activity it calls included,
+	// is feedback to the Agent, as a gate's failure is; any other error fails
+	// the Operant. nil skips it.
+	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 }
 
 type Charter = proto.Message
@@ -36,7 +42,7 @@ type Result[O proto.Message] struct {
 	Output    O
 	LeftOut   []string
 	Quit      string
-	Artifacts []string // absolute sandbox paths, readable while the lease holds
+	Artifacts []string // absolute sandbox paths, readable in After
 }
 
 type Gate[C Charter] struct{ /* unexported */ }
@@ -55,11 +61,12 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 package agent // lib/agent/v1
 
 type Def struct {
-	Model   string // required: no default
-	Sandbox string // required: a type the sandboxes worker serves
-	Tools   []Toolset
-	Skills  []Skill
-	Prompt  Prompt
+	Provider string // required: a provider the operant worker serves
+	Model    string // required: no default
+	Sandbox  string // required: a type the sandboxes worker serves
+	Tools    []Toolset
+	Skills   []Skill
+	Prompt   Prompt
 }
 
 // Fixed is the system prompt, go:embed-ded in the worker, so the commit that
@@ -86,7 +93,7 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Model, Sandbox or Prompt.Fixed, a Charter
+// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
 // and a tool or skill named twice.
 func (d Def) Validate() error
@@ -122,6 +129,9 @@ skill(name: string, file?: Path) -> {output: string}
 ## Conventions
 
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
+- The Result is set once After returns nil; a released sandbox expires on its grace
+- On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
+- Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease when `release-on-finish` deploys keeps its lease, asleep too, and runs no After, until it continues as new
 
 ## Possible Additions
 

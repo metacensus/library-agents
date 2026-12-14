@@ -1015,6 +1015,251 @@ func (x *EditResult) GetReplaced() uint32 {
 	return 0
 }
 
+// Handle is a leased sandbox, as workflow code reaches it.
+type Handle struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	TaskQueue     string                 `protobuf:"bytes,2,opt,name=task_queue,json=taskQueue,proto3" json:"task_queue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Handle) Reset() {
+	*x = Handle{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Handle) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Handle) ProtoMessage() {}
+
+func (x *Handle) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Handle.ProtoReflect.Descriptor instead.
+func (*Handle) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *Handle) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *Handle) GetTaskQueue() string {
+	if x != nil {
+		return x.TaskQueue
+	}
+	return ""
+}
+
+type PutFileInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutFileInput) Reset() {
+	*x = PutFileInput{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutFileInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutFileInput) ProtoMessage() {}
+
+func (x *PutFileInput) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutFileInput.ProtoReflect.Descriptor instead.
+func (*PutFileInput) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *PutFileInput) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PutFileInput) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type PutFileResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutFileResult) Reset() {
+	*x = PutFileResult{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutFileResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutFileResult) ProtoMessage() {}
+
+func (x *PutFileResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutFileResult.ProtoReflect.Descriptor instead.
+func (*PutFileResult) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *PutFileResult) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+type GetFileInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetFileInput) Reset() {
+	*x = GetFileInput{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetFileInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetFileInput) ProtoMessage() {}
+
+func (x *GetFileInput) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetFileInput.ProtoReflect.Descriptor instead.
+func (*GetFileInput) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetFileInput) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+type GetFileResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetFileResult) Reset() {
+	*x = GetFileResult{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetFileResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetFileResult) ProtoMessage() {}
+
+func (x *GetFileResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetFileResult.ProtoReflect.Descriptor instead.
+func (*GetFileResult) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *GetFileResult) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *GetFileResult) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_sandbox_v1_filesystem_proto protoreflect.FileDescriptor
 
 const file_sandbox_v1_filesystem_proto_rawDesc = "" +
@@ -1095,13 +1340,31 @@ const file_sandbox_v1_filesystem_proto_rawDesc = "" +
 	"EditResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
-	"\breplaced\x18\x03 \x01(\rR\breplaced2\xd9\x03\n" +
+	"\breplaced\x18\x03 \x01(\rR\breplaced\"F\n" +
+	"\x06Handle\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
+	"\n" +
+	"task_queue\x18\x02 \x01(\tR\ttaskQueue\"6\n" +
+	"\fPutFileInput\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"#\n" +
+	"\rPutFileResult\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\"\n" +
+	"\fGetFileInput\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"7\n" +
+	"\rGetFileResult\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data2\xd9\x03\n" +
 	"\x05Files\x12X\n" +
 	"\x04Read\x12\x15.sandbox.v1.ReadInput\x1a\x16.sandbox.v1.ReadResult\"!\x92\xc4\x03\x1d\x1a\x02\b<\"\x02\b<2\x02 \x03:\x0fsandbox.v1.Read\x12X\n" +
 	"\x04List\x12\x15.sandbox.v1.ListInput\x1a\x16.sandbox.v1.ListResult\"!\x92\xc4\x03\x1d\x1a\x02\b<\"\x02\b<2\x02 \x03:\x0fsandbox.v1.List\x12`\n" +
 	"\x06Search\x12\x17.sandbox.v1.SearchInput\x1a\x18.sandbox.v1.SearchResult\"#\x92\xc4\x03\x1f\x1a\x02\b<\"\x02\b<2\x02 \x03:\x11sandbox.v1.Search\x12\\\n" +
 	"\x05Write\x12\x16.sandbox.v1.WriteInput\x1a\x17.sandbox.v1.WriteResult\"\"\x92\xc4\x03\x1e\x1a\x02\b<\"\x02\b<2\x02 \x03:\x10sandbox.v1.Write\x12\\\n" +
-	"\x04Edit\x12\x15.sandbox.v1.EditInput\x1a\x16.sandbox.v1.EditResult\"%\x92\xc4\x03!\x1a\x02\b<\"\x02\b<*\x02\b\x1e2\x02 \x03:\x0fsandbox.v1.EditB\xa9\x01\n" +
+	"\x04Edit\x12\x15.sandbox.v1.EditInput\x1a\x16.sandbox.v1.EditResult\"%\x92\xc4\x03!\x1a\x02\b<\"\x02\b<*\x02\b\x1e2\x02 \x03:\x0fsandbox.v1.Edit2\xdb\x01\n" +
+	"\rFileTransfers\x12d\n" +
+	"\aPutFile\x12\x18.sandbox.v1.PutFileInput\x1a\x19.sandbox.v1.PutFileResult\"$\x92\xc4\x03 \x1a\x02\b<\"\x02\b<2\x02 \x03:\x12sandbox.v1.PutFile\x12d\n" +
+	"\aGetFile\x12\x18.sandbox.v1.GetFileInput\x1a\x19.sandbox.v1.GetFileResult\"$\x92\xc4\x03 \x1a\x02\b<\"\x02\b<2\x02 \x03:\x12sandbox.v1.GetFileB\xa9\x01\n" +
 	"\x0ecom.sandbox.v1B\x0fFilesystemProtoP\x01Z=github.com/metacensus/library-agents/gen/sandbox/v1;sandboxv1\xa2\x02\x03SXX\xaa\x02\n" +
 	"Sandbox.V1\xca\x02\n" +
 	"Sandbox\\V1\xe2\x02\x16Sandbox\\V1\\GPBMetadata\xea\x02\vSandbox::V1b\x06proto3"
@@ -1118,24 +1381,29 @@ func file_sandbox_v1_filesystem_proto_rawDescGZIP() []byte {
 	return file_sandbox_v1_filesystem_proto_rawDescData
 }
 
-var file_sandbox_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_sandbox_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_sandbox_v1_filesystem_proto_goTypes = []any{
-	(*ReadInput)(nil),    // 0: sandbox.v1.ReadInput
-	(*ReadArgs)(nil),     // 1: sandbox.v1.ReadArgs
-	(*ReadResult)(nil),   // 2: sandbox.v1.ReadResult
-	(*Lines)(nil),        // 3: sandbox.v1.Lines
-	(*ListInput)(nil),    // 4: sandbox.v1.ListInput
-	(*ListArgs)(nil),     // 5: sandbox.v1.ListArgs
-	(*ListResult)(nil),   // 6: sandbox.v1.ListResult
-	(*SearchInput)(nil),  // 7: sandbox.v1.SearchInput
-	(*SearchArgs)(nil),   // 8: sandbox.v1.SearchArgs
-	(*SearchResult)(nil), // 9: sandbox.v1.SearchResult
-	(*WriteInput)(nil),   // 10: sandbox.v1.WriteInput
-	(*WriteArgs)(nil),    // 11: sandbox.v1.WriteArgs
-	(*WriteResult)(nil),  // 12: sandbox.v1.WriteResult
-	(*EditInput)(nil),    // 13: sandbox.v1.EditInput
-	(*EditArgs)(nil),     // 14: sandbox.v1.EditArgs
-	(*EditResult)(nil),   // 15: sandbox.v1.EditResult
+	(*ReadInput)(nil),     // 0: sandbox.v1.ReadInput
+	(*ReadArgs)(nil),      // 1: sandbox.v1.ReadArgs
+	(*ReadResult)(nil),    // 2: sandbox.v1.ReadResult
+	(*Lines)(nil),         // 3: sandbox.v1.Lines
+	(*ListInput)(nil),     // 4: sandbox.v1.ListInput
+	(*ListArgs)(nil),      // 5: sandbox.v1.ListArgs
+	(*ListResult)(nil),    // 6: sandbox.v1.ListResult
+	(*SearchInput)(nil),   // 7: sandbox.v1.SearchInput
+	(*SearchArgs)(nil),    // 8: sandbox.v1.SearchArgs
+	(*SearchResult)(nil),  // 9: sandbox.v1.SearchResult
+	(*WriteInput)(nil),    // 10: sandbox.v1.WriteInput
+	(*WriteArgs)(nil),     // 11: sandbox.v1.WriteArgs
+	(*WriteResult)(nil),   // 12: sandbox.v1.WriteResult
+	(*EditInput)(nil),     // 13: sandbox.v1.EditInput
+	(*EditArgs)(nil),      // 14: sandbox.v1.EditArgs
+	(*EditResult)(nil),    // 15: sandbox.v1.EditResult
+	(*Handle)(nil),        // 16: sandbox.v1.Handle
+	(*PutFileInput)(nil),  // 17: sandbox.v1.PutFileInput
+	(*PutFileResult)(nil), // 18: sandbox.v1.PutFileResult
+	(*GetFileInput)(nil),  // 19: sandbox.v1.GetFileInput
+	(*GetFileResult)(nil), // 20: sandbox.v1.GetFileResult
 }
 var file_sandbox_v1_filesystem_proto_depIdxs = []int32{
 	1,  // 0: sandbox.v1.ReadInput.args:type_name -> sandbox.v1.ReadArgs
@@ -1149,13 +1417,17 @@ var file_sandbox_v1_filesystem_proto_depIdxs = []int32{
 	7,  // 8: sandbox.v1.Files.Search:input_type -> sandbox.v1.SearchInput
 	10, // 9: sandbox.v1.Files.Write:input_type -> sandbox.v1.WriteInput
 	13, // 10: sandbox.v1.Files.Edit:input_type -> sandbox.v1.EditInput
-	2,  // 11: sandbox.v1.Files.Read:output_type -> sandbox.v1.ReadResult
-	6,  // 12: sandbox.v1.Files.List:output_type -> sandbox.v1.ListResult
-	9,  // 13: sandbox.v1.Files.Search:output_type -> sandbox.v1.SearchResult
-	12, // 14: sandbox.v1.Files.Write:output_type -> sandbox.v1.WriteResult
-	15, // 15: sandbox.v1.Files.Edit:output_type -> sandbox.v1.EditResult
-	11, // [11:16] is the sub-list for method output_type
-	6,  // [6:11] is the sub-list for method input_type
+	17, // 11: sandbox.v1.FileTransfers.PutFile:input_type -> sandbox.v1.PutFileInput
+	19, // 12: sandbox.v1.FileTransfers.GetFile:input_type -> sandbox.v1.GetFileInput
+	2,  // 13: sandbox.v1.Files.Read:output_type -> sandbox.v1.ReadResult
+	6,  // 14: sandbox.v1.Files.List:output_type -> sandbox.v1.ListResult
+	9,  // 15: sandbox.v1.Files.Search:output_type -> sandbox.v1.SearchResult
+	12, // 16: sandbox.v1.Files.Write:output_type -> sandbox.v1.WriteResult
+	15, // 17: sandbox.v1.Files.Edit:output_type -> sandbox.v1.EditResult
+	18, // 18: sandbox.v1.FileTransfers.PutFile:output_type -> sandbox.v1.PutFileResult
+	20, // 19: sandbox.v1.FileTransfers.GetFile:output_type -> sandbox.v1.GetFileResult
+	13, // [13:20] is the sub-list for method output_type
+	6,  // [6:13] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name
 	6,  // [6:6] is the sub-list for extension extendee
 	0,  // [0:6] is the sub-list for field type_name
@@ -1174,9 +1446,9 @@ func file_sandbox_v1_filesystem_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_v1_filesystem_proto_rawDesc), len(file_sandbox_v1_filesystem_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   21,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_sandbox_v1_filesystem_proto_goTypes,
 		DependencyIndexes: file_sandbox_v1_filesystem_proto_depIdxs,
