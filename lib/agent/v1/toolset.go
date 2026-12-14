@@ -4,18 +4,26 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"fmt"
+
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-type Toolset struct{ tools []*agentv1.Tool }
+// Toolset is tools the Agent calls, named for what a sandbox type lists.
+type Toolset struct {
+	Name  string // lower case, digits and '-'
+	Tools []Tool
+}
 
 //go:embed toolsets
 var toolsets embed.FS
 
-var Command, Filesystem = load("command"), load("filesystem")
-
-func load(name string) Toolset {
+// load reads toolsets/<name>.json, in its order, and binds each tool to the
+// call of its name.
+func load(name string, calls map[string]bound) Toolset {
 	data, err := toolsets.ReadFile("toolsets/" + name + ".json")
 	if err != nil {
 		panic(err)
@@ -28,11 +36,25 @@ func load(name string) Toolset {
 	if err := json.Unmarshal(data, &file); err != nil {
 		panic(err)
 	}
-	var set Toolset
+	if len(file) != len(calls) {
+		panic(fmt.Sprintf("toolset %s: %d tools, %d calls", name, len(file), len(calls)))
+	}
+	set := Toolset{Name: name}
 	for _, t := range file {
+		bind, ok := calls[t.Name]
+		if !ok {
+			panic(fmt.Sprintf("toolset %s: no call for %s", name, t.Name))
+		}
 		var schema bytes.Buffer
 		_ = json.Compact(&schema, t.InputSchema) // Unmarshal checked it
-		set.tools = append(set.tools, &agentv1.Tool{Name: t.Name, Description: t.Description, InputSchema: schema.String()})
+		set.Tools = append(set.Tools, bind(t.Name, t.Description, schema.String()))
 	}
 	return set
+}
+
+// bound is a call awaiting its name, description and schema.
+type bound func(name, description, schema string) Tool
+
+func bind[A proto.Message](call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) bound {
+	return func(name, description, schema string) Tool { return New(name, description, schema, call) }
 }

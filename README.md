@@ -44,6 +44,31 @@ The sandbox runs commands a model chose, so it is treated as hostile.
 - **What holds credentials.** The workers, never the sandbox: the operant worker holds the model's API key, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
 - **What an application must supply.** The model's API key and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
 
+## Writing a Toolset
+
+A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema, and a Call of workflow code. `agent.New` decodes the model's input strictly into the Call's proto, refusing an unknown field or one the schema's top-level `required` names but the input lacks. The Call reaches the leased sandbox through `Session.Sandbox`, and keeps its state in the Session under the toolset's own name; `agent.CwdKey` holds the working directory Command and Filesystem share. A non-retryable error from the Call is the model's error output, and any other fails the Operant.
+
+```go
+var Count = agent.Toolset{Name: "count", Tools: []agent.Tool{
+	agent.New("count", "Counts the lines, words and bytes of a file.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`,
+		func(ctx workflow.Context, s *agent.Session, args *countv1.CountArgs) (*agentv1.ToolOutput, error) {
+			var cwd agentv1.WorkingDirectory
+			if err := s.Load(agent.CwdKey, &cwd); err != nil {
+				return nil, err
+			}
+			r, err := countv1.Count(ctx, &countv1.CountInput{Args: args, Cwd: cwd.GetPath()},
+				countv1.NewCountActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+			return &agentv1.ToolOutput{Output: r.GetOutput()}, err
+		}),
+}}
+```
+
+An `agent.Def` offers it beside the library's: `Tools: []agent.Toolset{agent.Command, agent.Filesystem, count.Count}`. Its activities run on the sandbox's sidecar, so the package exports their registration too, and the application's sidecar worker adds it beside the library's:
+
+```go
+fx.New(workers.Module, sidecar.Module, fx.Invoke(count.RegisterActivities)).Run()
+```
+
 ## Building
 
 `make help` lists the targets. `make check` is the gate, and CI adds `make test-race`. Build tools are pinned in `tools/go.mod`, so the module's consumers never inherit them.

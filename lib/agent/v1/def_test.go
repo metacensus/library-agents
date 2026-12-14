@@ -6,7 +6,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
@@ -22,6 +24,22 @@ func valid(edit func(*Def)) Def {
 		edit(&d)
 	}
 	return d
+}
+
+// tool is a Tool Validate accepts, changed by edit.
+func tool(edit func(*Tool)) Tool {
+	t := New("count", "Counts the lines, words and bytes of a file.", `{"type":"object"}`,
+		func(workflow.Context, *Session, *emptypb.Empty) (*agentv1.ToolOutput, error) {
+			return &agentv1.ToolOutput{}, nil
+		})
+	if edit != nil {
+		edit(&t)
+	}
+	return t
+}
+
+func toolset(name string, tools ...Tool) Toolset {
+	return Toolset{Name: name, Tools: tools}
 }
 
 func TestDef_Validate(t *testing.T) {
@@ -43,12 +61,24 @@ func TestDef_Validate(t *testing.T) {
 		{name: "error - two skills of one name", def: valid(func(d *Def) {
 			d.Skills = []Skill{NewSkill(skillFS("a", "d")), NewSkill(skillFS("a", "e"))}
 		}), wantErr: "skill a listed twice"},
-		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "tool run offered twice"},
+		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "toolset command listed twice"},
+		{name: "error - a toolset without a name", def: valid(func(d *Def) { d.Tools = []Toolset{{Tools: Command.Tools}} }), wantErr: "a toolset has no name"},
+		{name: "error - a toolset named out of lower case, digits and -", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("Count_2", tool(nil))} }), wantErr: `toolset "Count_2" is not named`},
+		{name: "error - a tool offered twice across toolsets", def: valid(func(d *Def) {
+			d.Tools = []Toolset{Command, toolset("count", tool(func(t *Tool) { t.Name = "run" }))}
+		}), wantErr: "tool run offered twice"},
+		{name: "error - a tool without a name", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "" }))} }), wantErr: "no name"},
+		{name: "error - a tool without a schema", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = "" }))} }), wantErr: "no schema"},
+		{name: "error - a tool without Decode", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Decode = nil }))} }), wantErr: "no Decode"},
+		{name: "error - a tool without Call", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Call = nil }))} }), wantErr: "no Call"},
+		{name: "error - a tool named skill", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "skill" }))} }), wantErr: "the Operant's own"},
+		{name: "error - a tool named finish", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "finish" }))} }), wantErr: "the Operant's own"},
+		{name: "error - a tool named quit", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "quit" }))} }), wantErr: "the Operant's own"},
 		{name: "success - the required parts", def: valid(nil)},
 		{
 			name: "success - every part",
 			def: valid(func(d *Def) {
-				d.Tools = []Toolset{Command, Filesystem}
+				d.Tools = []Toolset{Command, Filesystem, toolset("count-2", tool(nil))}
 				d.Skills = []Skill{NewSkill(skillFS("a", "d")), NewSkill(skillFS("b", "e"))}
 				d.Prompt.Charter = "{{.Scope}}"
 			}),

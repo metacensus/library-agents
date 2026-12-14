@@ -262,6 +262,43 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Quit: "done reading"},
 		},
 		{
+			name: "success - a refused run answers its error output, and a run's working directory is kept in the Session",
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd lib"}`), call("c2", "run", `{"command": "rm -rf /"}`)),
+				reply("", call("q", "quit", `{"reason": "refused"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd lib"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cwd: "/work/lib"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "rm -rf /"}, Cwd: "/work/lib"})).
+					Return(nil, temporal.NewNonRetryableApplicationError("not here", "CODE_PERMISSION_DENIED", nil)).Once()
+			},
+			wantSaid:   map[int][]string{1: {"not here"}},
+			wantResult: &operantv1.Result{Quit: "refused"},
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				var cwd agentv1.WorkingDirectory
+				if err := r.GetAgent().GetSession()[agent.CwdKey].UnmarshalTo(&cwd); err != nil || cwd.GetPath() != "/work/lib" {
+					t.Errorf("resume keeps the working directory %q, %v", cwd.GetPath(), err)
+				}
+			},
+		},
+		{
+			name: "success - a recorded tool the running definition no longer serves answers an error output",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Model: "claude-test", Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}},
+					Tools: agent.Def{Tools: []agent.Toolset{agent.Command, agent.Filesystem}}.Offered()},
+				Inbox: []string{"Message from alice:\nresumed"},
+				Lease: &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(start.Add(time.Hour)), RenewBefore: durationpb.New(5 * time.Minute)},
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "a", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			wantSaid:          map[int][]string{1: {"tool write is no longer served"}},
+			wantResult:        &operantv1.Result{Quit: "read"},
+			wantLeaseRequests: 1,
+		},
+		{
 			name:       "success - a stop with a message unread is refused until the Agent reads it",
 			replies:    []*agentv1.CallModelOutput{reply("", call("q1", "quit", `{"reason": "first"}`)), reply("", call("q2", "quit", `{"reason": "second"}`))},
 			during:     map[int]string{0: "wait"},
