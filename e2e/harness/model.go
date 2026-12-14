@@ -65,8 +65,11 @@ func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, e
 	}}, nil
 }
 
+// stub is the scripted model, served as provider scripted. It answers only
+// the key the harness wrote to that provider's key file.
 type stub struct {
-	mu sync.Mutex
+	key string
+	mu  sync.Mutex
 	// scripts and contexts are keyed by the Operant's workflow ID.
 	scripts map[string][]Reply
 	// contexts holds each script's last context, as the model read it.
@@ -95,7 +98,12 @@ func (s *stub) last(id string) *agentv1.Context {
 	return s.contexts[id]
 }
 
-func (s *stub) CallModel(ctx context.Context, req *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+func (s *stub) Name() string { return "scripted" }
+
+func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	if key != s.key {
+		return nil, temporal.NewNonRetryableApplicationError("the model was given a key not in its key file", "WrongKey", nil)
+	}
 	id, replies := activity.GetInfo(ctx).WorkflowExecution.ID, 0
 	for _, m := range req.GetContext().GetMessages() {
 		if m.GetRole() == "assistant" {
