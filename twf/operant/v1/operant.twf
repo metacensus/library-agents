@@ -1,0 +1,228 @@
+# Operant: one Agent, harnessed to deliver one Charter.
+# Its definition is a Go value (spec/operant/v1/operant.md).
+package operant
+
+import "github.com/metacensus/library-agents/twf/agent/v1"
+import "github.com/metacensus/library-agents/twf/sandbox/v1"
+
+workflow Operant(charter: Charter, resume: Resume) -> (Result):
+	state:
+		condition unread
+
+	signal Message(message: Message):
+		inbox = inbox + message
+		set unread
+
+	signal SandboxAssign(id: SandboxId):
+		assigned = id
+
+	signal SandboxLeaseGrant(granted: Lease):
+		lease = granted
+
+	signal SandboxLeaseDeny(reason: Reason):
+		denied = reason
+
+	# The last Result, kept while the Agent works again: null until it first stops.
+	query GetResult() -> (Result):
+		return result
+
+	# Outlasts the Sandbox's own creation caps, so a slow sandbox answers first.
+	leaseWait = 15m
+
+	if (resume == null):
+		# Rendered before any sandbox, so a Charter its template rejects costs none.
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter))
+		if (brief.error != null):
+			close fail(brief.error)
+		deadline = workflow.now() + leaseWait
+		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox)
+			id: "sandboxes"
+		await one:
+			signal SandboxAssign:
+			signal SandboxLeaseDeny:
+				close fail(denied)
+			timer(leaseWait):
+				close fail(LeaseTimeout{"no sandbox assigned"})
+		signal sandbox.Sandbox.LeaseRequest(workflow.id, null)
+			id: "sandbox/{assigned}"
+		await one:
+			signal SandboxLeaseGrant:
+			signal SandboxLeaseDeny:
+				close fail(denied)
+			timer(deadline - workflow.now()):
+				close fail(LeaseTimeout{"no answer to the lease request"})
+		prepared = false
+		# Recorded once, so a new definition never reaches a run in flight.
+		model = workflow.sideEffect(definition.agent.model)
+		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
+		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
+		inbox = [brief.text]
+		set unread
+		running = false
+		result = null
+	else:
+		lease = resume.lease
+		model = resume.agent.model
+		tools = resume.agent.tools
+		context = resume.agent.context
+		cwd = resume.agent.cwd
+		cursors = resume.agent.cursors
+		inbox = resume.inbox
+		if (inbox != []):
+			set unread
+		running = resume.running
+		result = resume.result
+		prepared = true
+
+	await one:
+		await all:
+			for:
+				if (not prepared):
+					# pseudo-twf: the definition's Go, calling the sandbox's toolset activities on its queue.
+					definition.prepare(charter, lease)
+					prepared = true
+
+				# Asleep until input is unread: no Operant completes in V0.
+				# A sleeper's history grows by its renewals, so it continues as new daily.
+				if (not running):
+					await one:
+						unread:
+						timer(1d):
+							close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+
+				# pseudo-twf: the Agent, an object inside this workflow.
+				# It holds model, context, cwd and cursors, and reaches only the sandbox's queue;
+				# the lease, the inbox and the gates are the Operant's. Running alone, it holds
+				# the sandbox's write lock by the stage sequence.
+				running = true
+				stop = null
+				turns = 0
+				for (stop == null):
+					if (unread):
+						context = context + inbox
+						inbox = []
+						unset unread
+
+					# Waits out rate limits and overloads up to 10m.
+					activity agent.CallModel(model, context, tools) -> reply
+						options:
+							schedule_to_close_timeout: 10m
+					context = context + reply
+
+					if (reply.toolCalls == []):
+						context = context + Reminder{"Stop by calling finish or quit."}
+
+					for (call in reply.toolCalls):
+						if (stop != null):
+							context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
+							continue
+						# decode fails on an unknown tool, or input its schema rejects.
+						args = decode(call)
+						if (args.error != null):
+							context = context + ToolOutput{call.id, args.error, error: true}
+							continue
+						if (call.name == "finish" or call.name == "quit"):
+							stop = args
+							stopCall = call
+							continue
+						# pseudo-twf: a non-retryable failure becomes the call's error output; any other fails the Operant.
+						switch (call.name):
+							case "skill":
+								out = workflow.sideEffect(definition.agent.skills.load(args))
+							case "run":
+								activity sandbox.Run(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+								cwd = out.cwd
+								cursors[out.process] = out.cursor
+							case "output":
+								activity sandbox.Output(args, cursors[args.process]) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+								cursors[args.process] = out.cursor
+							case "send":
+								activity sandbox.Send(args, cursors[args.process]) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+								cursors[args.process] = out.cursor
+							case "stop":
+								activity sandbox.Stop(args) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "processes":
+								activity sandbox.Processes() -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "read":
+								activity sandbox.Read(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "list":
+								activity sandbox.List(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "search":
+								activity sandbox.Search(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "write":
+								activity sandbox.Write(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+							case "edit":
+								activity sandbox.Edit(args, cwd) -> out
+									options:
+										task_queue: "sandbox-{lease.sandboxId}"
+						context = context + ToolOutput{call.id, out.output}
+
+					if (stop != null):
+						if (unread):
+							context = context + ToolOutput{stopCall.id, "input arrived: read it, then stop again", error: true}
+							stop = null
+						else:
+							context = context + ToolOutput{stopCall.id, Stopped{}}
+					turns = turns + 1
+					if (stop == null and turns >= 50):
+						# pseudo-twf: compaction of context happens here, later.
+						close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+				running = false
+
+				# Quit is a judgment returned to the delegator, and skips the gates.
+				if (stopCall.name == "quit"):
+					result = Result{quit: stop.reason}
+					continue
+
+				failures = []
+				await all:
+					for (gate in definition.gates):
+						# pseudo-twf: a gate still running past its wait is followed through sandbox.Output until it exits.
+						activity sandbox.Run(gate.render(charter), "") -> verdict
+							options:
+								task_queue: "sandbox-{lease.sandboxId}"
+						if (verdict.exit != 0):
+							failures = failures + Feedback{gate, verdict.output}
+				if (failures != []):
+					inbox = inbox + failures
+					set unread
+					continue
+				# [] names none; null keeps the last Result's.
+				artifacts = stop.artifacts
+				if (artifacts == null and result != null):
+					artifacts = result.artifacts
+				# LeftOut is the judge's, so empty until one runs.
+				result = Result{output: stop.output, artifacts: artifacts}
+		await all:
+			for:
+				await timer(lease.expiry - lease.renewBefore - workflow.now())
+				signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)
+					id: "sandbox/{lease.sandboxId}"
+				await one:
+					signal SandboxLeaseGrant:
+					signal SandboxLeaseDeny:
+						close fail(denied)
+					timer(lease.renewBefore):
+						close fail(LeaseTimeout{"no answer to the lease request"})
+
+	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases; continue_as_new keeps the lease.
+	signal sandbox.Sandbox.LeaseRelease(workflow.id)
+		id: "sandbox/{lease.sandboxId}"
