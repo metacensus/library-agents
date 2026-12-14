@@ -24,7 +24,7 @@ message Result {
   google.protobuf.Any output = 1;
   repeated string left_out = 2;
   string quit = 3;
-  // artifacts are absolute sandbox paths, readable while the lease holds.
+  // artifacts are absolute sandbox paths, readable in After.
   repeated string artifacts = 4;
 }
 
@@ -32,6 +32,7 @@ message Result {
 message Resume {
   agent.v1.State agent = 1;
   repeated string inbox = 2;
+  // lease is unset while asleep after a release.
   sandbox.v1.Lease lease = 3;
   // result is null until the Agent first stops.
   Result result = 4;

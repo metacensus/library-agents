@@ -83,8 +83,8 @@ text{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
 <rect x="204" y="287" width="128" height="15" class="bg"/>
 <text x="208" y="299" text-anchor="start" class="ml">9 · output → context</text>
 <polyline points="200,328 328,328" class="ln" marker-end="url(#ah)"/>
-<rect x="204" y="311" width="122" height="15" class="bg"/>
-<text x="208" y="323" text-anchor="start" class="ml">10 · finish → gates</text>
+<rect x="204" y="311" width="166" height="15" class="bg"/>
+<text x="208" y="323" text-anchor="start" class="ml">10 · finish → gates → After</text>
 <polyline points="200,352 584,352" class="ln" marker-end="url(#ah)"/>
 <rect x="204" y="335" width="116" height="15" class="bg"/>
 <text x="208" y="347" text-anchor="start" class="ml">11 · release lease</text>

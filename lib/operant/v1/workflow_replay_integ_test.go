@@ -3,10 +3,12 @@
 package operant
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -39,9 +41,9 @@ func TestOperant_Record(t *testing.T) {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
 	const sandboxID, queue = "sb-1", "sandbox-sb-1"
-	lease := func(expiry time.Duration) *sandboxv1.Lease {
+	lease := func(sandboxID string, expiry time.Duration) *sandboxv1.Lease {
 		return &sandboxv1.Lease{
-			SandboxId: sandboxID, TaskQueue: queue, Mode: sandboxv1.Mode_MODE_WRITE,
+			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: sandboxv1.Mode_MODE_WRITE,
 			Expiry: timestamppb.New(time.Now().Add(expiry)), RenewBefore: durationpb.New(5 * time.Minute),
 		}
 	}
@@ -57,6 +59,7 @@ func TestOperant_Record(t *testing.T) {
 		resumed bool // a run continued as new, its renewal due, its inbox unread
 		turns   []*agentv1.CallModelOutput
 		message string // sent once the first Result stands
+		relet   bool   // the message leases sb-2, its lease released
 		bounded string // sent while the turn bound's last model call runs
 		want    func(*operantv1.Result) bool
 	}{
@@ -105,6 +108,13 @@ func TestOperant_Record(t *testing.T) {
 			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
+			name:    "released-and-woken",
+			turns:   []*agentv1.CallModelOutput{reply("", finish("first")), quit("again")},
+			message: "once more",
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
 			name:    "resumed",
 			resumed: true,
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},
@@ -124,7 +134,7 @@ func TestOperant_Record(t *testing.T) {
 	c := server.Client()
 	ctx := t.Context()
 
-	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID)} {
+	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID), sandboxWorkflowID("sb-2")} {
 		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "unpolled"}, "placeholder"); err != nil {
 			t.Fatal(err)
 		}
@@ -162,6 +172,9 @@ func TestOperant_Record(t *testing.T) {
 	sandboxv1.RegisterStopActivity(tools, func(context.Context, *sandboxv1.StopArgs) (*sandboxv1.StopResult, error) {
 		return &sandboxv1.StopResult{State: &execdv1.State{Status: execdv1.Status_STATUS_SIGNALED}}, nil
 	})
+	sandboxv1.RegisterGetFileActivity(tools, func(context.Context, *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+		return &sandboxv1.GetFileResult{Data: []byte("notes")}, nil
+	})
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +188,7 @@ func TestOperant_Record(t *testing.T) {
 			}
 
 			operants := worker.New(c, "operant", worker.Options{})
-			Register(operants, definition())
+			Register(operants, recorded())
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
@@ -206,7 +219,7 @@ func TestOperant_Record(t *testing.T) {
 						Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}},
 					}},
 					Inbox: []string{"Message from alice:\nresumed"},
-					Lease: lease(-time.Minute),
+					Lease: lease(sandboxID, -time.Minute),
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -219,21 +232,32 @@ func TestOperant_Record(t *testing.T) {
 			}
 			// Get follows continue-as-new; the history recorded is this run's.
 			started := c.GetWorkflow(ctx, run.GetID(), run.GetRunID())
-			if !tt.resumed {
-				asked(t, c, run, sandboxv1.RequestSignalName)
-				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: sandboxID}); err != nil {
+			// assign and grant answer the n-th request for a sandbox, and for a lease.
+			assign := func(n int, id string) {
+				asked(t, c, run, sandboxv1.RequestSignalName, n)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: id}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			asked(t, c, run, sandboxv1.LeaseRequestSignalName)
-			if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(time.Hour)}); err != nil {
-				t.Fatal(err)
+			grant := func(n int, id string) {
+				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(id, time.Hour)}); err != nil {
+					t.Fatal(err)
+				}
 			}
+			if !tt.resumed {
+				assign(1, sandboxID)
+			}
+			grant(1, sandboxID)
 			if tt.message != "" {
 				resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tt.relet {
+				assign(2, "sb-2")
+				grant(2, "sb-2")
 			}
 			resulted(t, c, run, tt.want)
 			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
@@ -247,6 +271,13 @@ func TestOperant_Record(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The recording host's name, in identities and sticky queues, reads replay.
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = regexp.MustCompile(`"\d+@`+regexp.QuoteMeta(host)+`@"`).ReplaceAll(data, []byte(`"replay"`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -262,15 +293,18 @@ func hold(ctx context.Context, d time.Duration) {
 	}
 }
 
-// asked waits until the run has sent signal and gone back to waiting.
-func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string) {
+// asked waits until the run has sent signal the n-th time and gone back to waiting.
+func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string, n int) {
 	t.Helper()
 	for {
 		var sent, delivered int64
+		sends := 0
 		for _, e := range history(t, c, run).GetEvents() {
 			switch {
 			case e.GetSignalExternalWorkflowExecutionInitiatedEventAttributes().GetSignalName() == signal:
-				sent = e.GetEventId()
+				if sends++; sends == n {
+					sent = e.GetEventId()
+				}
 			case sent > 0 && e.GetExternalWorkflowExecutionSignaledEventAttributes().GetInitiatedEventId() == sent:
 				delivered = e.GetEventId()
 			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:

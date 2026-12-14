@@ -8,9 +8,9 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	"github.com/metacensus/library-agents/e2e/harness"
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
-// The library's tests need only the harness's built-in Operants and types.
 func TestMain(m *testing.M) {
-	harness.Main(m, harness.App{Operants: func(worker.WorkflowRegistry) {}})
+	harness.Main(m, harness.App{Operants: func(w worker.WorkflowRegistry) { operant.Register(w, afterOperant()) }})
 }
