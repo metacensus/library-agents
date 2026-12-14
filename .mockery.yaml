@@ -1,0 +1,23 @@
+# Mocks for the generated activity interfaces; workflow tests mock these and
+# nothing else. Regenerate with `make mocks`.
+with-expecter: true
+mockname: "Mock{{.InterfaceName}}"
+outpkg: "{{.PackageName}}"
+filename: "{{.InterfaceName | snakecase}}.go"
+dir: "mocks/{{.InterfaceDirRelative}}"
+resolve-type-alias: false
+disable-version-string: true
+issue-845-fix: true
+
+packages:
+  github.com/metacensus/library-agents/gen/agent/v1:
+    config:
+      dir: "mocks/agent/v1"
+    interfaces:
+      AgentsActivities:
+  github.com/metacensus/library-agents/gen/sandbox/v1:
+    config:
+      dir: "mocks/sandbox/v1"
+    interfaces:
+      CommandsActivities:
+      FilesActivities:
