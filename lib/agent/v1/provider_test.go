@@ -41,7 +41,7 @@ func TestNewProviders(t *testing.T) {
 		{
 			name:      "error - no MODEL_PROVIDERS",
 			providers: []Provider{fake("anthropic")},
-			wantErr:   "MODEL_PROVIDERS is required",
+			wantErr:   "MODEL_PROVIDERS lists no provider",
 		},
 		{
 			name:      "error - a listed provider the worker does not have",
@@ -77,7 +77,7 @@ func TestNewProviders(t *testing.T) {
 			name:      "error - a list of only commas",
 			providers: []Provider{fake("anthropic")},
 			env:       map[string]string{"MODEL_PROVIDERS": ","},
-			wantErr:   "MODEL_PROVIDERS is required",
+			wantErr:   "MODEL_PROVIDERS lists no provider",
 		},
 		{
 			name:      "error - no key file",

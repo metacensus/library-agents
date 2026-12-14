@@ -48,13 +48,10 @@ type ProvidersIn struct {
 
 // NewProviders is the operant worker's CallModel. It serves the providers
 // MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
-// names, <NAME> upper-cased with - as _. It refuses a listed provider no group
-// member names, one listed twice, and a key file that is unreadable or empty.
+// names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
+// serve as listed, and any group member, listed or not, whose name cannot be
+// such a <NAME>.
 func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
-	list := os.Getenv("MODEL_PROVIDERS")
-	if list == "" {
-		return nil, errors.New("MODEL_PROVIDERS is required")
-	}
 	byName := map[string]Provider{}
 	for _, p := range in.Providers {
 		if !providerName.MatchString(p.Name()) {
@@ -67,7 +64,7 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	}
 	serving := map[string]served{}
 	keys := map[string]string{}
-	for _, name := range strings.Split(list, ",") {
+	for _, name := range strings.Split(os.Getenv("MODEL_PROVIDERS"), ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
@@ -94,7 +91,7 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 		serving[name] = served{provider: p, keyFile: file}
 	}
 	if len(serving) == 0 {
-		return nil, errors.New("MODEL_PROVIDERS is required")
+		return nil, errors.New("MODEL_PROVIDERS lists no provider")
 	}
 	return &providers{served: serving}, nil
 }
