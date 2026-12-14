@@ -19,8 +19,9 @@ workflow SandboxOrchestrator():
 				id: requester.workflowId
 			return
 		# Under a version change, so a request answered before it replays as it was.
-		# The toolsets are the type's recorded spec's; a request with none, sent before the change, is not checked.
-		if (workflow.getVersion("toolsets", 1) and toolsets != null):
+		# A request with no toolsets, sent before the change, is not checked.
+		# Recorded as the type's spec once that spec is recorded whole.
+		if (workflow.getVersion("toolsets", 1) == 1 and toolsets != null):
 			served = workflow.sideEffect(types[typeName].toolsets)
 			for (name in toolsets):
 				if (not served.has(name)):

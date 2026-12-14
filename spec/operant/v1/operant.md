@@ -137,6 +137,7 @@ func (d Def) LoadSkill(input string) (string, error)
 - A Session's state is keyed `Any`, kept in `agent.v1.State` and cleared, every key, when a Message leases a new sandbox
 - By convention a toolset keeps its state under its own name; `CwdKey` is the one key shared
 - `agent.v1.WorkingDirectory{path}` is held under `CwdKey`, and `agent.v1.Cursors{map<string, int64> cursors}` under `"command"`
+- Command's Calls load `"cwd"` and `"command"` before each activity, and save the new cwd and each process's cursor after it: `run` saves both, and `output` and `send` save the cursor; Filesystem's Calls load `"cwd"` only
 - A toolset's sidecar side is its own: its package exports its activities' registration, which the application's sidecar worker adds; the library's sidecar registers Command's and Filesystem's
 - The Def's toolset names ride the sandbox `Request`; the orchestrator denies "toolset not served: X" when the type's recorded spec lacks one
 

@@ -35,10 +35,15 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		if (brief.error != null):
 			close fail(brief.error)
 		deadline = workflow.now() + leaseWait
-		# Recorded once, so the Request a replay sends is the one first sent.
-		toolsets = workflow.sideEffect(definition.agent.toolsetNames)
-		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox, toolsets)
-			id: "sandboxes"
+		# Under a version change, so a run recorded before it replays without the toolsets.
+		if (workflow.getVersion("toolsets", 1) == 1):
+			# Recorded once, so the Request a replay sends is the one first sent.
+			toolsets = workflow.sideEffect(definition.agent.toolsetNames)
+			signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox, toolsets)
+				id: "sandboxes"
+		else:
+			signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox)
+				id: "sandboxes"
 		await one:
 			signal SandboxAssign:
 			signal SandboxLeaseDeny:
@@ -70,6 +75,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		model = resume.agent.model
 		tools = resume.agent.tools
 		context = resume.agent.context
+		# A Resume recorded before the change carries no session, so its working directory and cursors start empty.
 		session = resume.agent.session
 		inbox = resume.inbox
 		if (inbox != []):
@@ -120,14 +126,14 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						if (stop != null):
 							context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
 							continue
-						# A recorded tool the running Def lacks is answered, not failed.
-						if (call.name not in ["skill", "finish", "quit"]):
+						# A tool in the run's recorded tools that the running Def lacks is answered, not failed.
+						if (call.name in tools and call.name not in ["skill", "finish", "quit"]):
 							tool = definition.agent.tool(call.name)
 							if (tool == null):
 								context = context + ToolOutput{call.id, "tool {call.name} is no longer served", error: true}
 								continue
 						# decode is the Tool's Decode, or the stop and skill tools' own;
-						# it fails on input its schema rejects.
+						# it fails on a tool never offered, or input its schema rejects.
 						args = decode(call)
 						if (args.error != null):
 							context = context + ToolOutput{call.id, args.error, error: true}
