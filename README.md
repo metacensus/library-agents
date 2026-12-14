@@ -36,6 +36,14 @@ These stay as they are, so an application's configuration and workflow histories
 - The sidecar image has `/bin/worker` and `/bin/execd`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
 
+## Using a release
+
+Each semver tag publishes the module and the four images at that version. A tag with a prerelease suffix does not move `latest`. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+
+- Module: `go get github.com/metacensus/library-agents@<tag>`.
+- Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
+- Each image's provenance is signed by the release run: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
+
 ## Threat model
 
 The sandbox runs commands a model chose, so it is treated as hostile.
