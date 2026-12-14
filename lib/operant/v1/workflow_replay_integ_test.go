@@ -30,9 +30,10 @@ import (
 )
 
 // TestOperant_Record records the histories testdata/replay/Test lacks, on the
-// SDK's dev server over the temporal CLI on PATH:
+// SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
+// about 31 minutes:
 //
-//	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/operant/v1/
+//	REPLAY_RECORD=1 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
 func TestOperant_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")

@@ -18,9 +18,8 @@ import (
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-// gnuTools skips where realpath is not GNU's, as on macOS: the scripts run
-// on the sandbox image's GNU tools. In CI it fails instead, so the tests
-// cannot pass by skipping.
+// gnuTools skips where realpath is not GNU's, as on macOS, and fails in CI:
+// the scripts run on the sandbox image's GNU tools.
 func gnuTools(t *testing.T) {
 	t.Helper()
 	if exec.Command("realpath", "-ms", "--", "/").Run() == nil {

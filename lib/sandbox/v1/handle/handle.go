@@ -65,9 +65,9 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 	return exit, nil
 }
 
-// Put writes data to path, making its parents. Put large files one at a time:
-// puts started together complete in one workflow task, and three of
-// MaxFileBytes pass gRPC's 4 MiB.
+// Put writes data to path, making its parents. Puts started together share one
+// workflow task's 4 MiB gRPC message, and three of MaxFileBytes, base64 in
+// JSON, pass it: put large files one at a time.
 func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) error {
 	if err := TooLarge(path, len(data)); err != nil {
 		return err
