@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image docker-build tidy-check lint check release
+.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image docker-build image-check tidy-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -79,6 +79,11 @@ sandbox-image:
 ## docker-build — build the worker images for this machine
 docker-build:
 	@for w in $(WORKERS); do docker build -f cmd/workers/$$w/Dockerfile -t metacensus/worker-agents-$$w:local . || exit 1; done
+
+## image-check — build the four images and check what each promises
+image-check: sandbox-image docker-build
+	@./scripts/image-check.sh sandbox-base $(SANDBOX_IMAGE)
+	@for w in $(WORKERS); do ./scripts/image-check.sh worker-agents-$$w metacensus/worker-agents-$$w:local || exit 1; done
 
 ## tidy-check — go mod tidy leaves both modules unchanged
 tidy-check:
