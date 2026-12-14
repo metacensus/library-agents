@@ -29,8 +29,9 @@ type Operant[C Charter, O proto.Message] struct {
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
 	// After runs once the gates pass, with the sandbox the Agent worked in. Its
-	// non-retryable ApplicationError is feedback to the Agent, as a gate's
-	// failure is; any other error fails the Operant. nil skips it.
+	// non-retryable ApplicationError, one from an activity it calls included,
+	// is feedback to the Agent, as a gate's failure is; any other error fails
+	// the Operant. nil skips it.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 }
 
@@ -130,7 +131,7 @@ skill(name: string, file?: Path) -> {output: string}
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
 - The Result is set once After returns nil, and the lease is then released, as it is on quit; the sandbox expires on its grace
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
-- A run started before the release replays under a `workflow.GetVersion` change: it keeps its lease while asleep, and runs no After
+- Each run reads a `workflow.GetVersion` change once, at its start: a run started before the change keeps its lease, asleep too, and runs no After, until it continues as new
 
 ## Possible Additions
 

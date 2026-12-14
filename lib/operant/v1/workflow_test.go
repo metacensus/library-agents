@@ -169,6 +169,7 @@ func TestOperant_Workflow(t *testing.T) {
 		during       map[int]string     // a message sent while the i-th model call runs
 		after        time.Duration      // a message sent once asleep
 		cancelAfter  time.Duration
+		grantAfter   map[int]time.Duration // delays the answer to a lease request, counted from 1
 		// wantSaid holds what the i-th model call reads.
 		wantSaid   map[int][]string
 		wantResult *operantv1.Result
@@ -411,6 +412,55 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name: "success - a renewal in flight at the release answers neither the new lease nor a renewal",
+			edit: func(op *testOperant) {
+				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if steps = append(steps, "prepare "+sandbox.GetSandboxId()); len(steps) == 1 {
+						return workflow.Sleep(ctx, 11*time.Minute)
+					}
+					return nil
+				}
+			},
+			// sb-1's renewal is due at 10m and answered at 12m, after its
+			// release at 11m and while sb-2's lease, asked at 11m30s, waits
+			// until 13m30s.
+			leaseFor:   15 * time.Minute,
+			grantAfter: map[int]time.Duration{2: 2 * time.Minute, 3: 2 * time.Minute},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:             11*time.Minute + 30*time.Second,
+			wantResult:        &operantv1.Result{Quit: "second"},
+			wantLeaseRequests: 3,
+			wantRelets:        1,
+			wantSteps:         []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a non-retryable failure of an activity After calls is feedback",
+			edit: func(op *testOperant) {
+				op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "after")
+					_, err := handle.Get(ctx, sandbox, result.Artifacts[0])
+					return err
+				}
+			},
+			toolsMock: func(env *testsuite.TestWorkflowEnvironment, _ *sandboxmocks.MockCommandsActivities) {
+				gets := 0
+				sandboxv1.RegisterGetFileActivity(env, func(context.Context, *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+					if gets++; gets == 1 {
+						return nil, temporal.NewNonRetryableApplicationError("/work/notes.md is 2000000 bytes, over the 1048576 a file may move", "CODE_OUT_OF_RANGE", nil)
+					}
+					return &sandboxv1.GetFileResult{Data: []byte("notes")}, nil
+				})
+			},
+			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			gateExits:  map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
+			wantSaid:   map[int][]string{1: {"Your finish was refused:\n/work/notes.md is 2000000 bytes, over the 1048576 a file may move"}},
+			wantResult: finished("done"),
+			wantSteps:  []string{"after", "after", "release sb-1"},
+		},
+		{
 			name: "success - a run resumed asleep without a lease leases a new sandbox for its inbox",
 			resume: &operantv1.Resume{
 				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(), Cwd: "/workspace/src", Cursors: map[string]int64{"p1": 3},
@@ -612,10 +662,17 @@ func TestOperant_Workflow(t *testing.T) {
 					if term == 0 {
 						term = 25 * time.Hour
 					}
-					env.SignalWorkflow(sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: &sandboxv1.Lease{
-						SandboxId: id, TaskQueue: "sandbox-" + id, Mode: sandboxv1.Mode_MODE_WRITE,
-						Expiry: timestamppb.New(env.Now().Add(term)), RenewBefore: durationpb.New(5 * time.Minute),
-					}})
+					grant := func() {
+						env.SignalWorkflow(sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: &sandboxv1.Lease{
+							SandboxId: id, TaskQueue: "sandbox-" + id, Mode: sandboxv1.Mode_MODE_WRITE,
+							Expiry: timestamppb.New(env.Now().Add(term)), RenewBefore: durationpb.New(5 * time.Minute),
+						}})
+					}
+					if after := tt.grantAfter[leaseRequests]; after > 0 {
+						env.RegisterDelayedCallback(grant, after)
+					} else {
+						grant()
+					}
 					return nil
 				}).Maybe()
 				signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseReleaseSignalName, func(any) error {

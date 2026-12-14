@@ -17,6 +17,13 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
+// Provider names the scripted model, which the operant worker serves as it
+// serves any provider, its key read from a file.
+const Provider = "scripted"
+
+// modelKey is the key file's, which each call checks it was handed.
+const modelKey = "e2e-scripted"
+
 // Reply calls tool, or finish when tool is empty.
 type Reply struct {
 	tool  string
@@ -95,7 +102,12 @@ func (s *stub) last(id string) *agentv1.Context {
 	return s.contexts[id]
 }
 
-func (s *stub) CallModel(ctx context.Context, req *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+func (s *stub) Name() string { return Provider }
+
+func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	if key != modelKey {
+		return nil, temporal.NewNonRetryableApplicationError("the call was not handed the key file's key", "Unscripted", nil)
+	}
 	id, replies := activity.GetInfo(ctx).WorkflowExecution.ID, 0
 	for _, m := range req.GetContext().GetMessages() {
 		if m.GetRole() == "assistant" {

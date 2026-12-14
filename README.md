@@ -42,7 +42,7 @@ A Def names its provider and model; the operant worker calls them.
   fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
   ```
 
-- A run keeps the provider it started with; one recorded before providers is `anthropic`. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
+- A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 
 ## Chart `sealed`
 
@@ -60,6 +60,10 @@ Its pods carry these labels, a contract an application's own policies may select
 | Sandbox | `sandbox` | `sandbox` | the sandbox's id |
 | Sidecar | `sandbox` | `sidecar` | the sandbox's id |
 
+`SANDBOX_POD_LABELS`, comma-separated `key=value` pairs, says a pod may need Temporal: only sidecar pods carry it, so a cluster's policy that opens the way to Temporal selects on it.
+
+NetworkPolicies add: a pod any policy allows egress is no longer sealed. A cluster's egress policy that selects every pod, such as one on `app.kubernetes.io/name: sandbox`, adds to `sandbox-<id>`'s deny-all and unseals the sandbox pod.
+
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
@@ -67,9 +71,9 @@ Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the f
 An Operant's definition takes the handle at two points:
 
 - `Prepare` runs on each new sandbox, before the Agent's first turn on it.
-- `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
+- `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
 
-The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new.
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A run started before this release keeps its lease, and runs no `After`, until it continues as new.
 
 ## What an image promises
 

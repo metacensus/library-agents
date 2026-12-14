@@ -3,10 +3,12 @@
 package operant
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -234,6 +236,13 @@ func TestOperant_Record(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The recording host's name, in identities and sticky queues, reads replay.
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = regexp.MustCompile(`"\d+@`+regexp.QuoteMeta(host)+`@"`).ReplaceAll(data, []byte(`"replay"`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}

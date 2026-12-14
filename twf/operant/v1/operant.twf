@@ -80,6 +80,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		running = resume.running
 		result = resume.result
 		prepared = true
+	# pseudo-twf: workflow.GetVersion, read once per run: a run started before it keeps its lease,
+	# asleep too, and runs no After, until it continues as new.
+	releases = workflow.getVersion("release-on-finish") == 1
 
 	await one:
 		await all:
@@ -203,8 +206,6 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						# pseudo-twf: compaction of context happens here, later.
 						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
 				running = false
-				# pseudo-twf: workflow.GetVersion; a run started before it keeps its lease asleep, and runs no After.
-				releases = workflow.getVersion("release-on-finish") == 1
 
 				# Quit is a judgment returned to the delegator, and skips the gates and After.
 				if (stopCall.name == "quit"):
@@ -248,7 +249,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					unset leased
 		await all:
 			for:
-				# Renews whichever lease is held: a timer or an answer left from a released one is ignored.
+				# pseudo-twf: each lease's renewals run on a context the release cancels; a run started
+				# before the change renews on the run's own, never released.
 				await leased
 				await timer(lease.expiry - lease.renewBefore - workflow.now())
 				signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)

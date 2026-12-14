@@ -28,8 +28,9 @@ const (
 	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
 	asleepPerRun = 24 * time.Hour
 	reminder     = "Stop by calling finish or quit."
-	// releaseChange releases the lease on a stop, and runs After: a run
-	// started before it keeps its lease asleep.
+	// releaseChange runs After, and releases the lease on a stop. Each run
+	// reads it once: a run started before it keeps its lease, and runs no
+	// After, until it continues as new.
 	releaseChange = "release-on-finish"
 )
 
@@ -40,7 +41,11 @@ type run[C Charter, O proto.Message] struct {
 	// sandboxID is set once assigned, so an end before the grant releases too.
 	sandboxID string
 	// lease is nil while asleep after a release.
-	lease   *sandboxv1.Lease
+	lease *sandboxv1.Lease
+	// releases is releaseChange's version: After runs and the lease is released.
+	releases bool
+	// unkeep stops the renewals of the lease, where releases holds.
+	unkeep  workflow.CancelFunc
 	lost    error
 	agent   *loop.Agent
 	inbox   []string
@@ -93,14 +98,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.lease.GetTaskQueue())
 	}
 
+	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
+
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
-	workflow.Go(ctx, func(ctx workflow.Context) {
-		if err := r.keep(ctx); ctx.Err() == nil {
-			r.lost = err
-			cancel()
-		}
-	})
+	if r.lease != nil {
+		r.keep(ctx, cancel)
+	}
 
 	if resume == nil {
 		if err := r.prepare(ctx); err != nil {
@@ -120,7 +124,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		if r.lease == nil {
-			if err := r.relet(ctx); err != nil {
+			if err := r.relet(ctx, cancel); err != nil {
 				return err
 			}
 		}
@@ -130,13 +134,12 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 		r.running = false
-		releases := workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
 
 		// Quit is a judgment returned to the delegator, and skips the gates and After.
 		if stop.quit != "" {
 			r.result = &operantv1.Result{Quit: stop.quit}
 		} else {
-			done, err := r.finish(ctx, stop, releases)
+			done, err := r.finish(ctx, stop)
 			if err != nil {
 				return err
 			}
@@ -144,15 +147,16 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 				continue
 			}
 		}
-		if releases {
+		if r.releases {
 			r.release(ctx)
 		}
 	}
 }
 
 // finish sets the Result once the gates pass and, where it runs, After
-// returns nil; otherwise their feedback waits in the inbox.
-func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O], after bool) (bool, error) {
+// returns nil; otherwise their feedback waits in the inbox. After's
+// non-retryable failure, one from an activity it calls included, is feedback.
+func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (bool, error) {
 	failures, err := r.gates(ctx)
 	if err != nil {
 		return false, err
@@ -166,7 +170,7 @@ func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O], after bool) (boo
 	if artifacts == nil {
 		artifacts = r.result.GetArtifacts()
 	}
-	if after && r.op.After != nil {
+	if r.releases && r.op.After != nil {
 		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Artifacts: artifacts}, r.handle())
 		var app *temporal.ApplicationError
 		if errors.As(err, &app) && app.NonRetryable() {
@@ -193,19 +197,21 @@ func (r *run[C, O]) prepare(ctx workflow.Context) error {
 	return r.op.Prepare(ctx, r.charter, r.handle())
 }
 
-// release ends the lease, and so its renewals; the sandbox expires on its
+// release stops the renewals and ends the lease; the sandbox expires on its
 // grace. A sandbox that is gone holds nothing to release.
 func (r *run[C, O]) release(ctx workflow.Context) {
+	r.unkeep()
 	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
 	r.sandboxID, r.lease = "", nil
 }
 
 // relet leases a new sandbox for an Agent woken after a release, prepares
 // it, and moves the Agent onto it.
-func (r *run[C, O]) relet(ctx workflow.Context) error {
+func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	if err := r.leaseSandbox(ctx); err != nil {
 		return err
 	}
+	r.keep(ctx, cancel)
 	if err := r.prepare(ctx); err != nil {
 		return err
 	}
@@ -263,10 +269,10 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 }
 
 // leaseSandbox requests a new sandbox of the definition's type, and waits
-// for its lease. A grant or deny still pending from a sandbox released is
-// not its answer.
+// for its lease. A deny still pending, or a grant, from a sandbox released
+// is not its answer.
 func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
-	for r.grant.ReceiveAsync(nil) || r.deny.ReceiveAsync(nil) {
+	for r.deny.ReceiveAsync(nil) {
 	}
 	deadline := workflow.Now(ctx).Add(leaseWait)
 	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", &sandboxv1.RequestInput{
@@ -286,7 +292,12 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	if err := r.requestLease(ctx, r.sandboxID, sandboxv1.Mode_MODE_UNSPECIFIED); err != nil {
 		return err
 	}
-	return r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted)
+	for r.lease == nil {
+		if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // work runs the Agent's turns until it stops, or continues as new past the
@@ -373,26 +384,32 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	return workflow.NewContinueAsNewError(ctx, r.op.Name, raw, converter.NewRawValue(resume))
 }
 
-// keep renews whichever lease the run holds, and waits while it holds none.
-// A timer or an answer left from a released lease is ignored: cancelling
-// them would reorder a run in flight's history.
-func (r *run[C, O]) keep(ctx workflow.Context) error {
+// keep renews the lease until release stops it; one it cannot renew fails
+// the Operant through cancel. Where releases holds, each lease's renewals run
+// on a context of their own; a run started before renews on ctx, as its
+// history records.
+func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
+	if r.releases {
+		ctx, r.unkeep = workflow.WithCancel(ctx)
+	}
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		if err := r.renew(ctx); ctx.Err() == nil {
+			r.lost = err
+			cancel()
+		}
+	})
+}
+
+func (r *run[C, O]) renew(ctx workflow.Context) error {
 	for {
-		if err := workflow.Await(ctx, func() bool { return r.lease != nil }); err != nil {
+		renewBefore := r.lease.GetRenewBefore().AsDuration()
+		if err := workflow.Sleep(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore).Sub(workflow.Now(ctx))); err != nil {
 			return err
 		}
-		lease := r.lease
-		renewBefore := lease.GetRenewBefore().AsDuration()
-		if err := workflow.Sleep(ctx, lease.GetExpiry().AsTime().Add(-renewBefore).Sub(workflow.Now(ctx))); err != nil {
+		if err := r.requestLease(ctx, r.lease.GetSandboxId(), r.lease.GetMode()); err != nil {
 			return err
 		}
-		if r.lease != lease {
-			continue
-		}
-		if err := r.requestLease(ctx, lease.GetSandboxId(), lease.GetMode()); err != nil {
-			return err
-		}
-		if err := r.await(ctx, r.grant, workflow.Now(ctx).Add(renewBefore), "no answer to the lease request", r.granted); err != nil && r.lease == lease {
+		if err := r.await(ctx, r.grant, workflow.Now(ctx).Add(renewBefore), "no answer to the lease request", r.granted); err != nil {
 			return err
 		}
 	}
