@@ -90,6 +90,30 @@ func TestChartValues(t *testing.T) {
 	}
 }
 
+// Relative Put and Get paths are under /workspace only while every chart's
+// sandbox container runs there.
+func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
+			var dirs []string
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, "sb-1", Pods{}) {
+				var pod corev1.Pod
+				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range pod.Spec.Containers {
+					if c.Name == "sandbox" {
+						dirs = append(dirs, c.WorkingDir)
+					}
+				}
+			}
+			if !slices.Equal(dirs, []string{"/workspace"}) {
+				t.Errorf("sandbox workingDirs are %q, want [/workspace]", dirs)
+			}
+		})
+	}
+}
+
 // typeSidecar holds when typ, given a sidecar image of its own, renders it in
 // every place pods' would be.
 func typeSidecar(t *testing.T, typ sandboxType, pods Pods) bool {
