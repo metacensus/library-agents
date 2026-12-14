@@ -1,7 +1,7 @@
 package sandbox
 
 import (
-	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -62,9 +62,30 @@ func TestNewWorkflows(t *testing.T) {
 			wantTypes: map[string]sandboxType{
 				"container": builtinTypes["container"],
 				"microvm":   builtinTypes["microvm"],
-				"app":       {chart: "sandbox", image: "app:1", sidecarImage: "app-sidecar:1"},
-				"vm":        {chart: "microvm", image: "vm:1"},
+				"app":       {chart: "sandbox", image: "app:1", sidecarImage: "app-sidecar:1", toolsets: defaultToolsets},
+				"vm":        {chart: "microvm", image: "vm:1", toolsets: defaultToolsets},
 			},
+		},
+		{
+			name: "success - SANDBOX_TYPE_<NAME>_TOOLSETS lists a configured type's toolsets",
+			env: map[string]string{
+				"SANDBOX_SIDECAR_IMAGE":     "sidecar:1",
+				"SANDBOX_TYPES":             "app",
+				"SANDBOX_TYPE_APP_IMAGE":    "app:1",
+				"SANDBOX_TYPE_APP_TOOLSETS": "command, count",
+			},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns"},
+			wantTypes: map[string]sandboxType{"app": {chart: "sandbox", image: "app:1", toolsets: []string{"command", "count"}}},
+		},
+		{
+			name: "success - a built-in type's toolsets are command and filesystem whatever its TOOLSETS",
+			env: map[string]string{
+				"SANDBOX_SIDECAR_IMAGE":           "sidecar:1",
+				"SANDBOX_TYPES":                   "container",
+				"SANDBOX_TYPE_CONTAINER_TOOLSETS": "count",
+			},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns"},
+			wantTypes: map[string]sandboxType{"container": {chart: "sandbox", image: sandboxImage, toolsets: []string{"command", "filesystem"}}},
 		},
 	}
 	for _, tt := range tests {
@@ -85,7 +106,7 @@ func TestNewWorkflows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.pods != tt.wantPods || !maps.Equal(got.types, tt.wantTypes) {
+			if got.pods != tt.wantPods || !reflect.DeepEqual(got.types, tt.wantTypes) {
 				t.Errorf("got %+v serving %v, want %+v serving %v", got.pods, got.types, tt.wantPods, tt.wantTypes)
 			}
 		})

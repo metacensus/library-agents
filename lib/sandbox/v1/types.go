@@ -48,20 +48,26 @@ const (
 	defaultChart = "sandbox"
 )
 
-// sandboxType is a type's chart in helm/, the image its sandbox runs, and the
-// image its sidecar runs, Pods.SidecarImage if empty.
+// defaultToolsets are what the library's sidecar serves: a built-in type's,
+// and a configured type's unless it names its own.
+var defaultToolsets = []string{"command", "filesystem"}
+
+// sandboxType is a type's chart in helm/, the image its sandbox runs, the
+// image its sidecar runs, Pods.SidecarImage if empty, and the toolsets its
+// sidecar serves.
 type sandboxType struct {
 	chart        string
 	image        string
 	sidecarImage string
+	toolsets     []string
 }
 
 func (t sandboxType) spec() *pb.TypeSpec {
-	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage}
+	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage, Toolsets: t.toolsets}
 }
 
 func typeOf(spec *pb.TypeSpec) sandboxType {
-	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage()}
+	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage(), toolsets: spec.GetToolsets()}
 }
 
 var chartSpecs = map[string]map[string]any{
@@ -70,8 +76,8 @@ var chartSpecs = map[string]map[string]any{
 }
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: sandboxImage},
-	"microvm":   {chart: "microvm", image: sandboxImage},
+	defaultType: {chart: defaultChart, image: sandboxImage, toolsets: defaultToolsets},
+	"microvm":   {chart: "microvm", image: sandboxImage, toolsets: defaultToolsets},
 }
 
 func chartValues(id string, pods Pods, typ sandboxType) (string, error) {

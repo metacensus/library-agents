@@ -34,6 +34,7 @@ const (
 	podTimeout     = 5 * time.Minute
 	typesChange    = "sandbox-types"
 	specChange     = "sandbox-type-spec"
+	toolsetsChange = "toolsets"
 	answersChange  = "holder-signals"
 )
 
@@ -112,6 +113,16 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	if !served {
 		deny(ctx, req.GetRequester(), "type not served")
 		return nil
+	}
+	// Checked against the recorded spec, so a redeploy that changes the type's
+	// toolsets never reaches an answered request.
+	if spec != nil && workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		for _, name := range req.GetToolsets() {
+			if !slices.Contains(spec.GetToolsets(), name) {
+				deny(ctx, req.GetRequester(), "toolset not served: "+name)
+				return nil
+			}
+		}
 	}
 	var id string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {

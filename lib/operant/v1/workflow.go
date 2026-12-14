@@ -27,6 +27,8 @@ const (
 	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
 	asleepPerRun = 24 * time.Hour
 	reminder     = "Stop by calling finish or quit."
+	// toolsetsChange sends the Def's toolset names with the Request.
+	toolsetsChange = "toolsets"
 )
 
 type run[C Charter, O proto.Message] struct {
@@ -169,10 +171,16 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	}
 
 	deadline := workflow.Now(ctx).Add(leaseWait)
-	err = sandboxv1.RequestExternal(ctx, orchestratorID, "", &sandboxv1.RequestInput{
-		Requester: r.me, TypeName: def.Sandbox,
-	})
-	if err != nil {
+	request := &sandboxv1.RequestInput{Requester: r.me, TypeName: def.Sandbox}
+	// Under a change, so a run recorded before it replays without the toolsets.
+	if workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		// Recorded once, so the Request a replay sends is the one first sent.
+		err = workflow.SideEffect(ctx, func(workflow.Context) any { return def.ToolsetNames() }).Get(&request.Toolsets)
+		if err != nil {
+			return err
+		}
+	}
+	if err := sandboxv1.RequestExternal(ctx, orchestratorID, "", request); err != nil {
 		return err
 	}
 	err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {

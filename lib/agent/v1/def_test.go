@@ -144,6 +144,12 @@ func TestDef_Offered(t *testing.T) {
 	}
 }
 
+func TestDef_ToolsetNames(t *testing.T) {
+	if got := (Def{Tools: []Toolset{Filesystem, Command}}).ToolsetNames(); !slices.Equal(got, []string{"filesystem", "command"}) {
+		t.Errorf("names %v, want filesystem and command in order", got)
+	}
+}
+
 func TestDef_Offered_skillTool(t *testing.T) {
 	def := Def{Skills: []Skill{NewSkill(skillFS("a", "does a")), NewSkill(skillFS("b", "does b"))}}
 	tool := def.Offered().GetTools()[0]

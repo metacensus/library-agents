@@ -149,6 +149,8 @@ func TestOperant_Workflow(t *testing.T) {
 		resume   *operantv1.Resume
 		leaseFor time.Duration // each grant's term; 25h, past a day asleep, when unset
 		assign   string        // the orchestrator's answer: "deny", "none", or the sandbox
+		// toolsetless runs as one recorded before the request carried toolsets.
+		toolsetless bool
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
 		unansweredAt int
 		replies      []*agentv1.CallModelOutput
@@ -414,6 +416,12 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType: "SandboxLeaseDenied",
 		},
 		{
+			name:        "error - a run recorded before toolsets requests without them",
+			assign:      "deny",
+			toolsetless: true,
+			wantErrType: "SandboxLeaseDenied",
+		},
+		{
 			name:        "error - no sandbox assigned in time",
 			assign:      "none",
 			wantErrType: "SandboxLeaseTimeout",
@@ -455,6 +463,11 @@ func TestOperant_Workflow(t *testing.T) {
 				tt.edit(&op)
 			}
 			Register(env, op)
+			wantToolsets := []string{"command"}
+			if tt.toolsetless {
+				env.OnGetVersion(toolsetsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+				wantToolsets = nil
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -484,7 +497,7 @@ func TestOperant_Workflow(t *testing.T) {
 			signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
 				requests++
 				req := arg.(*sandboxv1.RequestInput)
-				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != sandboxv1.Kind_KIND_UNSPECIFIED {
+				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != sandboxv1.Kind_KIND_UNSPECIFIED || !slices.Equal(req.GetToolsets(), wantToolsets) {
 					t.Errorf("requested %v", req)
 				}
 				switch tt.assign {

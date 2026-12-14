@@ -39,15 +39,19 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
-// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default.
+// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default, serving
+// the comma-separated SANDBOX_TYPE_<NAME>_TOOLSETS, command and filesystem by
+// default.
 func parseTypes(list string) (map[string]sandboxType, error) {
 	types := map[string]sandboxType{}
-	for _, name := range strings.Split(list, ",") {
-		name = strings.TrimSpace(name)
+	for _, name := range split(list) {
 		typ, ok := builtinTypes[name]
 		if !ok {
 			key := "SANDBOX_TYPE_" + strings.ToUpper(name)
-			typ = sandboxType{chart: cmp.Or(os.Getenv(key+"_CHART"), defaultChart), image: os.Getenv(key + "_IMAGE"), sidecarImage: os.Getenv(key + "_SIDECAR_IMAGE")}
+			typ = sandboxType{chart: cmp.Or(os.Getenv(key+"_CHART"), defaultChart), image: os.Getenv(key + "_IMAGE"), sidecarImage: os.Getenv(key + "_SIDECAR_IMAGE"), toolsets: defaultToolsets}
+			if toolsets := os.Getenv(key + "_TOOLSETS"); toolsets != "" {
+				typ.toolsets = split(toolsets)
+			}
 			if typ.image == "" {
 				return nil, fmt.Errorf("SANDBOX_TYPES: %q is not built in and %s_IMAGE is unset", name, key)
 			}
@@ -58,6 +62,14 @@ func parseTypes(list string) (map[string]sandboxType, error) {
 		types[name] = typ
 	}
 	return types, nil
+}
+
+func split(list string) []string {
+	names := strings.Split(list, ",")
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
+	}
+	return names
 }
 
 func RegisterWorkflows(w worker.Worker, workflows Workflows) {

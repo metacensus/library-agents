@@ -56,7 +56,7 @@ service Sandboxes {
   }
 
   // Request asks for a new sandbox, denied when the worker does not list its
-  // type.
+  // type or the type does not serve one of its toolsets.
   rpc Request(RequestInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }
@@ -136,11 +136,13 @@ message SandboxInput {
 }
 
 // TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
-// and the image its sidecar runs, the worker's sidecar image if empty.
+// the image its sidecar runs, the worker's sidecar image if empty, and the
+// toolsets its sidecar serves.
 message TypeSpec {
   string chart = 1;
   string image = 2;
   string sidecar_image = 3;
+  repeated string toolsets = 4;
 }
 
 message RequestInput {
@@ -152,6 +154,9 @@ message RequestInput {
   reserved "type";
   // type_name is a type the sandboxes worker serves; unset is container.
   string type_name = 5;
+  // toolsets are the requester's Def's, each one the type must serve; empty
+  // is unchecked.
+  repeated string toolsets = 6;
 }
 
 message LeaseRequestInput {

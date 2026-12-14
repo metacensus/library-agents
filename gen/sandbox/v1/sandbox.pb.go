@@ -315,12 +315,14 @@ func (x *SandboxInput) GetSpec() *TypeSpec {
 }
 
 // TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
-// and the image its sidecar runs, the worker's sidecar image if empty.
+// the image its sidecar runs, the worker's sidecar image if empty, and the
+// toolsets its sidecar serves.
 type TypeSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chart         string                 `protobuf:"bytes,1,opt,name=chart,proto3" json:"chart,omitempty"`
 	Image         string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
 	SidecarImage  string                 `protobuf:"bytes,3,opt,name=sidecar_image,json=sidecarImage,proto3" json:"sidecar_image,omitempty"`
+	Toolsets      []string               `protobuf:"bytes,4,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -376,12 +378,22 @@ func (x *TypeSpec) GetSidecarImage() string {
 	return ""
 }
 
+func (x *TypeSpec) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
+}
+
 type RequestInput struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Requester *Identity              `protobuf:"bytes,1,opt,name=requester,proto3" json:"requester,omitempty"`
 	Kind      Kind                   `protobuf:"varint,3,opt,name=kind,proto3,enum=sandbox.v1.Kind" json:"kind,omitempty"`
 	// type_name is a type the sandboxes worker serves; unset is container.
-	TypeName      string `protobuf:"bytes,5,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	TypeName string `protobuf:"bytes,5,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	// toolsets are the requester's Def's, each one the type must serve; empty
+	// is unchecked.
+	Toolsets      []string `protobuf:"bytes,6,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -435,6 +447,13 @@ func (x *RequestInput) GetTypeName() string {
 		return x.TypeName
 	}
 	return ""
+}
+
+func (x *RequestInput) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
 }
 
 type LeaseRequestInput struct {
@@ -775,15 +794,17 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1b\n" +
 	"\ttype_name\x18\x04 \x01(\tR\btypeName\x12(\n" +
-	"\x04spec\x18\x05 \x01(\v2\x14.sandbox.v1.TypeSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"[\n" +
+	"\x04spec\x18\x05 \x01(\v2\x14.sandbox.v1.TypeSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"w\n" +
 	"\bTypeSpec\x12\x14\n" +
 	"\x05chart\x18\x01 \x01(\tR\x05chart\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12#\n" +
-	"\rsidecar_image\x18\x03 \x01(\tR\fsidecarImage\"\x9f\x01\n" +
+	"\rsidecar_image\x18\x03 \x01(\tR\fsidecarImage\x12\x1a\n" +
+	"\btoolsets\x18\x04 \x03(\tR\btoolsets\"\xbb\x01\n" +
 	"\fRequestInput\x122\n" +
 	"\trequester\x18\x01 \x01(\v2\x14.sandbox.v1.IdentityR\trequester\x12$\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x10.sandbox.v1.KindR\x04kind\x12\x1b\n" +
-	"\ttype_name\x18\x05 \x01(\tR\btypeNameJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\x06assetsR\x04type\"m\n" +
+	"\ttype_name\x18\x05 \x01(\tR\btypeName\x12\x1a\n" +
+	"\btoolsets\x18\x06 \x03(\tR\btoolsetsJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\x06assetsR\x04type\"m\n" +
 	"\x11LeaseRequestInput\x122\n" +
 	"\trequester\x18\x01 \x01(\v2\x14.sandbox.v1.IdentityR\trequester\x12$\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x10.sandbox.v1.ModeR\x04mode\"G\n" +

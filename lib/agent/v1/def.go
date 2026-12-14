@@ -92,6 +92,15 @@ func (d Def) Validate() error {
 	return nil
 }
 
+// ToolsetNames are what its sandbox type must serve.
+func (d Def) ToolsetNames() []string {
+	var names []string
+	for _, set := range d.Tools {
+		names = append(names, set.Name)
+	}
+	return names
+}
+
 func (d Def) Offered() *agentv1.Tools {
 	offered := &agentv1.Tools{}
 	for _, set := range d.Tools {

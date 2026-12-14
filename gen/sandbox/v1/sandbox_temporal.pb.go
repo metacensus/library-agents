@@ -116,7 +116,7 @@ type SandboxesClient interface {
 	LeaseRequest(ctx context.Context, workflowID string, runID string, signal *LeaseRequestInput) error
 
 	// Request asks for a new sandbox, denied when the worker does not list its
-	// type.
+	// type or the type does not serve one of its toolsets.
 	Request(ctx context.Context, workflowID string, runID string, signal *RequestInput) error
 
 	// SandboxAssign answers a holder's Request: the sandbox to lease.
@@ -379,7 +379,7 @@ func (c *sandboxesClient) LeaseRequest(ctx context.Context, workflowID string, r
 }
 
 // Request asks for a new sandbox, denied when the worker does not list its
-// type.
+// type or the type does not serve one of its toolsets.
 func (c *sandboxesClient) Request(ctx context.Context, workflowID string, runID string, signal *RequestInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, RequestSignalName, signal)
 }
@@ -942,7 +942,7 @@ type SandboxOrchestratorRun interface {
 	Terminate(ctx context.Context, reason string, details ...interface{}) error
 
 	// Request asks for a new sandbox, denied when the worker does not list its
-	// type.
+	// type or the type does not serve one of its toolsets.
 	Request(ctx context.Context, req *RequestInput) error
 }
 
@@ -983,7 +983,7 @@ func (r *sandboxOrchestratorRun) Terminate(ctx context.Context, reason string, d
 }
 
 // Request asks for a new sandbox, denied when the worker does not list its
-// type.
+// type or the type does not serve one of its toolsets.
 func (r *sandboxOrchestratorRun) Request(ctx context.Context, req *RequestInput) error {
 	return r.client.Request(ctx, r.ID(), "", req)
 }
@@ -2167,13 +2167,13 @@ func (s *RequestSignal) Select(sel workflow.Selector, fn func(*RequestInput)) wo
 }
 
 // Request asks for a new sandbox, denied when the worker does not list its
-// type.
+// type or the type does not serve one of its toolsets.
 func RequestExternal(ctx workflow.Context, workflowID string, runID string, req *RequestInput) error {
 	return RequestExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
 // Request asks for a new sandbox, denied when the worker does not list its
-// type.
+// type or the type does not serve one of its toolsets.
 func RequestExternalAsync(ctx workflow.Context, workflowID string, runID string, req *RequestInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, RequestSignalName, req)
 }

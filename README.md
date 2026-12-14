@@ -27,7 +27,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART`, `_SIDECAR_IMAGE` and `_TOOLSETS` among them.
 - Charts `sandbox` and `microvm`.
 
 ## What an image promises
@@ -70,6 +70,8 @@ An `agent.Def` offers it beside the library's: `Tools: []agent.Toolset{agent.Com
 ```go
 fx.New(workers.Module, sidecar.Module, fx.Invoke(count.RegisterActivities)).Run()
 ```
+
+The type that sidecar serves lists the toolset in `SANDBOX_TYPE_<NAME>_TOOLSETS`, comma-separated: `SANDBOX_TYPE_APP_TOOLSETS=command,filesystem,count`. Unset, and for the built-in types, it is `command,filesystem`. The orchestrator denies a request whose Def offers a toolset its type does not list, with `toolset not served: <name>`.
 
 ## Building
 

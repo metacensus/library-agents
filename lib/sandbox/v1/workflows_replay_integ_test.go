@@ -31,18 +31,23 @@ import (
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
-// Each history's holder leases a sandbox of the type it names, and configured-type's
-// is one the replayer does not serve.
+// Each history's holder leases a sandbox by its request, and another is denied
+// by its own. configured-type's holder asks for a type the replayer does not
+// serve, and toolset-denied's other for a toolset its type lacks.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	for name, typeName := range map[string]string{"holder-signals": "", "configured-type": "app"} {
-		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, typeName) })
+	for name, requests := range map[string][2]*pb.RequestInput{
+		"holder-signals":  {{}, {TypeName: "microvm"}},
+		"configured-type": {{TypeName: "app"}, {TypeName: "microvm"}},
+		"toolset-denied":  {{Toolsets: []string{"command", "filesystem"}}, {Toolsets: []string{"command", "count"}}},
+	} {
+		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, requests[0], requests[1]) })
 	}
 }
 
-func recordSandboxes(t *testing.T, name, typeName string) {
+func recordSandboxes(t *testing.T, name string, held, denied *pb.RequestInput) {
 	orchestratorFile := filepath.Join("testdata/replay/SandboxOrchestrator", name+".json")
 	sandboxFile := filepath.Join("testdata/replay/Sandbox", name+".json")
 	_, orchestratorErr := os.Stat(orchestratorFile)
@@ -101,8 +106,9 @@ func recordSandboxes(t *testing.T, name, typeName string) {
 		}
 	}
 
-	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder, TypeName: typeName})
-	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: other, TypeName: "microvm"})
+	held.Requester, denied.Requester = holder, other
+	signal(orchestrator.ID(), pb.RequestSignalName, held)
+	signal(orchestrator.ID(), pb.RequestSignalName, denied)
 	var assign pb.SandboxAssignInput
 	if err := converter.GetDefaultDataConverter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
 		t.Fatal(err)

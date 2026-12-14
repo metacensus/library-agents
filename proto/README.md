@@ -654,7 +654,7 @@ go_name: Leases</pre></td>
 
 <pre>
 Request asks for a new sandbox, denied when the worker does not list its
-type.
+type or the type does not serve one of its toolsets.
 </pre>
 
 **Input:** [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
@@ -677,6 +677,15 @@ go_name: Kind</pre></td>
 <td><pre>
 json_name: requester
 go_name: Requester</pre></td>
+</tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+toolsets are the requester's Def's, each one the type must serve; empty
+is unchecked.<br>
+
+json_name: toolsets
+go_name: Toolsets</pre></td>
 </tr><tr>
 <td>type_name</td>
 <td>string</td>
@@ -2518,6 +2527,15 @@ go_name: Kind</pre></td>
 json_name: requester
 go_name: Requester</pre></td>
 </tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+toolsets are the requester's Def's, each one the type must serve; empty
+is unchecked.<br>
+
+json_name: toolsets
+go_name: Toolsets</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -3085,7 +3103,8 @@ go_name: State</pre></td>
 
 <pre>
 TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
-and the image its sidecar runs, the worker's sidecar image if empty.
+the image its sidecar runs, the worker's sidecar image if empty, and the
+toolsets its sidecar serves.
 </pre>
 
 <table>
@@ -3112,6 +3131,12 @@ go_name: Image</pre></td>
 <td><pre>
 json_name: sidecarImage
 go_name: SidecarImage</pre></td>
+</tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+json_name: toolsets
+go_name: Toolsets</pre></td>
 </tr>
 </table>
 
