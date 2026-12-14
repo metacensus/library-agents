@@ -33,6 +33,7 @@ const (
 	infraQueue     = "infra"
 	podTimeout     = 5 * time.Minute
 	typesChange    = "sandbox-types"
+	specChange     = "sandbox-type-spec"
 	answersChange  = "holder-signals"
 )
 
@@ -101,13 +102,10 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	typ := cmp.Or(req.GetTypeName(), defaultType)
 	// A run that served before the gate serves containers alone until it continues as new.
 	served := typ == defaultType
+	var spec *pb.TypeSpec
 	if workflow.GetVersion(ctx, typesChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
-		// Recorded, so a worker redeployed with other types replays this run's answers.
-		serves := func(workflow.Context) any {
-			_, ok := o.types[typ]
-			return ok
-		}
-		if err := workflow.SideEffect(ctx, serves).Get(&served); err != nil {
+		var err error
+		if served, spec, err = o.serves(ctx, typ); err != nil {
 			return err
 		}
 	}
@@ -119,7 +117,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {
 		return err
 	}
-	input := &pb.SandboxInput{SandboxId: id, TypeName: typ}
+	input := &pb.SandboxInput{SandboxId: id, TypeName: typ, Spec: spec}
 	var run interface {
 		WaitStart(workflow.Context) (*workflow.Execution, error)
 	}
@@ -144,6 +142,29 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	return nil
 }
 
+// serves is recorded, so a worker redeployed with other types replays this
+// run's answers. Past specChange it records the type's spec, which its sandbox
+// renders whatever types its worker then serves.
+func (o *orchestrator) serves(ctx workflow.Context, typ string) (bool, *pb.TypeSpec, error) {
+	if workflow.GetVersion(ctx, specChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		var served bool
+		err := workflow.SideEffect(ctx, func(workflow.Context) any {
+			_, ok := o.types[typ]
+			return ok
+		}).Get(&served)
+		return served, nil, err
+	}
+	var spec *pb.TypeSpec
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		t, ok := o.types[typ]
+		if !ok {
+			return (*pb.TypeSpec)(nil)
+		}
+		return t.spec()
+	}).Get(&spec)
+	return spec != nil, spec, err
+}
+
 type pod struct {
 	input    *pb.SandboxInput
 	typ      sandboxType
@@ -152,14 +173,18 @@ type pod struct {
 	pods     Pods
 }
 
-// newPod resolves its type from the served types, or a built-in, so a sandbox
-// outlives a redeploy that stops serving a built-in.
+// newPod renders its input's spec. Started without one, it resolves its type
+// from the served types, or a built-in, so a sandbox outlives a redeploy that
+// stops serving a built-in.
 func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal, pods Pods, types map[string]sandboxType) (pod, error) {
 	if input.GetSandboxId() == "" {
 		return pod{}, errors.New("sandbox_id is required")
 	}
+	typ, ok := typeOf(input.GetSpec()), input.GetSpec() != nil
 	name := cmp.Or(input.GetTypeName(), defaultType)
-	typ, ok := types[name]
+	if !ok {
+		typ, ok = types[name]
+	}
 	if !ok {
 		typ, ok = builtinTypes[name]
 	}
