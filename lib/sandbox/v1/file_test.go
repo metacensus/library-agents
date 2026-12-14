@@ -18,13 +18,18 @@ import (
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-// gnuTools skips where realpath is not GNU's, as on macOS: the scripts run
-// on the sandbox image's GNU tools.
+// gnuTools skips where realpath is not GNU's, as on macOS, and fails in CI:
+// the scripts run on the sandbox image's GNU tools.
 func gnuTools(t *testing.T) {
 	t.Helper()
-	if exec.Command("realpath", "-ms", "--", "/").Run() != nil {
-		t.Skip("the Filesystem scripts need GNU realpath, as the sandbox image has")
+	if exec.Command("realpath", "-ms", "--", "/").Run() == nil {
+		return
 	}
+	const why = "the Filesystem scripts need GNU realpath, as the sandbox image has"
+	if os.Getenv("CI") != "" {
+		t.Fatal(why)
+	}
+	t.Skip(why)
 }
 
 // binary holds every byte value, NUL and invalid UTF-8 among them.
