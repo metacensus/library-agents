@@ -136,9 +136,11 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: false
-          # QEMU's arm64 layers are slow to rebuild.
+          # QEMU's arm64 layers are slow to rebuild. The weekly run builds cold,
+          # so the images take fresh packages.
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
           cache-from: type=gha,scope=${{ matrix.image }}
+          no-cache: ${{ github.event_name == 'schedule' }}
       # Same builder, so this reuses the amd64 layers built above.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

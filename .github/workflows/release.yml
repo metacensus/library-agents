@@ -126,8 +126,11 @@ jobs:
           CONTENT_TAG: ${{ steps.tags.outputs.content }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
+          # buildx may be a plugin under the old config, so the new one keeps it.
+          plugins=${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins
           DOCKER_CONFIG=$(mktemp -d)
           export DOCKER_CONFIG
+          [ ! -d "$plugins" ] || ln -s "$plugins" "$DOCKER_CONFIG/cli-plugins"
           for tag in "$TAG" $CONTENT_TAG; do
             manifest=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$tag" --format '{{json .Manifest}}')
             [ "$(jq -r .digest <<<"$manifest")" = "$DIGEST" ] || { echo "$IMAGE:$tag is not $DIGEST" >&2; exit 1; }
