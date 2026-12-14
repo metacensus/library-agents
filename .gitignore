@@ -4,4 +4,3 @@
 /bin/
 .bin/
 *.local.env
-.dev/
