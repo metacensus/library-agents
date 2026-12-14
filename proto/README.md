@@ -92,6 +92,7 @@
     - [sandbox.v1.SendInput](#sandbox-v1-sendinput)
     - [sandbox.v1.StopArgs](#sandbox-v1-stopargs)
     - [sandbox.v1.StopResult](#sandbox-v1-stopresult)
+    - [sandbox.v1.TypeSpec](#sandbox-v1-typespec)
     - [sandbox.v1.WriteArgs](#sandbox-v1-writeargs)
     - [sandbox.v1.WriteInput](#sandbox-v1-writeinput)
     - [sandbox.v1.WriteResult](#sandbox-v1-writeresult)
@@ -489,6 +490,15 @@ requester owns it, and denied otherwise.
 json_name: sandboxId
 go_name: SandboxId</pre></td>
 </tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -545,6 +555,15 @@ even while a write waits.
 <td><pre>
 json_name: sandboxId
 go_name: SandboxId</pre></td>
+</tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
 </tr><tr>
 <td>type_name</td>
 <td>string</td>
@@ -2739,6 +2758,15 @@ go_name: SandboxId</pre></td>
 json_name: sandboxId
 go_name: SandboxId</pre></td>
 </tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -3047,6 +3075,43 @@ go_name: Output</pre></td>
 <td><pre>
 json_name: state
 go_name: State</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-typespec"></a>
+### sandbox.v1.TypeSpec
+
+<pre>
+TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
+and the image its sidecar runs, the worker's sidecar image if empty.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>chart</td>
+<td>string</td>
+<td><pre>
+json_name: chart
+go_name: Chart</pre></td>
+</tr><tr>
+<td>image</td>
+<td>string</td>
+<td><pre>
+json_name: image
+go_name: Image</pre></td>
+</tr><tr>
+<td>sidecar_image</td>
+<td>string</td>
+<td><pre>
+json_name: sidecarImage
+go_name: SidecarImage</pre></td>
 </tr>
 </table>
 
