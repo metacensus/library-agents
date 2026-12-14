@@ -11,14 +11,14 @@ on:
 permissions:
   contents: read
 
-# A running release is never cancelled. A newer tag replaces one still
-# pending, so push one tag at a time.
+# A newer tag replaces one still pending, so push one tag at a time.
 concurrency:
   group: release
   cancel-in-progress: false
 
 # A Go module publishes by tag alone, so this runs after the tag is public: it
-# re-runs the gate at the tagged commit and reports whether that commit passes.
+# re-runs the gate at the tagged commit, pushes the images, and checks that the
+# proxy serves the module.
 jobs:
   verify:
     name: Verify
@@ -75,8 +75,11 @@ jobs:
             ref=$(sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
             [ "${ref%:*}" = docker.io/metacensus/sandbox-base ] || { echo "sandboxImage is '$ref'" >&2; exit 1; }
             content=${ref##*:}
-            if docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" >/dev/null 2>&1; then
+            if out=$(docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" 2>&1); then
               content=
+            elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
+              echo "$out" >&2
+              exit 1
             fi
           fi
           {
