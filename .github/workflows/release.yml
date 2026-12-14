@@ -9,8 +9,8 @@ on:
 permissions:
   contents: read
 
-# A Go module publishes by tag alone; the release re-runs the gate at the
-# tagged commit so a consumer never pins a version that did not pass it.
+# A Go module publishes by tag alone, so this runs after the tag is public: it
+# re-runs the gate at the tagged commit and reports whether that commit passes.
 jobs:
   verify:
     name: Verify
