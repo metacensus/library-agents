@@ -19,7 +19,6 @@ import (
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-// Prepare puts the Charter in afterInput; the Agent writes afterOutput.
 const (
 	afterInput  = "/workspace/input.txt"
 	afterOutput = "/workspace/output.txt"
@@ -36,7 +35,6 @@ var (
 	afterRuns = map[string]*afterRun{}
 )
 
-// record notes what fn adds, once: a workflow task replayed records nothing.
 func record(ctx workflow.Context, fn func(*afterRun)) {
 	if workflow.IsReplaying(ctx) {
 		return
@@ -59,9 +57,6 @@ func recorded(id string) afterRun {
 	return afterRun{}
 }
 
-// afterOperant puts its Charter's Scope in its sandbox, and After gets the
-// artifact the Agent made of it. Its model is the harness's, served as
-// provider scripted.
 func afterOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 	return operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: "after",
@@ -110,7 +105,6 @@ func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesANewSandbox(t *testin
 	if len(second.prepared) != 2 || second.prepared[1] == second.prepared[0] {
 		t.Fatalf("Prepare ran on %q, want a second, different sandbox", second.prepared)
 	}
-	// After reads what the Agent made of Prepare's file on the new sandbox.
 	if !slices.Equal(second.got, []string{"HELLO", "HELLO"}) {
 		t.Errorf("After got %q, want HELLO each finish", second.got)
 	}

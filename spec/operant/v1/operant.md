@@ -129,9 +129,9 @@ skill(name: string, file?: Path) -> {output: string}
 ## Conventions
 
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
-- The Result is set once After returns nil, and the lease is then released, as it is on quit; the sandbox expires on its grace
+- The Result is set once After returns nil; a released sandbox expires on its grace
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
-- Each run reads a `workflow.GetVersion` change once, at its start: a run started before the change keeps its lease, asleep too, and runs no After, until it continues as new
+- Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease when `release-on-finish` deploys keeps its lease, asleep too, and runs no After, until it continues as new
 
 ## Possible Additions
 

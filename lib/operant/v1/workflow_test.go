@@ -157,7 +157,7 @@ func TestOperant_Workflow(t *testing.T) {
 		edit    func(*testOperant)
 		charter string // charterJSON when empty
 		resume  *operantv1.Resume
-		// oldVersion runs as a run started before the release.
+		// oldVersion runs as a run past its first lease before release-on-finish.
 		oldVersion bool
 		leaseFor   time.Duration // each grant's term; 25h, past a day asleep, when unset
 		assign     string        // the orchestrator's answer: "deny", "none", or the sandbox
@@ -315,7 +315,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Output: finished("again").GetOutput()},
 		},
 		{
-			name:       "success - a run started before the release runs no After, and renews its lease while asleep",
+			name:       "success - a run past its first lease before release-on-finish runs no After, and renews its lease while asleep",
 			edit:       func(op *testOperant) { op.After = refuseFirst },
 			oldVersion: true,
 			leaseFor:   6 * time.Hour,
@@ -433,6 +433,29 @@ func TestOperant_Workflow(t *testing.T) {
 			after:             11*time.Minute + 30*time.Second,
 			wantResult:        &operantv1.Result{Quit: "second"},
 			wantLeaseRequests: 3,
+			wantRelets:        1,
+			wantSteps:         []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a stale grant landing after the new lease's grant answers none of its renewals",
+			edit: func(op *testOperant) {
+				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return workflow.Sleep(ctx, 11*time.Minute)
+				}
+			},
+			// sb-1's renewal is due at 10m and answered at 14m, after its
+			// release at 11m and sb-2's grant at 11m30s. sb-2's renewal, due
+			// at 21m30s, waits past that stale grant for its own.
+			leaseFor:   15 * time.Minute,
+			grantAfter: map[int]time.Duration{2: 4 * time.Minute},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:             11*time.Minute + 30*time.Second,
+			wantResult:        &operantv1.Result{Quit: "second"},
+			wantLeaseRequests: 4,
 			wantRelets:        1,
 			wantSteps:         []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 		},

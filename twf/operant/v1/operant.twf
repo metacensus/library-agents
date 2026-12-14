@@ -17,8 +17,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	signal SandboxAssign(id: SandboxId):
 		assigned = id
 
-	signal SandboxLeaseGrant(granted: Lease):
-		lease = granted
+	signal SandboxLeaseGrant(grant: Lease):
+		granted = grant
 
 	signal SandboxLeaseDeny(reason: Reason):
 		denied = reason
@@ -46,12 +46,17 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				close fail(LeaseTimeout{"no sandbox assigned"})
 		signal sandbox.Sandbox.LeaseRequest(workflow.id, null)
 			id: "sandbox/{assigned}"
-		await one:
-			signal SandboxLeaseGrant:
-			signal SandboxLeaseDeny:
-				close fail(denied)
-			timer(deadline - workflow.now()):
-				close fail(LeaseTimeout{"no answer to the lease request"})
+		lease = null
+		for (lease == null):
+			await one:
+				signal SandboxLeaseGrant:
+					# A grant from a released sandbox is not this lease's answer.
+					if (granted.sandboxId == assigned):
+						lease = granted
+				signal SandboxLeaseDeny:
+					close fail(denied)
+				timer(deadline - workflow.now()):
+					close fail(LeaseTimeout{"no answer to the lease request"})
 		set leased
 		prepared = false
 		# Recorded once, so a new definition never reaches a run in flight.
@@ -64,9 +69,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		running = false
 		result = null
 	else:
-		# Null while asleep after a release.
 		lease = resume.lease
 		if (lease != null):
+			assigned = lease.sandboxId
 			set leased
 		provider = resume.agent.provider
 		model = resume.agent.model
@@ -80,8 +85,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		running = resume.running
 		result = resume.result
 		prepared = true
-	# pseudo-twf: workflow.GetVersion, read once per run: a run started before it keeps its lease,
-	# asleep too, and runs no After, until it continues as new.
+	# pseudo-twf: workflow.GetVersion, read once per run.
 	releases = workflow.getVersion("release-on-finish") == 1
 
 	await one:
@@ -100,9 +104,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						timer(1d):
 							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
 
-				# Woken after a release: a new sandbox of the definition's type, prepared again.
 				if (lease == null):
-					# pseudo-twf: requested, assigned and granted as at the start, failing as the start fails.
+					# pseudo-twf: requested, assigned and granted as at the start, its grant naming the
+					# sandbox assigned, failing as the start fails.
 					lease = leaseSandbox(definition.agent.sandbox)
 					set leased
 					cwd = ""
@@ -249,18 +253,21 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					unset leased
 		await all:
 			for:
-				# pseudo-twf: each lease's renewals run on a context the release cancels; a run started
-				# before the change renews on the run's own, never released.
 				await leased
 				await timer(lease.expiry - lease.renewBefore - workflow.now())
 				signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)
 					id: "sandbox/{lease.sandboxId}"
-				await one:
-					signal SandboxLeaseGrant:
-					signal SandboxLeaseDeny:
-						close fail(denied)
-					timer(lease.renewBefore):
-						close fail(LeaseTimeout{"no answer to the lease request"})
+				renewBy = workflow.now() + lease.renewBefore
+				renewed = lease
+				for (lease == renewed):
+					await one:
+						signal SandboxLeaseGrant:
+							if (granted.sandboxId == assigned):
+								lease = granted
+						signal SandboxLeaseDeny:
+							close fail(denied)
+						timer(renewBy - workflow.now()):
+							close fail(LeaseTimeout{"no answer to the lease request"})
 
 	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)

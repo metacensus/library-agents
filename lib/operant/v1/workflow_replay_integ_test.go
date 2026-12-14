@@ -229,25 +229,23 @@ func TestOperant_Record(t *testing.T) {
 			}
 			// Get follows continue-as-new; the history recorded is this run's.
 			started := c.GetWorkflow(ctx, run.GetID(), run.GetRunID())
-			// lend answers the n-th request for a sandbox with id, and its lease.
-			lend := func(n int, id string) {
+			// assign and grant answer the n-th request for a sandbox, and for a lease.
+			assign := func(n int, id string) {
 				asked(t, c, run, sandboxv1.RequestSignalName, n)
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: id}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			grant := func(n int, id string) {
 				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(id, time.Hour)}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if tt.resumed {
-				asked(t, c, run, sandboxv1.LeaseRequestSignalName, 1)
-				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(sandboxID, time.Hour)}); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				lend(1, sandboxID)
+			if !tt.resumed {
+				assign(1, sandboxID)
 			}
+			grant(1, sandboxID)
 			if tt.message != "" {
 				resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
@@ -255,7 +253,8 @@ func TestOperant_Record(t *testing.T) {
 				}
 			}
 			if tt.relet {
-				lend(2, "sb-2")
+				assign(2, "sb-2")
+				grant(2, "sb-2")
 			}
 			resulted(t, c, run, tt.want)
 			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
