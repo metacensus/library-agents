@@ -90,20 +90,13 @@ func TestChartValues(t *testing.T) {
 	}
 }
 
-// A relative Put or Get path is under /workspace only while every chart runs
-// the sandbox container there.
+// Relative Put and Get paths are under /workspace only while every chart's
+// sandbox container runs there.
 func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
-	entries, err := fs.ReadDir(charts.FS, ".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		t.Run(e.Name(), func(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
 			var dirs []string
-			for _, r := range renderChart(t, sandboxType{chart: e.Name(), image: sandboxImage}, "sb-1", Pods{}) {
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, "sb-1", Pods{}) {
 				var pod corev1.Pod
 				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
 					t.Fatal(err)
@@ -115,7 +108,7 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 				}
 			}
 			if !slices.Equal(dirs, []string{"/workspace"}) {
-				t.Errorf("the sandbox container's workingDir is %q, want one /workspace", dirs)
+				t.Errorf("sandbox workingDirs are %q, want [/workspace]", dirs)
 			}
 		})
 	}
