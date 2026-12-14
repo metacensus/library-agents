@@ -5,6 +5,8 @@ import (
 	"maps"
 
 	"sigs.k8s.io/yaml"
+
+	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 const (
@@ -52,6 +54,14 @@ type sandboxType struct {
 	chart        string
 	image        string
 	sidecarImage string
+}
+
+func (t sandboxType) spec() *pb.TypeSpec {
+	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage}
+}
+
+func typeOf(spec *pb.TypeSpec) sandboxType {
+	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage()}
 }
 
 var chartSpecs = map[string]map[string]any{
