@@ -89,7 +89,7 @@ test-integration: sandbox-image
 	@docker build -t $(NODE_IMAGE) e2e/harness
 	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) SANDBOX_IMAGE=$(SANDBOX_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
 
-## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this Linux host with KVM
+## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
 kata-fc:
 	@test "$$(uname -m)" = x86_64 || { echo "kata-fc installs Kata's amd64 build; this host is $$(uname -m)"; exit 1; }
@@ -125,9 +125,9 @@ lint: lint-proto-check install-tools-lint vet
 	@$(TOOL_PATH) golangci-lint run ./...
 
 ## check — proto and mock freshness, twf, helm lint, tidy, lint, unit tests
-check: lint tidy-check gen
+check: gen lint tidy-check
 	@git diff --exit-code -- gen proto mocks || (echo 'generated code dirty; run make gen' && exit 1)
-	@test -z "$$(git ls-files --others --exclude-standard -- gen proto mocks | tee /dev/stderr)" || (echo 'generated code untracked; git add it' && exit 1)
+	@test -z "$$(git ls-files --others --exclude-standard -- gen proto mocks | tee /dev/stderr)" || (echo 'untracked files under gen, proto or mocks; git add them' && exit 1)
 	@npx -y @temporal-architect/twf@$(TWF_VERSION) check twf
 	@helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
 	@go test ./...
