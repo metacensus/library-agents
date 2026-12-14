@@ -16,6 +16,7 @@ updates:
       - /cmd/workers/infra
       - /cmd/workers/sandboxes
       - /cmd/workers/sidecar
+      - /e2e/harness
     schedule:
       interval: weekly
     groups:

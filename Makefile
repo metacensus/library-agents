@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image docker-build tidy-check lint check release
+.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build tidy-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -16,6 +16,7 @@ endif
 
 GOLANGCI_LINT_VERSION := v2.14.0
 TWF_VERSION := 0.16.0
+KATA_VERSION := 4.3.1
 
 WORKERS := sandboxes infra sidecar
 
@@ -52,6 +53,7 @@ lint-proto-check: install-tools-gen
 ## breaking — buf breaking against origin/main
 # buf refuses a ref with no protos, so nothing breaks until main has some.
 breaking: install-tools-gen
+	@git rev-parse --verify -q origin/main >/dev/null || { echo 'origin/main not fetched'; exit 1; }
 	@if git ls-tree -d --name-only origin/main proto | grep -q .; then \
 		$(TOOL_PATH) buf breaking --against '.git#ref=origin/main'; \
 	else echo 'origin/main has no protos; nothing to break'; fi
@@ -75,6 +77,30 @@ test-race:
 ## sandbox-image — build the image sandboxes run commands in
 sandbox-image:
 	@docker build -t $(SANDBOX_IMAGE) - < lib/sandbox/v1/Dockerfile
+
+## test-integration — tests that start their own dependencies in containers, against the images built here
+# Tagged per checkout, so worktrees testing at once never load each other's images.
+test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
+test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
+test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
+test-integration: sandbox-image
+	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
+	@docker build -t $(NODE_IMAGE) e2e/harness
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) SANDBOX_IMAGE=$(SANDBOX_IMAGE) NODE_IMAGE=$(NODE_IMAGE) GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test -tags=integration -count=1 -timeout 15m ./...
+
+## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this Linux host with KVM
+# Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
+kata-fc:
+	@sudo dmsetup ls | awk '/^kata-pool-snap-/ { print $$1 }' | xargs -r sudo dmsetup remove
+	@if sudo dmsetup status kata-pool >/dev/null 2>&1; then sudo dmsetup remove kata-pool; fi
+	@for f in data meta; do sudo losetup -j /var/lib/kata-pool/$$f | cut -d: -f1 | xargs -r sudo losetup -d && sudo rm -f /var/lib/kata-pool/$$f || exit 1; done
+	@sudo mkdir -p /var/lib/kata-pool && \
+		sudo truncate -s 10G /var/lib/kata-pool/data && sudo truncate -s 1G /var/lib/kata-pool/meta && \
+		data=$$(sudo losetup --find --show /var/lib/kata-pool/data) && meta=$$(sudo losetup --find --show /var/lib/kata-pool/meta) && \
+		sudo dmsetup create kata-pool --table "0 $$(sudo blockdev --getsz $$data) thin-pool $$meta $$data 128 32768 1 skip_block_zeroing"
+	@curl -fsSL https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-go-static-$(KATA_VERSION)-amd64.tar.zst \
+		| zstd -dc | sudo tar -x -C /
+	@sudo install -D -m 644 e2e/harness/kata.toml /opt/kata/share/defaults/kata-containers/config.d/50-user-overrides.toml
 
 ## docker-build — build the worker images for this machine
 docker-build:
