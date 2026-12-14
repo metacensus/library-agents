@@ -9,17 +9,16 @@ import (
 )
 
 // Command runs processes in the sandbox (spec/sandbox/v1/command-toolset.md).
-// It keeps each process's cursor under its own name, and the working
-// directory under CwdKey.
-var Command = load("command", map[string]bound{
-	"run":       bind(run),
-	"output":    bind(output),
-	"send":      bind(send),
-	"stop":      bind(stop),
+var Command = load(commandName, map[string]bound{
+	"run":       bind(run, "command"),
+	"output":    bind(output, "process"),
+	"send":      bind(send, "process"),
+	"stop":      bind(stop, "process"),
 	"processes": bind(processes),
 })
 
-const cursorsKey = "command"
+// commandName is Command's name, and the key of its cursors.
+const commandName = "command"
 
 func run(ctx workflow.Context, s *Session, args *sandboxv1.RunArgs) (*agentv1.ToolOutput, error) {
 	cwd, err := workingDirectory(s)
@@ -38,7 +37,7 @@ func run(ctx workflow.Context, s *Session, args *sandboxv1.RunArgs) (*agentv1.To
 		return nil, err
 	}
 	c.Cursors[r.GetProcess()] = r.GetCursor()
-	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(cursorsKey, c)
+	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(commandName, c)
 }
 
 func output(ctx workflow.Context, s *Session, args *sandboxv1.OutputArgs) (*agentv1.ToolOutput, error) {
@@ -51,7 +50,7 @@ func output(ctx workflow.Context, s *Session, args *sandboxv1.OutputArgs) (*agen
 		return nil, err
 	}
 	c.Cursors[args.GetProcess()] = r.GetCursor()
-	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(cursorsKey, c)
+	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(commandName, c)
 }
 
 func send(ctx workflow.Context, s *Session, args *sandboxv1.SendArgs) (*agentv1.ToolOutput, error) {
@@ -64,7 +63,7 @@ func send(ctx workflow.Context, s *Session, args *sandboxv1.SendArgs) (*agentv1.
 		return nil, err
 	}
 	c.Cursors[args.GetProcess()] = r.GetCursor()
-	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(cursorsKey, c)
+	return &agentv1.ToolOutput{Output: r.GetOutput()}, s.Save(commandName, c)
 }
 
 func stop(ctx workflow.Context, s *Session, args *sandboxv1.StopArgs) (*agentv1.ToolOutput, error) {
@@ -80,7 +79,7 @@ func processes(ctx workflow.Context, s *Session, _ *emptypb.Empty) (*agentv1.Too
 // cursors loads Command's cursors, keyed by process.
 func cursors(s *Session) (*agentv1.Cursors, error) {
 	c := &agentv1.Cursors{}
-	if err := s.Load(cursorsKey, c); err != nil {
+	if err := s.Load(commandName, c); err != nil {
 		return nil, err
 	}
 	if c.Cursors == nil {

@@ -231,7 +231,7 @@ type State struct {
 	Model   string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
 	Tools   *Tools                 `protobuf:"bytes,2,opt,name=tools,proto3" json:"tools,omitempty"`
 	Context *Context               `protobuf:"bytes,3,opt,name=context,proto3" json:"context,omitempty"`
-	// session is the Session's state, keyed by toolset, CwdKey shared.
+	// keyed by toolset; see agent.Session.
 	Session       map[string]*anypb.Any `protobuf:"bytes,6,rep,name=session,proto3" json:"session,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -295,7 +295,6 @@ func (x *State) GetSession() map[string]*anypb.Any {
 	return nil
 }
 
-// WorkingDirectory is held in the Session under CwdKey.
 type WorkingDirectory struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -340,7 +339,6 @@ func (x *WorkingDirectory) GetPath() string {
 	return ""
 }
 
-// Cursors are Command's, held in the Session under "command".
 type Cursors struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// cursors are keyed by process.

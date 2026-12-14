@@ -48,16 +48,14 @@ message State {
   string model = 1;
   Tools tools = 2;
   Context context = 3;
-  // session is the Session's state, keyed by toolset, CwdKey shared.
+  // keyed by toolset; see agent.Session.
   map<string, google.protobuf.Any> session = 6;
 }
 
-// WorkingDirectory is held in the Session under CwdKey.
 message WorkingDirectory {
   string path = 1;
 }
 
-// Cursors are Command's, held in the Session under "command".
 message Cursors {
   // cursors are keyed by process.
   map<string, int64> cursors = 1;

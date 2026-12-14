@@ -13,12 +13,11 @@ const CwdKey = "cwd"
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
 // continue-as-new.
 type Session struct {
-	Sandbox *sandboxv1.Handle // the leased sandbox
+	Sandbox *sandboxv1.Handle
 	state   map[string]*anypb.Any
 }
 
-// NewSession keeps its state in state, agent.v1.State's session, which must
-// not be nil.
+// NewSession's state must not be nil.
 func NewSession(sandbox *sandboxv1.Handle, state map[string]*anypb.Any) *Session {
 	return &Session{Sandbox: sandbox, state: state}
 }

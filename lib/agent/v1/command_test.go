@@ -20,7 +20,6 @@ func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
 }
 
-// onQueue checks that an activity ran on the sandbox's queue.
 func onQueue[In any](t *testing.T) func(context.Context, In) {
 	return func(ctx context.Context, _ In) {
 		if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-1" {

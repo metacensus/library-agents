@@ -8,6 +8,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
@@ -52,9 +53,10 @@ func load(name string, calls map[string]bound) Toolset {
 	return set
 }
 
-// bound is a call awaiting its name, description and schema.
 type bound func(name, description, schema string) Tool
 
-func bind[A proto.Message](call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) bound {
-	return func(name, description, schema string) Tool { return New(name, description, schema, call) }
+// bind requires exactly the fields required names: a library schema's
+// "required" may name more, which its activity refuses itself.
+func bind[A proto.Message](call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error), required ...protoreflect.Name) bound {
+	return func(name, description, schema string) Tool { return newTool(name, description, schema, required, call) }
 }

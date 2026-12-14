@@ -46,11 +46,9 @@ The sandbox runs commands a model chose, so it is treated as hostile.
 
 ## Writing a Toolset
 
-A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema, and a Call of workflow code. `agent.New` decodes the model's input strictly into the Call's proto, refusing an unknown field or one the schema's top-level `required` names but the input lacks. The Call reaches the leased sandbox through `Session.Sandbox`, and keeps its state in the Session under the toolset's own name; `agent.CwdKey` holds the working directory Command and Filesystem share. A non-retryable error from the Call is the model's error output, and any other fails the Operant.
+A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema, and a Call of workflow code. `agent.New` decodes the model's input strictly into the Call's proto, refusing an unknown field or one the schema's top-level `required` names but the input lacks. The Call reaches the leased sandbox through `Session.Sandbox`, and keeps its state in the Session under the toolset's own name. A non-retryable error from the Call is the model's error output, and any other fails the Operant.
 
-- `required` names proto field names, and `New` panics on one that is not a field of the Call's proto.
-- `required` is checked by presence on the decoded proto, so an empty proto3 scalar counts as absent.
-- The proto a toolset saves in the Session must be linked into the operant worker, or a Resume that holds it does not decode.
+The proto a toolset saves in the Session must be linked into the operant worker, or a Resume that holds it does not decode.
 
 ```go
 var Count = agent.Toolset{Name: "count", Tools: []agent.Tool{

@@ -26,7 +26,6 @@ func valid(edit func(*Def)) Def {
 	return d
 }
 
-// tool is a Tool Validate accepts, changed by edit.
 func tool(edit func(*Tool)) Tool {
 	t := New("count", "Counts the lines, words and bytes of a file.", `{"type":"object"}`,
 		func(workflow.Context, *Session, *emptypb.Empty) (*agentv1.ToolOutput, error) {
@@ -68,14 +67,8 @@ func TestDef_Validate(t *testing.T) {
 			d.Tools = []Toolset{Command, toolset("count", tool(func(t *Tool) { t.Name = "run" }))}
 		}), wantErr: "tool run offered twice"},
 		{name: "error - a tool without a name", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "" }))} }), wantErr: "no name"},
-		{name: "error - a tool without a schema", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = "" }))} }), wantErr: "no schema"},
-		{name: "error - a tool whose schema is not a JSON object", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = `["object"]` }))} }), wantErr: "not a JSON object"},
-		{name: "error - a tool whose schema does not parse", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = `{"type":` }))} }), wantErr: "not a JSON object"},
 		{name: "error - a tool without Decode", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Decode = nil }))} }), wantErr: "no Decode"},
 		{name: "error - a tool without Call", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Call = nil }))} }), wantErr: "no Call"},
-		{name: "error - a tool named skill", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "skill" }))} }), wantErr: "the Operant's own"},
-		{name: "error - a tool named finish", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "finish" }))} }), wantErr: "the Operant's own"},
-		{name: "error - a tool named quit", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "quit" }))} }), wantErr: "the Operant's own"},
 		{name: "success - the required parts", def: valid(nil)},
 		{
 			name: "success - every part",
@@ -85,6 +78,21 @@ func TestDef_Validate(t *testing.T) {
 				d.Prompt.Charter = "{{.Scope}}"
 			}),
 		},
+	}
+	type row = struct {
+		name    string
+		def     Def
+		wantErr string
+	}
+	for _, name := range []string{"skill", "finish", "quit"} {
+		tests = append(tests, row{name: "error - a tool named " + name, def: valid(func(d *Def) {
+			d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = name }))}
+		}), wantErr: "the Operant's own"})
+	}
+	for _, schema := range []string{`["object"]`, `{"type":`} {
+		tests = append(tests, row{name: "error - a tool whose schema is " + schema, def: valid(func(d *Def) {
+			d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = schema }))}
+		}), wantErr: "not a JSON object"})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

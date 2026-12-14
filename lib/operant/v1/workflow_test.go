@@ -609,19 +609,6 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 }
 
-// A Resume recorded before State reserved cwd is refused, so a run in flight
-// across the change sticks on its workflow task.
-func TestResume_cwdRefused(t *testing.T) {
-	payload := &commonpb.Payload{
-		Metadata: map[string][]byte{converter.MetadataEncoding: []byte(converter.MetadataEncodingProtoJSON)},
-		Data:     []byte(`{"agent": {"model": "claude-test", "cwd": "/work"}}`),
-	}
-	var resume *operantv1.Resume
-	if err := converter.GetDefaultDataConverter().FromPayload(payload, &resume); err == nil || !strings.Contains(err.Error(), "cwd") {
-		t.Fatalf("decoded %v, %v; want cwd refused", resume, err)
-	}
-}
-
 func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
 }

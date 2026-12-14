@@ -17,7 +17,6 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// libraryTool is the library's tool of name.
 func libraryTool(t *testing.T, name string) Tool {
 	t.Helper()
 	for _, tool := range slices.Concat(Command.Tools, Filesystem.Tools) {
@@ -49,7 +48,6 @@ func TestTool_Decode(t *testing.T) {
 		{name: "error - search without a pattern", tool: "search", input: `{"path":"lib"}`, wantErr: "search needs pattern"},
 		{name: "error - write without content", tool: "write", input: `{"path":"a.go"}`, wantErr: "write needs content"},
 		{name: "error - edit without new", tool: "edit", input: `{"path":"a.go","old":"x"}`, wantErr: "edit needs new"},
-		{name: "error - edit without old", tool: "edit", input: `{"path":"a.go","new":"y"}`, wantErr: "edit needs old"},
 		{
 			name: "success - run", tool: "run", input: `{"command":"ls","wait":5,"env":{"A":"1"}}`,
 			want: &sandboxv1.RunArgs{Command: "ls", Wait: proto.Uint32(5), Env: map[string]string{"A": "1"}},
@@ -65,6 +63,10 @@ func TestTool_Decode(t *testing.T) {
 			want: &sandboxv1.SearchArgs{Pattern: "a.b", Path: "lib", Glob: "*.go", Literal: true, IgnoreCase: true, Context: 2},
 		},
 		{name: "success - write with empty content", tool: "write", input: `{"path":"a.go","content":""}`, want: &sandboxv1.WriteArgs{Path: "a.go", Content: proto.String("")}},
+		{
+			name: "success - edit without old, which edit refuses itself", tool: "edit", input: `{"path":"a.go","new":"y"}`,
+			want: &sandboxv1.EditArgs{Path: "a.go", New: proto.String("y")},
+		},
 		{
 			name: "success - edit with an empty new", tool: "edit", input: `{"path":"a.go","old":"x","new":"","all":true}`,
 			want: &sandboxv1.EditArgs{Path: "a.go", Old: "x", New: proto.String(""), All: true},
@@ -92,6 +94,8 @@ func TestTool_Decode(t *testing.T) {
 // Every library tool decodes as its schema describes it.
 func TestTool_Decode_librarySchemas(t *testing.T) {
 	sample := map[string]any{"string": "x", "integer": 1, "boolean": true, "object": map[string]any{}}
+	// edit refuses an empty old itself, typed and naming the fix.
+	refusedByTool := map[string]string{"edit": "old"}
 	for _, tool := range slices.Concat(Command.Tools, Filesystem.Tools) {
 		t.Run(tool.Name, func(t *testing.T) {
 			var schema struct {
@@ -137,7 +141,7 @@ func TestTool_Decode_librarySchemas(t *testing.T) {
 			for _, name := range schema.Required {
 				without := maps.Clone(input)
 				delete(without, name)
-				if _, err := decodes(without); err == nil {
+				if _, err := decodes(without); err == nil && refusedByTool[tool.Name] != name {
 					t.Errorf("decoded without required %s", name)
 				}
 			}

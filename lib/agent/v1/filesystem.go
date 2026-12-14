@@ -9,13 +9,13 @@ import (
 
 // Filesystem reads and edits the sandbox's text files
 // (spec/sandbox/v1/filesystem-toolset.md), relative to the working directory
-// under CwdKey, which it never changes.
+// under CwdKey.
 var Filesystem = load("filesystem", map[string]bound{
-	"read":   bind(read),
+	"read":   bind(read, "path"),
 	"list":   bind(list),
-	"search": bind(search),
-	"write":  bind(write),
-	"edit":   bind(edit),
+	"search": bind(search, "pattern"),
+	"write":  bind(write, "path", "content"),
+	"edit":   bind(edit, "path", "new"),
 })
 
 func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) {

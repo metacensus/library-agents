@@ -22,7 +22,7 @@ import (
 type Agent struct {
 	state   *pb.State
 	def     agent.Def
-	tools   map[string]agent.Tool // the running Def's
+	tools   map[string]agent.Tool
 	sandbox func() *sandboxv1.Handle
 	session *agent.Session
 }

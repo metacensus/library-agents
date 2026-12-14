@@ -13,7 +13,6 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-// Tool is a name, a schema, a decoder and workflow code.
 type Tool struct {
 	Name, Description string
 	Schema            string // the input's JSON Schema, an object
@@ -24,21 +23,28 @@ type Tool struct {
 }
 
 // New builds a Tool whose input decodes strictly into A, with each field in
-// schema's top-level "required" present. It panics when "required" names a
-// field A lacks.
+// schema's top-level "required" present on the decoded proto, where an empty
+// proto3 scalar is absent. "required" names proto fields, and New panics on
+// one A lacks.
 func New[A proto.Message](name, description, schema string,
+	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
+	var top struct{ Required []protoreflect.Name }
+	_ = json.Unmarshal([]byte(schema), &top) // Validate refuses a schema that does not parse
+	return newTool(name, description, schema, top.Required, call)
+}
+
+// newTool is New with required given, not read from schema.
+func newTool[A proto.Message](name, description, schema string, required []protoreflect.Name,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
 	var zero A
 	fields := zero.ProtoReflect().Descriptor().Fields()
-	var top struct{ Required []protoreflect.Name }
-	_ = json.Unmarshal([]byte(schema), &top) // Validate refuses a schema that does not parse
-	var required []protoreflect.FieldDescriptor
-	for _, field := range top.Required {
+	var present []protoreflect.FieldDescriptor
+	for _, field := range required {
 		f := fields.ByName(field)
 		if f == nil {
 			panic(fmt.Sprintf("tool %s: required %s is not a field of %s", name, field, zero.ProtoReflect().Descriptor().FullName()))
 		}
-		required = append(required, f)
+		present = append(present, f)
 	}
 	return Tool{
 		Name: name, Description: description, Schema: schema,
@@ -47,7 +53,7 @@ func New[A proto.Message](name, description, schema string,
 			if err := protojson.Unmarshal([]byte(input), args.Interface()); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			for _, f := range required {
+			for _, f := range present {
 				if !args.Has(f) {
 					return nil, fmt.Errorf("%s needs %s", name, f.Name())
 				}
@@ -60,15 +66,12 @@ func New[A proto.Message](name, description, schema string,
 	}
 }
 
-// validate refuses a Tool missing a part, or named for one of the Operant's.
 func (t Tool) validate() error {
 	switch {
 	case t.Name == "":
 		return errors.New("no name")
 	case t.Name == "skill", t.Name == "finish", t.Name == "quit":
 		return errors.New("named for the Operant's own tool")
-	case t.Schema == "":
-		return errors.New("no schema")
 	case !isObject(t.Schema):
 		return errors.New("a schema that is not a JSON object")
 	case t.Decode == nil:
