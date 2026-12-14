@@ -36,12 +36,14 @@ func identity(workflowID string) *pb.Identity {
 func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 	containers := map[string]sandboxType{"container": builtinTypes["container"]}
 	microVMs := map[string]sandboxType{"microvm": builtinTypes["microvm"]}
+	apps := map[string]sandboxType{"app": {chart: "microvm", image: "app:1", sidecarImage: "sidecar:1"}}
 	tests := []struct {
 		name         string
 		kind         pb.Kind
 		typ          string
 		types        map[string]sandboxType
 		ungated      bool
+		specless     bool
 		unmoved      bool
 		gone         string
 		wantStarted  string
@@ -51,6 +53,10 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 		{name: "success - a read/write request starts a read/write sandbox", kind: pb.Kind_KIND_READ_WRITE, types: containers, wantStarted: pb.ReadWriteSandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a listed type starts a sandbox of that type", typ: "microvm", types: microVMs, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - an unlisted type is denied and starts nothing", typ: "microvm", types: containers},
+		{name: "success - a configured type starts a sandbox of its spec", typ: "app", types: apps, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
+		{name: "success - a configured type the worker stopped serving is denied", typ: "app", types: containers},
+		{name: "success - a run that served before the spec starts a sandbox by name alone", specless: true, typ: "app", types: apps, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
+		{name: "success - a run that served before the spec denies an unlisted type", specless: true, typ: "app", types: containers},
 		{name: "success - an untyped request is denied where containers are unlisted", types: microVMs},
 		{name: "success - a run that served before the gate starts a container, listed or not", ungated: true, types: microVMs, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a run that served before the gate denies a microVM, listed or not", ungated: true, typ: "microvm", types: microVMs},
@@ -64,6 +70,9 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			if tt.ungated {
 				env.OnGetVersion(typesChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.specless {
+				env.OnGetVersion(specChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			assign, denial := pb.SandboxAssignSignalName, pb.SandboxLeaseDenySignalName
 			if tt.unmoved {
 				env.OnGetVersion(answersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
@@ -71,12 +80,19 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			}
 
 			wantType := cmp.Or(tt.typ, defaultType)
+			var wantSpec *pb.TypeSpec
+			if !tt.ungated && !tt.specless {
+				wantSpec = tt.types[wantType].spec()
+			}
 			started := map[string]string{}
 			for _, workflowName := range []string{pb.SandboxWorkflowName, pb.ReadWriteSandboxWorkflowName} {
 				env.OnWorkflow(workflowName, mock.Anything, mock.Anything).
 					Return(func(_ workflow.Context, in *pb.SandboxInput) error {
 						if in.GetTypeName() != wantType {
 							t.Errorf("sandbox started as %q, want %q", in.GetTypeName(), wantType)
+						}
+						if !proto.Equal(in.GetSpec(), wantSpec) {
+							t.Errorf("sandbox started with spec %v, want %v", in.GetSpec(), wantSpec)
 						}
 						started[in.GetSandboxId()] = workflowName
 						return nil
@@ -168,6 +184,16 @@ func TestNewPod(t *testing.T) {
 			wantChart: "microvm",
 		},
 		{
+			name:      "success - a spec renders whatever types the worker serves",
+			input:     &pb.SandboxInput{SandboxId: "sb-1", TypeName: "gone", Spec: &pb.TypeSpec{Chart: "microvm", Image: "gone:1"}},
+			wantChart: "microvm",
+		},
+		{
+			name:      "success - a spec outranks the served type of its name",
+			input:     &pb.SandboxInput{SandboxId: "sb-1", TypeName: "app", Spec: &pb.TypeSpec{Chart: "sandbox", Image: "app:0"}},
+			wantChart: "sandbox",
+		},
+		{
 			name:      "success - a sandbox started before types renders the container chart",
 			input:     &pb.SandboxInput{SandboxId: "sb-1"},
 			wantChart: "sandbox",
@@ -228,6 +254,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 	}
 	tests := []struct {
 		name                string
+		spec                *pb.TypeSpec
 		events              []leaseEvent
 		requestDuringDelete bool
 		renderErr           error
@@ -242,6 +269,13 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		{
 			name:         "success - no request, pod deleted after grace",
 			wantDuration: grace,
+		},
+		{
+			name:         "success - a spec its worker no longer serves renders, its pod leased then deleted",
+			spec:         &pb.TypeSpec{Chart: "microvm", Image: "app:1"},
+			events:       []leaseEvent{{requester: requester}},
+			wantOwners:   []string{requester},
+			wantDuration: leaseDuration + grace,
 		},
 		{
 			name:         "success - request during pod creation granted once the pod is ready",
@@ -360,8 +394,12 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			// Registrations must precede any env.On… mock.
 			client := pb.NewTestSandboxesClient(env, Workflows{pods: Pods{Namespace: "ns-1"}}, nil)
 
+			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
+			if tt.spec != nil {
+				input.TypeName, input.Spec, typ = "app", tt.spec, typeOf(tt.spec)
+			}
 			render.EXPECT().RenderChart(mock.Anything, mock.MatchedBy(func(req *helmv1.RenderChartInput) bool {
-				return req.GetChart() == builtinTypes["container"].chart && req.GetReleaseName() == "sandbox-sb-1" && strings.Contains(req.GetValuesYaml(), TaskQueue("sb-1"))
+				return req.GetChart() == typ.chart && req.GetReleaseName() == "sandbox-sb-1" && strings.Contains(req.GetValuesYaml(), TaskQueue("sb-1")) && strings.Contains(req.GetValuesYaml(), typ.image)
 			})).Return(&helmv1.RenderChartOutput{Resources: rendered}, tt.renderErr).Once()
 
 			// A failed creation must delete and deny at once: neither may wait on the other.
@@ -438,7 +476,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 
 			deliver(env, tt.events)
 
-			err := client.Sandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1"})
+			err := client.Sandbox(context.Background(), input)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("want error, got none")

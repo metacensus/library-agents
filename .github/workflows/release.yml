@@ -5,13 +5,168 @@ on:
     tags:
       # Must match scripts/version.sh's VERSION_REGEX.
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      # Made by hand: version.sh's regex does not match them.
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
   contents: read
 
+# A newer tag replaces one still pending, so push one tag at a time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 # A Go module publishes by tag alone, so this runs after the tag is public: it
-# re-runs the gate at the tagged commit and reports whether that commit passes.
+# re-runs the gate at the tagged commit, pushes the images, and checks that the
+# proxy serves the module.
 jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/build.yml
+
+  publish:
+    name: Publish ${{ matrix.image }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: worker-agents-sandboxes
+            dockerfile: cmd/workers/sandboxes/Dockerfile
+            context: .
+          - image: worker-agents-infra
+            dockerfile: cmd/workers/infra/Dockerfile
+            context: .
+          - image: worker-agents-sidecar
+            dockerfile: cmd/workers/sidecar/Dockerfile
+            context: .
+          - image: sandbox-base
+            dockerfile: lib/sandbox/v1/Dockerfile
+            context: lib/sandbox/v1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
+        with:
+          username: metacensus
+      # Every image takes the git tag, and `latest` on a release. sandbox-base
+      # also takes sandboxImage's tag, which the built-in sandbox types pull, but
+      # only once, so the image under that tag never changes.
+      - id: tags
+        env:
+          IMAGE: ${{ matrix.image }}
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+        run: |
+          content=
+          if [ "$IMAGE" = sandbox-base ]; then
+            ref=$(sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
+            [ "${ref%:*}" = docker.io/metacensus/sandbox-base ] || { echo "sandboxImage is '$ref'" >&2; exit 1; }
+            content=${ref##*:}
+            if out=$(docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" 2>&1); then
+              content=
+            elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
+              echo "$out" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "content=$content"
+            echo 'list<<EOF'
+            echo 'type=ref,event=tag'
+            [ "$PRERELEASE" = true ] || echo 'type=raw,value=latest'
+            [ -z "$content" ] || echo "type=raw,value=$content"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: docker.io/metacensus/${{ matrix.image }}
+          flavor: latest=false
+          tags: ${{ steps.tags.outputs.list }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/metacensus/${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+      - name: Summarize
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ github.ref_name }}
+          CONTENT_TAG: ${{ steps.tags.outputs.content }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "docker.io/metacensus/$IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$CONTENT_TAG" ] || echo "docker.io/metacensus/$IMAGE:$CONTENT_TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      # Anonymous, so it sees what a consumer sees.
+      - name: Read the push back
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ github.ref_name }}
+          CONTENT_TAG: ${{ steps.tags.outputs.content }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          # buildx may be a plugin under the old config, so the new one keeps it.
+          plugins=${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          [ ! -d "$plugins" ] || ln -s "$plugins" "$DOCKER_CONFIG/cli-plugins"
+          for tag in "$TAG" $CONTENT_TAG; do
+            manifest=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$tag" --format '{{json .Manifest}}')
+            [ "$(jq -r .digest <<<"$manifest")" = "$DIGEST" ] || { echo "$IMAGE:$tag is not $DIGEST" >&2; exit 1; }
+            for platform in linux/amd64 linux/arm64; do
+              jq -e --arg p "$platform" '.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $p)' <<<"$manifest" >/dev/null \
+                || { echo "$IMAGE:$tag lacks $platform" >&2; exit 1; }
+            done
+          done
+          scripts/image-check.sh "$IMAGE" "docker.io/metacensus/$IMAGE@$DIGEST"
+
+  module:
+    name: Module
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the command from the public proxy
+        env:
+          TAG: ${{ github.ref_name }}
+          GOFLAGS: -mod=mod
+          GOPROXY: https://proxy.golang.org
+        run: |
+          # A fresh GOPATH and caches, so nothing but the proxy can answer.
+          GOPATH=$(mktemp -d)
+          GOMODCACHE=$(mktemp -d)
+          GOCACHE=$(mktemp -d)
+          export GOPATH GOMODCACHE GOCACHE
+          go install "github.com/metacensus/library-agents/cmd/operant@$TAG"
+          curl -fsS "https://sum.golang.org/lookup/github.com/metacensus/library-agents@$TAG"

@@ -30,11 +30,18 @@ import (
 // each holder a workflow on a queue no worker polls:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
+//
+// configured-type's holder leases a type the replayer does not serve.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	const name = "holder-signals"
+	for name, typeName := range map[string]string{"holder-signals": "", "configured-type": "app"} {
+		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, typeName) })
+	}
+}
+
+func recordSandboxes(t *testing.T, name, typeName string) {
 	orchestratorFile := filepath.Join("testdata/replay/SandboxOrchestrator", name+".json")
 	sandboxFile := filepath.Join("testdata/replay/Sandbox", name+".json")
 	_, orchestratorErr := os.Stat(orchestratorFile)
@@ -56,7 +63,7 @@ func TestSandboxes_Record(t *testing.T) {
 	ctx := t.Context()
 
 	sandboxes := worker.New(c, "sandboxes", worker.Options{})
-	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"]}})
+	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: sandboxImage}}})
 	helmv1.RegisterRenderChartActivity(sandboxes, func(context.Context, *helmv1.RenderChartInput) (*helmv1.RenderChartOutput, error) {
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})
@@ -93,7 +100,7 @@ func TestSandboxes_Record(t *testing.T) {
 		}
 	}
 
-	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder})
+	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder, TypeName: typeName})
 	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: other, TypeName: "microvm"})
 	var assign pb.SandboxAssignInput
 	if err := converter.GetDefaultDataConverter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
