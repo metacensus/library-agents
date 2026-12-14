@@ -168,6 +168,7 @@ Process = {process, command, status, started, owner}
 - Output buffers and registry live in the sandbox daemon; executor holds ids
 - Cursors held in workflow state, passed explicitly on every `output`
 - Persisted cwd is data; serializable in workflow state
+- State in the Session (spec/operant/v1): the cwd under `"cwd"`, shared with Filesystem; the cursors, by process, under `"command"`
 - `lost`: daemon no longer knows the process (restart, sandbox replaced); reported, not retried
 - Long waits heartbeat; `wait` bounded below the activity timeout
 

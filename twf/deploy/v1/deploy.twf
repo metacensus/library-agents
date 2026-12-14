@@ -29,6 +29,9 @@ worker infra:
 	activity kube.Ready
 	activity kube.Delete
 
+# Serves the toolsets the sandbox types list (SANDBOX_TYPE_<NAME>_TOOLSETS): the library's
+# Command and Filesystem activities below. An application's sidecar adds its own
+# toolsets' activities beside them.
 worker sidecar:
 	activity sandbox.Run
 	activity sandbox.Output

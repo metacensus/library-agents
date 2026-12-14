@@ -9,7 +9,8 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 workflow SandboxOrchestrator():
 	id_scheme: "sandboxes"
 	# An unassigned sandbox expires unleased.
-	signal Request(requester: Identity, kind: Kind, typeName: string):
+	# toolsets: the names of the requester's Def's toolsets; null is unchecked.
+	signal Request(requester: Identity, kind: Kind, typeName: string, toolsets: [string]):
 		if (typeName == null):
 			typeName = "container"
 		# The worker's types, recorded so a redeploy never reaches an answered request.
@@ -17,6 +18,15 @@ workflow SandboxOrchestrator():
 			signal operant.Operant.SandboxLeaseDeny("type not served")
 				id: requester.workflowId
 			return
+		# Under a version change, so a request answered before it replays as it was.
+		# The toolsets are the type's recorded spec's; a request with none, sent before the change, is not checked.
+		if (workflow.getVersion("toolsets", 1) and toolsets != null):
+			served = workflow.sideEffect(types[typeName].toolsets)
+			for (name in toolsets):
+				if (not served.has(name)):
+					signal operant.Operant.SandboxLeaseDeny("toolset not served: {name}")
+						id: requester.workflowId
+					return
 		sandboxId = newId()
 		if (kind == ReadWrite):
 			detach workflow ReadWriteSandbox(sandboxId, typeName)

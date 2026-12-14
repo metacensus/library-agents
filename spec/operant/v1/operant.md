@@ -73,11 +73,41 @@ type Prompt struct {
 // Render fills the Charter template.
 func (p Prompt) Render(charter proto.Message) (string, error)
 
-// Toolset is tools the Agent calls, each answered by one activity on its
-// sandbox's queue (spec/sandbox/v1). Dispatch stays the Agent's.
-type Toolset struct{ /* unexported */ }
+// Tool is a name, a schema, a decoder and workflow code.
+type Tool struct {
+	Name, Description string
+	Schema            string // the input's JSON Schema, an object
+	Decode            func(input string) (proto.Message, error)
+	// Call is workflow code. A non-retryable ApplicationError is the call's
+	// error output; any other error fails the Operant.
+	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
+}
 
-var Command, Filesystem Toolset
+// New builds a Tool whose input decodes strictly into A, with each field in
+// schema's top-level "required" present.
+func New[A proto.Message](name, description, schema string,
+	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool
+
+// Toolset is tools the Agent calls, named for what a sandbox type lists.
+type Toolset struct {
+	Name  string // lower case, digits and '-'
+	Tools []Tool
+}
+
+var Command, Filesystem Toolset // named "command" and "filesystem"
+
+// Session is what a Call sees. Its state is kept in agent.v1.State, through
+// continue-as-new.
+type Session struct {
+	Sandbox *sandboxv1.Handle // the leased sandbox
+	// unexported: the run's state
+}
+
+// Load fills state from key, or resets it when key holds nothing.
+func (s *Session) Load(key string, state proto.Message) error
+func (s *Session) Save(key string, state proto.Message) error
+
+const CwdKey = "cwd" // the working directory, shared by every toolset that wants it
 
 // Skill is a skill directory: SKILL.md, whose frontmatter names and
 // describes it, and the files it links. Embedded, so the commit that built
@@ -88,7 +118,8 @@ func NewSkill(fsys fs.FS) Skill
 
 // Validate refuses an empty Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
-// and a tool or skill named twice.
+// an empty or duplicate toolset name, a Tool with no name, schema, Decode or
+// Call, a tool or skill named twice, and a tool named skill, finish or quit.
 func (d Def) Validate() error
 
 // Offered is each toolset's tools, then skill when Skills is not empty.
@@ -97,6 +128,17 @@ func (d Def) Offered() *agentv1.Tools
 // LoadSkill answers a skill call's input; its error is the call's error output.
 func (d Def) LoadSkill(input string) (string, error)
 ```
+
+## Tools
+
+- The loop sets each output's `tool_call_id`; a decode error is the call's error output
+- Dispatch looks each call up in the run's recorded offering, then in the running Def: a call to a recorded tool the Def lacks gets the error output "tool X is no longer served", and does not fail the Operant
+- `skill`, `finish` and `quit` are the Operant's, not a Toolset's
+- A Session's state is keyed `Any`, kept in `agent.v1.State` and cleared, every key, when a Message leases a new sandbox
+- By convention a toolset keeps its state under its own name; `CwdKey` is the one key shared
+- `agent.v1.WorkingDirectory{path}` is held under `CwdKey`, and `agent.v1.Cursors{map<string, int64> cursors}` under `"command"`
+- A toolset's sidecar side is its own: its package exports its activities' registration, which the application's sidecar worker adds; the library's sidecar registers Command's and Filesystem's
+- The Def's toolset names ride the sandbox `Request`; the orchestrator denies "toolset not served: X" when the type's recorded spec lacks one
 
 ## Stop tools
 
