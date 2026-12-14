@@ -194,9 +194,10 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	var state *agentv1.State
 	err = workflow.SideEffect(ctx, func(workflow.Context) any {
 		return &agentv1.State{
-			Model:   def.Model,
-			Tools:   &agentv1.Tools{Tools: append(def.Offered().GetTools(), stopTools[O]()...)},
-			Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
+			Provider: def.Provider,
+			Model:    def.Model,
+			Tools:    &agentv1.Tools{Tools: append(def.Offered().GetTools(), stopTools[O]()...)},
+			Context:  &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
 		}
 	}).Get(&state)
 	if err != nil {

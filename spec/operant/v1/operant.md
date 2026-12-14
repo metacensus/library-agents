@@ -55,11 +55,12 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 package agent // lib/agent/v1
 
 type Def struct {
-	Model   string // required: no default
-	Sandbox string // required: a type the sandboxes worker serves
-	Tools   []Toolset
-	Skills  []Skill
-	Prompt  Prompt
+	Provider string // required: a provider the operant worker serves
+	Model    string // required: no default
+	Sandbox  string // required: a type the sandboxes worker serves
+	Tools    []Toolset
+	Skills   []Skill
+	Prompt   Prompt
 }
 
 // Fixed is the system prompt, go:embed-ded in the worker, so the commit that
@@ -86,7 +87,7 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Model, Sandbox or Prompt.Fixed, a Charter
+// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
 // and a tool or skill named twice.
 func (d Def) Validate() error

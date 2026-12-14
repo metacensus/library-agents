@@ -100,6 +100,11 @@ func TestOperant_Record(t *testing.T) {
 			want: func(r *operantv1.Result) bool { return r.GetQuit() == "read" },
 		},
 		{
+			name:  "provider-recorded",
+			turns: []*agentv1.CallModelOutput{quit("blocked")},
+			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
 			name:    "resumed",
 			resumed: true,
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},

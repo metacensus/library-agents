@@ -53,6 +53,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				close fail(LeaseTimeout{"no answer to the lease request"})
 		prepared = false
 		# Recorded once, so a new definition never reaches a run in flight.
+		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
@@ -62,6 +63,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		result = null
 	else:
 		lease = resume.lease
+		provider = resume.agent.provider
 		model = resume.agent.model
 		tools = resume.agent.tools
 		context = resume.agent.context
@@ -88,10 +90,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					await one:
 						unread:
 						timer(1d):
-							close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
 
 				# pseudo-twf: the Agent, an object inside this workflow.
-				# It holds model, context, cwd and cursors, and reaches only the sandbox's queue;
+				# It holds provider, model, context, cwd and cursors, and reaches only the sandbox's queue;
 				# the lease, the inbox and the gates are the Operant's. Running alone, it holds
 				# the sandbox's write lock by the stage sequence.
 				running = true
@@ -104,7 +106,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						unset unread
 
 					# Waits out rate limits and overloads up to 10m.
-					activity agent.CallModel(model, context, tools) -> reply
+					activity agent.CallModel(provider, model, context, tools) -> reply
 						options:
 							schedule_to_close_timeout: 10m
 					context = context + reply
@@ -184,7 +186,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					turns = turns + 1
 					if (stop == null and turns >= 50):
 						# pseudo-twf: compaction of context happens here, later.
-						close continue_as_new(charter, Resume{Agent{model, tools, context, cwd, cursors}, inbox, lease, result, running})
+						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
 				running = false
 
 				# Quit is a judgment returned to the delegator, and skips the gates.

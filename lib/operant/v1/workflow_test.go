@@ -51,11 +51,12 @@ func definition() testOperant {
 	return testOperant{
 		Name: "Test",
 		Agent: agent.Def{
-			Model:   "claude-test",
-			Sandbox: "container",
-			Tools:   []agent.Toolset{agent.Command},
-			Skills:  []agent.Skill{agent.NewSkill(skill)},
-			Prompt:  agent.Prompt{Fixed: "You are an author.", Charter: "Task: {{.Scope}}"},
+			Provider: "test",
+			Model:    "claude-test",
+			Sandbox:  "container",
+			Tools:    []agent.Toolset{agent.Command},
+			Skills:   []agent.Skill{agent.NewSkill(skill)},
+			Prompt:   agent.Prompt{Fixed: "You are an author.", Charter: "Task: {{.Scope}}"},
 		},
 		Gates: []Gate[*agentv1.Task]{
 			Command[*agentv1.Task]("test", "make test"),
@@ -180,8 +181,8 @@ func TestOperant_Workflow(t *testing.T) {
 				for _, tool := range r.GetAgent().GetTools().GetTools() {
 					names = append(names, tool.GetName())
 				}
-				if want := []string{"run", "output", "send", "stop", "processes", "skill", "finish", "quit"}; !slices.Equal(names, want) || r.GetAgent().GetModel() != "claude-test" {
-					t.Errorf("resume offers %v on %q, want %v on claude-test", names, r.GetAgent().GetModel(), want)
+				if want := []string{"run", "output", "send", "stop", "processes", "skill", "finish", "quit"}; !slices.Equal(names, want) || r.GetAgent().GetProvider() != "test" || r.GetAgent().GetModel() != "claude-test" {
+					t.Errorf("resume offers %v on %q of %q, want %v on claude-test of test", names, r.GetAgent().GetModel(), r.GetAgent().GetProvider(), want)
 				}
 			},
 		},
@@ -320,7 +321,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Quit: "cloned"},
 		},
 		{
-			name: "success - a resumed run requests no sandbox, renews its lease at once, and reads its inbox",
+			name: "success - a resumed run recorded before its provider requests no sandbox, renews its lease at once, and reads its inbox",
 			resume: &operantv1.Resume{
 				Agent: &agentv1.State{Model: "claude-test", Tools: definition().Agent.Offered(), Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
 				Inbox: []string{"Message from alice:\nresumed"},
@@ -499,6 +500,16 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
+			}
+			// A resumed run calls the provider it recorded, empty before the field.
+			provider := definition().Agent.Provider
+			if tt.resume != nil {
+				provider = tt.resume.GetAgent().GetProvider()
+			}
+			for i, in := range heard {
+				if in.GetProvider() != provider {
+					t.Errorf("model call %d names provider %q, want %q", i, in.GetProvider(), provider)
+				}
 			}
 			for i, want := range tt.wantSaid {
 				if i >= len(heard) {
