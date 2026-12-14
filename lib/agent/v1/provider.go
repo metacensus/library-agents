@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
@@ -24,9 +25,9 @@ type Provider interface {
 // builtinProvider serves a run recorded before its provider was.
 const builtinProvider = "anthropic"
 
-// Providers is the operant worker's CallModel: each call goes to the
-// provider it names, with that provider's key file read again.
-type Providers struct {
+// providers sends each call to the provider it names, with that provider's
+// key file read again.
+type providers struct {
 	served map[string]served
 }
 
@@ -35,23 +36,30 @@ type served struct {
 	keyFile  string
 }
 
+// providerName is what a provider's Name may hold, so its key file variable
+// can be set.
+var providerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 // ProvidersIn is every Provider in the fx group providers.
 type ProvidersIn struct {
 	fx.In
 	Providers []Provider `group:"providers"`
 }
 
-// NewProviders serves the providers MODEL_PROVIDERS lists, each keyed by the
-// file MODEL_PROVIDER_<NAME>_KEY_FILE names, <NAME> upper-cased with - as _.
-// It refuses a listed provider no group member names, and a key file that is
-// unreadable or empty.
-func NewProviders(in ProvidersIn) (*Providers, error) {
+// NewProviders is the operant worker's CallModel. It serves the providers
+// MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
+// names, <NAME> upper-cased with - as _. It refuses a listed provider no group
+// member names, one listed twice, and a key file that is unreadable or empty.
+func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	list := os.Getenv("MODEL_PROVIDERS")
 	if list == "" {
 		return nil, errors.New("MODEL_PROVIDERS is required")
 	}
 	byName := map[string]Provider{}
 	for _, p := range in.Providers {
+		if !providerName.MatchString(p.Name()) {
+			return nil, fmt.Errorf("provider %q: a name holds only letters, digits, - and _", p.Name())
+		}
 		if byName[p.Name()] != nil {
 			return nil, fmt.Errorf("provider %q is given twice", p.Name())
 		}
@@ -61,12 +69,18 @@ func NewProviders(in ProvidersIn) (*Providers, error) {
 	keys := map[string]string{}
 	for _, name := range strings.Split(list, ",") {
 		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := serving[name]; ok {
+			return nil, fmt.Errorf("MODEL_PROVIDERS lists %q twice", name)
+		}
 		p, ok := byName[name]
 		if !ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS: %q is not a provider this worker has", name)
 		}
 		key := "MODEL_PROVIDER_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_KEY_FILE"
-		if other, ok := keys[key]; ok && other != name {
+		if other, ok := keys[key]; ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS: %q and %q both read %s", other, name, key)
 		}
 		keys[key] = name
@@ -79,13 +93,16 @@ func NewProviders(in ProvidersIn) (*Providers, error) {
 		}
 		serving[name] = served{provider: p, keyFile: file}
 	}
-	return &Providers{served: serving}, nil
+	if len(serving) == 0 {
+		return nil, errors.New("MODEL_PROVIDERS is required")
+	}
+	return &providers{served: serving}, nil
 }
 
 // CallModel reads the key at each call, so a rotated file takes effect
 // without a restart. A key it cannot read retries, as a rotation does not
 // last.
-func (p *Providers) CallModel(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+func (p *providers) CallModel(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 	name := cmp.Or(in.GetProvider(), builtinProvider)
 	s, ok := p.served[name]
 	if !ok {
