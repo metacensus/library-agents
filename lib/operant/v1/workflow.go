@@ -98,7 +98,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	})
 
 	if resume == nil && r.op.Prepare != nil {
-		if err := r.op.Prepare(ctx, r.charter, r.lease); err != nil {
+		if err := r.op.Prepare(ctx, r.charter, r.handle()); err != nil {
 			return err
 		}
 	}
@@ -252,7 +252,7 @@ func (r *run[C, O]) gates(ctx workflow.Context) ([]string, error) {
 		workflow.Go(ctx, func(ctx workflow.Context) {
 			defer wg.Done()
 			var err error
-			if feedback[i], err = g.run(ctx, r.charter, r.lease.GetTaskQueue()); err != nil && failed == nil {
+			if feedback[i], err = g.run(ctx, r.charter, r.handle()); err != nil && failed == nil {
 				failed = err
 			}
 		})
@@ -262,6 +262,10 @@ func (r *run[C, O]) gates(ctx workflow.Context) ([]string, error) {
 		return nil, failed
 	}
 	return slices.DeleteFunc(feedback, func(f string) bool { return f == "" }), nil
+}
+
+func (r *run[C, O]) handle() *sandboxv1.Handle {
+	return &sandboxv1.Handle{SandboxId: r.lease.GetSandboxId(), TaskQueue: r.lease.GetTaskQueue()}
 }
 
 // read moves each pending Message into the inbox where the workflow decides

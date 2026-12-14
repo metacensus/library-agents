@@ -30,9 +30,10 @@ import (
 )
 
 // TestOperant_Record records the histories testdata/replay/Test lacks, on the
-// SDK's dev server over the temporal CLI on PATH:
+// SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
+// about 31 minutes:
 //
-//	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/operant/v1/
+//	REPLAY_RECORD=1 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
 func TestOperant_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
@@ -67,6 +68,15 @@ func TestOperant_Record(t *testing.T) {
 		},
 		{
 			name:  "gate-failing-then-passing",
+			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			// make test runs past the gate's deadline, its Run taking 30s. Its
+			// third Output ends early, within that 30s of a deadline counted
+			// from Run's return, so one counted from before Run replays Stop
+			// where Output was.
+			name:  "gate-timing-out",
 			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
 			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
@@ -114,17 +124,38 @@ func TestOperant_Record(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var gates sync.Map // each gate command's runs so far
+	var gates sync.Map // each scenario's gate command's runs so far, and its Output calls
+	count := func(key string) int {
+		n, _ := gates.LoadOrStore(key, new(int))
+		*n.(*int)++
+		return *n.(*int)
+	}
+	running := &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}
 	tools := worker.New(c, queue, worker.Options{})
-	sandboxv1.RegisterRunActivity(tools, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
-		command := in.GetArgs().GetCommand()
-		runs, _ := gates.LoadOrStore(command, new(int))
-		*runs.(*int)++
-		exit := int32(0)
-		if command == "make test" && *runs.(*int) == 1 {
-			exit = 1
+	sandboxv1.RegisterRunActivity(tools, func(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
+		scenario, command := activity.GetInfo(ctx).WorkflowExecution.ID, in.GetArgs().GetCommand()
+		first := count(scenario+"/"+command) == 1
+		switch {
+		case scenario == "gate-timing-out" && command == "make test" && first:
+			hold(ctx, 30*time.Second) // Run's default wait
+			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
+		case scenario == "gate-failing-then-passing" && command == "make test" && first:
+			return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
 		}
-		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: exit}}, nil
+		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
+	})
+	sandboxv1.RegisterOutputActivity(tools, func(ctx context.Context, in *sandboxv1.OutputInput) (*sandboxv1.OutputResult, error) {
+		// Cut short of the activity's deadline, as the sidecar cuts it.
+		wait := min(time.Duration(in.GetArgs().GetWait())*time.Second, time.Until(activity.GetInfo(ctx).Deadline)-5*time.Second)
+		if count(activity.GetInfo(ctx).WorkflowExecution.ID+"/output") == 3 {
+			hold(ctx, wait-10*time.Second)
+			return &sandboxv1.OutputResult{Output: "still testing", State: running}, nil
+		}
+		hold(ctx, wait)
+		return &sandboxv1.OutputResult{State: running}, nil
+	})
+	sandboxv1.RegisterStopActivity(tools, func(context.Context, *sandboxv1.StopArgs) (*sandboxv1.StopResult, error) {
+		return &sandboxv1.StopResult{State: &execdv1.State{Status: execdv1.Status_STATUS_SIGNALED}}, nil
 	})
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
@@ -215,6 +246,14 @@ func TestOperant_Record(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// hold sleeps d, heartbeating under the Command activities' 30s timeout.
+func hold(ctx context.Context, d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		activity.RecordHeartbeat(ctx)
+		time.Sleep(min(5*time.Second, time.Until(end)))
 	}
 }
 

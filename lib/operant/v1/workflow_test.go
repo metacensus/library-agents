@@ -31,6 +31,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
@@ -41,6 +42,8 @@ type testOperant = Operant[*agentv1.Task, *agentv1.Instructions]
 const (
 	workflowID  = "Test-1"
 	charterJSON = `{"scope": "fix #7"}`
+	// outputWait is handle.Run's wait on each Output call, in seconds.
+	outputWait = 600
 )
 
 func definition() testOperant {
@@ -195,7 +198,7 @@ func TestOperant_Workflow(t *testing.T) {
 			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
 				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == "make test" })).
 					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 4, State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
-				commands.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1", Wait: gateWaitSeconds}, Since: 4})).
+				commands.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1", Wait: outputWait}, Since: 4})).
 					Return(&sandboxv1.OutputResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil).Once()
 			},
 			gateExits:  map[string][]int32{"make lint": {0}},
@@ -209,7 +212,7 @@ func TestOperant_Workflow(t *testing.T) {
 					Return(&sandboxv1.RunResult{Process: "p1", State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
 				// Each wait runs out at 10m, 20m and 30m.
 				env.OnActivity(sandboxv1.OutputActivityName, mock.Anything, mock.Anything).
-					Return(&sandboxv1.OutputResult{State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).After(gateWaitSeconds * time.Second).Times(3)
+					Return(&sandboxv1.OutputResult{State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).After(outputWait * time.Second).Times(3)
 				commands.EXPECT().Stop(mock.Anything, equals(&sandboxv1.StopArgs{Process: "p1"})).Return(&sandboxv1.StopResult{}, nil).Once()
 			},
 			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0, 0}},
@@ -299,11 +302,13 @@ func TestOperant_Workflow(t *testing.T) {
 			wantLeaseRequests: 5,
 		},
 		{
-			name: "success - Prepare runs once, after the grant",
+			name: "success - Prepare runs once, after the grant, on the leased sandbox's handle",
 			edit: func(op *testOperant) {
-				op.Prepare = func(ctx workflow.Context, charter *agentv1.Task, lease *sandboxv1.Lease) error {
-					_, err := sandboxv1.Run(ctx, &sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "echo " + charter.GetScope()}},
-						sandboxv1.NewRunActivityOptions().WithTaskQueue(lease.GetTaskQueue()))
+				op.Prepare = func(ctx workflow.Context, charter *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if !proto.Equal(sandbox, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}) {
+						return fmt.Errorf("prepared on %v", sandbox)
+					}
+					_, err := handle.Run(ctx, sandbox, "echo "+charter.GetScope(), time.Minute)
 					return err
 				}
 			},

@@ -47,6 +47,7 @@ var refusals = map[int32]struct{ code, format string }{
 	14: {"CODE_INVALID_ARGUMENT", "the pattern is not valid PCRE, so %s was not searched; fix it, or set literal"},
 	15: {"CODE_FAILED_PRECONDITION", "%s cannot be written; check it and its parents with run"},
 	16: {"CODE_FAILED_PRECONDITION", "%s changed since edit read it; edit it again"},
+	17: {"CODE_FAILED_PRECONDITION", "%s is not a regular file"},
 }
 
 // pruned are the directories list and search never enter below their path.

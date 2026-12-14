@@ -78,8 +78,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		await all:
 			for:
 				if (not prepared):
-					# pseudo-twf: the definition's Go, calling the sandbox's toolset activities on its queue.
-					definition.prepare(charter, lease)
+					# pseudo-twf: the definition's Go, reaching the sandbox through its handle.
+					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
 					prepared = true
 
 				# Asleep until input is unread: no Operant completes in V0.
@@ -195,10 +195,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				failures = []
 				await all:
 					for (gate in definition.gates):
-						# pseudo-twf: a gate still running past its wait is followed through sandbox.Output until it exits.
+						# pseudo-twf: handle.Run follows a gate still running past its wait through sandbox.Output,
+						# and past 30m stops it through sandbox.Stop, failing non-retryable as Timeout.
 						activity sandbox.Run(gate.render(charter), "") -> verdict
 							options:
 								task_queue: "sandbox-{lease.sandboxId}"
+						# pseudo-twf: a non-retryable failure, Timeout included, is the gate's feedback.
 						if (verdict.exit != 0):
 							failures = failures + Feedback{gate, verdict.output}
 				if (failures != []):

@@ -30,7 +30,7 @@ const (
 type Operant[C Charter, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
-	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
 }
 

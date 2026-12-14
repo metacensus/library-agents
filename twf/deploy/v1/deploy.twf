@@ -40,6 +40,8 @@ worker sidecar:
 	activity sandbox.Search
 	activity sandbox.Write
 	activity sandbox.Edit
+	activity sandbox.PutFile
+	activity sandbox.GetFile
 
 namespace default:
 	worker operant
