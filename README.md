@@ -38,7 +38,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 ## Using a release
 
-Each semver tag publishes the module and the four images at that version. A tag with a prerelease suffix publishes its own tag only; `latest` follows the releases.
+Each semver tag publishes the module and the four images at that version. A tag with a prerelease suffix publishes its own tag only; `latest` follows the releases. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/worker-agents-sandboxes:<tag>`, `metacensus/worker-agents-infra:<tag>`, `metacensus/worker-agents-sidecar:<tag>` and `metacensus/sandbox-base:<tag>`. Pin the digest the tag's run prints in its summary.
@@ -54,4 +54,4 @@ The sandbox runs commands a model chose, so it is treated as hostile.
 
 ## Building
 
-`make help` lists the targets. `make check` is the gate, and CI adds `make test-race`. Build tools are pinned in `tools/go.mod`, so the module's consumers never inherit them.
+`make help` lists the targets, and `make check` is the gate. buf, mockery and the protoc plugins are pinned in `tools/go.mod`, so the module's consumers never inherit them; golangci-lint and twf are pinned in the Makefile.

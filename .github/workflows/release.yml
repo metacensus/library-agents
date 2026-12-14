@@ -11,13 +11,14 @@ on:
 permissions:
   contents: read
 
-# Releases queue, so a later tag never cancels a push half done.
+# A running release is never cancelled. A newer tag replaces one still
+# pending, so push one tag at a time.
 concurrency:
   group: release
   cancel-in-progress: false
 
-# A Go module publishes by tag alone; the release re-runs the gate at the
-# tagged commit so a consumer never pins a version that did not pass it.
+# A Go module publishes by tag alone, so this runs after the tag is public: it
+# re-runs the gate at the tagged commit and reports whether that commit passes.
 jobs:
   verify:
     name: Verify
@@ -62,7 +63,8 @@ jobs:
         with:
           username: metacensus
       # Every image takes the git tag, and `latest` on a release. sandbox-base
-      # also takes sandboxImage's tag, which the built-in sandbox types pull.
+      # also takes sandboxImage's tag, which the built-in sandbox types pull, but
+      # only once, so the image under that tag never changes.
       - id: tags
         env:
           IMAGE: ${{ matrix.image }}
@@ -73,6 +75,9 @@ jobs:
             ref=$(sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
             [ "${ref%:*}" = docker.io/metacensus/sandbox-base ] || { echo "sandboxImage is '$ref'" >&2; exit 1; }
             content=${ref##*:}
+            if docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" >/dev/null 2>&1; then
+              content=
+            fi
           fi
           {
             echo "content=$content"
@@ -101,7 +106,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: index.docker.io/metacensus/${{ matrix.image }}
+          subject-name: docker.io/metacensus/${{ matrix.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: false
       - name: Summarize
