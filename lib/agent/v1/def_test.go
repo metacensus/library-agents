@@ -69,6 +69,8 @@ func TestDef_Validate(t *testing.T) {
 		}), wantErr: "tool run offered twice"},
 		{name: "error - a tool without a name", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "" }))} }), wantErr: "no name"},
 		{name: "error - a tool without a schema", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = "" }))} }), wantErr: "no schema"},
+		{name: "error - a tool whose schema is not a JSON object", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = `["object"]` }))} }), wantErr: "not a JSON object"},
+		{name: "error - a tool whose schema does not parse", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Schema = `{"type":` }))} }), wantErr: "not a JSON object"},
 		{name: "error - a tool without Decode", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Decode = nil }))} }), wantErr: "no Decode"},
 		{name: "error - a tool without Call", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Call = nil }))} }), wantErr: "no Call"},
 		{name: "error - a tool named skill", def: valid(func(d *Def) { d.Tools = []Toolset{toolset("count", tool(func(t *Tool) { t.Name = "skill" }))} }), wantErr: "the Operant's own"},

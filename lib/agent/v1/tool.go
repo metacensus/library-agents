@@ -24,22 +24,32 @@ type Tool struct {
 }
 
 // New builds a Tool whose input decodes strictly into A, with each field in
-// schema's top-level "required" present.
+// schema's top-level "required" present. It panics when "required" names a
+// field A lacks.
 func New[A proto.Message](name, description, schema string,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
+	var zero A
+	fields := zero.ProtoReflect().Descriptor().Fields()
 	var top struct{ Required []protoreflect.Name }
-	_ = json.Unmarshal([]byte(schema), &top) // a schema that does not parse fails at the model client
+	_ = json.Unmarshal([]byte(schema), &top) // Validate refuses a schema that does not parse
+	var required []protoreflect.FieldDescriptor
+	for _, field := range top.Required {
+		f := fields.ByName(field)
+		if f == nil {
+			panic(fmt.Sprintf("tool %s: required %s is not a field of %s", name, field, zero.ProtoReflect().Descriptor().FullName()))
+		}
+		required = append(required, f)
+	}
 	return Tool{
 		Name: name, Description: description, Schema: schema,
 		Decode: func(input string) (proto.Message, error) {
-			var zero A
 			args := zero.ProtoReflect().New()
 			if err := protojson.Unmarshal([]byte(input), args.Interface()); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			for _, field := range top.Required {
-				if f := args.Descriptor().Fields().ByName(field); f == nil || !args.Has(f) {
-					return nil, fmt.Errorf("%s needs %s", name, field)
+			for _, f := range required {
+				if !args.Has(f) {
+					return nil, fmt.Errorf("%s needs %s", name, f.Name())
 				}
 			}
 			return args.Interface(), nil
@@ -59,10 +69,17 @@ func (t Tool) validate() error {
 		return errors.New("named for the Operant's own tool")
 	case t.Schema == "":
 		return errors.New("no schema")
+	case !isObject(t.Schema):
+		return errors.New("a schema that is not a JSON object")
 	case t.Decode == nil:
 		return errors.New("no Decode")
 	case t.Call == nil:
 		return errors.New("no Call")
 	}
 	return nil
+}
+
+func isObject(schema string) bool {
+	var object map[string]json.RawMessage
+	return json.Unmarshal([]byte(schema), &object) == nil && object != nil
 }

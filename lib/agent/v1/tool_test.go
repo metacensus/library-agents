@@ -3,14 +3,17 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
@@ -173,4 +176,14 @@ func TestToolsets_asEmbedded(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNew_requiredNotAField(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "required file is not a field of sandbox.v1.ReadArgs") {
+			t.Errorf("recovered %v", r)
+		}
+	}()
+	New("read", "", `{"type":"object","required":["file"]}`,
+		func(workflow.Context, *Session, *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) { return nil, nil })
 }

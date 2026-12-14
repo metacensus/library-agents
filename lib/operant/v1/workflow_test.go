@@ -283,6 +283,22 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name: "success - a tool the running definition serves but the run never recorded is unknown",
+			edit: func(op *testOperant) { op.Agent.Tools = append(op.Agent.Tools, agent.Filesystem) },
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Model: "claude-test", Tools: definition().Agent.Offered(), Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Inbox: []string{"Message from alice:\nresumed"},
+				Lease: &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(start.Add(time.Hour)), RenewBefore: durationpb.New(5 * time.Minute)},
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "a", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			wantSaid:          map[int][]string{1: {`unknown tool "write"`}},
+			wantResult:        &operantv1.Result{Quit: "read"},
+			wantLeaseRequests: 1,
+		},
+		{
 			name: "success - a recorded tool the running definition no longer serves answers an error output",
 			resume: &operantv1.Resume{
 				Agent: &agentv1.State{Model: "claude-test", Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}},
@@ -590,6 +606,19 @@ func TestOperant_Workflow(t *testing.T) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
 			}
 		})
+	}
+}
+
+// A Resume recorded before State reserved cwd is refused, so a run in flight
+// across the change sticks on its workflow task.
+func TestResume_cwdRefused(t *testing.T) {
+	payload := &commonpb.Payload{
+		Metadata: map[string][]byte{converter.MetadataEncoding: []byte(converter.MetadataEncodingProtoJSON)},
+		Data:     []byte(`{"agent": {"model": "claude-test", "cwd": "/work"}}`),
+	}
+	var resume *operantv1.Resume
+	if err := converter.GetDefaultDataConverter().FromPayload(payload, &resume); err == nil || !strings.Contains(err.Error(), "cwd") {
+		t.Fatalf("decoded %v, %v; want cwd refused", resume, err)
 	}
 }
 

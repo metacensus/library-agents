@@ -85,7 +85,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	} else {
 		r.lease, r.inbox, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetResult(), resume.GetRunning()
 		r.sandboxID = r.lease.GetSandboxId()
-		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
+		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle)
 	}
 
 	ctx, cancel := workflow.WithCancel(ctx)
@@ -202,7 +202,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	r.agent = loop.NewAgent(def, state, r.handle())
+	r.agent = loop.NewAgent(def, state, r.handle)
 	r.inbox = []string{brief.Text}
 	return nil
 }

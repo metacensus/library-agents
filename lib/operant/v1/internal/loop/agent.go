@@ -23,11 +23,12 @@ type Agent struct {
 	state   *pb.State
 	def     agent.Def
 	tools   map[string]agent.Tool // the running Def's
+	sandbox func() *sandboxv1.Handle
 	session *agent.Session
 }
 
-// NewAgent takes state as its own; sandbox is the leased sandbox.
-func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle) *Agent {
+// NewAgent takes state as its own; sandbox answers the current lease's sandbox.
+func NewAgent(def agent.Def, state *pb.State, sandbox func() *sandboxv1.Handle) *Agent {
 	if state.Context == nil {
 		state.Context = &pb.Context{}
 	}
@@ -40,7 +41,7 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle) *Agent 
 			tools[tool.Name] = tool
 		}
 	}
-	return &Agent{state: state, def: def, tools: tools, session: agent.NewSession(sandbox, state.Session)}
+	return &Agent{state: state, def: def, tools: tools, sandbox: sandbox, session: agent.NewSession(nil, state.Session)}
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -116,6 +117,7 @@ func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput,
 	if err != nil {
 		return refusal(call, err.Error()), nil
 	}
+	a.session.Sandbox = a.sandbox()
 	out, err := tool.Call(ctx, a.session, args)
 	var refused *temporal.ApplicationError
 	if errors.As(err, &refused) && refused.NonRetryable() {
