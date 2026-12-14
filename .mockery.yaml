@@ -1,10 +1,9 @@
 # Mocks for the generated activity interfaces; workflow tests mock these and
-# nothing else. Regenerate with `make mocks`.
+# nothing else.
 with-expecter: true
 mockname: "Mock{{.InterfaceName}}"
 outpkg: "{{.PackageName}}"
 filename: "{{.InterfaceName | snakecase}}.go"
-dir: "mocks/{{.InterfaceDirRelative}}"
 resolve-type-alias: false
 disable-version-string: true
 issue-845-fix: true
