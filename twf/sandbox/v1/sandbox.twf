@@ -13,6 +13,8 @@ workflow SandboxOrchestrator():
 		if (typeName == null):
 			typeName = "container"
 		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
+		# A type is safe to drop only once the orchestrator has continued as new past the deploy that
+		# brought specs: the sandboxes it started before then carry none.
 		spec = workflow.sideEffect(types[typeName])
 		if (spec == null):
 			signal operant.Operant.SandboxLeaseDeny("type not served")
