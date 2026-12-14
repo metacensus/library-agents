@@ -14,11 +14,12 @@ import (
 )
 
 type Def struct {
-	Model   string // required: no default
-	Sandbox string // required: a type the sandboxes worker serves
-	Tools   []Toolset
-	Skills  []Skill
-	Prompt  Prompt
+	Provider string // required: a provider the operant worker serves
+	Model    string // required: no default
+	Sandbox  string // required: a type the sandboxes worker serves
+	Tools    []Toolset
+	Skills   []Skill
+	Prompt   Prompt
 }
 
 type Prompt struct {
@@ -43,6 +44,9 @@ func (p Prompt) Render(charter proto.Message) (string, error) {
 }
 
 func (d Def) Validate() error {
+	if d.Provider == "" {
+		return errors.New("agent: no provider")
+	}
 	if d.Model == "" {
 		return errors.New("agent: no model")
 	}

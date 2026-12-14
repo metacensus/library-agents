@@ -1,5 +1,7 @@
 package agent
 
-activity CallModel(model: Model, context: Context, tools: Tools) -> (Reply):
+# One request to the run's recorded provider, with the key its key file holds at the call.
+# A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools) -> (Reply):
 	# stream? later.
-	return llm.call(model, context, tools)
+	return providers[provider].call(read(keyFiles[provider]), model, context, tools)

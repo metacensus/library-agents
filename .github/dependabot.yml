@@ -10,6 +10,19 @@ updates:
       go-modules:
         applies-to: version-updates
         patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - /lib/sandbox/v1
+      - /cmd/workers/infra
+      - /cmd/workers/sandboxes
+      - /cmd/workers/sidecar
+      - /e2e/harness
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        applies-to: version-updates
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

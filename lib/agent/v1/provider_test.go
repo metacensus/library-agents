@@ -1,0 +1,175 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.temporal.io/sdk/temporal"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+)
+
+// fake answers with its name and the key it was given.
+type fake string
+
+func (f fake) Name() string { return string(f) }
+
+func (f fake) CallModel(_ context.Context, key string, _ *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	return &agentv1.CallModelOutput{Reply: &agentv1.Message{Role: "assistant", Content: string(f) + ":" + key}}, nil
+}
+
+func TestNewProviders(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := func(name, data string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key, empty := keyFile("key", "k\n"), keyFile("empty", " \n")
+	tests := []struct {
+		name      string
+		providers []Provider
+		env       map[string]string
+		wantErr   string
+	}{
+		{
+			name:      "error - no MODEL_PROVIDERS",
+			providers: []Provider{fake("anthropic")},
+			wantErr:   "MODEL_PROVIDERS lists no provider",
+		},
+		{
+			name:      "error - a listed provider the worker does not have",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "other"},
+			wantErr:   `"other" is not a provider`,
+		},
+		{
+			name:      "error - two providers of one name",
+			providers: []Provider{fake("anthropic"), fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic"},
+			wantErr:   `"anthropic" is given twice`,
+		},
+		{
+			name:      "error - two names that read one key file variable",
+			providers: []Provider{fake("my-llm"), fake("my_llm")},
+			env:       map[string]string{"MODEL_PROVIDERS": "my-llm,my_llm", "MODEL_PROVIDER_MY_LLM_KEY_FILE": key},
+			wantErr:   "both read MODEL_PROVIDER_MY_LLM_KEY_FILE",
+		},
+		{
+			name:      "error - a provider name no environment variable can hold",
+			providers: []Provider{fake("my.llm")},
+			env:       map[string]string{"MODEL_PROVIDERS": "my.llm"},
+			wantErr:   "a name holds only",
+		},
+		{
+			name:      "error - a provider listed twice",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic,anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key},
+			wantErr:   `lists "anthropic" twice`,
+		},
+		{
+			name:      "error - a list of only commas",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": ","},
+			wantErr:   "MODEL_PROVIDERS lists no provider",
+		},
+		{
+			name:      "error - no key file",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic"},
+			wantErr:   "MODEL_PROVIDER_ANTHROPIC_KEY_FILE is required",
+		},
+		{
+			name:      "error - a key file that is missing",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": filepath.Join(dir, "missing")},
+			wantErr:   "no such file",
+		},
+		{
+			name:      "error - a key file that is empty",
+			providers: []Provider{fake("anthropic")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": empty},
+			wantErr:   "is empty",
+		},
+		{
+			name:      "success - each listed provider has its key file, an unlisted one none, a trailing comma ignored",
+			providers: []Provider{fake("anthropic"), fake("my-llm"), fake("unlisted")},
+			env:       map[string]string{"MODEL_PROVIDERS": "anthropic, my-llm,", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key, "MODEL_PROVIDER_MY_LLM_KEY_FILE": key},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MODEL_PROVIDERS", "")
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			_, err := NewProviders(ProvidersIn{Providers: tt.providers})
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("got error %v, want one holding %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestProviders_CallModel(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("k1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODEL_PROVIDERS", "anthropic,scripted")
+	t.Setenv("MODEL_PROVIDER_ANTHROPIC_KEY_FILE", keyFile)
+	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	p, err := NewProviders(ProvidersIn{Providers: []Provider{fake("anthropic"), fake("scripted")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		provider  string
+		key       string // written to the key file before the call; "" removes it
+		want      string
+		wantErr   string
+		wantRetry bool
+	}{
+		{name: "success - a call goes to the provider it names", provider: "scripted", key: "k1", want: "scripted:k1"},
+		{name: "success - a rotated key takes effect at the next call", provider: "scripted", key: "k2", want: "scripted:k2"},
+		{name: "success - a provider recorded empty is anthropic", provider: "", key: "k2", want: "anthropic:k2"},
+		{name: "error - a provider not served fails at once", provider: "other", key: "k2", wantErr: "ProviderNotServed"},
+		{name: "error - a key file gone at the call retries", provider: "scripted", wantErr: "KeyUnreadable", wantRetry: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.key == "" {
+				_ = os.Remove(keyFile)
+			} else if err := os.WriteFile(keyFile, []byte(tt.key+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := p.CallModel(t.Context(), &agentv1.CallModelInput{Provider: tt.provider, Model: "m"})
+			if tt.wantErr != "" {
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) || appErr.Type() != tt.wantErr || appErr.NonRetryable() == tt.wantRetry {
+					t.Fatalf("got error %v, want one of type %s, retryable %t", err, tt.wantErr, tt.wantRetry)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.GetReply().GetContent(); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

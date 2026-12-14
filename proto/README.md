@@ -45,10 +45,16 @@
         - [sandbox.v1.Search](#sandbox-v1-search-activity)
         - [sandbox.v1.Write](#sandbox-v1-write-activity)
         - [sandbox.v1.Edit](#sandbox-v1-edit-activity)
+    - [sandbox.v1.FileTransfers](#sandbox-v1-filetransfers)
+      - [Activities](#sandbox-v1-filetransfers-activities)
+        - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
+        - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
   - Messages
     - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
     - [sandbox.v1.EditInput](#sandbox-v1-editinput)
     - [sandbox.v1.EditResult](#sandbox-v1-editresult)
+    - [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
+    - [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
     - [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
     - [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
     - [sandbox.v1.Identity](#sandbox-v1-identity)
@@ -65,6 +71,8 @@
     - [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
     - [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
     - [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+    - [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
+    - [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
     - [sandbox.v1.ReadArgs](#sandbox-v1-readargs)
     - [sandbox.v1.ReadInput](#sandbox-v1-readinput)
     - [sandbox.v1.ReadResult](#sandbox-v1-readresult)
@@ -84,6 +92,7 @@
     - [sandbox.v1.SendInput](#sandbox-v1-sendinput)
     - [sandbox.v1.StopArgs](#sandbox-v1-stopargs)
     - [sandbox.v1.StopResult](#sandbox-v1-stopresult)
+    - [sandbox.v1.TypeSpec](#sandbox-v1-typespec)
     - [sandbox.v1.WriteArgs](#sandbox-v1-writeargs)
     - [sandbox.v1.WriteInput](#sandbox-v1-writeinput)
     - [sandbox.v1.WriteResult](#sandbox-v1-writeresult)
@@ -143,6 +152,14 @@ model is never empty.<br>
 json_name: model
 go_name: Model</pre></td>
 </tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+provider names who serves model; empty is anthropic.<br>
+
+json_name: provider
+go_name: Provider</pre></td>
+</tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
 <td><pre>
@@ -194,6 +211,14 @@ model is never empty.<br>
 
 json_name: model
 go_name: Model</pre></td>
+</tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+provider names who serves model; empty is anthropic.<br>
+
+json_name: provider
+go_name: Provider</pre></td>
 </tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
@@ -481,6 +506,15 @@ requester owns it, and denied otherwise.
 json_name: sandboxId
 go_name: SandboxId</pre></td>
 </tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -537,6 +571,15 @@ even while a write waits.
 <td><pre>
 json_name: sandboxId
 go_name: SandboxId</pre></td>
+</tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
 </tr><tr>
 <td>type_name</td>
 <td>string</td>
@@ -1550,6 +1593,132 @@ go_name: Replaced</pre></td>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
 </table>   
 
+<a name="sandbox-v1-filetransfers"></a>
+## sandbox.v1.FileTransfers
+
+<pre>
+FileTransfers moves whole files for workflow code, which reaches a sandbox
+through a Handle; no tool wraps them. A relative path is under /workspace,
+and a file over 1 MiB is refused, never cut.
+</pre>   
+
+<a name="sandbox-v1-filetransfers-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-putfile-activity"></a>
+### sandbox.v1.PutFile
+
+<pre>
+PutFile writes data over path, making its parents.
+</pre>
+
+**Input:** [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-getfile-activity"></a>
+### sandbox.v1.GetFile
+
+<pre>
+GetFile reads path whole.
+</pre>
+
+**Input:** [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>   
+
 <a name="sandbox-v1-messages"></a>
 ## Messages
 
@@ -1652,6 +1821,52 @@ go_name: Path</pre></td>
 <td><pre>
 json_name: replaced
 go_name: Replaced</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getfileinput"></a>
+### sandbox.v1.GetFileInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getfileresult"></a>
+### sandbox.v1.GetFileResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
 </tr>
 </table>
 
@@ -2147,6 +2362,52 @@ go_name: Processes</pre></td>
 
 
 
+<a name="sandbox-v1-putfileinput"></a>
+### sandbox.v1.PutFileInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-putfileresult"></a>
+### sandbox.v1.PutFileResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
 <a name="sandbox-v1-readargs"></a>
 ### sandbox.v1.ReadArgs
 
@@ -2513,6 +2774,15 @@ go_name: SandboxId</pre></td>
 json_name: sandboxId
 go_name: SandboxId</pre></td>
 </tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -2821,6 +3091,43 @@ go_name: Output</pre></td>
 <td><pre>
 json_name: state
 go_name: State</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-typespec"></a>
+### sandbox.v1.TypeSpec
+
+<pre>
+TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
+and the image its sidecar runs, the worker's sidecar image if empty.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>chart</td>
+<td>string</td>
+<td><pre>
+json_name: chart
+go_name: Chart</pre></td>
+</tr><tr>
+<td>image</td>
+<td>string</td>
+<td><pre>
+json_name: image
+go_name: Image</pre></td>
+</tr><tr>
+<td>sidecar_image</td>
+<td>string</td>
+<td><pre>
+json_name: sidecarImage
+go_name: SidecarImage</pre></td>
 </tr>
 </table>
 

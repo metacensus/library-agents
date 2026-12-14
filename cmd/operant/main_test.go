@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -140,5 +141,18 @@ func TestClientOptions_LogsOffStdout(t *testing.T) {
 	}
 	if len(printed) != 0 {
 		t.Errorf("the client printed %q to stdout", printed)
+	}
+}
+
+func TestClientOptions_LogsOnlyWarnings(t *testing.T) {
+	var buf bytes.Buffer
+	log := clientOptions(&buf).Logger
+	log.Info("an info line")
+	if buf.Len() != 0 {
+		t.Errorf("an info line reached the writer: %q", buf.String())
+	}
+	log.Warn("a warning line")
+	if !strings.Contains(buf.String(), "a warning line") {
+		t.Errorf("the warning did not reach the writer: %q", buf.String())
 	}
 }

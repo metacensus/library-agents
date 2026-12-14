@@ -45,7 +45,7 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
 	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
-	out, err := pb.CallModel(ctx, &pb.CallModelInput{Model: a.state.GetModel(), Context: a.state.GetContext(), Tools: a.state.GetTools()},
+	out, err := pb.CallModel(ctx, &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Context: a.state.GetContext(), Tools: a.state.GetTools()},
 		pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName))
 	if err != nil {
 		return nil, nil, err
