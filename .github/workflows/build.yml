@@ -54,6 +54,51 @@ jobs:
           restore-keys: go-${{ github.job }}-${{ runner.os }}-
       - run: make test-race
 
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # k3s evicts pods once the runner's disk passes its threshold.
+      - name: Free runner disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-${{ github.job }}-${{ runner.os }}-
+      # The sidecar image builds in BuildKit cache mounts, which no layer cache holds; the dance
+      # copies them into the builder before make test-integration and back out after.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sidecar-cache
+        with:
+          path: ${{ runner.temp }}/sidecar-cache
+          key: sidecar-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'cmd/workers/sidecar/Dockerfile') }}
+          restore-keys: sidecar-${{ runner.os }}-
+      - uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          dockerfile: cmd/workers/sidecar/Dockerfile
+          cache-dir: ${{ runner.temp }}/sidecar-cache
+          scratch-dir: ${{ runner.temp }}/cache-dance
+          skip-extraction: ${{ steps.sidecar-cache.outputs.cache-hit }}
+          utility-image: ghcr.io/containerd/busybox:latest@sha256:52f73a0a43a16cf37cd0720c90887ce972fe60ee06a687ee71fb93a7ca601df7
+      # Must match the test's image. Its own step, so a registry failure isn't read as a test failure.
+      - run: docker pull temporalio/temporal:1.5.1
+      - run: make kata-fc
+      - run: make test-integration
+        env:
+          REQUIRE_KATA_FC: 1
+
   # Each image builds for both platforms without pushing, then the amd64 build
   # is loaded and held to what the README promises.
   images:
