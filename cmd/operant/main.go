@@ -1,7 +1,7 @@
 // Command operant starts an Operant from a Charter file, messages it, and
 // reads its Result. The Charter goes as the file's JSON, which the Operant's
 // workflow decodes strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE,
-// the dev loop's by default.
+// by default Temporal's local localhost:7233 and namespace default.
 package main
 
 import (
