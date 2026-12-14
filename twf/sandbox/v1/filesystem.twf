@@ -42,3 +42,21 @@ activity Edit(args: EditArgs, cwd: Path) -> (EditResult):
 		retry_policy:
 			maximum_attempts: 3
 	return edit(args, cwd)
+
+# Whole files, for workflow code through a Handle{sandboxId, taskQueue}: no tool wraps them.
+# A relative path is under /workspace. A file over 1 MiB is refused, never cut.
+activity PutFile(path: Path, data: Bytes) -> (PutFileResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return putFile(path, data)
+
+activity GetFile(path: Path) -> (GetFileResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return getFile(path)

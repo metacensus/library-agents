@@ -45,10 +45,16 @@
         - [sandbox.v1.Search](#sandbox-v1-search-activity)
         - [sandbox.v1.Write](#sandbox-v1-write-activity)
         - [sandbox.v1.Edit](#sandbox-v1-edit-activity)
+    - [sandbox.v1.FileTransfers](#sandbox-v1-filetransfers)
+      - [Activities](#sandbox-v1-filetransfers-activities)
+        - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
+        - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
   - Messages
     - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
     - [sandbox.v1.EditInput](#sandbox-v1-editinput)
     - [sandbox.v1.EditResult](#sandbox-v1-editresult)
+    - [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
+    - [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
     - [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
     - [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
     - [sandbox.v1.Identity](#sandbox-v1-identity)
@@ -65,6 +71,8 @@
     - [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
     - [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
     - [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+    - [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
+    - [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
     - [sandbox.v1.ReadArgs](#sandbox-v1-readargs)
     - [sandbox.v1.ReadInput](#sandbox-v1-readinput)
     - [sandbox.v1.ReadResult](#sandbox-v1-readresult)
@@ -1550,6 +1558,132 @@ go_name: Replaced</pre></td>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
 </table>   
 
+<a name="sandbox-v1-filetransfers"></a>
+## sandbox.v1.FileTransfers
+
+<pre>
+FileTransfers moves whole files for workflow code, which reaches a sandbox
+through a Handle; no tool wraps them. A relative path is under /workspace,
+and a file over 1 MiB is refused, never cut.
+</pre>   
+
+<a name="sandbox-v1-filetransfers-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-putfile-activity"></a>
+### sandbox.v1.PutFile
+
+<pre>
+PutFile writes data over path, making its parents.
+</pre>
+
+**Input:** [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-getfile-activity"></a>
+### sandbox.v1.GetFile
+
+<pre>
+GetFile reads path whole.
+</pre>
+
+**Input:** [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>   
+
 <a name="sandbox-v1-messages"></a>
 ## Messages
 
@@ -1652,6 +1786,52 @@ go_name: Path</pre></td>
 <td><pre>
 json_name: replaced
 go_name: Replaced</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getfileinput"></a>
+### sandbox.v1.GetFileInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getfileresult"></a>
+### sandbox.v1.GetFileResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
 </tr>
 </table>
 
@@ -2142,6 +2322,52 @@ processes are the calling agent's, sorted by start time.<br>
 
 json_name: processes
 go_name: Processes</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-putfileinput"></a>
+### sandbox.v1.PutFileInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-putfileresult"></a>
+### sandbox.v1.PutFileResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
 </tr>
 </table>
 

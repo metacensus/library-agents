@@ -1,0 +1,84 @@
+// Package handle is how workflow code reaches a leased sandbox: run a command
+// to its end, put a file in, get a file out.
+package handle
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+)
+
+// MaxFileBytes caps a file Put or Get moves, under Temporal's 2 MiB payload.
+const MaxFileBytes = 1 << 20
+
+// outputWait is each Output call's wait in seconds, cut to the timeout left.
+const outputWait = 600
+
+type Exit struct {
+	State  *execdv1.State
+	Output string
+}
+
+// Run runs command until it ends. Past timeout it stops the process and
+// returns a non-retryable ApplicationError, type Timeout.
+func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time.Duration) (*Exit, error) {
+	queue := h.GetTaskQueue()
+	deadline := workflow.Now(ctx).Add(timeout)
+	r, err := sandboxv1.Run(ctx, &sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: command}}, sandboxv1.NewRunActivityOptions().WithTaskQueue(queue))
+	if err != nil {
+		return nil, err
+	}
+	exit, cursor := &Exit{State: r.GetState(), Output: r.GetOutput()}, r.GetCursor()
+	for exit.State.GetStatus() == execdv1.Status_STATUS_RUNNING {
+		left := deadline.Sub(workflow.Now(ctx))
+		if left <= 0 {
+			// A Stop refused leaves nothing more to stop: the run still timed out.
+			_, err := sandboxv1.Stop(ctx, &sandboxv1.StopArgs{Process: r.GetProcess()}, sandboxv1.NewStopActivityOptions().WithTaskQueue(queue))
+			var app *temporal.ApplicationError
+			if err != nil && (!errors.As(err, &app) || !app.NonRetryable()) {
+				return nil, err
+			}
+			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s ran past its %v timeout, and was stopped", command, timeout), "Timeout", nil)
+		}
+		wait := max(1, min(outputWait, uint32(left.Seconds())))
+		o, err := sandboxv1.Output(ctx, &sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: r.GetProcess(), Wait: wait}, Since: cursor},
+			sandboxv1.NewOutputActivityOptions().WithTaskQueue(queue))
+		if err != nil {
+			return nil, err
+		}
+		exit.State, exit.Output, cursor = o.GetState(), exit.Output+"\n"+o.GetOutput(), o.GetCursor()
+	}
+	return exit, nil
+}
+
+// Put writes data to path, making its parents.
+func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) error {
+	if err := TooLarge(path, len(data)); err != nil {
+		return err
+	}
+	_, err := sandboxv1.PutFile(ctx, &sandboxv1.PutFileInput{Path: path, Data: data}, sandboxv1.NewPutFileActivityOptions().WithTaskQueue(h.GetTaskQueue()))
+	return err
+}
+
+// Get reads path whole.
+func Get(ctx workflow.Context, h *sandboxv1.Handle, path string) ([]byte, error) {
+	r, err := sandboxv1.GetFile(ctx, &sandboxv1.GetFileInput{Path: path}, sandboxv1.NewGetFileActivityOptions().WithTaskQueue(h.GetTaskQueue()))
+	if err != nil {
+		return nil, err
+	}
+	return r.GetData(), nil
+}
+
+// TooLarge refuses a file of size bytes over MaxFileBytes, unretried.
+func TooLarge(path string, size int) error {
+	if size <= MaxFileBytes {
+		return nil
+	}
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s is %d bytes, over the %d a file may move", path, size, MaxFileBytes), "CODE_OUT_OF_RANGE", nil)
+}
