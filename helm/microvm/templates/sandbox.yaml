@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sandbox-{{ .Values.sandboxId }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: sandbox
+    app.kubernetes.io/component: sandbox
+    agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+spec:
+  runtimeClassName: {{ .Values.runtimeClassName }}
+  restartPolicy: Never
+  # The sandbox runs model-chosen commands; it gets no cluster identity.
+  automountServiceAccountToken: false
+  # Kata opens a workspace disk's root to its pod's fsGroup alone.
+  securityContext:
+    fsGroup: {{ .Values.uids.sandbox }}
+  volumes:
+    - name: workspace
+      emptyDir:
+        sizeLimit: {{ .Values.workspaceSizeLimit }}
+    - name: execd
+      emptyDir: {}
+  initContainers:
+    - name: execd
+      image: {{ .Values.images.sidecar }}
+      imagePullPolicy: {{ .Values.images.pullPolicy }}
+      command: ["cp", "/bin/execd", "/execd/execd"]
+      volumeMounts:
+        - name: execd
+          mountPath: /execd
+  containers:
+    - name: sandbox
+      image: {{ .Values.images.sandbox }}
+      imagePullPolicy: {{ .Values.images.pullPolicy }}
+      command: ["/execd/execd", "-address", "tcp::{{ .Values.execdPort }}", "-client-uid", {{ .Values.uids.sidecar | quote }}]
+      workingDir: /workspace
+      securityContext:
+        runAsUser: {{ .Values.uids.sandbox }}
+        allowPrivilegeEscalation: false
+      resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
+      volumeMounts:
+        - name: workspace
+          mountPath: /workspace
+        - name: execd
+          mountPath: /execd

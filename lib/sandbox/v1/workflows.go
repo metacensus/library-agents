@@ -1,0 +1,403 @@
+// Package sandbox is the provider boundary; sandbox.proto holds its contract.
+package sandbox
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	enumsv1 "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	"sigs.k8s.io/yaml"
+
+	helmv1 "github.com/metacensus/library-temporal-kube/gen/helm/v1"
+	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
+
+	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+)
+
+const (
+	leaseDuration = 15 * time.Minute
+	renewBefore   = 5 * time.Minute
+	grace         = 10 * time.Minute
+	// requestsPerRun bounds the orchestrator's history before continue_as_new.
+	requestsPerRun = 1000
+	infraQueue     = "infra"
+	podTimeout     = 5 * time.Minute
+	typesChange    = "sandbox-types"
+	answersChange  = "holder-signals"
+)
+
+// TaskQueue is where a sandbox's sidecar polls for tool calls.
+func TaskQueue(sandboxID string) string {
+	return "sandbox-" + sandboxID
+}
+
+// Pods is where sandbox pods run, the sidecar image a type runs unless it
+// names one, and how pods reach Temporal.
+type Pods struct {
+	Namespace         string
+	SidecarImage      string
+	TemporalAddress   string
+	TemporalNamespace string
+}
+
+type Workflows struct {
+	pods  Pods
+	types map[string]sandboxType
+}
+
+func (w Workflows) SandboxOrchestrator(_ workflow.Context, input *pb.SandboxOrchestratorWorkflowInput) (pb.SandboxOrchestratorWorkflow, error) {
+	return &orchestrator{input: input, types: w.types}, nil
+}
+
+func (w Workflows) Sandbox(_ workflow.Context, input *pb.SandboxWorkflowInput) (pb.SandboxWorkflow, error) {
+	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	if err != nil {
+		return nil, err
+	}
+	return &sandbox{pod: p}, nil
+}
+
+func (w Workflows) ReadWriteSandbox(_ workflow.Context, input *pb.ReadWriteSandboxWorkflowInput) (pb.ReadWriteSandboxWorkflow, error) {
+	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	if err != nil {
+		return nil, err
+	}
+	return &readWriteSandbox{pod: p}, nil
+}
+
+// orchestrator is the singleton that creates sandboxes.
+type orchestrator struct {
+	input *pb.SandboxOrchestratorWorkflowInput
+	types map[string]sandboxType
+}
+
+func (o *orchestrator) Execute(ctx workflow.Context) error {
+	for served := 0; served < requestsPerRun; served++ {
+		req, _ := o.input.Request.Receive(ctx)
+		if err := o.start(ctx, req); err != nil {
+			return err
+		}
+	}
+	// Requests buffered after the loop would otherwise be lost to continue_as_new.
+	for req := o.input.Request.ReceiveAsync(); req != nil; req = o.input.Request.ReceiveAsync() {
+		if err := o.start(ctx, req); err != nil {
+			return err
+		}
+	}
+	return workflow.NewContinueAsNewError(ctx, pb.SandboxOrchestratorWorkflowName)
+}
+
+func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
+	typ := cmp.Or(req.GetTypeName(), defaultType)
+	// A run that served before the gate serves containers alone until it continues as new.
+	served := typ == defaultType
+	if workflow.GetVersion(ctx, typesChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		// Recorded, so a worker redeployed with other types replays this run's answers.
+		serves := func(workflow.Context) any {
+			_, ok := o.types[typ]
+			return ok
+		}
+		if err := workflow.SideEffect(ctx, serves).Get(&served); err != nil {
+			return err
+		}
+	}
+	if !served {
+		deny(ctx, req.GetRequester(), "type not served")
+		return nil
+	}
+	var id string
+	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {
+		return err
+	}
+	input := &pb.SandboxInput{SandboxId: id, TypeName: typ}
+	var run interface {
+		WaitStart(workflow.Context) (*workflow.Execution, error)
+	}
+	var err error
+	if req.GetKind() == pb.Kind_KIND_READ_WRITE {
+		run, err = pb.ReadWriteSandboxChildAsync(ctx, input,
+			pb.NewReadWriteSandboxChildOptions().WithParentClosePolicy(enumsv1.PARENT_CLOSE_POLICY_ABANDON))
+	} else {
+		run, err = pb.SandboxChildAsync(ctx, input,
+			pb.NewSandboxChildOptions().WithParentClosePolicy(enumsv1.PARENT_CLOSE_POLICY_ABANDON))
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := run.WaitStart(ctx); err != nil {
+		return err
+	}
+	requester := req.GetRequester().GetWorkflowId()
+	if err := answer(ctx, requester, pb.SandboxAssignSignalName, &pb.SandboxAssignInput{SandboxId: id}); err != nil {
+		workflow.GetLogger(ctx).Warn("requester not assigned; sandbox expires unleased", "requester", requester, "sandbox", id, "error", err)
+	}
+	return nil
+}
+
+type pod struct {
+	input    *pb.SandboxInput
+	typ      sandboxType
+	requests *pb.LeaseRequestSignal
+	releases *pb.LeaseReleaseSignal
+	pods     Pods
+}
+
+// newPod resolves its type from the served types, or a built-in, so a sandbox
+// outlives a redeploy that stops serving a built-in.
+func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal, pods Pods, types map[string]sandboxType) (pod, error) {
+	if input.GetSandboxId() == "" {
+		return pod{}, errors.New("sandbox_id is required")
+	}
+	name := cmp.Or(input.GetTypeName(), defaultType)
+	typ, ok := types[name]
+	if !ok {
+		typ, ok = builtinTypes[name]
+	}
+	if !ok {
+		return pod{}, fmt.Errorf("sandbox type %q is not served", name)
+	}
+	return pod{input: input, typ: typ, requests: requests, releases: releases, pods: pods}, nil
+}
+
+func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
+	reason := "sandbox closed"
+	resources, err := p.createPod(ctx)
+	if err == nil {
+		serve(ctx)
+	} else {
+		reason = err.Error()
+	}
+	if len(resources) == 0 {
+		p.denyQueued(ctx, reason)
+		return err
+	}
+
+	// Nothing is in flight by now: any lease has been expired for the whole
+	// grace period. Its pods' termination grace period covers the sidecar.
+	// Started first so denying queued requests cannot delay it.
+	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: resources},
+		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
+	p.denyQueued(ctx, reason)
+	_, deleteErr := deleted.Get(ctx)
+	p.denyQueued(ctx, reason)
+	if err == nil {
+		return deleteErr
+	}
+	if deleteErr != nil {
+		workflow.GetLogger(ctx).Error("pod not deleted", "sandbox", p.input.GetSandboxId(), "error", deleteErr)
+	}
+	return err
+}
+
+// createPod returns what to delete when the sandbox is done, even when it fails.
+func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, error) {
+	id := p.input.GetSandboxId()
+
+	// Chart: sandbox container + sidecar worker polling the sandbox's queue.
+	values, err := chartValues(id, p.pods, p.typ)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := helmv1.RenderChart(ctx, &helmv1.RenderChartInput{Chart: p.typ.chart, ReleaseName: "sandbox-" + id, ValuesYaml: values})
+	if err != nil {
+		return nil, err
+	}
+	created, err := kubev1.Create(ctx, &kubev1.CreateInput{Resources: rendered.GetResources()},
+		kubev1.NewCreateActivityOptions().WithTaskQueue(infraQueue).WithScheduleToCloseTimeout(podTimeout))
+	if err != nil {
+		// Create can fail after reaching the cluster.
+		return identifiers(rendered.GetResources()), err
+	}
+	// Ready fails until every resource is current; the retry policy is the wait.
+	_, err = kubev1.Ready(ctx, &kubev1.ReadyInput{Resources: created.GetResources()},
+		kubev1.NewReadyActivityOptions().WithTaskQueue(infraQueue).
+			WithScheduleToCloseTimeout(podTimeout).
+			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
+	return created.GetResources(), err
+}
+
+func (p pod) denyQueued(ctx workflow.Context, reason string) {
+	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
+		deny(ctx, r.GetRequester(), reason)
+	}
+}
+
+func deny(ctx workflow.Context, requester *pb.Identity, reason string) {
+	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason}); err != nil {
+		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)
+	}
+}
+
+// answer signals a holder. A run that answered before the holder's signals
+// moved to sandbox.v1 answers on agent.v1's, as its history holds.
+func answer(ctx workflow.Context, holder, signal string, in proto.Message) error {
+	if workflow.GetVersion(ctx, answersChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		signal = strings.Replace(signal, "sandbox.v1.Sandboxes.", "agent.v1.Agents.", 1)
+	}
+	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in).Get(ctx, nil)
+}
+
+func (p pod) grant(ctx workflow.Context, to *pb.Identity, mode pb.Mode) *pb.Lease {
+	id := p.input.GetSandboxId()
+	lease := &pb.Lease{
+		SandboxId:   id,
+		Owner:       to,
+		Expiry:      timestamppb.New(workflow.Now(ctx).Add(leaseDuration)),
+		RenewBefore: durationpb.New(renewBefore),
+		TaskQueue:   TaskQueue(id),
+		Mode:        mode,
+	}
+	// Failing here would leak the sandbox's pods.
+	if err := answer(ctx, to.GetWorkflowId(), pb.SandboxLeaseGrantSignalName, &pb.SandboxLeaseGrantInput{Lease: lease}); err != nil {
+		workflow.GetLogger(ctx).Warn("requester not granted", "requester", to.GetWorkflowId(), "sandbox", id, "error", err)
+		return nil
+	}
+	return lease
+}
+
+func owns(lease *pb.Lease, requester *pb.Identity) bool {
+	return lease != nil && lease.GetOwner().GetWorkflowId() == requester.GetWorkflowId()
+}
+
+type sandbox struct {
+	pod
+	lease *pb.Lease
+}
+
+func (s *sandbox) Execute(ctx workflow.Context) error {
+	return s.run(ctx, s.serve)
+}
+
+func (s *sandbox) GetLease() (*pb.GetLeaseOutput, error) {
+	return &pb.GetLeaseOutput{Lease: s.lease}, nil
+}
+
+func (s *sandbox) serve(ctx workflow.Context) {
+	deadline := workflow.Now(ctx).Add(grace)
+	for {
+		if s.lease != nil {
+			deadline = s.lease.GetExpiry().AsTime().Add(grace)
+		}
+		now := workflow.Now(ctx)
+		if !now.Before(deadline) {
+			break
+		}
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
+		sel := workflow.NewSelector(ctx)
+		s.requests.Select(sel, func(r *pb.LeaseRequestInput) { s.request(ctx, r.GetRequester()) })
+		s.releases.Select(sel, func(r *pb.LeaseReleaseInput) {
+			if owns(s.lease, r.GetRequester()) {
+				s.lease = nil
+			}
+		})
+		sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(now)), func(workflow.Future) {})
+		sel.Select(ctx)
+		cancelTimer()
+	}
+}
+
+func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
+	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
+		deny(ctx, requester, "leased to another holder")
+		return
+	}
+	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {
+		s.lease = lease
+	}
+}
+
+type readWriteSandbox struct {
+	pod
+	leases  []*pb.Lease // reads, or one write
+	waiting []*pb.LeaseRequestInput
+}
+
+func (r *readWriteSandbox) Execute(ctx workflow.Context) error {
+	return r.run(ctx, r.serve)
+}
+
+func (r *readWriteSandbox) GetLeases() (*pb.GetLeasesOutput, error) {
+	return &pb.GetLeasesOutput{Leases: r.leases}, nil
+}
+
+func (r *readWriteSandbox) serve(ctx workflow.Context) {
+	deadline := workflow.Now(ctx).Add(grace)
+	for {
+		r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return !workflow.Now(ctx).Before(l.GetExpiry().AsTime()) })
+		r.grantWaiting(ctx)
+		wake := deadline
+		if len(r.leases) > 0 {
+			if latest := slices.MaxFunc(r.leases, byExpiry).GetExpiry().AsTime().Add(grace); latest.After(deadline) {
+				deadline = latest
+			}
+			wake = slices.MinFunc(r.leases, byExpiry).GetExpiry().AsTime()
+		}
+		now := workflow.Now(ctx)
+		if !now.Before(deadline) {
+			break
+		}
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
+		sel := workflow.NewSelector(ctx)
+		r.requests.Select(sel, func(req *pb.LeaseRequestInput) { r.request(ctx, req) })
+		r.releases.Select(sel, func(req *pb.LeaseReleaseInput) {
+			r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
+		})
+		sel.AddFuture(workflow.NewTimer(timerCtx, wake.Sub(now)), func(workflow.Future) {})
+		sel.Select(ctx)
+		cancelTimer()
+	}
+}
+
+func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
+	for len(r.waiting) > 0 && (len(r.leases) == 0 || r.waiting[0].GetMode() == pb.Mode_MODE_READ && r.leases[0].GetMode() == pb.Mode_MODE_READ) {
+		next := r.waiting[0]
+		r.waiting = r.waiting[1:]
+		if lease := r.grant(ctx, next.GetRequester(), next.GetMode()); lease != nil {
+			r.leases = append(r.leases, lease)
+		}
+	}
+}
+
+func (r *readWriteSandbox) request(ctx workflow.Context, req *pb.LeaseRequestInput) {
+	held := slices.IndexFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
+	if held < 0 {
+		req.Mode = cmp.Or(req.GetMode(), pb.Mode_MODE_WRITE)
+		r.waiting = append(r.waiting, req)
+		return
+	}
+	if lease := r.grant(ctx, req.GetRequester(), r.leases[held].GetMode()); lease != nil {
+		r.leases[held] = lease
+	}
+}
+
+func byExpiry(a, b *pb.Lease) int {
+	return a.GetExpiry().AsTime().Compare(b.GetExpiry().AsTime())
+}
+
+func identifiers(rendered []*kubev1.Resource) []*kubev1.ResourceIdentifier {
+	var ids []*kubev1.ResourceIdentifier
+	for _, r := range rendered {
+		var head struct {
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+			Metadata   struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		// RenderChart parsed each manifest already.
+		_ = yaml.Unmarshal(r.GetManifestYaml(), &head)
+		ids = append(ids, &kubev1.ResourceIdentifier{Id: r.GetId(), ApiVersion: head.APIVersion, Kind: head.Kind, Name: head.Metadata.Name, Namespace: head.Metadata.Namespace})
+	}
+	return ids
+}

@@ -1,0 +1,48 @@
+# Command toolset: one activity per tool.
+package sandbox
+
+activity Run(args: RunArgs, cwd: Path) -> (RunResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 10m
+		heartbeat_timeout: 30s
+		# Keyed, so a retry finds the process its first attempt spawned.
+		retry_policy:
+			maximum_attempts: 3
+	return run(args, cwd)
+
+activity Output(args: OutputArgs, since: Cursor) -> (OutputResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 10m
+		heartbeat_timeout: 30s
+		retry_policy:
+			maximum_attempts: 3
+	return output(args, since)
+
+activity Send(args: SendArgs, since: Cursor) -> (OutputResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 10m
+		heartbeat_timeout: 30s
+		# Keyed, so a retry does not write its input again.
+		retry_policy:
+			maximum_attempts: 3
+	return send(args, since)
+
+activity Stop(args: StopArgs) -> (StopResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		# Holds the kill grace.
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return stop(args)
+
+activity Processes() -> (ProcessesResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 30s
+		retry_policy:
+			maximum_attempts: 3
+	return processes()

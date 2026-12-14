@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race tidy-check lint check release
+.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image docker-build tidy-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -9,8 +9,15 @@ $(error could not read the Go version from go.mod; refusing to run unpinned)
 endif
 TOOL_PATH := PATH="$(CURDIR)/.bin:$$PATH"
 
+SANDBOX_IMAGE := $(shell sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
+ifeq ($(SANDBOX_IMAGE),)
+$(error could not read sandboxImage from lib/sandbox/v1/types.go)
+endif
+
 GOLANGCI_LINT_VERSION := v2.14.0
 TWF_VERSION := 0.16.0
+
+WORKERS := sandboxes infra sidecar
 
 help:
 	@awk -F' — ' '/^## /{ sub(/^## /, ""); printf "  make %-22s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -65,6 +72,14 @@ test:
 test-race:
 	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test -race -count=1 ./...
 
+## sandbox-image — build the image sandboxes run commands in
+sandbox-image:
+	@docker build -t $(SANDBOX_IMAGE) - < lib/sandbox/v1/Dockerfile
+
+## docker-build — build the worker images for this machine
+docker-build:
+	@for w in $(WORKERS); do docker build -f cmd/workers/$$w/Dockerfile -t metacensus/worker-agents-$$w:local . || exit 1; done
+
 ## tidy-check — go mod tidy leaves both modules unchanged
 tidy-check:
 	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go mod tidy
@@ -77,13 +92,14 @@ lint: lint-proto-check install-tools-lint
 	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go vet -tags=integration ./...
 	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) $(TOOL_PATH) golangci-lint run ./...
 
-## check — proto and mock freshness, twf, tidy, lint, unit tests
+## check — proto and mock freshness, twf, helm lint, tidy, lint, unit tests
 check: lint tidy-check
 	@$(TOOL_PATH) buf generate
 	@git diff --exit-code -- gen proto || (echo 'proto gen dirty; run make proto' && exit 1)
 	@GOWORK=off GOTOOLCHAIN=$(GEN_TOOLCHAIN) $(TOOL_PATH) mockery
 	@git diff --exit-code -- mocks || (echo 'mocks dirty; run make mocks' && exit 1)
 	@npx -y @temporal-architect/twf@$(TWF_VERSION) check twf
+	@helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
 	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test ./...
 
 ## release — tag and push VERSION=x.y.z or the next TYPE=major|minor|patch; prompts unless YES=1

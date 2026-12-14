@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package agent.v1;
+
+import "temporal/v1/temporal.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/agent/v1;agentv1";
+
+// Agents serves an Operant's Agent: the model it calls.
+service Agents {
+  option (temporal.v1.service) = {task_queue: "operant"};
+
+  rpc CallModel(CallModelInput) returns (CallModelOutput) {
+    option (temporal.v1.activity) = {
+      name: "agent.v1.CallModel"
+      schedule_to_close_timeout: {seconds: 600}
+    };
+  }
+}
+
+message Instructions {
+  string text = 1;
+}
+
+message Task {
+  string scope = 1;
+  reserved 2;
+  string finish_conditions = 3;
+}
+
+message Tools {
+  repeated Tool tools = 1;
+}
+
+message Tool {
+  string name = 1;
+  string description = 2;
+  // input_schema is JSON Schema for the tool's arguments.
+  string input_schema = 3;
+}
+
+// State is an Operant's Agent: what it is offered, what it has said, and
+// where its commands left off.
+message State {
+  string model = 1;
+  Tools tools = 2;
+  Context context = 3;
+  string cwd = 4;
+  // cursors are keyed by process.
+  map<string, int64> cursors = 5;
+}
+
+// Context is the agent's whole conversation so far.
+message Context {
+  repeated Message messages = 1;
+}
+
+message Message {
+  // role is "system", "user", "assistant", or "tool".
+  string role = 1;
+  string content = 2;
+  repeated ToolCall tool_calls = 3;
+  repeated ToolOutput tool_outputs = 4;
+}
+
+message ToolCall {
+  string id = 1;
+  string name = 2;
+  // input is the call's JSON arguments.
+  string input = 3;
+}
+
+message ToolOutput {
+  string tool_call_id = 1;
+  string output = 2;
+  // error marks output that is the call's refusal, not its result.
+  bool error = 4;
+}
+
+message CallModelInput {
+  Context context = 1;
+  Tools tools = 2;
+  // model is never empty.
+  string model = 3;
+}
+
+message CallModelOutput {
+  reserved 2;
+  reserved "done";
+  Message reply = 1;
+}

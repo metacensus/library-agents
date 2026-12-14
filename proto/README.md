@@ -1,0 +1,3308 @@
+# Table of Contents
+
+- [agent.v1](#agent-v1)
+  - Services
+    - [agent.v1.Agents](#agent-v1-agents)
+      - [Activities](#agent-v1-agents-activities)
+        - [agent.v1.CallModel](#agent-v1-callmodel-activity)
+  - Messages
+    - [agent.v1.CallModelInput](#agent-v1-callmodelinput)
+    - [agent.v1.CallModelOutput](#agent-v1-callmodeloutput)
+    - [agent.v1.Context](#agent-v1-context)
+    - [agent.v1.Message](#agent-v1-message)
+    - [agent.v1.Tool](#agent-v1-tool)
+    - [agent.v1.ToolCall](#agent-v1-toolcall)
+    - [agent.v1.ToolOutput](#agent-v1-tooloutput)
+    - [agent.v1.Tools](#agent-v1-tools)
+- [sandbox.v1](#sandbox-v1)
+  - Services
+    - [sandbox.v1.Sandboxes](#sandbox-v1-sandboxes)
+      - [Workflows](#sandbox-v1-sandboxes-workflows)
+        - [sandbox.v1.SandboxOrchestrator](#sandbox-v1-sandboxorchestrator-workflow)
+        - [sandbox.v1.Sandbox](#sandbox-v1-sandbox-workflow)
+        - [sandbox.v1.ReadWriteSandbox](#sandbox-v1-readwritesandbox-workflow)
+      - [Queries](#sandbox-v1-sandboxes-queries)
+        - [sandbox.v1.Sandboxes.GetLease](#sandbox-v1-sandboxes-getlease-query)
+        - [sandbox.v1.Sandboxes.GetLeases](#sandbox-v1-sandboxes-getleases-query)
+      - [Signals](#sandbox-v1-sandboxes-signals)
+        - [sandbox.v1.Sandboxes.Request](#sandbox-v1-sandboxes-request-signal)
+        - [sandbox.v1.Sandboxes.LeaseRequest](#sandbox-v1-sandboxes-leaserequest-signal)
+        - [sandbox.v1.Sandboxes.LeaseRelease](#sandbox-v1-sandboxes-leaserelease-signal)
+        - [sandbox.v1.Sandboxes.SandboxAssign](#sandbox-v1-sandboxes-sandboxassign-signal)
+        - [sandbox.v1.Sandboxes.SandboxLeaseGrant](#sandbox-v1-sandboxes-sandboxleasegrant-signal)
+        - [sandbox.v1.Sandboxes.SandboxLeaseDeny](#sandbox-v1-sandboxes-sandboxleasedeny-signal)
+    - [sandbox.v1.Commands](#sandbox-v1-commands)
+      - [Activities](#sandbox-v1-commands-activities)
+        - [sandbox.v1.Run](#sandbox-v1-run-activity)
+        - [sandbox.v1.Output](#sandbox-v1-output-activity)
+        - [sandbox.v1.Send](#sandbox-v1-send-activity)
+        - [sandbox.v1.Stop](#sandbox-v1-stop-activity)
+        - [sandbox.v1.Processes](#sandbox-v1-processes-activity)
+    - [sandbox.v1.Files](#sandbox-v1-files)
+      - [Activities](#sandbox-v1-files-activities)
+        - [sandbox.v1.Read](#sandbox-v1-read-activity)
+        - [sandbox.v1.List](#sandbox-v1-list-activity)
+        - [sandbox.v1.Search](#sandbox-v1-search-activity)
+        - [sandbox.v1.Write](#sandbox-v1-write-activity)
+        - [sandbox.v1.Edit](#sandbox-v1-edit-activity)
+  - Messages
+    - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
+    - [sandbox.v1.EditInput](#sandbox-v1-editinput)
+    - [sandbox.v1.EditResult](#sandbox-v1-editresult)
+    - [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
+    - [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
+    - [sandbox.v1.Identity](#sandbox-v1-identity)
+    - [sandbox.v1.Kind](#sandbox-v1-kind)
+    - [sandbox.v1.Lease](#sandbox-v1-lease)
+    - [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
+    - [sandbox.v1.LeaseRequestInput](#sandbox-v1-leaserequestinput)
+    - [sandbox.v1.Lines](#sandbox-v1-lines)
+    - [sandbox.v1.ListArgs](#sandbox-v1-listargs)
+    - [sandbox.v1.ListInput](#sandbox-v1-listinput)
+    - [sandbox.v1.ListResult](#sandbox-v1-listresult)
+    - [sandbox.v1.Mode](#sandbox-v1-mode)
+    - [sandbox.v1.OutputArgs](#sandbox-v1-outputargs)
+    - [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
+    - [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
+    - [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+    - [sandbox.v1.ReadArgs](#sandbox-v1-readargs)
+    - [sandbox.v1.ReadInput](#sandbox-v1-readinput)
+    - [sandbox.v1.ReadResult](#sandbox-v1-readresult)
+    - [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
+    - [sandbox.v1.RunArgs](#sandbox-v1-runargs)
+    - [sandbox.v1.RunArgs.EnvEntry](#sandbox-v1-runargs-enventry)
+    - [sandbox.v1.RunInput](#sandbox-v1-runinput)
+    - [sandbox.v1.RunResult](#sandbox-v1-runresult)
+    - [sandbox.v1.SandboxAssignInput](#sandbox-v1-sandboxassigninput)
+    - [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
+    - [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)
+    - [sandbox.v1.SandboxLeaseGrantInput](#sandbox-v1-sandboxleasegrantinput)
+    - [sandbox.v1.SearchArgs](#sandbox-v1-searchargs)
+    - [sandbox.v1.SearchInput](#sandbox-v1-searchinput)
+    - [sandbox.v1.SearchResult](#sandbox-v1-searchresult)
+    - [sandbox.v1.SendArgs](#sandbox-v1-sendargs)
+    - [sandbox.v1.SendInput](#sandbox-v1-sendinput)
+    - [sandbox.v1.StopArgs](#sandbox-v1-stopargs)
+    - [sandbox.v1.StopResult](#sandbox-v1-stopresult)
+    - [sandbox.v1.WriteArgs](#sandbox-v1-writeargs)
+    - [sandbox.v1.WriteInput](#sandbox-v1-writeinput)
+    - [sandbox.v1.WriteResult](#sandbox-v1-writeresult)
+- [execd.v1](#execd-v1)
+  - Messages
+    - [execd.v1.Process](#execd-v1-process)
+    - [execd.v1.Reason](#execd-v1-reason)
+    - [execd.v1.State](#execd-v1-state)
+    - [execd.v1.Status](#execd-v1-status)
+- [google.protobuf](#google-protobuf)
+  - Messages
+    - [google.protobuf.Duration](#google-protobuf-duration)
+    - [google.protobuf.Timestamp](#google-protobuf-timestamp)
+
+<a name="agent-v1"></a>
+# agent.v1
+
+<a name="agent-v1-services"></a>
+## Services
+
+<a name="agent-v1-agents"></a>
+## agent.v1.Agents
+
+<pre>
+Agents serves an Operant's Agent: the model it calls.
+</pre>   
+
+<a name="agent-v1-agents-activities"></a>
+### Activities
+
+---
+<a name="agent-v1-callmodel-activity"></a>
+### agent.v1.CallModel
+
+
+
+**Input:** [agent.v1.CallModelInput](#agent-v1-callmodelinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>context</td>
+<td><a href="#agent-v1-context">agent.v1.Context</a></td>
+<td><pre>
+json_name: context
+go_name: Context</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model is never empty.<br>
+
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
+<td>tools</td>
+<td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
+<td><pre>
+json_name: tools
+go_name: Tools</pre></td>
+</tr>
+</table>
+
+**Output:** [agent.v1.CallModelOutput](#agent-v1-callmodeloutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>reply</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+json_name: reply
+go_name: Reply</pre></td>
+</tr>
+</table>   
+
+<a name="agent-v1-messages"></a>
+## Messages
+
+<a name="agent-v1-callmodelinput"></a>
+### agent.v1.CallModelInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>context</td>
+<td><a href="#agent-v1-context">agent.v1.Context</a></td>
+<td><pre>
+json_name: context
+go_name: Context</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model is never empty.<br>
+
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
+<td>tools</td>
+<td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
+<td><pre>
+json_name: tools
+go_name: Tools</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-callmodeloutput"></a>
+### agent.v1.CallModelOutput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>reply</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+json_name: reply
+go_name: Reply</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-context"></a>
+### agent.v1.Context
+
+<pre>
+Context is the agent's whole conversation so far.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>messages</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+json_name: messages
+go_name: Messages</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-message"></a>
+### agent.v1.Message
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>content</td>
+<td>string</td>
+<td><pre>
+json_name: content
+go_name: Content</pre></td>
+</tr><tr>
+<td>role</td>
+<td>string</td>
+<td><pre>
+role is "system", "user", "assistant", or "tool".<br>
+
+json_name: role
+go_name: Role</pre></td>
+</tr><tr>
+<td>tool_calls</td>
+<td><a href="#agent-v1-toolcall">agent.v1.ToolCall</a></td>
+<td><pre>
+json_name: toolCalls
+go_name: ToolCalls</pre></td>
+</tr><tr>
+<td>tool_outputs</td>
+<td><a href="#agent-v1-tooloutput">agent.v1.ToolOutput</a></td>
+<td><pre>
+json_name: toolOutputs
+go_name: ToolOutputs</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-tool"></a>
+### agent.v1.Tool
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>description</td>
+<td>string</td>
+<td><pre>
+json_name: description
+go_name: Description</pre></td>
+</tr><tr>
+<td>input_schema</td>
+<td>string</td>
+<td><pre>
+input_schema is JSON Schema for the tool's arguments.<br>
+
+json_name: inputSchema
+go_name: InputSchema</pre></td>
+</tr><tr>
+<td>name</td>
+<td>string</td>
+<td><pre>
+json_name: name
+go_name: Name</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-toolcall"></a>
+### agent.v1.ToolCall
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>id</td>
+<td>string</td>
+<td><pre>
+json_name: id
+go_name: Id</pre></td>
+</tr><tr>
+<td>input</td>
+<td>string</td>
+<td><pre>
+input is the call's JSON arguments.<br>
+
+json_name: input
+go_name: Input</pre></td>
+</tr><tr>
+<td>name</td>
+<td>string</td>
+<td><pre>
+json_name: name
+go_name: Name</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-tooloutput"></a>
+### agent.v1.ToolOutput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>error</td>
+<td>bool</td>
+<td><pre>
+error marks output that is the call's refusal, not its result.<br>
+
+json_name: error
+go_name: Error</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>tool_call_id</td>
+<td>string</td>
+<td><pre>
+json_name: toolCallId
+go_name: ToolCallId</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-tools"></a>
+### agent.v1.Tools
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>tools</td>
+<td><a href="#agent-v1-tool">agent.v1.Tool</a></td>
+<td><pre>
+json_name: tools
+go_name: Tools</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1"></a>
+# sandbox.v1
+
+<a name="sandbox-v1-services"></a>
+## Services
+
+<a name="sandbox-v1-sandboxes"></a>
+## sandbox.v1.Sandboxes
+
+<pre>
+Sandboxes is the provider boundary. Holders reach it only through the
+Request, LeaseRequest and LeaseRelease signals and their tool calls on the
+sandbox's own queue; it answers with SandboxAssign, SandboxLeaseGrant and
+SandboxLeaseDeny, which each holder handles.
+</pre>
+
+<a name="sandbox-v1-sandboxes-workflows"></a>
+### Workflows
+
+---
+<a name="sandbox-v1-sandboxorchestrator-workflow"></a>
+### sandbox.v1.SandboxOrchestrator
+
+<pre>
+SandboxOrchestrator is the singleton that creates sandboxes.
+</pre>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>id</td><td><pre><code>sandboxes</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-request-signal">sandbox.v1.Sandboxes.Request</a></td><td>false</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-sandbox-workflow"></a>
+### sandbox.v1.Sandbox
+
+<pre>
+Sandbox is the sole authority over one sandbox's pods. They are created
+immediately, ownerless, and live until grace past the latest lease, or
+grace past ready if no lease ever arrives. If creation fails it deletes
+whatever it made and fails. Its lease is exclusive: once its pods are
+ready, a request is granted write when no live lease exists or the
+requester owns it, and denied otherwise.
+</pre>
+
+**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+</table>
+
+**Queries:**
+
+<table>
+<tr><th>Query</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-getlease-query">sandbox.v1.Sandboxes.GetLease</a></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-readwritesandbox-workflow"></a>
+### sandbox.v1.ReadWriteSandbox
+
+<pre>
+ReadWriteSandbox is a Sandbox whose reads share the sandbox. Requests are
+granted first in first out: a read beside live reads, a write when no
+lease is live. A holder's request renews its lease in the mode it holds,
+even while a write waits.
+</pre>
+
+**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+</table>
+
+**Queries:**
+
+<table>
+<tr><th>Query</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-getleases-query">sandbox.v1.Sandboxes.GetLeases</a></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
+</table>  
+
+<a name="sandbox-v1-sandboxes-queries"></a>
+### Queries
+
+---
+<a name="sandbox-v1-sandboxes-getlease-query"></a>
+### sandbox.v1.Sandboxes.GetLease
+
+
+
+**Output:** [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-getleases-query"></a>
+### sandbox.v1.Sandboxes.GetLeases
+
+
+
+**Output:** [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>leases</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: leases
+go_name: Leases</pre></td>
+</tr>
+</table>  
+
+<a name="sandbox-v1-sandboxes-signals"></a>
+### Signals
+
+---
+<a name="sandbox-v1-sandboxes-request-signal"></a>
+### sandbox.v1.Sandboxes.Request
+
+<pre>
+Request asks for a new sandbox, denied when the worker does not list its
+type.
+</pre>
+
+**Input:** [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>kind</td>
+<td><a href="#sandbox-v1-kind">sandbox.v1.Kind</a></td>
+<td><pre>
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+type_name is a type the sandboxes worker serves; unset is container.<br>
+
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-leaserequest-signal"></a>
+### sandbox.v1.Sandboxes.LeaseRequest
+
+<pre>
+LeaseRequest serves acquire and extend alike.
+</pre>
+
+**Input:** [sandbox.v1.LeaseRequestInput](#sandbox-v1-leaserequestinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>mode</td>
+<td><a href="#sandbox-v1-mode">sandbox.v1.Mode</a></td>
+<td><pre>
+json_name: mode
+go_name: Mode</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-leaserelease-signal"></a>
+### sandbox.v1.Sandboxes.LeaseRelease
+
+<pre>
+LeaseRelease ends the requester's lease, if it holds one.
+</pre>
+
+**Input:** [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxassign-signal"></a>
+### sandbox.v1.Sandboxes.SandboxAssign
+
+<pre>
+SandboxAssign answers a holder's Request: the sandbox to lease.
+</pre>
+
+**Input:** [sandbox.v1.SandboxAssignInput](#sandbox-v1-sandboxassigninput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxleasegrant-signal"></a>
+### sandbox.v1.Sandboxes.SandboxLeaseGrant
+
+<pre>
+SandboxLeaseGrant grants a holder's LeaseRequest.
+</pre>
+
+**Input:** [sandbox.v1.SandboxLeaseGrantInput](#sandbox-v1-sandboxleasegrantinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxleasedeny-signal"></a>
+### sandbox.v1.Sandboxes.SandboxLeaseDeny
+
+<pre>
+SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+</pre>
+
+**Input:** [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>reason</td>
+<td>string</td>
+<td><pre>
+json_name: reason
+go_name: Reason</pre></td>
+</tr>
+</table>   
+
+<a name="sandbox-v1-commands"></a>
+## sandbox.v1.Commands
+
+<pre>
+Commands is the Command toolset, run by the sandbox's sidecar worker.
+Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
+</pre>   
+
+<a name="sandbox-v1-commands-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-run-activity"></a>
+### sandbox.v1.Run
+
+
+
+**Input:** [sandbox.v1.RunInput](#sandbox-v1-runinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-runargs">sandbox.v1.RunArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+cwd is the persisted cwd; empty is the workspace root.<br>
+
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.RunResult](#sandbox-v1-runresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte Run read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+cwd is the persisted cwd this command leaves.<br>
+
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is stdout and stderr merged, its middle elided past a cap, ending
+in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-output-activity"></a>
+### sandbox.v1.Output
+
+
+
+**Input:** [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-outputargs">sandbox.v1.OutputArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since is the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output ends in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-send-activity"></a>
+### sandbox.v1.Send
+
+
+
+**Input:** [sandbox.v1.SendInput](#sandbox-v1-sendinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-sendargs">sandbox.v1.SendArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since is the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output ends in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-stop-activity"></a>
+### sandbox.v1.Stop
+
+
+
+**Input:** [sandbox.v1.StopArgs](#sandbox-v1-stopargs)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>signal</td>
+<td>string</td>
+<td><pre>
+signal is interrupt, term or kill; empty is term, which escalates to kill
+past a grace.<br>
+
+json_name: signal
+go_name: Signal</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.StopResult](#sandbox-v1-stopresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is the status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-processes-activity"></a>
+### sandbox.v1.Processes
+
+
+
+**Output:** [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is a line per process.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>processes</td>
+<td><a href="#execd-v1-process">execd.v1.Process</a></td>
+<td><pre>
+processes are the calling agent's, sorted by start time.<br>
+
+json_name: processes
+go_name: Processes</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
+</table>   
+
+<a name="sandbox-v1-files"></a>
+## sandbox.v1.Files
+
+<pre>
+Files is the Filesystem toolset, run by the sandbox's sidecar worker.
+Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
+Each input carries the persisted cwd, empty at the workspace root, against
+which a path resolves; an empty path is the cwd. Each result's output ends
+in a status line, and its path is absolute.
+</pre>   
+
+<a name="sandbox-v1-files-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-read-activity"></a>
+### sandbox.v1.Read
+
+
+
+**Input:** [sandbox.v1.ReadInput](#sandbox-v1-readinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-readargs">sandbox.v1.ReadArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.ReadResult](#sandbox-v1-readresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lines</td>
+<td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
+<td><pre>
+json_name: lines
+go_name: Lines</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-list-activity"></a>
+### sandbox.v1.List
+
+
+
+**Input:** [sandbox.v1.ListInput](#sandbox-v1-listinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-listargs">sandbox.v1.ListArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.ListResult](#sandbox-v1-listresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>entries</td>
+<td>uint32</td>
+<td><pre>
+entries counts every entry found, those cut from output too.<br>
+
+json_name: entries
+go_name: Entries</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-search-activity"></a>
+### sandbox.v1.Search
+
+
+
+**Input:** [sandbox.v1.SearchInput](#sandbox-v1-searchinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-searchargs">sandbox.v1.SearchArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.SearchResult](#sandbox-v1-searchresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>files</td>
+<td>uint32</td>
+<td><pre>
+files counts the files holding a match.<br>
+
+json_name: files
+go_name: Files</pre></td>
+</tr><tr>
+<td>matches</td>
+<td>uint32</td>
+<td><pre>
+json_name: matches
+go_name: Matches</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-write-activity"></a>
+### sandbox.v1.Write
+
+
+
+**Input:** [sandbox.v1.WriteInput](#sandbox-v1-writeinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-writeargs">sandbox.v1.WriteArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.WriteResult](#sandbox-v1-writeresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>bytes</td>
+<td>uint32</td>
+<td><pre>
+json_name: bytes
+go_name: Bytes</pre></td>
+</tr><tr>
+<td>created</td>
+<td>bool</td>
+<td><pre>
+json_name: created
+go_name: Created</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table> 
+
+---
+<a name="sandbox-v1-edit-activity"></a>
+### sandbox.v1.Edit
+
+
+
+**Input:** [sandbox.v1.EditInput](#sandbox-v1-editinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-editargs">sandbox.v1.EditArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.EditResult](#sandbox-v1-editresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is a unified diff of the change.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>replaced</td>
+<td>uint32</td>
+<td><pre>
+json_name: replaced
+go_name: Replaced</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>   
+
+<a name="sandbox-v1-messages"></a>
+## Messages
+
+<a name="sandbox-v1-editargs"></a>
+### sandbox.v1.EditArgs
+
+<pre>
+EditArgs is edit's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>all</td>
+<td>bool</td>
+<td><pre>
+all replaces every match; without it, old must match exactly once.<br>
+
+json_name: all
+go_name: All</pre></td>
+</tr><tr>
+<td>new</td>
+<td>string</td>
+<td><pre>
+json_name: new
+go_name: New</pre></td>
+</tr><tr>
+<td>old</td>
+<td>string</td>
+<td><pre>
+json_name: old
+go_name: Old</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-editinput"></a>
+### sandbox.v1.EditInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-editargs">sandbox.v1.EditArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-editresult"></a>
+### sandbox.v1.EditResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is a unified diff of the change.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>replaced</td>
+<td>uint32</td>
+<td><pre>
+json_name: replaced
+go_name: Replaced</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getleaseoutput"></a>
+### sandbox.v1.GetLeaseOutput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-getleasesoutput"></a>
+### sandbox.v1.GetLeasesOutput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>leases</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: leases
+go_name: Leases</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-identity"></a>
+### sandbox.v1.Identity
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>workflow_id</td>
+<td>string</td>
+<td><pre>
+json_name: workflowId
+go_name: WorkflowId</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-kind"></a>
+### sandbox.v1.Kind
+
+<pre>
+Kind is the sandbox a Request asks for; unset is exclusive.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>KIND_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>KIND_READ_WRITE</td>
+<td></td>
+</tr>
+</table>
+
+<a name="sandbox-v1-lease"></a>
+### sandbox.v1.Lease
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>expiry</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+json_name: expiry
+go_name: Expiry</pre></td>
+</tr><tr>
+<td>mode</td>
+<td><a href="#sandbox-v1-mode">sandbox.v1.Mode</a></td>
+<td><pre>
+json_name: mode
+go_name: Mode</pre></td>
+</tr><tr>
+<td>owner</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: owner
+go_name: Owner</pre></td>
+</tr><tr>
+<td>renew_before</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+renew_before is how long before expiry a holder should ask again.<br>
+
+json_name: renewBefore
+go_name: RenewBefore</pre></td>
+</tr><tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr><tr>
+<td>task_queue</td>
+<td>string</td>
+<td><pre>
+task_queue is where the holder sends its tool calls.<br>
+
+json_name: taskQueue
+go_name: TaskQueue</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-leasereleaseinput"></a>
+### sandbox.v1.LeaseReleaseInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-leaserequestinput"></a>
+### sandbox.v1.LeaseRequestInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>mode</td>
+<td><a href="#sandbox-v1-mode">sandbox.v1.Mode</a></td>
+<td><pre>
+json_name: mode
+go_name: Mode</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-lines"></a>
+### sandbox.v1.Lines
+
+<pre>
+Lines are the first and last lines read, and the file's total.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>first</td>
+<td>uint32</td>
+<td><pre>
+json_name: first
+go_name: First</pre></td>
+</tr><tr>
+<td>last</td>
+<td>uint32</td>
+<td><pre>
+json_name: last
+go_name: Last</pre></td>
+</tr><tr>
+<td>total</td>
+<td>uint32</td>
+<td><pre>
+json_name: total
+go_name: Total</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-listargs"></a>
+### sandbox.v1.ListArgs
+
+<pre>
+ListArgs is list's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>depth</td>
+<td>uint32</td>
+<td><pre>
+depth 0 is 1.<br>
+
+json_name: depth
+go_name: Depth</pre></td>
+</tr><tr>
+<td>glob</td>
+<td>string</td>
+<td><pre>
+glob matches an entry's name.<br>
+
+json_name: glob
+go_name: Glob</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-listinput"></a>
+### sandbox.v1.ListInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-listargs">sandbox.v1.ListArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-listresult"></a>
+### sandbox.v1.ListResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>entries</td>
+<td>uint32</td>
+<td><pre>
+entries counts every entry found, those cut from output too.<br>
+
+json_name: entries
+go_name: Entries</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-mode"></a>
+### sandbox.v1.Mode
+
+<pre>
+Mode is a lease's access; a request leaving it unset asks for write.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>MODE_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>MODE_READ</td>
+<td></td>
+</tr><tr>
+<td>MODE_WRITE</td>
+<td></td>
+</tr>
+</table>
+
+<a name="sandbox-v1-outputargs"></a>
+### sandbox.v1.OutputArgs
+
+<pre>
+OutputArgs is output's call as the model makes it, wait in seconds.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since replaces the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr><tr>
+<td>tail</td>
+<td>uint32</td>
+<td><pre>
+tail reads the last tail lines; 0 is unset.<br>
+
+json_name: tail
+go_name: Tail</pre></td>
+</tr><tr>
+<td>wait</td>
+<td>uint32</td>
+<td><pre>
+wait returns early on output past the agent's cursor, or an end; it is cut
+to the activity's deadline.<br>
+
+json_name: wait
+go_name: Wait</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-outputinput"></a>
+### sandbox.v1.OutputInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-outputargs">sandbox.v1.OutputArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since is the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-outputresult"></a>
+### sandbox.v1.OutputResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output ends in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-processesresult"></a>
+### sandbox.v1.ProcessesResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is a line per process.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>processes</td>
+<td><a href="#execd-v1-process">execd.v1.Process</a></td>
+<td><pre>
+processes are the calling agent's, sorted by start time.<br>
+
+json_name: processes
+go_name: Processes</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-readargs"></a>
+### sandbox.v1.ReadArgs
+
+<pre>
+ReadArgs is read's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>limit</td>
+<td>uint32</td>
+<td><pre>
+limit 0 reads to the end.<br>
+
+json_name: limit
+go_name: Limit</pre></td>
+</tr><tr>
+<td>offset</td>
+<td>uint32</td>
+<td><pre>
+offset is the 1-based first line; 0 is 1.<br>
+
+json_name: offset
+go_name: Offset</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-readinput"></a>
+### sandbox.v1.ReadInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-readargs">sandbox.v1.ReadArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-readresult"></a>
+### sandbox.v1.ReadResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lines</td>
+<td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
+<td><pre>
+json_name: lines
+go_name: Lines</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-requestinput"></a>
+### sandbox.v1.RequestInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>kind</td>
+<td><a href="#sandbox-v1-kind">sandbox.v1.Kind</a></td>
+<td><pre>
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+type_name is a type the sandboxes worker serves; unset is container.<br>
+
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-runargs"></a>
+### sandbox.v1.RunArgs
+
+<pre>
+RunArgs is run's call as the model makes it, durations in seconds.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>background</td>
+<td>bool</td>
+<td><pre>
+background returns at once, as wait 0 does.<br>
+
+json_name: background
+go_name: Background</pre></td>
+</tr><tr>
+<td>command</td>
+<td>string</td>
+<td><pre>
+json_name: command
+go_name: Command</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+cwd, resolved against the persisted cwd, holds for this command alone.<br>
+
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr><tr>
+<td>env</td>
+<td><a href="#sandbox-v1-runargs-enventry">sandbox.v1.RunArgs.EnvEntry</a></td>
+<td><pre>
+env is added to the sandbox's environment for this command alone.<br>
+
+json_name: env
+go_name: Env</pre></td>
+</tr><tr>
+<td>interactive</td>
+<td>bool</td>
+<td><pre>
+interactive holds stdin open for send.<br>
+
+json_name: interactive
+go_name: Interactive</pre></td>
+</tr><tr>
+<td>timeout</td>
+<td>uint32</td>
+<td><pre>
+timeout kills the process group; 0, or past 3600, is 3600.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
+<td>tty</td>
+<td>bool</td>
+<td><pre>
+tty gives the command a terminal, TERM dumb unless env names it, and
+implies interactive.<br>
+
+json_name: tty
+go_name: Tty</pre></td>
+</tr><tr>
+<td>wait</td>
+<td>uint32</td>
+<td><pre>
+wait is 30 when unset, and cut to the activity's deadline.<br>
+
+json_name: wait
+go_name: Wait</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-runargs-enventry"></a>
+### sandbox.v1.RunArgs.EnvEntry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>value</td>
+<td>string</td>
+<td><pre>
+json_name: value
+go_name: Value</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-runinput"></a>
+### sandbox.v1.RunInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-runargs">sandbox.v1.RunArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+cwd is the persisted cwd; empty is the workspace root.<br>
+
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-runresult"></a>
+### sandbox.v1.RunResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte Run read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+cwd is the persisted cwd this command leaves.<br>
+
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is stdout and stderr merged, its middle elided past a cap, ending
+in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sandboxassigninput"></a>
+### sandbox.v1.SandboxAssignInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sandboxinput"></a>
+### sandbox.v1.SandboxInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sandboxleasedenyinput"></a>
+### sandbox.v1.SandboxLeaseDenyInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>reason</td>
+<td>string</td>
+<td><pre>
+json_name: reason
+go_name: Reason</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sandboxleasegrantinput"></a>
+### sandbox.v1.SandboxLeaseGrantInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-searchargs"></a>
+### sandbox.v1.SearchArgs
+
+<pre>
+SearchArgs is search's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>context</td>
+<td>uint32</td>
+<td><pre>
+context counts the lines shown before and after each match.<br>
+
+json_name: context
+go_name: Context</pre></td>
+</tr><tr>
+<td>glob</td>
+<td>string</td>
+<td><pre>
+glob matches a file's name.<br>
+
+json_name: glob
+go_name: Glob</pre></td>
+</tr><tr>
+<td>ignore_case</td>
+<td>bool</td>
+<td><pre>
+json_name: ignoreCase
+go_name: IgnoreCase</pre></td>
+</tr><tr>
+<td>literal</td>
+<td>bool</td>
+<td><pre>
+json_name: literal
+go_name: Literal</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>pattern</td>
+<td>string</td>
+<td><pre>
+pattern is PCRE, or plain text when literal.<br>
+
+json_name: pattern
+go_name: Pattern</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-searchinput"></a>
+### sandbox.v1.SearchInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-searchargs">sandbox.v1.SearchArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-searchresult"></a>
+### sandbox.v1.SearchResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>files</td>
+<td>uint32</td>
+<td><pre>
+files counts the files holding a match.<br>
+
+json_name: files
+go_name: Files</pre></td>
+</tr><tr>
+<td>matches</td>
+<td>uint32</td>
+<td><pre>
+json_name: matches
+go_name: Matches</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sendargs"></a>
+### sandbox.v1.SendArgs
+
+<pre>
+SendArgs is send's call as the model makes it, wait in seconds.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>eof</td>
+<td>bool</td>
+<td><pre>
+eof closes stdin after input; on a terminal it types Ctrl-D.<br>
+
+json_name: eof
+go_name: Eof</pre></td>
+</tr><tr>
+<td>input</td>
+<td>string</td>
+<td><pre>
+input is written as given, no newline added.<br>
+
+json_name: input
+go_name: Input</pre></td>
+</tr><tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>wait</td>
+<td>uint32</td>
+<td><pre>
+wait returns early only at an end; it is cut to the activity's deadline.<br>
+
+json_name: wait
+go_name: Wait</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-sendinput"></a>
+### sandbox.v1.SendInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-sendargs">sandbox.v1.SendArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since is the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-stopargs"></a>
+### sandbox.v1.StopArgs
+
+<pre>
+StopArgs is stop's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>signal</td>
+<td>string</td>
+<td><pre>
+signal is interrupt, term or kill; empty is term, which escalates to kill
+past a grace.<br>
+
+json_name: signal
+go_name: Signal</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-stopresult"></a>
+### sandbox.v1.StopResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is the status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-writeargs"></a>
+### sandbox.v1.WriteArgs
+
+<pre>
+WriteArgs is write's call as the model makes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>content</td>
+<td>string</td>
+<td><pre>
+json_name: content
+go_name: Content</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-writeinput"></a>
+### sandbox.v1.WriteInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-writeargs">sandbox.v1.WriteArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-writeresult"></a>
+### sandbox.v1.WriteResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>bytes</td>
+<td>uint32</td>
+<td><pre>
+json_name: bytes
+go_name: Bytes</pre></td>
+</tr><tr>
+<td>created</td>
+<td>bool</td>
+<td><pre>
+json_name: created
+go_name: Created</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+
+<a name="execd-v1"></a>
+# execd.v1
+
+<a name="execd-v1-messages"></a>
+## Messages
+
+<a name="execd-v1-process"></a>
+### execd.v1.Process
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>end</td>
+<td>int64</td>
+<td><pre>
+end is ReadReply's.<br>
+
+json_name: end
+go_name: End</pre></td>
+</tr><tr>
+<td>ended</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+ended is set once the process has ended.<br>
+
+json_name: ended
+go_name: Ended</pre></td>
+</tr><tr>
+<td>holder</td>
+<td>string</td>
+<td><pre>
+json_name: holder
+go_name: Holder</pre></td>
+</tr><tr>
+<td>label</td>
+<td>string</td>
+<td><pre>
+json_name: label
+go_name: Label</pre></td>
+</tr><tr>
+<td>process</td>
+<td>string</td>
+<td><pre>
+json_name: process
+go_name: Process</pre></td>
+</tr><tr>
+<td>started</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+json_name: started
+go_name: Started</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr>
+</table>
+
+
+
+<a name="execd-v1-reason"></a>
+### execd.v1.Reason
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>REASON_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>REASON_STOP</td>
+<td></td>
+</tr><tr>
+<td>REASON_TIMEOUT</td>
+<td></td>
+</tr>
+</table>
+
+<a name="execd-v1-state"></a>
+### execd.v1.State
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>exit</td>
+<td>int32</td>
+<td><pre>
+exit is the exit code of an exited process.<br>
+
+json_name: exit
+go_name: Exit</pre></td>
+</tr><tr>
+<td>reason</td>
+<td><a href="#execd-v1-reason">execd.v1.Reason</a></td>
+<td><pre>
+reason is why execd signalled the process group before the process
+ended, if it did: STOP for a SignalRequest, TIMEOUT for spawn's timeout.<br>
+
+json_name: reason
+go_name: Reason</pre></td>
+</tr><tr>
+<td>signal</td>
+<td>string</td>
+<td><pre>
+signal names the signal that ended a signaled process.<br>
+
+json_name: signal
+go_name: Signal</pre></td>
+</tr><tr>
+<td>status</td>
+<td><a href="#execd-v1-status">execd.v1.Status</a></td>
+<td><pre>
+json_name: status
+go_name: Status</pre></td>
+</tr>
+</table>
+
+
+
+<a name="execd-v1-status"></a>
+### execd.v1.Status
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>STATUS_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>STATUS_RUNNING</td>
+<td></td>
+</tr><tr>
+<td>STATUS_EXITED</td>
+<td></td>
+</tr><tr>
+<td>STATUS_SIGNALED</td>
+<td></td>
+</tr><tr>
+<td>STATUS_LOST</td>
+<td><pre>
+STATUS_LOST is any process execd does not hold: forgotten, or spawned
+before it restarted.
+</pre></td>
+</tr>
+</table>
+
+
+<a name="google-protobuf"></a>
+# google.protobuf
+
+<a name="google-protobuf-messages"></a>
+## Messages
+
+<a name="google-protobuf-duration"></a>
+### google.protobuf.Duration
+
+<pre>
+A Duration represents a signed, fixed-length span of time represented
+as a count of seconds and fractions of seconds at nanosecond
+resolution. It is independent of any calendar and concepts like "day"
+or "month". It is related to Timestamp in that the difference between
+two Timestamp values is a Duration and it can be added or subtracted
+from a Timestamp. Range is approximately +-10,000 years.
+
+# Examples
+
+Example 1: Compute Duration from two Timestamps in pseudo code.
+
+    Timestamp start = ...;
+    Timestamp end = ...;
+    Duration duration = ...;
+
+    duration.seconds = end.seconds - start.seconds;
+    duration.nanos = end.nanos - start.nanos;
+
+    if (duration.seconds < 0 && duration.nanos > 0) {
+      duration.seconds += 1;
+      duration.nanos -= 1000000000;
+    } else if (duration.seconds > 0 && duration.nanos < 0) {
+      duration.seconds -= 1;
+      duration.nanos += 1000000000;
+    }
+
+Example 2: Compute Timestamp from Timestamp + Duration in pseudo code.
+
+    Timestamp start = ...;
+    Duration duration = ...;
+    Timestamp end = ...;
+
+    end.seconds = start.seconds + duration.seconds;
+    end.nanos = start.nanos + duration.nanos;
+
+    if (end.nanos < 0) {
+      end.seconds -= 1;
+      end.nanos += 1000000000;
+    } else if (end.nanos >= 1000000000) {
+      end.seconds += 1;
+      end.nanos -= 1000000000;
+    }
+
+Example 3: Compute Duration from datetime.timedelta in Python.
+
+    td = datetime.timedelta(days=3, minutes=10)
+    duration = Duration()
+    duration.FromTimedelta(td)
+
+# JSON Mapping
+
+In JSON format, the Duration type is encoded as a string rather than an
+object, where the string ends in the suffix "s" (indicating seconds) and
+is preceded by the number of seconds, with nanoseconds expressed as
+fractional seconds. For example, 3 seconds with 0 nanoseconds should be
+encoded in JSON format as "3s", while 3 seconds and 1 nanosecond should
+be expressed in JSON format as "3.000000001s", and 3 seconds and 1
+microsecond should be expressed in JSON format as "3.000001s".
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>nanos</td>
+<td>int32</td>
+<td><pre>
+Signed fractions of a second at nanosecond resolution of the span
+of time. Durations less than one second are represented with a 0
+`seconds` field and a positive or negative `nanos` field. For durations
+of one second or more, a non-zero value for the `nanos` field must be
+of the same sign as the `seconds` field. Must be from -999,999,999
+to +999,999,999 inclusive.<br>
+
+json_name: nanos
+go_name: Nanos</pre></td>
+</tr><tr>
+<td>seconds</td>
+<td>int64</td>
+<td><pre>
+Signed seconds of the span of time. Must be from -315,576,000,000
+to +315,576,000,000 inclusive. Note: these bounds are computed from:
+60 sec/min * 60 min/hr * 24 hr/day * 365.25 days/year * 10000 years<br>
+
+json_name: seconds
+go_name: Seconds</pre></td>
+</tr>
+</table>
+
+
+
+<a name="google-protobuf-timestamp"></a>
+### google.protobuf.Timestamp
+
+<pre>
+A Timestamp represents a point in time independent of any time zone or local
+calendar, encoded as a count of seconds and fractions of seconds at
+nanosecond resolution. The count is relative to an epoch at UTC midnight on
+January 1, 1970, in the proleptic Gregorian calendar which extends the
+Gregorian calendar backwards to year one.
+
+All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+second table is needed for interpretation, using a [24-hour linear
+smear](https://developers.google.com/time/smear).
+
+The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+restricting to that range, we ensure that we can convert to and from [RFC
+3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+# Examples
+
+Example 1: Compute Timestamp from POSIX `time()`.
+
+    Timestamp timestamp;
+    timestamp.set_seconds(time(NULL));
+    timestamp.set_nanos(0);
+
+Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+
+    Timestamp timestamp;
+    timestamp.set_seconds(tv.tv_sec);
+    timestamp.set_nanos(tv.tv_usec * 1000);
+
+Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+    // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+    // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+    Timestamp timestamp;
+    timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+    timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+    long millis = System.currentTimeMillis();
+
+    Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+        .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+Example 5: Compute Timestamp from Java `Instant.now()`.
+
+    Instant now = Instant.now();
+
+    Timestamp timestamp =
+        Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+            .setNanos(now.getNano()).build();
+
+Example 6: Compute Timestamp from current time in Python.
+
+    timestamp = Timestamp()
+    timestamp.GetCurrentTime()
+
+# JSON Mapping
+
+In JSON format, the Timestamp type is encoded as a string in the
+[RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+where {year} is always expressed using four digits while {month}, {day},
+{hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+is required. A proto3 JSON serializer should always use UTC (as indicated by
+"Z") when printing the Timestamp type and a proto3 JSON parser should be
+able to accept both UTC and other timezones (as indicated by an offset).
+
+For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+01:30 UTC on January 15, 2017.
+
+In JavaScript, one can convert a Date object to this format using the
+standard
+[toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+method. In Python, a standard `datetime.datetime` object can be converted
+to this format using
+[`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+the Joda Time's [`ISODateTimeFormat.dateTime()`](
+http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+) to obtain a formatter capable of generating timestamps in this format.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>nanos</td>
+<td>int32</td>
+<td><pre>
+Non-negative fractions of a second at nanosecond resolution. This field is
+the nanosecond portion of the duration, not an alternative to seconds.
+Negative second values with fractions must still have non-negative nanos
+values that count forward in time. Must be between 0 and 999,999,999
+inclusive.<br>
+
+json_name: nanos
+go_name: Nanos</pre></td>
+</tr><tr>
+<td>seconds</td>
+<td>int64</td>
+<td><pre>
+Represents seconds of UTC time since Unix epoch 1970-01-01T00:00:00Z. Must
+be between -315576000000 and 315576000000 inclusive (which corresponds to
+0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z).<br>
+
+json_name: seconds
+go_name: Seconds</pre></td>
+</tr>
+</table>
+

@@ -1,0 +1,5 @@
+package agent
+
+activity CallModel(model: Model, context: Context, tools: Tools) -> (Reply):
+	# stream? later.
+	return llm.call(model, context, tools)

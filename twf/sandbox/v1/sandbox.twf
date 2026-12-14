@@ -1,0 +1,171 @@
+# Sandbox: entity workflows, each the sole authority over one sandbox's pods.
+# Sandbox types: names in the worker's configuration; container and microvm are built in.
+package sandbox
+
+import "github.com/metacensus/library-agents/twf/operant/v1"
+import "github.com/metacensus/library-temporal-kube/twf/helm/v1"
+import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
+
+workflow SandboxOrchestrator():
+	id_scheme: "sandboxes"
+	# An unassigned sandbox expires unleased.
+	signal Request(requester: Identity, kind: Kind, typeName: string):
+		if (typeName == null):
+			typeName = "container"
+		# The worker's types, recorded so a redeploy never reaches an answered request.
+		if (not workflow.sideEffect(types.has(typeName))):
+			signal operant.Operant.SandboxLeaseDeny("type not served")
+				id: requester.workflowId
+			return
+		sandboxId = newId()
+		if (kind == ReadWrite):
+			detach workflow ReadWriteSandbox(sandboxId, typeName)
+		else:
+			detach workflow Sandbox(sandboxId, typeName)
+		signal operant.Operant.SandboxAssign(sandboxId)
+			id: requester.workflowId
+
+	served = 0
+	for:
+		await signal Request
+		served = served + 1
+		if (served >= 1000):
+			close continue_as_new
+
+# Exclusive: one lease at a time, whatever mode is asked.
+workflow Sandbox(sandboxId: SandboxId, typeName: string):
+	id_scheme: "sandbox/{sandboxId}"
+	# Answered in the main loop once its pods are ready; denied after it.
+	signal LeaseRequest(requester: Identity, mode: Mode):
+		pass
+
+	signal LeaseRelease(requester: Identity):
+		if (lease != null and lease.owner == requester):
+			lease = null
+
+	query GetLease() -> (Lease):
+		return lease
+
+	leaseDuration = 15m
+	renewBefore = 5m
+	grace = 10m
+	lease = null
+
+	# pseudo-twf: a failure through Ready skips the main loop.
+	# Chart: sandbox container + sidecar worker polling "sandbox-{sandboxId}".
+	type = types[typeName]
+	# A built-in outlives a redeploy that stops serving it.
+	if (type == null):
+		type = builtinTypes[typeName]
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity kube.Create(resources) -> ids
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+	# Ready fails until every resource is current; the retry policy is the wait.
+	activity kube.Ready(ids)
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+			retry_policy:
+				initial_interval: 2s
+				maximum_interval: 10s
+
+	deadline = workflow.now() + grace
+	for:
+		if (lease != null):
+			deadline = lease.expiry + grace
+		if (workflow.now() >= deadline):
+			break
+		await one:
+			signal LeaseRequest -> requester:
+				if (lease == null or lease.owner == requester or workflow.now() >= lease.expiry):
+					# pseudo-twf: a failed send grants nothing.
+					lease = Lease{sandboxId, owner: requester, mode: Write, expiry: workflow.now() + leaseDuration, renewBefore}
+					signal operant.Operant.SandboxLeaseGrant(lease)
+						id: requester.workflowId
+				else:
+					signal operant.Operant.SandboxLeaseDeny("leased to another holder")
+						id: requester.workflowId
+			signal LeaseRelease:
+				continue
+			timer(deadline - workflow.now()):
+				continue
+
+	# Nothing is in flight by now: any lease has been expired for the whole grace period.
+	# Its pods' termination grace period covers the sidecar's own shutdown.
+	activity kube.Delete(ids)
+		options:
+			task_queue: "infra"
+	close complete
+
+# Read/write: reads share the sandbox, a write holds it alone, requests wait first in first out.
+# Sandbox's ID scheme and signals, so a holder reaches either kind by sandboxId alone.
+workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
+	id_scheme: "sandbox/{sandboxId}"
+	# Waits its turn in the main loop once its pods are ready; denied after it.
+	signal LeaseRequest(requester: Identity, mode: Mode):
+		pass
+
+	signal LeaseRelease(requester: Identity):
+		leases = leases.without(requester)
+
+	query GetLeases() -> (Leases):
+		return leases
+
+	leaseDuration = 15m
+	renewBefore = 5m
+	grace = 10m
+	leases = []
+	waiting = []
+
+	# pseudo-twf: a failure through Ready skips the main loop.
+	type = types[typeName]
+	# A built-in outlives a redeploy that stops serving it.
+	if (type == null):
+		type = builtinTypes[typeName]
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity kube.Create(resources) -> ids
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+	activity kube.Ready(ids)
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+			retry_policy:
+				initial_interval: 2s
+				maximum_interval: 10s
+
+	deadline = workflow.now() + grace
+	for:
+		leases = leases.liveAt(workflow.now())
+		for (waiting != [] and (leases == [] or (waiting.head.mode == Read and leases.head.mode == Read))):
+			next = waiting.popHead()
+			# pseudo-twf: a failed send grants nothing.
+			lease = Lease{sandboxId, owner: next.requester, mode: next.mode, expiry: workflow.now() + leaseDuration, renewBefore}
+			signal operant.Operant.SandboxLeaseGrant(lease)
+				id: next.requester.workflowId
+			leases = leases + lease
+		deadline = max(deadline, leases.latestExpiry + grace)
+		if (workflow.now() >= deadline):
+			break
+		await one:
+			signal LeaseRequest -> (requester, mode):
+				held = leases.of(requester)
+				if (held == null):
+					waiting = waiting + Waiter{requester, mode}
+				else:
+					# Renewed even while a write waits.
+					held.expiry = workflow.now() + leaseDuration
+					signal operant.Operant.SandboxLeaseGrant(held)
+						id: requester.workflowId
+			signal LeaseRelease:
+				continue
+			timer(min(deadline, leases.earliestExpiry) - workflow.now()):
+				continue
+
+	activity kube.Delete(ids)
+		options:
+			task_queue: "infra"
+	close complete

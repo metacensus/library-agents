@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-{{ .Values.sandboxId }}
+  namespace: {{ .Values.namespace }}
+spec:
+  # Headless, so it spends no service IP and enters no pod's environment.
+  clusterIP: None
+  selector:
+    app.kubernetes.io/component: sandbox
+    agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+  ports:
+    - port: {{ .Values.execdPort }}
