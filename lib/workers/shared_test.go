@@ -12,8 +12,8 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/sidecar"
 )
 
-// TestModule builds each worker's graph as its cmd/workers main does, without
-// running a constructor, so a missing dependency fails here instead of at startup.
+// TestModule resolves each worker's graph on workers.Module without running a
+// constructor, so a missing dependency fails here instead of at startup.
 func TestModule(t *testing.T) {
 	tests := []struct {
 		name   string
