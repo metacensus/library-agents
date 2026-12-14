@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,5 +115,30 @@ func TestRun(t *testing.T) {
 				t.Errorf("printed %q, want %v", out.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestClientOptions_LogsOffStdout(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	c, err := client.NewLazyClient(clientOptions(io.Discard))
+	os.Stdout = stdout
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	printed, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(printed) != 0 {
+		t.Errorf("the client printed %q to stdout", printed)
 	}
 }

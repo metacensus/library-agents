@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/user"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	temporallog "go.temporal.io/sdk/log"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
@@ -33,10 +35,7 @@ var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] |
 
 func main() {
 	log.SetFlags(0)
-	c, err := client.NewLazyClient(client.Options{
-		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
-		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-	})
+	c, err := client.NewLazyClient(clientOptions(os.Stderr))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -48,6 +47,16 @@ func main() {
 	c.Close()
 	if err != nil {
 		log.Fatal(err)
+	}
+}
+
+// clientOptions logs to w: the SDK's default logger writes to stdout, which
+// would mix its lines into the ID that start prints.
+func clientOptions(w io.Writer) client.Options {
+	return client.Options{
+		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
+		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
+		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, nil))),
 	}
 }
 
