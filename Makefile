@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image tidy-check lint check release
+.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image docker-build tidy-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -16,6 +16,8 @@ endif
 
 GOLANGCI_LINT_VERSION := v2.14.0
 TWF_VERSION := 0.16.0
+
+WORKERS := sandboxes infra sidecar
 
 help:
 	@awk -F' — ' '/^## /{ sub(/^## /, ""); printf "  make %-22s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -73,6 +75,10 @@ test-race:
 ## sandbox-image — build the image sandboxes run commands in
 sandbox-image:
 	@docker build -t $(SANDBOX_IMAGE) - < lib/sandbox/v1/Dockerfile
+
+## docker-build — build the worker images for this machine
+docker-build:
+	@for w in $(WORKERS); do docker build -f cmd/workers/$$w/Dockerfile -t metacensus/worker-agents-$$w:local . || exit 1; done
 
 ## tidy-check — go mod tidy leaves both modules unchanged
 tidy-check:
