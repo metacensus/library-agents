@@ -347,7 +347,7 @@ func TestOperant_Workflow(t *testing.T) {
 		},
 		{
 			name:        "error - a Charter its template rejects fails before any sandbox",
-			edit:        func(op *testOperant) { op.Agent.Prompt.Charter = "{{if .Scope}}{{.Issue}}{{end}}" },
+			edit:        func(op *testOperant) { op.Agent.Prompt.Charter = `{{index "x" (len .Scope)}}` },
 			wantErrType: "BadCharter",
 		},
 		{
