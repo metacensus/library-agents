@@ -3,10 +3,10 @@ module github.com/metacensus/library-agents
 go 1.27.5
 
 require (
-	github.com/cludden/protoc-gen-go-temporal v1.17.7
+	github.com/cludden/protoc-gen-go-temporal v1.25.2
 	github.com/stretchr/testify v1.12.1
-	go.temporal.io/api v1.46.0
-	go.temporal.io/sdk v1.34.0
+	go.temporal.io/api v1.62.12
+	go.temporal.io/sdk v1.44.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -30,14 +30,14 @@ require (
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/gosimple/slug v1.13.1 // indirect
 	github.com/gosimple/unidecode v1.0.1 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.2 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
 	github.com/itchyny/timefmt-go v0.1.5 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/klauspost/pgzip v1.2.6 // indirect
 	github.com/matoous/go-nanoid/v2 v2.0.0 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.26 // indirect
-	github.com/nexus-rpc/sdk-go v0.4.0 // indirect
+	github.com/nexus-rpc/sdk-go v0.6.0 // indirect
 	github.com/oklog/ulid v1.3.1 // indirect
 	github.com/onsi/gomega v1.40.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.18 // indirect
