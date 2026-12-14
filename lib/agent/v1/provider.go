@@ -69,11 +69,7 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	}
 	serving := map[string]served{}
 	keys := map[string]string{}
-	for _, name := range strings.Split(os.Getenv("MODEL_PROVIDERS"), ",") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
+	for _, name := range ModelProviders() {
 		if _, ok := serving[name]; ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS lists %q twice", name)
 		}
@@ -99,6 +95,18 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
 	}
 	return &providers{served: serving}, nil
+}
+
+// ModelProviders is what MODEL_PROVIDERS lists, in order, each name trimmed
+// and empty ones dropped.
+func ModelProviders() []string {
+	var names []string
+	for _, name := range strings.Split(os.Getenv("MODEL_PROVIDERS"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // CallModel reads the key at each call, so a rotated file takes effect

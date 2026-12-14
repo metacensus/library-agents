@@ -41,9 +41,16 @@ func TestRegister(t *testing.T) {
 	tests := []struct {
 		name      string
 		edit      func(*testOperant)
+		providers string // MODEL_PROVIDERS
 		wantPanic string
 	}{
 		{name: "success - registered under its name"},
+		{name: "success - a provider MODEL_PROVIDERS lists", providers: "anthropic, test"},
+		{
+			name:      "error - a provider MODEL_PROVIDERS leaves out",
+			providers: "anthropic",
+			wantPanic: `operant "Test": provider "test" is not in MODEL_PROVIDERS`,
+		},
 		{name: "error - no name", edit: func(op *testOperant) { op.Name = "" }, wantPanic: "no name"},
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
 		{
@@ -66,6 +73,7 @@ func TestRegister(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MODEL_PROVIDERS", tt.providers)
 			op := definition()
 			if tt.edit != nil {
 				tt.edit(&op)

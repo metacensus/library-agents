@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -58,11 +59,16 @@ type LeaseDenied struct {
 }
 
 // Register panics, as RegisterWorkflow does, on a definition its workflow
-// cannot run: one Validate refuses, a gate that does not parse, or a
-// template naming a field C lacks.
+// cannot run: one Validate refuses, a gate that does not parse, a template
+// naming a field C lacks, or, where MODEL_PROVIDERS lists the providers this
+// worker serves, a provider it leaves out. A replayer or test environment
+// lists none, and its provider goes unchecked.
 func Register[C Charter, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
+	}
+	if served := agent.ModelProviders(); len(served) > 0 && !slices.Contains(served, op.Agent.Provider) {
+		panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS", op.Name, op.Agent.Provider))
 	}
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
 }
