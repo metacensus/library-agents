@@ -15,6 +15,8 @@ import (
 )
 
 // MaxFileBytes caps a file Put or Get moves, under Temporal's 2 MiB payload.
+// Each file moved enters the workflow's history, so many large files in one run
+// near its history and workflow-task limits.
 const MaxFileBytes = 1 << 20
 
 // TimeoutType is the type of the ApplicationError Run returns past its timeout.
@@ -30,7 +32,8 @@ type Exit struct {
 
 // Run runs command until it ends. Past timeout, counted once the Run activity
 // returns, it stops the process and returns a non-retryable ApplicationError
-// of TimeoutType.
+// of TimeoutType. The Run activity's own wait and queueing come first, so the
+// process can run that much longer than timeout.
 func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time.Duration) (*Exit, error) {
 	queue := h.GetTaskQueue()
 	r, err := sandboxv1.Run(ctx, &sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: command}}, sandboxv1.NewRunActivityOptions().WithTaskQueue(queue))
@@ -62,10 +65,9 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 	return exit, nil
 }
 
-// Put writes data to path, making its parents. Each file put enters the
-// workflow's history, so many large files in one run near its history and
-// workflow-task limits. Put large files one at a time: puts started together
-// complete in one workflow task, and three of MaxFileBytes pass gRPC's 4 MiB.
+// Put writes data to path, making its parents. Put large files one at a time:
+// puts started together complete in one workflow task, and three of
+// MaxFileBytes pass gRPC's 4 MiB.
 func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) error {
 	if err := TooLarge(path, len(data)); err != nil {
 		return err
@@ -74,8 +76,7 @@ func Put(ctx workflow.Context, h *sandboxv1.Handle, path string, data []byte) er
 	return err
 }
 
-// Get reads path whole. Each file got enters the workflow's history, so many
-// large files in one run near its history and workflow-task limits.
+// Get reads path whole.
 func Get(ctx workflow.Context, h *sandboxv1.Handle, path string) ([]byte, error) {
 	r, err := sandboxv1.GetFile(ctx, &sandboxv1.GetFileInput{Path: path}, sandboxv1.NewGetFileActivityOptions().WithTaskQueue(h.GetTaskQueue()))
 	if err != nil {
