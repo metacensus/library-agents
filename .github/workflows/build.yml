@@ -25,7 +25,7 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
             ~/.cache/golangci-lint
-          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ github.job }}-${{ runner.os }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -50,7 +50,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ github.job }}-${{ runner.os }}-
       - run: make test-race
 
@@ -75,7 +75,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ github.job }}-${{ runner.os }}-
       # The sidecar image builds in BuildKit cache mounts, which no layer cache holds; the dance
       # copies them into the builder before make test-integration and back out after.
