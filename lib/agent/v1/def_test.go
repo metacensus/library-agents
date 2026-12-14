@@ -17,7 +17,7 @@ func skillFS(name, description string) fstest.MapFS {
 
 // valid is a definition Validate accepts, changed by edit.
 func valid(edit func(*Def)) Def {
-	d := Def{Model: "m", Sandbox: "container", Prompt: Prompt{Fixed: "f"}}
+	d := Def{Provider: "p", Model: "m", Sandbox: "container", Prompt: Prompt{Fixed: "f"}}
 	if edit != nil {
 		edit(&d)
 	}
@@ -30,6 +30,7 @@ func TestDef_Validate(t *testing.T) {
 		def     Def
 		wantErr string
 	}{
+		{name: "error - an empty provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "no provider"},
 		{name: "error - an empty model", def: valid(func(d *Def) { d.Model = "" }), wantErr: "no model"},
 		{name: "error - an empty sandbox", def: valid(func(d *Def) { d.Sandbox = "" }), wantErr: "no sandbox type"},
 		{name: "error - an empty fixed prompt", def: valid(func(d *Def) { d.Prompt.Fixed = "" }), wantErr: "no fixed prompt"},

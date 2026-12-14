@@ -151,6 +151,14 @@ model is never empty.<br>
 json_name: model
 go_name: Model</pre></td>
 </tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+provider names who serves model; empty is anthropic.<br>
+
+json_name: provider
+go_name: Provider</pre></td>
+</tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
 <td><pre>
@@ -202,6 +210,14 @@ model is never empty.<br>
 
 json_name: model
 go_name: Model</pre></td>
+</tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+provider names who serves model; empty is anthropic.<br>
+
+json_name: provider
+go_name: Provider</pre></td>
 </tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>

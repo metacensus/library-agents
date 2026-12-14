@@ -48,6 +48,8 @@ message State {
   string cwd = 4;
   // cursors are keyed by process.
   map<string, int64> cursors = 5;
+  // provider is empty in a run recorded before it, which is anthropic.
+  string provider = 6;
 }
 
 // Context is the agent's whole conversation so far.
@@ -82,6 +84,8 @@ message CallModelInput {
   Tools tools = 2;
   // model is never empty.
   string model = 3;
+  // provider names who serves model; empty is anthropic.
+  string provider = 4;
 }
 
 message CallModelOutput {
