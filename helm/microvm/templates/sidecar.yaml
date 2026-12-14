@@ -7,10 +7,14 @@ metadata:
     app.kubernetes.io/name: sandbox
     app.kubernetes.io/component: sidecar
     agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+    {{- with include "shared.podLabels" . }}{{ . | nindent 4 }}{{ end }}
 spec:
   restartPolicy: Always
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+  {{- with include "shared.temporalTLSVolume" . }}
+  volumes: {{- . | nindent 4 }}
+  {{- end }}
   containers:
     - name: sidecar
       image: {{ .Values.images.sidecar }}
@@ -24,6 +28,7 @@ spec:
           value: {{ .Values.temporal.namespace | quote }}
         - name: TEMPORAL_TASK_QUEUE
           value: {{ .Values.taskQueue | quote }}
+        {{- with include "shared.temporalTLSEnv" . }}{{ . | nindent 8 }}{{ end }}
       securityContext:
         runAsUser: {{ .Values.uids.sidecar }}
       # /ready answers once the sidecar reaches Temporal, so Ready means polling.
@@ -32,3 +37,6 @@ spec:
           path: /ready
           port: 8080
         periodSeconds: 2
+      {{- with include "shared.temporalTLSMount" . }}
+      volumeMounts: {{- . | nindent 8 }}
+      {{- end }}

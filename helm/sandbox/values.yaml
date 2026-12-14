@@ -23,5 +23,10 @@ workspaceSizeLimit: ""
 temporal:
   address: ""
   namespace: ""
+  tls:
+    secret: ""
+    serverName: ""
+    path: ""
+podLabels: null
 execdAddress: ""
 terminationGracePeriodSeconds: null

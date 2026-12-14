@@ -20,7 +20,7 @@ var Module = fx.Options(
 )
 
 func NewClient(cfg *config.Config) (client.Client, error) {
-	return client.Dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+	return client.Dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace, ConnectionOptions: client.ConnectionOptions{TLS: cfg.TLS.Config()}})
 }
 
 func NewWorker(c client.Client, cfg *config.Config) worker.Worker {

@@ -94,6 +94,7 @@ jobs:
           utility-image: ghcr.io/containerd/busybox:latest@sha256:52f73a0a43a16cf37cd0720c90887ce972fe60ee06a687ee71fb93a7ca601df7
       # Must match the test's image. Its own step, so a registry failure isn't read as a test failure.
       - run: docker pull temporalio/temporal:1.5.1
+      - run: docker pull nginx:1.30.9-alpine
       - run: make kata-fc
       - run: make test-integration
         env:

@@ -37,8 +37,10 @@ import (
 
 const (
 	// Must match what CI pulls ahead of the test.
-	temporalImage = "temporalio/temporal:1.5.1"
-	namespace     = "default"
+	temporalImage      = "temporalio/temporal:1.5.1"
+	proxyImage         = "nginx:1.30.9-alpine"
+	namespace          = "default"
+	mutualTLSNamespace = "mtls"
 )
 
 const sandboxNamespace = "default"
@@ -47,6 +49,8 @@ var (
 	server client.Client
 	node   *k3s.K3sContainer
 	model  = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+
+	mutualTLS client.Client
 
 	temporalPod string
 
@@ -93,7 +97,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	defer cancel()
 
 	temporal, err := testcontainers.Run(ctx, temporalImage,
-		testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
+		testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace, "--namespace", mutualTLSNamespace),
 		testcontainers.WithExposedPorts("7233/tcp"),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
 	)
@@ -130,6 +134,30 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	defer func() { _ = os.RemoveAll(dir) }()
 	kubeconfigPath := filepath.Join(dir, "kubeconfig")
 	if err := os.WriteFile(kubeconfigPath, kubeconfig, 0o600); err != nil {
+		return 1, err
+	}
+	certs, err := newCredentials(dir)
+	if err != nil {
+		return 1, err
+	}
+	proxy, err := testcontainers.Run(ctx, proxyImage,
+		testcontainers.WithFiles(certs.proxyFiles(temporalPod)...),
+		testcontainers.WithExposedPorts("7233/tcp"),
+		testcontainers.WithWaitStrategy(wait.ForListeningPort("7233/tcp")),
+	)
+	defer stop(proxy, &code)
+	if err != nil {
+		return 1, err
+	}
+	proxyAddress, err := proxy.PortEndpoint(ctx, "7233/tcp", "")
+	if err != nil {
+		return 1, err
+	}
+	proxyPod, err := proxy.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	if err := certs.createSecret(ctx, cluster); err != nil {
 		return 1, err
 	}
 
@@ -169,36 +197,61 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
 		"SANDBOX_NAMESPACE":                sandboxNamespace,
 		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
-		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			return 1, err
 		}
 	}
-	for queue, module := range map[string]fx.Option{
-		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
-		"sandboxes": sandboxes.Module,
-		"infra":     infra.Module,
+	// A sandboxes worker reads SANDBOX_* as it starts.
+	var clients []client.Client
+	for _, mode := range []struct {
+		address, namespace string
+		tls                *config.TLS
+		env                map[string]string
+	}{
+		{address: address, namespace: namespace, env: map[string]string{
+			"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
+			"SANDBOX_TEMPORAL_TLS_SECRET":      "",
+			"SANDBOX_TEMPORAL_TLS_SERVER_NAME": "",
+			"SANDBOX_POD_LABELS":               "",
+		}},
+		{address: proxyAddress, namespace: mutualTLSNamespace, tls: certs.client, env: map[string]string{
+			"SANDBOX_TEMPORAL_ADDRESS":         proxyPod + ":7233",
+			"SANDBOX_TEMPORAL_TLS_SECRET":      tlsSecret,
+			"SANDBOX_TEMPORAL_TLS_SERVER_NAME": tlsServerName,
+			"SANDBOX_POD_LABELS":               MutualTLSLabel + "=true",
+		}},
 	} {
-		running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
-			TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
-		}))
-		if err := running.Start(ctx); err != nil {
+		for key, value := range mode.env {
+			if err := os.Setenv(key, value); err != nil {
+				return 1, err
+			}
+		}
+		for queue, module := range map[string]fx.Option{
+			"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
+			"sandboxes": sandboxes.Module,
+			"infra":     infra.Module,
+		} {
+			running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
+				TemporalAddress: mode.address, TemporalNamespace: mode.namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0", TLS: mode.tls,
+			}))
+			if err := running.Start(ctx); err != nil {
+				return 1, err
+			}
+			defer func() { _ = running.Stop(context.Background()) }()
+		}
+		c, err := client.Dial(client.Options{HostPort: mode.address, Namespace: mode.namespace, ConnectionOptions: client.ConnectionOptions{TLS: mode.tls.Config()}})
+		if err != nil {
 			return 1, err
 		}
-		defer func() { _ = running.Stop(context.Background()) }()
+		defer c.Close()
+		if _, err := sandboxv1.NewSandboxesClient(c).SandboxOrchestratorAsync(ctx); err != nil {
+			return 1, err
+		}
+		clients = append(clients, c)
 	}
-
-	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace})
-	if err != nil {
-		return 1, err
-	}
-	defer c.Close()
-	if _, err := sandboxv1.NewSandboxesClient(c).SandboxOrchestratorAsync(ctx); err != nil {
-		return 1, err
-	}
-	server, node = c, cluster
+	server, mutualTLS, node = clients[0], clients[1], cluster
 	return m.Run(), nil
 }
 

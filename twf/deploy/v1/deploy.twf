@@ -6,6 +6,9 @@ import "github.com/metacensus/library-agents/twf/sandbox/v1"
 import "github.com/metacensus/library-temporal-kube/twf/helm/v1"
 import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 
+# Every worker reaches Temporal in plaintext, or over mutual TLS where its
+# environment names a CA, a cert and a key.
+
 # Operants never share a worker with sandbox orchestration. Their only
 # interface to sandboxes is the sandbox package's signals and queue. An
 # application builds this worker on the module, registering its own Operants.
@@ -31,6 +34,7 @@ worker infra:
 	activity kube.Ready
 	activity kube.Delete
 
+# Holds the TLS Secret the sandboxes worker names, if any; its sandbox holds none of it.
 worker sidecar:
 	activity sandbox.Run
 	activity sandbox.Output

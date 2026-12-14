@@ -69,12 +69,7 @@ func (s *Scenario) Crash(sandboxID string) {
 
 func (s *Scenario) sidecarStatus(sandboxID string) (ready bool, status corev1.ContainerStatus) {
 	s.t.Helper()
-	var pod corev1.Pod
-	// onNode puts any stderr after stdout, past the one JSON value Decode reads.
-	out := s.onNode("kubectl", "get", "pod", "-n", sandboxNamespace, "sandbox-"+sandboxID, "-o", "json")
-	if err := json.NewDecoder(strings.NewReader(out)).Decode(&pod); err != nil {
-		s.t.Fatal(err)
-	}
+	pod := s.Pod(sandboxID)
 	i := slices.IndexFunc(pod.Status.InitContainerStatuses, func(c corev1.ContainerStatus) bool { return c.Name == "sidecar" })
 	if i < 0 {
 		s.t.Fatalf("sandbox-%s has no sidecar", sandboxID)
@@ -83,6 +78,18 @@ func (s *Scenario) sidecarStatus(sandboxID string) (ready bool, status corev1.Co
 		return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
 	})
 	return ready, pod.Status.InitContainerStatuses[i]
+}
+
+// Pod is the container sandbox's one pod, as the cluster holds it.
+func (s *Scenario) Pod(sandboxID string) corev1.Pod {
+	s.t.Helper()
+	var pod corev1.Pod
+	// onNode puts any stderr after stdout, past the one JSON value Decode reads.
+	out := s.onNode("kubectl", "get", "pod", "-n", sandboxNamespace, "sandbox-"+sandboxID, "-o", "json")
+	if err := json.NewDecoder(strings.NewReader(out)).Decode(&pod); err != nil {
+		s.t.Fatal(err)
+	}
+	return pod
 }
 
 // MustHaveKataFC skips the test unless the cluster offers the kata-fc runtime
