@@ -73,10 +73,7 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		err = r.lost
 	}
 	if r.sandboxID != "" && !workflow.IsContinueAsNewError(err) {
-		// A sandbox that is gone holds nothing to release, and one that never
-		// granted ignores it.
-		release, _ := workflow.NewDisconnectedContext(ctx)
-		_ = sandboxv1.LeaseReleaseExternal(release, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
+		r.sendRelease(ctx)
 	}
 	return err
 }
@@ -166,6 +163,10 @@ func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (set bool, err e
 	if artifacts == nil {
 		artifacts = r.result.GetArtifacts()
 	}
+	output := &anypb.Any{}
+	if err := anypb.MarshalFrom(output, stop.output, proto.MarshalOptions{Deterministic: true}); err != nil {
+		return false, err
+	}
 	if r.releases && r.op.After != nil {
 		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Artifacts: artifacts}, r.handle())
 		var app *temporal.ApplicationError
@@ -176,10 +177,6 @@ func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (set bool, err e
 		if err != nil {
 			return false, err
 		}
-	}
-	output := &anypb.Any{}
-	if err := anypb.MarshalFrom(output, stop.output, proto.MarshalOptions{Deterministic: true}); err != nil {
-		return false, err
 	}
 	// LeftOut is the judge's, so empty until one runs.
 	r.result = &operantv1.Result{Output: output, Artifacts: artifacts}
@@ -197,9 +194,15 @@ func (r *run[C, O]) release(ctx workflow.Context) {
 	if r.unkeep != nil {
 		r.unkeep()
 	}
-	release, _ := workflow.NewDisconnectedContext(ctx)
-	_ = sandboxv1.LeaseReleaseExternal(release, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
+	r.sendRelease(ctx)
 	r.sandboxID, r.lease = "", nil
+}
+
+// sendRelease ignores its error: a sandbox that is gone holds nothing to
+// release, and one that never granted ignores it.
+func (r *run[C, O]) sendRelease(ctx workflow.Context) {
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
 }
 
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
@@ -263,8 +266,8 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	return nil
 }
 
-// A deny or grant still pending from a released sandbox is not this lease's answer.
 func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
+	// A deny pending from a released sandbox is not this lease's answer.
 	for r.deny.ReceiveAsync(nil) {
 	}
 	deadline := workflow.Now(ctx).Add(leaseWait)

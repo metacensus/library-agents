@@ -53,7 +53,7 @@ An Operant's definition takes the handle at two points:
 - `Prepare` runs on each new sandbox, before the Agent's first turn on it.
 - `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
 
-The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A run past its first lease when `release-on-finish` deploys keeps its lease, and runs no `After`, until it continues as new.
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
 
 ## What an image promises
 
