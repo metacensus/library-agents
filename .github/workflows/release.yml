@@ -1,0 +1,17 @@
+name: Release
+
+on:
+  push:
+    tags:
+      # Must match scripts/version.sh's VERSION_REGEX.
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+# A Go module publishes by tag alone, so this runs after the tag is public: it
+# re-runs the gate at the tagged commit and reports whether that commit passes.
+jobs:
+  verify:
+    name: Verify
+    uses: ./.github/workflows/build.yml

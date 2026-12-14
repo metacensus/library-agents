@@ -1,0 +1,44 @@
+# Filesystem toolset: one activity per tool.
+package sandbox
+
+activity Read(args: ReadArgs, cwd: Path) -> (ReadResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return read(args, cwd)
+
+activity List(args: ListArgs, cwd: Path) -> (ListResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return list(args, cwd)
+
+activity Search(args: SearchArgs, cwd: Path) -> (SearchResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return search(args, cwd)
+
+activity Write(args: WriteArgs, cwd: Path) -> (WriteResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		retry_policy:
+			maximum_attempts: 3
+	return write(args, cwd)
+
+activity Edit(args: EditArgs, cwd: Path) -> (EditResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 1m
+		heartbeat_timeout: 30s
+		# Heartbeats its result and the hash it writes, so a retry finding that hash reports the result.
+		retry_policy:
+			maximum_attempts: 3
+	return edit(args, cwd)

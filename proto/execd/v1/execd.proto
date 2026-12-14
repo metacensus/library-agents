@@ -1,0 +1,186 @@
+syntax = "proto3";
+
+package execd.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/execd/v1;execdv1";
+
+// Request is the one message a client sends on a connection, length-delimited;
+// Reply is the one execd sends back: the same operation, or an Error.
+// execd holds at most 64 processes and keeps the last 1 MiB of each one's
+// output. It forgets a process an hour after it ends, or sooner, earliest
+// ended first, when a spawn needs the room.
+message Request {
+  oneof operation {
+    SpawnRequest spawn = 1;
+    ReadRequest read = 2;
+    WriteRequest write = 3;
+    SignalRequest signal = 4;
+    InfoRequest info = 5;
+    ListRequest list = 6;
+  }
+}
+
+message Reply {
+  oneof operation {
+    SpawnReply spawn = 1;
+    ReadReply read = 2;
+    State write = 3;
+    State signal = 4;
+    Process info = 5;
+    ListReply list = 6;
+    Error error = 7;
+  }
+}
+
+// SpawnRequest starts argv in a process group of its own, stdout and stderr
+// one output. The process ends once its leader exits and the output closes,
+// or 1s after the leader exits; output written after its end is not kept.
+message SpawnRequest {
+  // key returns the held process spawned with it, if any, whatever else the
+  // request says.
+  string key = 1;
+  // holder is the lease holder's workflow id, at most 1 KiB.
+  string holder = 2;
+  repeated string argv = 3;
+  // cwd is execd's own when empty.
+  string cwd = 4;
+  // env is added to execd's own environment.
+  map<string, string> env = 5;
+  Stdin stdin = 6;
+  // timeout kills the process group; none when unset.
+  google.protobuf.Duration timeout = 7;
+  // label is what list shows, at most 1 KiB: the command, where argv holds a wrapper.
+  string label = 8;
+}
+
+enum Stdin {
+  // STDIN_UNSPECIFIED reads /dev/null.
+  STDIN_UNSPECIFIED = 0;
+  STDIN_PIPE = 1;
+  // STDIN_PTY is a terminal of 24 rows by 80 columns, stdout and stderr too,
+  // which echoes input and ends lines with \r\n. Its foreground group is the
+  // process's, so a written Ctrl-C reaches what a signal does.
+  STDIN_PTY = 2;
+}
+
+message SpawnReply {
+  string process = 1;
+  bool created = 2;
+}
+
+message ReadRequest {
+  string process = 1;
+  // cursor is a byte offset into the process's output, at most end.
+  int64 cursor = 2;
+  // max bounds the bytes returned; 0, or past 32 KiB, is 32 KiB.
+  uint32 max = 3;
+  // wait holds the reply, at most 20s, until output past cursor or an end.
+  google.protobuf.Duration wait = 4;
+}
+
+message ReadReply {
+  bytes bytes = 1;
+  // cursor follows the last byte returned.
+  int64 cursor = 2;
+  // end follows the last byte written.
+  int64 end = 3;
+  // dropped marks the bytes between the requested cursor and those returned
+  // as gone from the buffer.
+  bool dropped = 4;
+  State state = 5;
+}
+
+// WriteRequest waits, with no deadline, until stdin takes bytes, and fails
+// if the process ends first.
+message WriteRequest {
+  string process = 1;
+  // key, when set, makes a repeated write a no-op while the process is held,
+  // even while the first still waits.
+  string key = 2;
+  bytes bytes = 3;
+  // eof closes stdin after bytes; on a terminal it types Ctrl-D, and stdin
+  // stays open.
+  bool eof = 4;
+}
+
+// SignalRequest, like spawn's timeout, reaches the process group while any
+// member of it runs, after the process ends too.
+message SignalRequest {
+  string process = 1;
+  // signal is a name, SIG prefixed: SIGINT, SIGTERM, SIGKILL.
+  string signal = 2;
+}
+
+message InfoRequest {
+  string process = 1;
+}
+
+message ListRequest {}
+
+message ListReply {
+  // processes are sorted by start time.
+  repeated Process processes = 1;
+}
+
+message Process {
+  string process = 1;
+  string holder = 2;
+  string label = 3;
+  google.protobuf.Timestamp started = 4;
+  // end is ReadReply's.
+  int64 end = 5;
+  State state = 6;
+  // ended is set once the process has ended.
+  google.protobuf.Timestamp ended = 7;
+}
+
+message State {
+  Status status = 1;
+  // exit is the exit code of an exited process.
+  int32 exit = 2;
+  // signal names the signal that ended a signaled process.
+  string signal = 3;
+  // reason is why execd signalled the process group before the process
+  // ended, if it did: STOP for a SignalRequest, TIMEOUT for spawn's timeout.
+  Reason reason = 4;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_RUNNING = 1;
+  STATUS_EXITED = 2;
+  STATUS_SIGNALED = 3;
+  // STATUS_LOST is any process execd does not hold: forgotten, or spawned
+  // before it restarted.
+  STATUS_LOST = 4;
+}
+
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  REASON_STOP = 1;
+  REASON_TIMEOUT = 2;
+}
+
+message Error {
+  Code code = 1;
+  string message = 2;
+}
+
+enum Code {
+  CODE_UNSPECIFIED = 0;
+  // CODE_INVALID_ARGUMENT: no operation, an argv or cwd that cannot start, a
+  // stdin that cannot open, an unknown signal, or a field past its bound.
+  CODE_INVALID_ARGUMENT = 1;
+  // CODE_OUT_OF_RANGE: a cursor below 0 or past end.
+  CODE_OUT_OF_RANGE = 2;
+  // CODE_RESOURCE_EXHAUSTED: spawn while every process held runs.
+  CODE_RESOURCE_EXHAUSTED = 3;
+  // CODE_FAILED_PRECONDITION: a signal to a process with no group, or a write
+  // to a process not running or without stdin.
+  CODE_FAILED_PRECONDITION = 4;
+  // CODE_UNIMPLEMENTED: a stdin this execd does not know.
+  CODE_UNIMPLEMENTED = 5;
+}

@@ -1,0 +1,165 @@
+syntax = "proto3";
+
+package sandbox.v1;
+
+import "execd/v1/execd.proto";
+import "google/protobuf/empty.proto";
+import "temporal/v1/temporal.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/sandbox/v1;sandboxv1";
+
+// Commands is the Command toolset, run by the sandbox's sidecar worker.
+// Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
+service Commands {
+  rpc Run(RunInput) returns (RunResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Run"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Output(OutputInput) returns (OutputResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Output"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Send(SendInput) returns (OutputResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Send"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Stop(StopArgs) returns (StopResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Stop"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Processes(google.protobuf.Empty) returns (ProcessesResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Processes"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+}
+
+message RunInput {
+  RunArgs args = 1;
+  // cwd is the persisted cwd; empty is the workspace root.
+  string cwd = 2;
+}
+
+// RunArgs is run's call as the model makes it, durations in seconds.
+message RunArgs {
+  string command = 1;
+  // wait is 30 when unset, and cut to the activity's deadline.
+  optional uint32 wait = 2;
+  // background returns at once, as wait 0 does.
+  bool background = 3;
+  // cwd, resolved against the persisted cwd, holds for this command alone.
+  string cwd = 4;
+  // env is added to the sandbox's environment for this command alone.
+  map<string, string> env = 5;
+  // timeout kills the process group; 0, or past 3600, is 3600.
+  uint32 timeout = 6;
+  // interactive holds stdin open for send.
+  bool interactive = 7;
+  // tty gives the command a terminal, TERM dumb unless env names it, and
+  // implies interactive.
+  bool tty = 8;
+}
+
+message RunResult {
+  string process = 1;
+  execd.v1.State state = 2;
+  // output is stdout and stderr merged, its middle elided past a cap, ending
+  // in a status line.
+  string output = 3;
+  // cursor follows the last byte Run read.
+  int64 cursor = 4;
+  bool truncated = 5;
+  // cwd is the persisted cwd this command leaves.
+  string cwd = 6;
+}
+
+message OutputInput {
+  OutputArgs args = 1;
+  // since is the agent's cursor.
+  int64 since = 2;
+}
+
+// OutputArgs is output's call as the model makes it, wait in seconds.
+message OutputArgs {
+  string process = 1;
+  // since replaces the agent's cursor.
+  optional int64 since = 2;
+  // tail reads the last tail lines; 0 is unset.
+  uint32 tail = 3;
+  // wait returns early on output past the agent's cursor, or an end; it is cut
+  // to the activity's deadline.
+  uint32 wait = 4;
+}
+
+message OutputResult {
+  execd.v1.State state = 1;
+  // output ends in a status line.
+  string output = 2;
+  // cursor follows the last byte read.
+  int64 cursor = 3;
+  bool truncated = 4;
+}
+
+message SendInput {
+  SendArgs args = 1;
+  // since is the agent's cursor.
+  int64 since = 2;
+}
+
+// SendArgs is send's call as the model makes it, wait in seconds.
+message SendArgs {
+  string process = 1;
+  // input is written as given, no newline added.
+  string input = 2;
+  // eof closes stdin after input; on a terminal it types Ctrl-D.
+  bool eof = 3;
+  // wait returns early only at an end; it is cut to the activity's deadline.
+  uint32 wait = 4;
+}
+
+// StopArgs is stop's call as the model makes it.
+message StopArgs {
+  string process = 1;
+  // signal is interrupt, term or kill; empty is term, which escalates to kill
+  // past a grace.
+  string signal = 2;
+}
+
+message StopResult {
+  execd.v1.State state = 1;
+  // output is the status line.
+  string output = 2;
+}
+
+message ProcessesResult {
+  // processes are the calling agent's, sorted by start time.
+  repeated execd.v1.Process processes = 1;
+  // output is a line per process.
+  string output = 2;
+}

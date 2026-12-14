@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 784 408" width="784" height="408" role="img" aria-label="One Operant run: the workflow leases a sandbox, then each turn calls the model and runs its tool calls on the sandbox&#x27;s sidecar.">
+<style>
+svg{--bg:#ffffff;--ink:#121212;--mut:#4d5a61;--lib:#2e6f8e;--libf:#e3ecf0;--band:#f4f7f8;--line:#3b4448}
+@media (prefers-color-scheme: dark){svg{--bg:#0d1117;--ink:#e6edf3;--mut:#9da7b1;--lib:#7fb8d4;--libf:#16303d;--band:#161b22;--line:#c4cdd1}}
+text{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
+.bg{fill:var(--bg)}
+.lib{fill:var(--libf);stroke:var(--lib);stroke-width:1.5}
+.app{fill:var(--bg);stroke:var(--ink);stroke-width:1.2;stroke-dasharray:5 3}
+.band{fill:var(--band)}
+.loop{fill:none;stroke:var(--lib);stroke-width:1.2}
+.t{font-size:12.5px;font-weight:600;fill:var(--ink)}
+.s{font-size:11px;fill:var(--mut)}
+.h{font-size:13px;font-weight:700;fill:var(--ink)}
+.rl{font-size:12px;font-weight:600;fill:var(--mut)}
+.seam{font-size:12px;font-weight:600;fill:var(--lib);font-family:ui-monospace,Menlo,monospace}
+.ml{font-size:11.5px;fill:var(--ink)}
+.lp{font-size:11px;font-weight:600;fill:var(--lib)}
+.ln{fill:none;stroke:var(--line);stroke-width:1.4}
+.lnr{fill:none;stroke:var(--line);stroke-width:1.2;stroke-dasharray:5 4}
+.bd{stroke:var(--lib);stroke-width:1.5;stroke-dasharray:8 5}
+.life{stroke:var(--mut);stroke-width:1;stroke-dasharray:2 4}
+.ah{fill:var(--line)}
+</style>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker></defs>
+<rect width="784" height="408" class="bg"/>
+<rect x="16" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="72" y="50" text-anchor="middle" class="t">CallModel</text>
+<text x="72" y="66" text-anchor="middle" class="s">activity</text>
+<text x="72" y="80" text-anchor="middle" class="s">operant worker</text>
+<line x1="72" y1="88" x2="72" y2="376" class="life"/>
+<rect x="144" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="200" y="50" text-anchor="middle" class="t">Operant</text>
+<text x="200" y="66" text-anchor="middle" class="s">workflow</text>
+<text x="200" y="80" text-anchor="middle" class="s">operant worker</text>
+<line x1="200" y1="88" x2="200" y2="376" class="life"/>
+<rect x="272" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="328" y="50" text-anchor="middle" class="t">tool activity</text>
+<text x="328" y="66" text-anchor="middle" class="s">activity</text>
+<text x="328" y="80" text-anchor="middle" class="s">sidecar worker</text>
+<line x1="328" y1="88" x2="328" y2="376" class="life"/>
+<rect x="400" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="456" y="50" text-anchor="middle" class="t">execd</text>
+<text x="456" y="66" text-anchor="middle" class="s">server</text>
+<text x="456" y="80" text-anchor="middle" class="s">sandbox container</text>
+<line x1="456" y1="88" x2="456" y2="376" class="life"/>
+<rect x="528" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="584" y="50" text-anchor="middle" class="t">Sandbox</text>
+<text x="584" y="66" text-anchor="middle" class="s">workflows</text>
+<text x="584" y="80" text-anchor="middle" class="s">sandboxes worker</text>
+<line x1="584" y1="88" x2="584" y2="376" class="life"/>
+<rect x="656" y="32" width="112" height="56" rx="4" class="lib"/>
+<text x="712" y="50" text-anchor="middle" class="t">infra</text>
+<text x="712" y="66" text-anchor="middle" class="s">activities</text>
+<text x="712" y="80" text-anchor="middle" class="s">infra worker</text>
+<line x1="712" y1="88" x2="712" y2="376" class="life"/>
+<rect x="24" y="192" width="480" height="120" rx="4" class="loop"/>
+<text x="498" y="205" text-anchor="end" class="lp">each turn, until finish</text>
+<polyline points="200,112 584,112" class="ln" marker-end="url(#ah)"/>
+<rect x="204" y="95" width="242" height="15" class="bg"/>
+<text x="208" y="107" text-anchor="start" class="ml">1 · request a sandbox of the Def&#x27;s type</text>
+<polyline points="584,136 712,136" class="ln" marker-end="url(#ah)"/>
+<rect x="588" y="119" width="92" height="15" class="bg"/>
+<text x="592" y="131" text-anchor="start" class="ml">2 · create pod</text>
+<polyline points="584,160 200,160" class="lnr" marker-end="url(#ah)"/>
+<rect x="204" y="143" width="188" height="15" class="bg"/>
+<text x="208" y="155" text-anchor="start" class="ml">3 · lease · queue sandbox-&lt;id&gt;</text>
+<polyline points="200,184 328,184" class="ln" marker-end="url(#ah)"/>
+<rect x="204" y="167" width="74" height="15" class="bg"/>
+<text x="208" y="179" text-anchor="start" class="ml">4 · Prepare</text>
+<polyline points="200,208 72,208" class="ln" marker-end="url(#ah)"/>
+<rect x="76" y="191" width="122" height="15" class="bg"/>
+<text x="80" y="203" text-anchor="start" class="ml">5 · context + tools</text>
+<polyline points="72,232 200,232" class="lnr" marker-end="url(#ah)"/>
+<rect x="76" y="215" width="158" height="15" class="bg"/>
+<text x="80" y="227" text-anchor="start" class="ml">6 · tool_use(name, input)</text>
+<polyline points="200,256 328,256" class="ln" marker-end="url(#ah)"/>
+<rect x="204" y="239" width="176" height="15" class="bg"/>
+<text x="208" y="251" text-anchor="start" class="ml">7 · activity on sandbox-&lt;id&gt;</text>
+<polyline points="328,280 456,280" class="ln" marker-end="url(#ah)"/>
+<rect x="332" y="263" width="104" height="15" class="bg"/>
+<text x="336" y="275" text-anchor="start" class="ml">8 · spawn · read</text>
+<polyline points="328,304 200,304" class="lnr" marker-end="url(#ah)"/>
+<rect x="204" y="287" width="128" height="15" class="bg"/>
+<text x="208" y="299" text-anchor="start" class="ml">9 · output → context</text>
+<polyline points="200,328 328,328" class="ln" marker-end="url(#ah)"/>
+<rect x="204" y="311" width="122" height="15" class="bg"/>
+<text x="208" y="323" text-anchor="start" class="ml">10 · finish → gates</text>
+<polyline points="200,352 584,352" class="ln" marker-end="url(#ah)"/>
+<rect x="204" y="335" width="116" height="15" class="bg"/>
+<text x="208" y="347" text-anchor="start" class="ml">11 · release lease</text>
+<text x="24" y="396" text-anchor="start" class="s">solid: call · dashed: reply</text>
+</svg>

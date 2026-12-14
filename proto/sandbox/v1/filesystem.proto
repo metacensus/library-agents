@@ -1,0 +1,175 @@
+syntax = "proto3";
+
+package sandbox.v1;
+
+import "temporal/v1/temporal.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/sandbox/v1;sandboxv1";
+
+// Files is the Filesystem toolset, run by the sandbox's sidecar worker.
+// Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
+// Each input carries the persisted cwd, empty at the workspace root, against
+// which a path resolves; an empty path is the cwd. Each result's output ends
+// in a status line, and its path is absolute.
+service Files {
+  rpc Read(ReadInput) returns (ReadResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Read"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc List(ListInput) returns (ListResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.List"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Search(SearchInput) returns (SearchResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Search"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Write(WriteInput) returns (WriteResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Write"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  rpc Edit(EditInput) returns (EditResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Edit"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+}
+
+message ReadInput {
+  ReadArgs args = 1;
+  string cwd = 2;
+}
+
+// ReadArgs is read's call as the model makes it.
+message ReadArgs {
+  string path = 1;
+  // offset is the 1-based first line; 0 is 1.
+  uint32 offset = 2;
+  // limit 0 reads to the end.
+  uint32 limit = 3;
+}
+
+message ReadResult {
+  string output = 1;
+  string path = 2;
+  Lines lines = 3;
+  bool truncated = 4;
+}
+
+// Lines are the first and last lines read, and the file's total.
+message Lines {
+  uint32 first = 1;
+  uint32 last = 2;
+  uint32 total = 3;
+}
+
+message ListInput {
+  ListArgs args = 1;
+  string cwd = 2;
+}
+
+// ListArgs is list's call as the model makes it.
+message ListArgs {
+  string path = 1;
+  // depth 0 is 1.
+  uint32 depth = 2;
+  // glob matches an entry's name.
+  string glob = 3;
+}
+
+message ListResult {
+  string output = 1;
+  string path = 2;
+  // entries counts every entry found, those cut from output too.
+  uint32 entries = 3;
+  bool truncated = 4;
+}
+
+message SearchInput {
+  SearchArgs args = 1;
+  string cwd = 2;
+}
+
+// SearchArgs is search's call as the model makes it.
+message SearchArgs {
+  // pattern is PCRE, or plain text when literal.
+  string pattern = 1;
+  string path = 2;
+  // glob matches a file's name.
+  string glob = 3;
+  bool literal = 4;
+  bool ignore_case = 5;
+  // context counts the lines shown before and after each match.
+  uint32 context = 6;
+}
+
+message SearchResult {
+  string output = 1;
+  uint32 matches = 2;
+  // files counts the files holding a match.
+  uint32 files = 3;
+  bool truncated = 4;
+}
+
+message WriteInput {
+  WriteArgs args = 1;
+  string cwd = 2;
+}
+
+// WriteArgs is write's call as the model makes it.
+message WriteArgs {
+  string path = 1;
+  optional string content = 2;
+}
+
+message WriteResult {
+  string output = 1;
+  string path = 2;
+  uint32 bytes = 3;
+  bool created = 4;
+}
+
+message EditInput {
+  EditArgs args = 1;
+  string cwd = 2;
+}
+
+// EditArgs is edit's call as the model makes it.
+message EditArgs {
+  string path = 1;
+  string old = 2;
+  optional string new = 3;
+  // all replaces every match; without it, old must match exactly once.
+  bool all = 4;
+}
+
+message EditResult {
+  // output is a unified diff of the change.
+  string output = 1;
+  string path = 2;
+  uint32 replaced = 3;
+}

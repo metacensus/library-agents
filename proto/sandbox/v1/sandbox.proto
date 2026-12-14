@@ -1,0 +1,173 @@
+syntax = "proto3";
+
+package sandbox.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "temporal/v1/temporal.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/sandbox/v1;sandboxv1";
+
+// Sandboxes is the provider boundary. Holders reach it only through the
+// Request, LeaseRequest and LeaseRelease signals and their tool calls on the
+// sandbox's own queue; it answers with SandboxAssign, SandboxLeaseGrant and
+// SandboxLeaseDeny, which each holder handles.
+service Sandboxes {
+  option (temporal.v1.service) = {task_queue: "sandboxes"};
+
+  // SandboxOrchestrator is the singleton that creates sandboxes.
+  rpc SandboxOrchestrator(google.protobuf.Empty) returns (google.protobuf.Empty) {
+    option (temporal.v1.workflow) = {
+      name: "sandbox.v1.SandboxOrchestrator"
+      id: 'sandboxes'
+      signal: {ref: "Request"}
+    };
+  }
+
+  // Sandbox is the sole authority over one sandbox's pods. They are created
+  // immediately, ownerless, and live until grace past the latest lease, or
+  // grace past ready if no lease ever arrives. If creation fails it deletes
+  // whatever it made and fails. Its lease is exclusive: once its pods are
+  // ready, a request is granted write when no live lease exists or the
+  // requester owns it, and denied otherwise.
+  rpc Sandbox(SandboxInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.workflow) = {
+      name: "sandbox.v1.Sandbox"
+      id: 'sandbox/${! sandboxId }'
+      signal: {ref: "LeaseRequest"}
+      signal: {ref: "LeaseRelease"}
+      query: {ref: "GetLease"}
+    };
+  }
+
+  // ReadWriteSandbox is a Sandbox whose reads share the sandbox. Requests are
+  // granted first in first out: a read beside live reads, a write when no
+  // lease is live. A holder's request renews its lease in the mode it holds,
+  // even while a write waits.
+  rpc ReadWriteSandbox(SandboxInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.workflow) = {
+      name: "sandbox.v1.ReadWriteSandbox"
+      id: 'sandbox/${! sandboxId }'
+      signal: {ref: "LeaseRequest"}
+      signal: {ref: "LeaseRelease"}
+      query: {ref: "GetLeases"}
+    };
+  }
+
+  // Request asks for a new sandbox, denied when the worker does not list its
+  // type.
+  rpc Request(RequestInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  // LeaseRequest serves acquire and extend alike.
+  rpc LeaseRequest(LeaseRequestInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  // LeaseRelease ends the requester's lease, if it holds one.
+  rpc LeaseRelease(LeaseReleaseInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  // SandboxAssign answers a holder's Request: the sandbox to lease.
+  rpc SandboxAssign(SandboxAssignInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  // SandboxLeaseGrant grants a holder's LeaseRequest.
+  rpc SandboxLeaseGrant(SandboxLeaseGrantInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  // SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+  rpc SandboxLeaseDeny(SandboxLeaseDenyInput) returns (google.protobuf.Empty) {
+    option (temporal.v1.signal) = {};
+  }
+
+  rpc GetLease(google.protobuf.Empty) returns (GetLeaseOutput) {
+    option (temporal.v1.query) = {};
+  }
+
+  rpc GetLeases(google.protobuf.Empty) returns (GetLeasesOutput) {
+    option (temporal.v1.query) = {};
+  }
+}
+
+// Kind is the sandbox a Request asks for; unset is exclusive.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_READ_WRITE = 1;
+}
+
+// Mode is a lease's access; a request leaving it unset asks for write.
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_READ = 1;
+  MODE_WRITE = 2;
+}
+
+message Identity {
+  string workflow_id = 1;
+}
+
+message Lease {
+  string sandbox_id = 1;
+  Identity owner = 2;
+  google.protobuf.Timestamp expiry = 3;
+  // renew_before is how long before expiry a holder should ask again.
+  google.protobuf.Duration renew_before = 4;
+  // task_queue is where the holder sends its tool calls.
+  string task_queue = 5;
+  Mode mode = 6;
+}
+
+message SandboxInput {
+  string sandbox_id = 1;
+  reserved 2;
+  reserved "assets";
+  reserved 3;
+  reserved "type";
+  string type_name = 4;
+}
+
+message RequestInput {
+  Identity requester = 1;
+  reserved 2;
+  reserved "assets";
+  Kind kind = 3;
+  reserved 4;
+  reserved "type";
+  // type_name is a type the sandboxes worker serves; unset is container.
+  string type_name = 5;
+}
+
+message LeaseRequestInput {
+  Identity requester = 1;
+  Mode mode = 2;
+}
+
+message LeaseReleaseInput {
+  Identity requester = 1;
+}
+
+message SandboxAssignInput {
+  string sandbox_id = 1;
+}
+
+message SandboxLeaseGrantInput {
+  Lease lease = 1;
+}
+
+message SandboxLeaseDenyInput {
+  string reason = 1;
+}
+
+message GetLeaseOutput {
+  Lease lease = 1;
+}
+
+message GetLeasesOutput {
+  repeated Lease leases = 1;
+}

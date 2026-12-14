@@ -1,0 +1,56 @@
+package deploy
+
+import "github.com/metacensus/library-agents/twf/agent/v1"
+import "github.com/metacensus/library-agents/twf/operant/v1"
+import "github.com/metacensus/library-agents/twf/sandbox/v1"
+import "github.com/metacensus/library-temporal-kube/twf/helm/v1"
+import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
+
+# Operants never share a worker with sandbox orchestration. Their only
+# interface to sandboxes is the sandbox package's signals and queue. An
+# application builds this worker on the module, registering its own Operants.
+worker operant:
+	workflow operant.Operant
+	activity agent.CallModel
+
+# Sandbox provider, serving the sandbox types its configuration lists.
+# Swap the helm and kube backed implementation for another provider
+# without touching the operant worker. RenderChart is hosted here so
+# each type's chart compiles into the same binary.
+worker sandboxes:
+	workflow sandbox.SandboxOrchestrator
+	workflow sandbox.Sandbox
+	workflow sandbox.ReadWriteSandbox
+	activity helm.RenderChart
+
+# Holds the cluster credentials.
+worker infra:
+	activity kube.Create
+	activity kube.Ready
+	activity kube.Delete
+
+worker sidecar:
+	activity sandbox.Run
+	activity sandbox.Output
+	activity sandbox.Send
+	activity sandbox.Stop
+	activity sandbox.Processes
+	activity sandbox.Read
+	activity sandbox.List
+	activity sandbox.Search
+	activity sandbox.Write
+	activity sandbox.Edit
+
+namespace default:
+	worker operant
+		options:
+			task_queue: "operant"
+	worker sandboxes
+		options:
+			task_queue: "sandboxes"
+	worker infra
+		options:
+			task_queue: "infra"
+	worker sidecar
+		options:
+			task_queue: "sandbox-{sandboxId}"
