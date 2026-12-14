@@ -3,11 +3,12 @@
 .DEFAULT_GOAL := help
 
 # Read out of go.mod so no copy can drift from what CI's setup-go uses.
-GEN_TOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod | head -1)
-ifeq ($(GEN_TOOLCHAIN),go)
+export GOTOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod | head -1)
+ifeq ($(GOTOOLCHAIN),go)
 $(error could not read the Go version from go.mod; refusing to run unpinned)
 endif
 TOOL_PATH := PATH="$(CURDIR)/.bin:$$PATH"
+GO_SRC = $(shell git ls-files '*.go' | grep -v '^gen/')
 
 SANDBOX_IMAGE := $(shell sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
 ifeq ($(SANDBOX_IMAGE),)
@@ -26,13 +27,13 @@ help:
 ## install-tools-gen — install buf, protoc plugins and mockery from tools/go.mod into .bin
 install-tools-gen:
 	@mkdir -p .bin
-	@cd tools && GOWORK=off GOTOOLCHAIN=$(GEN_TOOLCHAIN) GOBIN=$(CURDIR)/.bin go install tool
+	@cd tools && GOWORK=off GOBIN=$(CURDIR)/.bin go install tool
 
 ## install-tools-lint — install golangci-lint into .bin
 # Rebuilt when the version or Go changes: a build with older Go refuses the module.
-install-tools-lint: install-tools-gen
-	@$(CURDIR)/.bin/golangci-lint version 2>/dev/null | grep -qF "version $(GOLANGCI_LINT_VERSION:v%=%) built with $(GEN_TOOLCHAIN) " || \
-		GOTOOLCHAIN=$(GEN_TOOLCHAIN) GOBIN=$(CURDIR)/.bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+install-tools-lint:
+	@$(CURDIR)/.bin/golangci-lint version 2>/dev/null | grep -qF "version $(GOLANGCI_LINT_VERSION:v%=%) built with $(GOTOOLCHAIN) " || \
+		GOBIN=$(CURDIR)/.bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 ## proto — regenerate protobuf code
 proto: install-tools-gen
@@ -40,7 +41,7 @@ proto: install-tools-gen
 
 ## mocks — regenerate mocks
 mocks: install-tools-gen
-	@GOWORK=off GOTOOLCHAIN=$(GEN_TOOLCHAIN) $(TOOL_PATH) mockery
+	@GOWORK=off $(TOOL_PATH) mockery
 
 ## gen — proto + mocks
 gen: proto mocks
@@ -60,19 +61,19 @@ breaking: install-tools-gen
 
 ## fmt — rewrite with gofmt (skip gen/)
 fmt:
-	@gofmt -w $$(git ls-files '*.go' | grep -v '^gen/')
+	@gofmt -w $(GO_SRC)
 
 ## vet — go vet, integration-tagged code too
 vet:
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go vet -tags=integration ./...
+	@go vet -tags=integration ./...
 
 ## test — unit tests
 test:
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test ./...
+	@go test ./...
 
 ## test-race — unit tests under the race detector
 test-race:
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test -race -count=1 ./...
+	@go test -race -count=1 ./...
 
 ## sandbox-image — build the image sandboxes run commands in
 sandbox-image:
@@ -86,11 +87,12 @@ test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
 test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) SANDBOX_IMAGE=$(SANDBOX_IMAGE) NODE_IMAGE=$(NODE_IMAGE) GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test -tags=integration -count=1 -timeout 15m ./...
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) SANDBOX_IMAGE=$(SANDBOX_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
 kata-fc:
+	@test "$$(uname -m)" = x86_64 || { echo "kata-fc installs Kata's amd64 build; this host is $$(uname -m)"; exit 1; }
 	@sudo dmsetup ls | awk '/^kata-pool-snap-/ { print $$1 }' | xargs -r sudo dmsetup remove
 	@if sudo dmsetup status kata-pool >/dev/null 2>&1; then sudo dmsetup remove kata-pool; fi
 	@for f in data meta; do sudo losetup -j /var/lib/kata-pool/$$f | cut -d: -f1 | xargs -r sudo losetup -d && sudo rm -f /var/lib/kata-pool/$$f || exit 1; done
@@ -113,25 +115,22 @@ image-check: sandbox-image docker-build
 
 ## tidy-check — go mod tidy leaves both modules unchanged
 tidy-check:
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go mod tidy
-	@cd tools && GOWORK=off GOTOOLCHAIN=$(GEN_TOOLCHAIN) go mod tidy
+	@go mod tidy
+	@cd tools && GOWORK=off go mod tidy
 	@git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum || (echo 'go.mod dirty; run go mod tidy' && exit 1)
 
 ## lint — proto lint, fmt check, vet, golangci-lint
-lint: lint-proto-check install-tools-lint
-	@test -z "$$(gofmt -l $$(git ls-files '*.go' | grep -v '^gen/') | tee /dev/stderr)"
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go vet -tags=integration ./...
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) $(TOOL_PATH) golangci-lint run ./...
+lint: lint-proto-check install-tools-lint vet
+	@test -z "$$(gofmt -l $(GO_SRC) | tee /dev/stderr)"
+	@$(TOOL_PATH) golangci-lint run ./...
 
 ## check — proto and mock freshness, twf, helm lint, tidy, lint, unit tests
-check: lint tidy-check
-	@$(TOOL_PATH) buf generate
-	@git diff --exit-code -- gen proto || (echo 'proto gen dirty; run make proto' && exit 1)
-	@GOWORK=off GOTOOLCHAIN=$(GEN_TOOLCHAIN) $(TOOL_PATH) mockery
-	@git diff --exit-code -- mocks || (echo 'mocks dirty; run make mocks' && exit 1)
+check: lint tidy-check gen
+	@git diff --exit-code -- gen proto mocks || (echo 'generated code dirty; run make gen' && exit 1)
+	@test -z "$$(git ls-files --others --exclude-standard -- gen proto mocks | tee /dev/stderr)" || (echo 'generated code untracked; git add it' && exit 1)
 	@npx -y @temporal-architect/twf@$(TWF_VERSION) check twf
 	@helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
-	@GOTOOLCHAIN=$(GEN_TOOLCHAIN) go test ./...
+	@go test ./...
 
 ## release — tag and push VERSION=x.y.z or the next TYPE=major|minor|patch; prompts unless YES=1
 release:
