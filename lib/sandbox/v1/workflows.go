@@ -142,9 +142,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	return nil
 }
 
-// serves is recorded, so a worker redeployed with other types replays this
-// run's answers. Past specChange it records the type's spec, which its sandbox
-// renders whatever types its worker then serves.
+// serves is recorded, so a worker redeployed with other types replays this run's answers.
 func (o *orchestrator) serves(ctx workflow.Context, typ string) (bool, *pb.TypeSpec, error) {
 	if workflow.GetVersion(ctx, specChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		var served bool
@@ -173,9 +171,6 @@ type pod struct {
 	pods     Pods
 }
 
-// newPod renders its input's spec. Started without one, it resolves its type
-// from the served types, or a built-in, so a sandbox outlives a redeploy that
-// stops serving a built-in.
 func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal, pods Pods, types map[string]sandboxType) (pod, error) {
 	if input.GetSandboxId() == "" {
 		return pod{}, errors.New("sandbox_id is required")
@@ -185,6 +180,7 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	if !ok {
 		typ, ok = types[name]
 	}
+	// A built-in outlives a redeploy that stops serving it.
 	if !ok {
 		typ, ok = builtinTypes[name]
 	}

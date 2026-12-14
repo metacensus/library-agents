@@ -13,8 +13,6 @@ workflow SandboxOrchestrator():
 		if (typeName == null):
 			typeName = "container"
 		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
-		# A type is safe to drop only once the orchestrator has continued as new past the deploy that
-		# brought specs: the sandboxes it started before then carry none.
 		spec = workflow.sideEffect(types[typeName])
 		if (spec == null):
 			signal operant.Operant.SandboxLeaseDeny("type not served")
@@ -56,10 +54,10 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 
 	# pseudo-twf: a failure through Ready skips the main loop.
 	# Chart: sandbox container + sidecar worker polling "sandbox-{sandboxId}".
-	# A sandbox started without a spec resolves its name; a built-in outlives a redeploy that stops serving it.
 	type = spec
 	if (type == null):
 		type = types[typeName]
+	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
 	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
@@ -125,10 +123,10 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 	waiting = []
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	# A sandbox started without a spec resolves its name; a built-in outlives a redeploy that stops serving it.
 	type = spec
 	if (type == null):
 		type = types[typeName]
+	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
 	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources

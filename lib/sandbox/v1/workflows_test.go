@@ -394,7 +394,6 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			// Registrations must precede any env.On… mock.
 			client := pb.NewTestSandboxesClient(env, Workflows{pods: Pods{Namespace: "ns-1"}}, nil)
 
-			// The worker serves no types, as after a redeploy that dropped the spec's.
 			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
 			if tt.spec != nil {
 				input.TypeName, input.Spec, typ = "app", tt.spec, typeOf(tt.spec)

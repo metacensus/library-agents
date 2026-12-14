@@ -48,8 +48,7 @@ const (
 	defaultChart = "sandbox"
 )
 
-// sandboxType is a type's chart in helm/, the image its sandbox runs, and the
-// image its sidecar runs, Pods.SidecarImage if empty.
+// sandboxType is a TypeSpec as this worker holds it.
 type sandboxType struct {
 	chart        string
 	image        string

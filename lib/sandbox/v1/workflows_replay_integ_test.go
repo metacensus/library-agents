@@ -31,8 +31,7 @@ import (
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
-// Each history's holder leases a sandbox of the type it names, and configured-type's
-// is one the replayer does not serve.
+// configured-type's holder leases a type the replayer does not serve.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
