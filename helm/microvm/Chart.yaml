@@ -1,0 +1,5 @@
+apiVersion: v2
+name: microvm
+description: One microVM sandbox. Untrusted work in a pod under a microVM runtime class, its Temporal sidecar in a runc pod that alone reaches execd.
+type: application
+version: 0.1.0
