@@ -6,6 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sandbox
     agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+    {{- with include "shared.podLabels" . }}{{ . | nindent 4 }}{{ end }}
 spec:
   restartPolicy: Never
   # The sandbox runs model-chosen commands; it gets no cluster identity.
@@ -21,6 +22,7 @@ spec:
     - name: data
       emptyDir:
         sizeLimit: {{ .Values.workspaceSizeLimit }}
+    {{- with include "shared.temporalTLSVolume" . }}{{ . | nindent 4 }}{{ end }}
   initContainers:
     - name: execd
       image: {{ .Values.images.sidecar }}
@@ -43,6 +45,7 @@ spec:
           value: {{ .Values.temporal.namespace | quote }}
         - name: TEMPORAL_TASK_QUEUE
           value: {{ .Values.taskQueue | quote }}
+        {{- with include "shared.temporalTLSEnv" . }}{{ . | nindent 8 }}{{ end }}
       securityContext:
         runAsUser: {{ .Values.uids.sidecar }}
       # /ready answers once the sidecar reaches Temporal, so Ready means polling.
@@ -56,6 +59,7 @@ spec:
           mountPath: /execd
         - name: data
           mountPath: /data
+        {{- with include "shared.temporalTLSMount" . }}{{ . | nindent 8 }}{{ end }}
   containers:
     - name: sandbox
       image: {{ .Values.images.sandbox }}

@@ -48,6 +48,12 @@ type Pods struct {
 	SidecarImage      string
 	TemporalAddress   string
 	TemporalNamespace string
+	// TemporalTLSSecret, in Namespace, holds the CA, cert and key a sidecar
+	// reaches Temporal over mutual TLS with, checking TemporalTLSServerName.
+	TemporalTLSSecret     string
+	TemporalTLSServerName string
+	// Labels go on every pod beside the library's own.
+	Labels map[string]string
 }
 
 type Workflows struct {

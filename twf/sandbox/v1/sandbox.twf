@@ -1,5 +1,7 @@
 # Sandbox: entity workflows, each the sole authority over one sandbox's pods.
 # Sandbox types: names in the worker's configuration; container and microvm are built in.
+# pods: the worker's namespace, sidecar image and Temporal, the Secret its sidecars reach
+# Temporal over mutual TLS with, if any, and the labels every pod carries beside its own.
 package sandbox
 
 import "github.com/metacensus/library-agents/twf/operant/v1"

@@ -32,6 +32,9 @@ const (
 	sandboxStorageLimit = "8Gi"
 	workspaceSizeLimit  = "4Gi"
 
+	// temporalTLSPath is where a sidecar reads Pods.TemporalTLSSecret.
+	temporalTLSPath = "/var/run/secrets/temporal"
+
 	// containerExecdAddress is on the volume a container's sandbox and sidecar share.
 	containerExecdAddress = "unix:/execd/execd.sock"
 
@@ -70,7 +73,8 @@ func chartValues(id string, pods Pods, typ sandboxType) (string, error) {
 		"taskQueue":                     TaskQueue(id),
 		"namespace":                     pods.Namespace,
 		"images":                        map[string]any{"sandbox": typ.image, "sidecar": cmp.Or(typ.sidecarImage, pods.SidecarImage), "pullPolicy": pullPolicy},
-		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
+		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace, "tls": map[string]any{"secret": pods.TemporalTLSSecret, "serverName": pods.TemporalTLSServerName, "path": temporalTLSPath}},
+		"podLabels":                     pods.Labels,
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
