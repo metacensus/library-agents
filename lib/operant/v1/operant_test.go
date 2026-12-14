@@ -96,7 +96,7 @@ func TestRegister_NestedCharter(t *testing.T) {
 }
 
 // Built with descriptorpb and dynamicpb: no generated Charter has a repeated enum.
-func TestRegister_RepeatedEnum(t *testing.T) {
+func TestRegister_RepeatedScalars(t *testing.T) {
 	repeatedColors := func(number int32) *descriptorpb.FieldDescriptorProto {
 		return &descriptorpb.FieldDescriptorProto{
 			Name:     proto.String("colors"),
@@ -128,6 +128,8 @@ func TestRegister_RepeatedEnum(t *testing.T) {
 					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
 					TypeName: proto.String(".test.Item"),
 				},
+				{Name: proto.String("names"), Number: proto.Int32(3), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				{Name: proto.String("blobs"), Number: proto.Int32(4), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum()},
 			}},
 		},
 	}, new(protoregistry.Files))
@@ -138,8 +140,10 @@ func TestRegister_RepeatedEnum(t *testing.T) {
 	filled := fill(charter, map[protoreflect.FullName]bool{})
 
 	fields := filled.Descriptor().Fields()
-	if n := filled.Get(fields.ByName("colors")).List().Len(); n != 1 {
-		t.Errorf("colors has %d elements, want 1", n)
+	for _, name := range []protoreflect.Name{"colors", "names", "blobs"} {
+		if n := filled.Get(fields.ByName(name)).List().Len(); n != 1 {
+			t.Errorf("%s has %d elements, want 1", name, n)
+		}
 	}
 	items := filled.Get(fields.ByName("items")).List()
 	if items.Len() != 1 {
