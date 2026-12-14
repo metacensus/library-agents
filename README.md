@@ -46,4 +46,4 @@ The sandbox runs commands a model chose, so it is treated as hostile.
 
 ## Building
 
-`make help` lists the targets. `make check` is the gate, and CI adds `make test-race`. Build tools are pinned in `tools/go.mod`, so the module's consumers never inherit them.
+`make help` lists the targets, and `make check` is the gate. buf, mockery and the protoc plugins are pinned in `tools/go.mod`, so the module's consumers never inherit them; golangci-lint and twf are pinned in the Makefile.
