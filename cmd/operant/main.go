@@ -50,13 +50,14 @@ func main() {
 	}
 }
 
-// clientOptions logs to w: the SDK's default logger writes to stdout, which
-// would mix its lines into the ID that start prints.
+// clientOptions logs the client's warnings and errors to w: the SDK's default
+// logger writes every level to stdout, which would mix its lines into the ID
+// that start prints.
 func clientOptions(w io.Writer) client.Options {
 	return client.Options{
 		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
 		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, nil))),
+		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	}
 }
 
