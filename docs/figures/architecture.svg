@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1112 336" width="1112" height="336" role="img" aria-label="An application writes against one seam per concern; the library imports no application.">
+<style>
+svg{--bg:#ffffff;--ink:#121212;--mut:#4d5a61;--lib:#2e6f8e;--libf:#e3ecf0;--band:#f4f7f8;--line:#3b4448}
+@media (prefers-color-scheme: dark){svg{--bg:#0d1117;--ink:#e6edf3;--mut:#9da7b1;--lib:#7fb8d4;--libf:#16303d;--band:#161b22;--line:#c4cdd1}}
+text{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
+.bg{fill:var(--bg)}
+.lib{fill:var(--libf);stroke:var(--lib);stroke-width:1.5}
+.app{fill:var(--bg);stroke:var(--ink);stroke-width:1.2;stroke-dasharray:5 3}
+.band{fill:var(--band)}
+.loop{fill:none;stroke:var(--lib);stroke-width:1.2}
+.t{font-size:12.5px;font-weight:600;fill:var(--ink)}
+.s{font-size:11px;fill:var(--mut)}
+.h{font-size:13px;font-weight:700;fill:var(--ink)}
+.rl{font-size:12px;font-weight:600;fill:var(--mut)}
+.seam{font-size:12px;font-weight:600;fill:var(--lib);font-family:ui-monospace,Menlo,monospace}
+.ml{font-size:11.5px;fill:var(--ink)}
+.lp{font-size:11px;font-weight:600;fill:var(--lib)}
+.ln{fill:none;stroke:var(--line);stroke-width:1.4}
+.lnr{fill:none;stroke:var(--line);stroke-width:1.2;stroke-dasharray:5 4}
+.bd{stroke:var(--lib);stroke-width:1.5;stroke-dasharray:8 5}
+.life{stroke:var(--mut);stroke-width:1;stroke-dasharray:2 4}
+.ah{fill:var(--line)}
+</style>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker></defs>
+<rect width="1112" height="336" class="bg"/>
+<rect x="112" y="32" width="184" height="72" rx="6" class="band"/>
+<text x="204" y="24" text-anchor="middle" class="h">Operant</text>
+<rect x="312" y="32" width="184" height="72" rx="6" class="band"/>
+<text x="404" y="24" text-anchor="middle" class="h">Agent</text>
+<rect x="512" y="32" width="184" height="72" rx="6" class="band"/>
+<text x="604" y="24" text-anchor="middle" class="h">Sidecar worker</text>
+<rect x="712" y="32" width="184" height="72" rx="6" class="band"/>
+<text x="804" y="24" text-anchor="middle" class="h">Sandbox type</text>
+<rect x="912" y="32" width="184" height="72" rx="6" class="band"/>
+<text x="1004" y="24" text-anchor="middle" class="h">Images</text>
+<rect x="120" y="40" width="168" height="48" rx="4" class="app"/>
+<text x="204" y="61" text-anchor="middle" class="t">its Operants</text>
+<text x="204" y="76" text-anchor="middle" class="s">Prepare · Gates</text>
+<rect x="320" y="40" width="168" height="48" rx="4" class="app"/>
+<text x="404" y="61" text-anchor="middle" class="t">its agent.Def</text>
+<text x="404" y="76" text-anchor="middle" class="s">model · prompt · toolsets</text>
+<rect x="520" y="40" width="168" height="48" rx="4" class="app"/>
+<text x="604" y="61" text-anchor="middle" class="t">a sidecar worker</text>
+<text x="604" y="76" text-anchor="middle" class="s">the library&#x27;s, or its own</text>
+<rect x="720" y="40" width="168" height="48" rx="4" class="app"/>
+<text x="804" y="61" text-anchor="middle" class="t">its sandbox types</text>
+<text x="804" y="76" text-anchor="middle" class="s">image · chart</text>
+<rect x="920" y="40" width="168" height="48" rx="4" class="app"/>
+<text x="1004" y="61" text-anchor="middle" class="t">its images</text>
+<text x="1004" y="76" text-anchor="middle" class="s">built FROM sandbox-base</text>
+<line x1="0" y1="120" x2="1112" y2="120" class="bd"/>
+<text x="0" y="110" text-anchor="start" class="rl">an application</text>
+<text x="0" y="140" text-anchor="start" class="rl">library-agents</text>
+<polyline points="208,88 208,144" class="ln" marker-end="url(#ah)"/>
+<rect x="212" y="102" width="64" height="15" class="bg"/>
+<text x="216" y="114" text-anchor="start" class="seam">Register</text>
+<rect x="212" y="126" width="50" height="15" class="bg"/>
+<text x="216" y="138" text-anchor="start" class="s">Go call</text>
+<polyline points="408,88 408,144" class="ln" marker-end="url(#ah)"/>
+<rect x="412" y="102" width="71" height="15" class="bg"/>
+<text x="416" y="114" text-anchor="start" class="seam">agent.Def</text>
+<rect x="412" y="126" width="56" height="15" class="bg"/>
+<text x="416" y="138" text-anchor="start" class="s">Go value</text>
+<polyline points="608,88 608,144" class="ln" marker-end="url(#ah)"/>
+<rect x="612" y="102" width="71" height="15" class="bg"/>
+<text x="616" y="114" text-anchor="start" class="seam">fx.Invoke</text>
+<rect x="612" y="126" width="146" height="15" class="bg"/>
+<text x="616" y="138" text-anchor="start" class="s">Go module, or run as is</text>
+<polyline points="808,88 808,144" class="ln" marker-end="url(#ah)"/>
+<rect x="812" y="102" width="106" height="15" class="bg"/>
+<text x="816" y="114" text-anchor="start" class="seam">SANDBOX_TYPE_*</text>
+<rect x="812" y="126" width="86" height="15" class="bg"/>
+<text x="816" y="138" text-anchor="start" class="s">configuration</text>
+<polyline points="1008,88 1008,144" class="ln" marker-end="url(#ah)"/>
+<rect x="1012" y="102" width="36" height="15" class="bg"/>
+<text x="1016" y="114" text-anchor="start" class="seam">FROM</text>
+<rect x="1012" y="126" width="68" height="15" class="bg"/>
+<text x="1016" y="138" text-anchor="start" class="s">Dockerfile</text>
+<text x="0" y="172" text-anchor="start" class="rl">API</text>
+<text x="0" y="236" text-anchor="start" class="rl">core</text>
+<rect x="120" y="144" width="168" height="48" rx="4" class="lib"/>
+<text x="204" y="165" text-anchor="middle" class="t">operant.Operant</text>
+<text x="204" y="180" text-anchor="middle" class="s">Agent · Prepare · Gates</text>
+<polyline points="208,192 208,208" class="ln" marker-end="url(#ah)"/>
+<rect x="120" y="208" width="168" height="48" rx="4" class="lib"/>
+<text x="204" y="229" text-anchor="middle" class="t">Operant workflow</text>
+<text x="204" y="244" text-anchor="middle" class="s">inbox · gates · result</text>
+<rect x="320" y="144" width="168" height="48" rx="4" class="lib"/>
+<text x="404" y="165" text-anchor="middle" class="t">agent.Def</text>
+<text x="404" y="180" text-anchor="middle" class="s">model · toolsets · skills</text>
+<polyline points="408,192 408,208" class="ln" marker-end="url(#ah)"/>
+<rect x="320" y="208" width="168" height="48" rx="4" class="lib"/>
+<text x="404" y="229" text-anchor="middle" class="t">agent loop</text>
+<text x="404" y="244" text-anchor="middle" class="s">CallModel · tool calls</text>
+<rect x="520" y="144" width="168" height="48" rx="4" class="lib"/>
+<text x="604" y="165" text-anchor="middle" class="t">workers/sidecar</text>
+<text x="604" y="180" text-anchor="middle" class="s">Command + Filesystem</text>
+<polyline points="608,192 608,208" class="ln" marker-end="url(#ah)"/>
+<rect x="520" y="208" width="168" height="48" rx="4" class="lib"/>
+<text x="604" y="229" text-anchor="middle" class="t">sandbox activities</text>
+<text x="604" y="244" text-anchor="middle" class="s">run through execd</text>
+<rect x="720" y="144" width="168" height="48" rx="4" class="lib"/>
+<text x="804" y="165" text-anchor="middle" class="t">sandbox type</text>
+<text x="804" y="180" text-anchor="middle" class="s">chart · image · sidecar</text>
+<polyline points="808,192 808,208" class="ln" marker-end="url(#ah)"/>
+<rect x="720" y="208" width="168" height="48" rx="4" class="lib"/>
+<text x="804" y="229" text-anchor="middle" class="t">orchestrator · leases</text>
+<text x="804" y="244" text-anchor="middle" class="s">charts sandbox · microvm</text>
+<rect x="920" y="144" width="168" height="48" rx="4" class="lib"/>
+<text x="1004" y="165" text-anchor="middle" class="t">sandbox-base</text>
+<text x="1004" y="180" text-anchor="middle" class="s">worker-agents-sidecar</text>
+<polyline points="1008,192 1008,208" class="ln" marker-end="url(#ah)"/>
+<rect x="920" y="208" width="168" height="48" rx="4" class="lib"/>
+<text x="1004" y="229" text-anchor="middle" class="t">execd</text>
+<text x="1004" y="244" text-anchor="middle" class="s">copied into every pod</text>
+<polyline points="488,232 520,232" class="ln" marker-end="url(#ah)"/>
+<text x="504" y="270" text-anchor="middle" class="s">a tool call runs an activity on sandbox-&lt;id&gt;</text>
+<polyline points="888,232 920,232" class="ln" marker-end="url(#ah)"/>
+<text x="904" y="270" text-anchor="middle" class="s">creates pods that run it</text>
+<rect x="112" y="288" width="16" height="16" rx="2" class="lib"/>
+<text x="136" y="300" text-anchor="start" class="s">library-agents</text>
+<rect x="288" y="288" width="16" height="16" rx="2" class="app"/>
+<text x="312" y="300" text-anchor="start" class="s">written by an application</text>
+<text x="112" y="324" text-anchor="start" class="s">Arrows mean uses, and none points up: library-agents imports no application.</text>
+</svg>
