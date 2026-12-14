@@ -50,7 +50,7 @@ func newCredentials(dir string) (*credentials, error) {
 		return nil, err
 	}
 	caTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "e2e"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "e2e CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
@@ -61,13 +61,15 @@ func newCredentials(dir string) (*credentials, error) {
 	if err != nil {
 		return nil, err
 	}
-	issue := func(serial int64, usage x509.ExtKeyUsage, names ...string) (cert, key []byte, err error) {
+	// Each subject differs from the CA's: OpenSSL takes a cert whose subject
+	// is its issuer for self-signed.
+	issue := func(serial int64, subject string, usage x509.ExtKeyUsage, names ...string) (cert, key []byte, err error) {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return nil, nil, err
 		}
 		der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "e2e"}, DNSNames: names,
+			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: subject}, DNSNames: names,
 			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		}, ca, &k.PublicKey, caKey)
@@ -81,10 +83,10 @@ func newCredentials(dir string) (*credentials, error) {
 		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 	}
 	c := &credentials{ca: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
-	if c.proxyCert, c.proxyKey, err = issue(2, x509.ExtKeyUsageServerAuth, tlsServerName); err != nil {
+	if c.proxyCert, c.proxyKey, err = issue(2, tlsServerName, x509.ExtKeyUsageServerAuth, tlsServerName); err != nil {
 		return nil, err
 	}
-	if c.clientCert, c.clientKey, err = issue(3, x509.ExtKeyUsageClientAuth); err != nil {
+	if c.clientCert, c.clientKey, err = issue(3, "e2e client", x509.ExtKeyUsageClientAuth); err != nil {
 		return nil, err
 	}
 	c.client = &config.TLS{CAPath: filepath.Join(dir, "ca.crt"), CertPath: filepath.Join(dir, "tls.crt"), KeyPath: filepath.Join(dir, "tls.key"), ServerName: tlsServerName}
@@ -100,6 +102,8 @@ func newCredentials(dir string) (*credentials, error) {
 // from a client presenting a cert the CA signed. Its timeouts outlast a long poll.
 func (c *credentials) proxyFiles(temporalPod string) []testcontainers.ContainerFile {
 	conf := `events {}
+# Info, so a refused client cert says why.
+error_log /dev/stderr info;
 http {
   server {
     listen 7233 ssl;
