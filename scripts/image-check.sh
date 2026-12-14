@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
 # Usage: image-check.sh <image> <ref>
-# Checks, by running it, what the README says <ref> promises of <image>.
+# Checks, by running it, the promises #2's Design (Contract 3) makes of <image>:
+# the README's, and that the sidecar has no git.
 set -euo pipefail
 
 image=${1:?usage: image-check.sh <image> <ref>}
 ref=${2:?usage: image-check.sh <image> <ref>}
 
+# A ref that cannot be fetched is not a failed promise.
+if ! docker image inspect "$ref" >/dev/null 2>&1 && ! docker pull -q "$ref" >/dev/null; then
+  echo "could not fetch $ref" >&2
+  exit 2
+fi
+
 failed=0
 # probe runs a shell snippet in the image as its own user; the sidecar and the
-# workers set an entrypoint, so it is replaced.
-probe() {
-  docker run --rm --entrypoint sh "$ref" -c "$1" >/dev/null 2>&1
-}
+# workers set an entrypoint, so it is replaced. Its stderr says why it failed.
 expect() {
-  local what=$1 script=$2
-  if probe "$script"; then
+  local what=$1 script=$2 err
+  if err=$(docker run --rm --entrypoint sh "$ref" -c "$script" 2>&1 >/dev/null); then
     echo "ok   $image: $what"
   else
     echo "FAIL $image: $what" >&2
+    [ -z "$err" ] || sed 's/^/     /' <<<"$err" >&2
     failed=1
   fi
 }
@@ -25,7 +30,7 @@ expect() {
 has_worker() { expect '/bin/worker exists' 'test -x /bin/worker'; }
 
 # A git binary on PATH or in git's exec path, which ships git-http-backend.
-no_git='! command -v git && ! command -v git-http-backend && ! ls /usr/libexec/git-core/git /usr/libexec/git-core/git-http-backend'
+no_git='! command -v git && ! command -v git-http-backend && ! test -e /usr/libexec/git-core/git && ! test -e /usr/libexec/git-core/git-http-backend'
 
 case $image in
   worker-agents-sandboxes | worker-agents-infra)
