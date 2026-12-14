@@ -35,11 +35,9 @@ import (
 
 const (
 	// Must match what CI pulls ahead of the test.
-	temporalImage = "temporalio/temporal:1.5.1"
-	proxyImage    = "nginx:1.30.9-alpine"
-	namespace     = "default"
-	// mutualTLSNamespace is served by workers that reach Temporal only
-	// through the proxy, which requires mutual TLS.
+	temporalImage      = "temporalio/temporal:1.5.1"
+	proxyImage         = "nginx:1.30.9-alpine"
+	namespace          = "default"
 	mutualTLSNamespace = "mtls"
 )
 
@@ -50,7 +48,6 @@ var (
 	node   *k3s.K3sContainer
 	model  = &stub{scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
 
-	// mutualTLS reaches mutualTLSNamespace through the proxy.
 	mutualTLS client.Client
 
 	temporalPod string
@@ -205,15 +202,19 @@ func runTests(m *testing.M, app App) (code int, err error) {
 			return 1, err
 		}
 	}
-	// Each mode's workers, and the sidecars its sandboxes worker renders,
-	// reach Temporal its way. A sandboxes worker reads SANDBOX_* as it starts.
+	// A sandboxes worker reads SANDBOX_* as it starts.
 	var clients []client.Client
 	for _, mode := range []struct {
 		address, namespace string
 		tls                *config.TLS
 		env                map[string]string
 	}{
-		{address: address, namespace: namespace, env: map[string]string{"SANDBOX_TEMPORAL_ADDRESS": temporalPod + ":7233"}},
+		{address: address, namespace: namespace, env: map[string]string{
+			"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
+			"SANDBOX_TEMPORAL_TLS_SECRET":      "",
+			"SANDBOX_TEMPORAL_TLS_SERVER_NAME": "",
+			"SANDBOX_POD_LABELS":               "",
+		}},
 		{address: proxyAddress, namespace: mutualTLSNamespace, tls: certs.client, env: map[string]string{
 			"SANDBOX_TEMPORAL_ADDRESS":         proxyPod + ":7233",
 			"SANDBOX_TEMPORAL_TLS_SECRET":      tlsSecret,

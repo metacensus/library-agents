@@ -69,7 +69,7 @@ func tlsFromEnv(address string) (*TLS, error) {
 }
 
 // Config reads the files on every handshake, so a rotated cert or CA takes
-// effect on the next connection. A nil t returns nil, which dials plaintext.
+// effect on the next connection.
 func (t *TLS) Config() *tls.Config {
 	if t == nil {
 		return nil

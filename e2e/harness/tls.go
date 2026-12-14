@@ -27,7 +27,6 @@ import (
 )
 
 const (
-	// tlsSecret holds the sidecars' CA, cert and key in sandboxNamespace.
 	tlsSecret = "temporal-tls"
 	// tlsServerName is the one name the proxy's cert carries, so every client
 	// checks it by name rather than by the address it dials.
@@ -37,8 +36,6 @@ const (
 	MutualTLSLabel = "e2e.example/temporal"
 )
 
-// credentials are one CA, the proxy's cert, and the cert every mutual TLS client
-// presents, the workers' read from client's files.
 type credentials struct {
 	ca, proxyCert, proxyKey, clientCert, clientKey []byte
 	client                                         *config.TLS
@@ -98,8 +95,6 @@ func newCredentials(dir string) (*credentials, error) {
 	return c, nil
 }
 
-// proxyFiles configure nginx to pass gRPC to Temporal at temporalPod, only
-// from a client presenting a cert the CA signed. Its timeouts outlast a long poll.
 func (c *credentials) proxyFiles(temporalPod string) []testcontainers.ContainerFile {
 	conf := `events {}
 # Info, so a refused client cert says why.
@@ -115,6 +110,7 @@ http {
     client_max_body_size 0;
     location / {
       grpc_pass grpc://` + temporalPod + `:7233;
+      # Outlast a long poll.
       grpc_read_timeout 10m;
       grpc_send_timeout 10m;
     }

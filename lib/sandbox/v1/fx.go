@@ -71,11 +71,8 @@ func parseTypes(list string) (map[string]sandboxType, error) {
 	return types, nil
 }
 
-// ownLabels prefix the keys the charts set themselves.
-var ownLabels = []string{"app.kubernetes.io/", "agents.metacensus.org/"}
+var chartLabelPrefixes = []string{"app.kubernetes.io/", "agents.metacensus.org/"}
 
-// parseLabels reads comma-separated key=value pairs, refusing a key the charts
-// set and any pair Kubernetes would.
 func parseLabels(list string) (map[string]string, error) {
 	if strings.TrimSpace(list) == "" {
 		return nil, nil
@@ -88,7 +85,7 @@ func parseLabels(list string) (map[string]string, error) {
 		switch {
 		case !ok || len(invalid) > 0:
 			return nil, fmt.Errorf("SANDBOX_POD_LABELS: %q is not a key=value label: %s", pair, strings.Join(invalid, "; "))
-		case slices.ContainsFunc(ownLabels, func(prefix string) bool { return strings.HasPrefix(key, prefix) }):
+		case slices.ContainsFunc(chartLabelPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }):
 			return nil, fmt.Errorf("SANDBOX_POD_LABELS: %q is a key the charts set", key)
 		case repeated:
 			return nil, fmt.Errorf("SANDBOX_POD_LABELS: %q is given twice", key)

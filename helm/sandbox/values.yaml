@@ -27,7 +27,6 @@ temporal:
     secret: ""
     serverName: ""
     path: ""
-# podLabels mean: this pod may need Temporal.
 podLabels: null
 execdAddress: ""
 terminationGracePeriodSeconds: null

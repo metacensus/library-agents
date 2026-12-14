@@ -17,16 +17,18 @@ import (
 func TestTemporal(t *testing.T) {
 	tests := []struct {
 		name      string
-		scenario  func(*harness.Scenario) *harness.Scenario
 		mutualTLS bool
 	}{
-		{name: "success - in plaintext", scenario: func(s *harness.Scenario) *harness.Scenario { return s }},
-		{name: "success - over mutual TLS", scenario: (*harness.Scenario).MutualTLS, mutualTLS: true},
+		{name: "success - in plaintext"},
+		{name: "success - over mutual TLS", mutualTLS: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s := tt.scenario(harness.New(t))
+			s := harness.New(t)
+			if tt.mutualTLS {
+				s.MutualTLS()
+			}
 			run := s.Agent(harness.Sh("echo reached"), harness.Done())
 			pod := s.Pod(run.SandboxID())
 			got, status := harness.Cut(run.ToolOutputs()[0])

@@ -65,11 +65,10 @@ func New(t *testing.T) *Scenario {
 	return &Scenario{t: t, temporal: server}
 }
 
-// MutualTLS starts the scenario's Operants in the namespace whose workers, and
-// whose sandboxes' sidecars, reach Temporal only over mutual TLS.
-func (s *Scenario) MutualTLS() *Scenario {
+// MutualTLS runs the scenario in the namespace whose workers, and whose
+// sandboxes' sidecars, reach Temporal only over mutual TLS.
+func (s *Scenario) MutualTLS() {
 	s.temporal = mutualTLS
-	return s
 }
 
 // Temporal is the client the scenario's workers and Operants run on.
@@ -128,12 +127,12 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 func (s *Scenario) Holder(name string) Holder {
 	s.t.Helper()
 	id := s.t.Name() + "/" + name
-	_, err := server.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: s.t.Name() + "/unpolled"}, "holder")
+	_, err := s.temporal.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: s.t.Name() + "/unpolled"}, "holder")
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { _ = server.TerminateWorkflow(context.Background(), id, "", "the test ended") })
-	return Holder{id: id, t: s.t}
+	s.t.Cleanup(func() { _ = s.temporal.TerminateWorkflow(context.Background(), id, "", "the test ended") })
+	return Holder{id: id, t: s.t, temporal: s.temporal}
 }
 
 // Await waits for the sandbox's history to record event, as "grant reader",
@@ -145,7 +144,7 @@ func (s *Scenario) Await(sandboxID, event string) []string {
 	// A holder's request and release name it in their input: the test sends them for it.
 	requests, releases := &sandboxv1.LeaseRequestInput{}, &sandboxv1.LeaseReleaseInput{}
 	var events []string
-	history := server.GetWorkflowHistory(ctx, "sandbox/"+sandboxID, "", true, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	history := s.temporal.GetWorkflowHistory(ctx, "sandbox/"+sandboxID, "", true, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for history.HasNext() {
 		e, err := history.Next()
 		if err != nil {
@@ -175,8 +174,9 @@ func (s *Scenario) Await(sandboxID, event string) []string {
 }
 
 type Holder struct {
-	id string
-	t  *testing.T
+	id       string
+	t        *testing.T
+	temporal client.Client
 }
 
 func (h Holder) Request() {
@@ -187,7 +187,7 @@ func (h Holder) Request() {
 func (h Holder) SandboxID() string {
 	h.t.Helper()
 	var in sandboxv1.SandboxAssignInput
-	received(h.t, server, h.id, sandboxv1.SandboxAssignSignalName, &in)
+	received(h.t, h.temporal, h.id, sandboxv1.SandboxAssignSignalName, &in)
 	return in.GetSandboxId()
 }
 
@@ -203,7 +203,7 @@ func (h Holder) Release(sandboxID string) {
 
 func (h Holder) signal(workflowID, signal string, input proto.Message) {
 	h.t.Helper()
-	if err := server.SignalWorkflow(h.t.Context(), workflowID, "", signal, input); err != nil {
+	if err := h.temporal.SignalWorkflow(h.t.Context(), workflowID, "", signal, input); err != nil {
 		h.t.Fatal(err)
 	}
 }

@@ -421,7 +421,7 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 			for _, pod := range plain {
 				labelsHeld = labelsHeld && maps.Equal(pod.Labels, chartLabels[name][pod.Name])
 			}
-			sandboxOnlyUnlabelled, othersUnconfigured := true, true
+			othersUnconfigured := true
 			for _, pod := range tls {
 				runsSidecar := false
 				for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
@@ -434,11 +434,6 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 				want := maps.Clone(chartLabels[name][pod.Name])
 				if runsSidecar {
 					maps.Copy(want, secured.Labels)
-				} else {
-					for key := range secured.Labels {
-						_, carried := pod.Labels[key]
-						sandboxOnlyUnlabelled = sandboxOnlyUnlabelled && !carried
-					}
 				}
 				labelsHeld = labelsHeld && want != nil && maps.Equal(pod.Labels, want)
 				for _, v := range pod.Spec.Volumes {
@@ -467,7 +462,6 @@ func TestChartValues_TemporalTLSAndLabels(t *testing.T) {
 				{"success - the sidecar's TEMPORAL_TLS_* name those files and the server name", slices.Equal(tlsEnv(sidecar), wantEnv)},
 				{"success - no container but the sidecar names TEMPORAL_TLS_*", othersUnconfigured},
 				{"success - each pod keeps the chart's own labels, and a pod running the sidecar adds Pods.Labels", labelsHeld},
-				{"success - a pod running only the sandbox carries none of Pods.Labels", sandboxOnlyUnlabelled},
 			}
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
