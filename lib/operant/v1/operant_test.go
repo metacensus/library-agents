@@ -12,6 +12,11 @@ import (
 	"go.temporal.io/sdk/mocks"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -87,6 +92,66 @@ func TestRegister_NestedCharter(t *testing.T) {
 	})
 	if len(r.names) != 1 || r.names[0] != "Test" {
 		t.Errorf("registered %v, want [Test]", r.names)
+	}
+}
+
+// Built with descriptorpb and dynamicpb: no generated Charter has a repeated enum.
+func TestRegister_RepeatedScalars(t *testing.T) {
+	repeatedColors := func(number int32) *descriptorpb.FieldDescriptorProto {
+		return &descriptorpb.FieldDescriptorProto{
+			Name:     proto.String("colors"),
+			Number:   proto.Int32(number),
+			Label:    descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(),
+			Type:     descriptorpb.FieldDescriptorProto_TYPE_ENUM.Enum(),
+			TypeName: proto.String(".test.Color"),
+		}
+	}
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name:    proto.String("test/charter.proto"),
+		Package: proto.String("test"),
+		Syntax:  proto.String("proto3"),
+		EnumType: []*descriptorpb.EnumDescriptorProto{{
+			Name: proto.String("Color"),
+			Value: []*descriptorpb.EnumValueDescriptorProto{
+				{Name: proto.String("COLOR_UNSPECIFIED"), Number: proto.Int32(0)},
+				{Name: proto.String("COLOR_RED"), Number: proto.Int32(1)},
+			},
+		}},
+		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: proto.String("Item"), Field: []*descriptorpb.FieldDescriptorProto{repeatedColors(1)}},
+			{Name: proto.String("Charter"), Field: []*descriptorpb.FieldDescriptorProto{
+				repeatedColors(1),
+				{
+					Name:     proto.String("items"),
+					Number:   proto.Int32(2),
+					Label:    descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+					TypeName: proto.String(".test.Item"),
+				},
+				{Name: proto.String("names"), Number: proto.Int32(3), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				{Name: proto.String("blobs"), Number: proto.Int32(4), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum()},
+			}},
+		},
+	}, new(protoregistry.Files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	charter := dynamicpb.NewMessage(file.Messages().ByName("Charter"))
+	filled := fill(charter, map[protoreflect.FullName]bool{})
+
+	fields := filled.Descriptor().Fields()
+	for _, name := range []protoreflect.Name{"colors", "names", "blobs"} {
+		if n := filled.Get(fields.ByName(name)).List().Len(); n != 1 {
+			t.Errorf("%s has %d elements, want 1", name, n)
+		}
+	}
+	items := filled.Get(fields.ByName("items")).List()
+	if items.Len() != 1 {
+		t.Fatalf("items has %d elements, want 1", items.Len())
+	}
+	item := items.Get(0).Message()
+	if n := item.Get(item.Descriptor().Fields().ByName("colors")).List().Len(); n != 1 {
+		t.Errorf("items[0].colors has %d elements, want 1", n)
 	}
 }
 

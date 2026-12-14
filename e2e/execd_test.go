@@ -11,12 +11,14 @@ import (
 func TestExecd_RestartsMidCommand(t *testing.T) {
 	t.Parallel()
 	s := harness.New(t)
-	run := s.Agent(harness.Sh("sleep 600"), harness.Done(), harness.Sh("pgrep -x sleep || echo none"), harness.Done())
+	// One step, so the next command runs in the same sandbox: a finish
+	// releases the lease, and a later Message would lease a new one.
+	run := s.Agent(harness.Sh("sleep 600"), harness.Sh("pgrep -x sleep || echo none"), harness.Done())
 	run.Heartbeat()
 	s.Exec(run.SandboxID(), "sandbox", "pkill -KILL -P 1 execd")
-	lost := run.ToolOutputs()[0].GetOutput()
-	run.Message("next")
-	next, _ := harness.Cut(run.ToolOutputs()[0])
+	outputs := run.ToolOutputs()
+	lost := outputs[0].GetOutput()
+	next, _ := harness.Cut(outputs[1])
 
 	tests := []struct {
 		name  string

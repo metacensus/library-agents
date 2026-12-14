@@ -20,10 +20,11 @@ var skills embed.FS
 func ExampleDef() {
 	skill, _ := fs.Sub(skills, "testdata/skill")
 	def := agent.Def{
-		Model:   "claude-example",
-		Sandbox: "container",
-		Tools:   []agent.Toolset{agent.Command},
-		Skills:  []agent.Skill{agent.NewSkill(skill)},
+		Provider: "anthropic",
+		Model:    "claude-example",
+		Sandbox:  "container",
+		Tools:    []agent.Toolset{agent.Command},
+		Skills:   []agent.Skill{agent.NewSkill(skill)},
 		Prompt: agent.Prompt{
 			Fixed:   fixed,
 			Charter: "Task: {{.Scope}}\nDone when: {{.FinishConditions}}",

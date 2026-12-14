@@ -30,8 +30,14 @@ const (
 type Operant[C Charter, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
-	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
+	// After runs once the gates pass, with the sandbox the Agent worked in, and
+	// reads the Result finish gave, which it does not edit; nil skips it. A
+	// non-retryable ApplicationError from it, one from an activity it calls
+	// included, is feedback to the Agent, as a gate's failure is; any other
+	// error fails the Operant.
+	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 }
 
 type Charter = proto.Message
@@ -89,7 +95,8 @@ func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protorefl
 			list := m.Mutable(f).List()
 			list.Append(protoreflect.ValueOfMessage(fill(list.NewElement().Message(), path)))
 		case f.IsList():
-			m.Mutable(f).List().Append(f.Default())
+			list := m.Mutable(f).List()
+			list.Append(list.NewElement())
 		case nested:
 			m.Set(f, protoreflect.ValueOfMessage(fill(m.NewField(f).Message(), path)))
 		}

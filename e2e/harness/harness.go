@@ -1,11 +1,12 @@
 //go:build integration
 
 // Package harness runs Operants through every worker against Temporal and a
-// cluster in containers, with a scripted stub in place of the model.
+// cluster in containers, with a scripted model served as a provider.
 package harness
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/library-agents/lib/workers/infra"
@@ -46,7 +48,7 @@ const sandboxNamespace = "default"
 var (
 	server client.Client
 	node   *k3s.K3sContainer
-	model  = &stub{scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+	model  = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
 
 	mutualTLS client.Client
 
@@ -182,21 +184,20 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err := cluster.LoadImages(ctx, images...); err != nil {
 		return 1, err
 	}
-	for _, env := range os.Environ() {
-		if key, _, _ := strings.Cut(env, "="); strings.HasPrefix(key, "ANTHROPIC_") {
-			if err := os.Unsetenv(key); err != nil {
-				return 1, err
-			}
-		}
+	modelKeyFile := filepath.Join(dir, "model-key")
+	if err := os.WriteFile(modelKeyFile, []byte(model.key+"\n"), 0o600); err != nil {
+		return 1, err
 	}
 	if whyNoKataFC == "" {
 		types = append(types, "microvm")
 	}
 	for key, value := range map[string]string{
-		"KUBECONFIG":            kubeconfigPath,
-		"SANDBOX_NAMESPACE":     sandboxNamespace,
-		"SANDBOX_SIDECAR_IMAGE": sidecarImage,
-		"SANDBOX_TYPES":         strings.Join(types, ","),
+		"KUBECONFIG":                       kubeconfigPath,
+		"MODEL_PROVIDERS":                  model.Name(),
+		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
+		"SANDBOX_NAMESPACE":                sandboxNamespace,
+		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_TYPES":                    strings.Join(types, ","),
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			return 1, err
@@ -228,7 +229,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 			}
 		}
 		for queue, module := range map[string]fx.Option{
-			"operant":   fx.Options(operant.Module, fx.Replace(fx.Annotate(model, fx.As(new(agentv1.AgentsActivities)))), fx.Invoke(registerOperants(appTypes), app.Operants)),
+			"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
 			"sandboxes": sandboxes.Module,
 			"infra":     infra.Module,
 		} {
