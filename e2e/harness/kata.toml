@@ -1,0 +1,4 @@
+# A disk inside each emptyDir, which kubelet bounds by its sizeLimit, in place
+# of the guest's tmpfs.
+[runtime]
+emptydir_mode = "block-plain"
