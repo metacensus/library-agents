@@ -24,20 +24,25 @@ type Anthropic struct {
 	client anthropic.Client
 }
 
-// responseHeaderTimeout fails a call the API never answers with time left in
-// CallModel's 10-minute schedule-to-close for a retry.
-const responseHeaderTimeout = 5 * time.Minute
+// responseHeaderTimeout fails a call the API never answers before CallModel's
+// schedule-to-close (proto/agent/v1/agent.proto), above the SDK's
+// non-streaming estimate for MaxTokens.
+const responseHeaderTimeout = 9 * time.Minute
 
 func NewAnthropic() *Anthropic {
 	return newAnthropic(responseHeaderTimeout)
 }
 
 func newAnthropic(headerTimeout time.Duration, opts ...option.RequestOption) *Anthropic {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = headerTimeout
+	client := &http.Client{Transport: http.DefaultTransport}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = t.Clone()
+		t.ResponseHeaderTimeout = headerTimeout
+		client.Transport = t
+	}
 	return &Anthropic{client: anthropic.NewClient(append([]option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
-		option.WithHTTPClient(&http.Client{Transport: transport}),
+		option.WithHTTPClient(client),
 	}, opts...)...)}
 }
 
