@@ -63,7 +63,7 @@ func afterOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 		Agent: agent.Def{
 			Provider: "scripted",
 			Model:    "claude-test",
-			Sandbox:  "container",
+			Sandbox:  "sealed",
 			Tools:    []agent.Toolset{agent.Command},
 			Prompt:   agent.Prompt{Fixed: "Use the run tool.", Charter: "{{.Scope}}"},
 		},
