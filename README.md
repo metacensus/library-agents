@@ -68,7 +68,7 @@ Each semver tag publishes the module and the four images at that version. A tag 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
 - Each image's provenance is signed by the run that pushed it: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
-- A HIGH or CRITICAL finding with a fix on the content tag is fixed by editing `lib/sandbox/v1/Dockerfile`, which mints a new content tag. One on the `sandbox-base` of the newest release, or of a newer prerelease, is fixed by the daily rebuild, which pushes that tag's Dockerfile, built cold and scanned clean, as `<tag>-<YYYYMMDD>` and opens an issue here naming its digest; a cold build still dirty opens an issue instead, to edit the Dockerfile and cut a release.
+- A HIGH or CRITICAL finding with a fix on the content tag is fixed by editing `lib/sandbox/v1/Dockerfile`, which mints a new content tag. One on the `sandbox-base` of the newest release, or of a newer prerelease, is fixed by the daily rebuild, which builds that tag's Dockerfile cold and scans both platforms. A build with fewer findings than the image it replaces is pushed as `<tag>-<YYYYMMDD>`, with an issue here naming its digest. Findings that remain open an issue listing them by platform: a Dockerfile that runs `apk upgrade` clears each once Alpine publishes the fix for its platform, and any other needs an edit and a release.
 - The rebuild covers a newer prerelease as well as the newest release because consumers pin either one.
 
 ## Threat model

@@ -25,7 +25,7 @@ for ref; do
     jq --arg p "$platform" '[.Results[]?.Vulnerabilities[]? | .Platform = $p]' "$dir/scan.json" >>"$dir/found.json"
   done <<<"$platforms"
 done
-table=$(jq -rs 'add | sort_by(.PkgName, .VulnerabilityID, .Platform) | select(length > 0)
+table=$(jq -rs 'add | sort_by(.Platform, .PkgName, .VulnerabilityID) | select(length > 0)
   | "| Advisory | Severity | Package | Platform | Installed | Fixed |", "|---|---|---|---|---|---|",
     (.[] | "| \(.VulnerabilityID) | \(.Severity) | \(.PkgName) | \(.Platform) | \(.InstalledVersion) | \(.FixedVersion) |")' "$dir/found.json")
 : >"$findings"

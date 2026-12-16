@@ -29,9 +29,7 @@ jobs:
           set -o pipefail
           releases=$(scripts/latest-releases.sh)
           images=$(
-            for image in worker-agents-sandboxes worker-agents-infra worker-agents-sidecar sandbox-base; do
-              echo "docker.io/metacensus/$image:latest"
-            done
+            printf 'docker.io/metacensus/%s:latest\n' worker-agents-sandboxes worker-agents-infra worker-agents-sidecar sandbox-base
             for release in $releases; do scripts/sandbox-image.sh "$release"; done
           )
           refs=$(for image in $(sort -u <<<"$images"); do
