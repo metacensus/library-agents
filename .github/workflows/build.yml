@@ -100,7 +100,7 @@ jobs:
           REQUIRE_KATA_FC: 1
 
   # Each image builds for both platforms without pushing, then the amd64 build
-  # is loaded and held to what the README promises.
+  # is loaded, held to what the README promises, and scanned.
   images:
     name: Image ${{ matrix.image }}
     runs-on: ubuntu-latest
@@ -153,3 +153,16 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-check.sh "$IMAGE" "$IMAGE:ci"
+      # Version and checksum match metacensus/skills' image-scan.yml, at the SHA
+      # image-scan.yml calls; bump them together.
+      - name: Fail on a HIGH or CRITICAL finding with a fix
+        env:
+          IMAGE: ${{ matrix.image }}
+          TRIVY_VERSION: 0.76.2
+          TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archive"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" image --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:ci"
