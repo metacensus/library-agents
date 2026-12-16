@@ -1,5 +1,6 @@
 # Sandbox: entity workflows, each the sole authority over one sandbox's pods.
 # Sandbox types: names in the worker's configuration; container and microvm are built in.
+# A configured type's key is its name upper-cased, "-" as "_"; two names on one key are refused at startup.
 package sandbox
 
 import "github.com/metacensus/library-agents/twf/operant/v1"
@@ -97,7 +98,20 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 
 	# Nothing is in flight by now: any lease has been expired for the whole grace period.
 	# Its pods' termination grace period covers the sidecar's own shutdown.
-	activity kube.Delete(ids)
+	# The pods go first, and the rest, its policies among them, only once they are gone,
+	# so a sealed sandbox stays sealed while it stops. A type of pods alone deletes in one step.
+	activity kube.Delete(ids.pods)
+		options:
+			task_queue: "infra"
+	# Gone fails until each pod is gone; the retry policy is the wait.
+	activity kube.Gone(ids.pods)
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+			retry_policy:
+				initial_interval: 2s
+				maximum_interval: 10s
+	activity kube.Delete(ids.rest)
 		options:
 			task_queue: "infra"
 	close complete
@@ -170,7 +184,17 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 			timer(min(deadline, leases.earliestExpiry) - workflow.now()):
 				continue
 
-	activity kube.Delete(ids)
+	activity kube.Delete(ids.pods)
+		options:
+			task_queue: "infra"
+	activity kube.Gone(ids.pods)
+		options:
+			task_queue: "infra"
+			schedule_to_close_timeout: 5m
+			retry_policy:
+				initial_interval: 2s
+				maximum_interval: 10s
+	activity kube.Delete(ids.rest)
 		options:
 			task_queue: "infra"
 	close complete

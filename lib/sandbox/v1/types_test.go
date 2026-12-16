@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,8 +42,9 @@ func renderChart(t *testing.T, typ sandboxType, id string, pods Pods) []*kubev1.
 
 func TestChartValues(t *testing.T) {
 	pods := Pods{Namespace: "ns-1", SidecarImage: "sidecar:1", TemporalAddress: "temporal-1:7233", TemporalNamespace: "tns-1"}
-	for name, typ := range builtinTypes {
-		t.Run(name, func(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
+			typ := sandboxType{chart: chart, image: sandboxImage}
 			resources := renderChart(t, typ, "sb-1", pods)
 			var manifests string
 			containers := map[string]corev1.Container{}
@@ -271,23 +273,31 @@ func TestSandboxChart_Sidecar(t *testing.T) {
 	}
 }
 
-type microVM struct {
+type podPair struct {
 	sandbox, sidecar corev1.Pod
 	service          corev1.Service
-	policy           networkingv1.NetworkPolicy
+	policies         map[string]networkingv1.NetworkPolicySpec
 	order            []string
 }
 
-func renderMicroVM(t *testing.T, id string) microVM {
+func renderPodPair(t *testing.T, chart, id string) podPair {
 	t.Helper()
-	var m microVM
+	p := podPair{policies: map[string]networkingv1.NetworkPolicySpec{}}
 	into := map[string]any{
-		"pod-sandbox-" + id:              &m.sandbox,
-		"pod-sandbox-" + id + "-sidecar": &m.sidecar,
-		"service-sandbox-" + id:          &m.service,
-		"networkpolicy-sandbox-" + id:    &m.policy,
+		"pod-sandbox-" + id:              &p.sandbox,
+		"pod-sandbox-" + id + "-sidecar": &p.sidecar,
+		"service-sandbox-" + id:          &p.service,
 	}
-	for _, r := range renderChart(t, builtinTypes["microvm"], id, Pods{}) {
+	for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, id, Pods{}) {
+		p.order = append(p.order, r.GetId())
+		if name, ok := strings.CutPrefix(r.GetId(), "networkpolicy-"); ok {
+			var policy networkingv1.NetworkPolicy
+			if err := yaml.Unmarshal(r.GetManifestYaml(), &policy); err != nil {
+				t.Fatal(err)
+			}
+			p.policies[name] = policy.Spec
+			continue
+		}
 		target, ok := into[r.GetId()]
 		if !ok {
 			t.Fatalf("unexpected resource %s", r.GetId())
@@ -295,12 +305,11 @@ func renderMicroVM(t *testing.T, id string) microVM {
 		if err := yaml.Unmarshal(r.GetManifestYaml(), target); err != nil {
 			t.Fatal(err)
 		}
-		m.order = append(m.order, r.GetId())
 	}
-	if len(m.order) != len(into) {
-		t.Fatalf("rendered %v", m.order)
+	if len(p.order) != len(into)+len(p.policies) {
+		t.Fatalf("rendered %v", p.order)
 	}
-	return m
+	return p
 }
 
 func selects(selector map[string]string, pod corev1.Pod) bool {
@@ -318,8 +327,34 @@ func execdPort(sandbox corev1.Pod) string {
 	return port
 }
 
+// guards holds when policy applies to pod, by labels alone.
+func guards(policy networkingv1.NetworkPolicySpec, pod corev1.Pod) bool {
+	return len(policy.PodSelector.MatchExpressions) == 0 && selects(policy.PodSelector.MatchLabels, pod)
+}
+
+// admits holds when any of policy's ingress rules could let pod in.
+func admits(policy networkingv1.NetworkPolicySpec, pod corev1.Pod) bool {
+	for _, rule := range policy.Ingress {
+		if len(rule.From) == 0 {
+			return true
+		}
+		for _, peer := range rule.From {
+			if peer.NamespaceSelector != nil || peer.IPBlock != nil || peer.PodSelector == nil || len(peer.PodSelector.MatchExpressions) > 0 || selects(peer.PodSelector.MatchLabels, pod) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func atPortAlone(policy networkingv1.NetworkPolicySpec, port string) bool {
+	return !slices.ContainsFunc(policy.Ingress, func(rule networkingv1.NetworkPolicyIngressRule) bool {
+		return len(rule.Ports) != 1 || rule.Ports[0].Port.String() != port
+	})
+}
+
 func TestMicroVMChart_Pods(t *testing.T) {
-	m := renderMicroVM(t, "sb-1")
+	m := renderPodPair(t, "microvm", "sb-1")
 	sandbox, sidecar := m.sandbox.Spec.Containers[0], m.sidecar.Spec.Containers[0]
 	port := execdPort(m.sandbox)
 
@@ -329,7 +364,7 @@ func TestMicroVMChart_Pods(t *testing.T) {
 	}{
 		{"success - the sandbox pod names microVMRuntimeClass", m.sandbox.Spec.RuntimeClassName != nil && *m.sandbox.Spec.RuntimeClassName == microVMRuntimeClass},
 		{"success - the sidecar pod names none, so runs under runc", m.sidecar.Spec.RuntimeClassName == nil},
-		{"success - execd listens on every interface at microVMExecdPort, which the sidecar dials", port == strconv.Itoa(microVMExecdPort) && slices.Contains(sidecar.Env, corev1.EnvVar{Name: "EXECD_ADDRESS", Value: "tcp:" + m.service.Name + ":" + port}) && strconv.Itoa(int(m.service.Spec.Ports[0].Port)) == port},
+		{"success - execd listens on every interface at podExecdPort, which the sidecar dials", port == strconv.Itoa(podExecdPort) && slices.Contains(sidecar.Env, corev1.EnvVar{Name: "EXECD_ADDRESS", Value: "tcp:" + m.service.Name + ":" + port}) && strconv.Itoa(int(m.service.Spec.Ports[0].Port)) == port},
 		{"success - the sidecar's lookup names the sandbox pod alone", m.service.Spec.ClusterIP == corev1.ClusterIPNone && selects(m.service.Spec.Selector, m.sandbox) && !selects(m.service.Spec.Selector, m.sidecar)},
 		{"success - execd names the sidecar's UID", sandbox.Command[slices.Index(sandbox.Command, "-client-uid")+1] == strconv.FormatInt(*sidecar.SecurityContext.RunAsUser, 10)},
 		{"success - commands cannot gain another UID", !*sandbox.SecurityContext.AllowPrivilegeEscalation},
@@ -347,36 +382,17 @@ func TestMicroVMChart_Pods(t *testing.T) {
 }
 
 func TestMicroVMChart_Policy(t *testing.T) {
-	own, other := renderMicroVM(t, "sb-1"), renderMicroVM(t, "sb-2")
-	policy := own.policy.Spec
-	guards := func(pod corev1.Pod) bool {
-		return len(policy.PodSelector.MatchExpressions) == 0 && selects(policy.PodSelector.MatchLabels, pod)
-	}
-	admits := func(pod corev1.Pod) bool {
-		for _, rule := range policy.Ingress {
-			if len(rule.From) == 0 {
-				return true
-			}
-			for _, peer := range rule.From {
-				if peer.NamespaceSelector != nil || peer.IPBlock != nil || peer.PodSelector == nil || len(peer.PodSelector.MatchExpressions) > 0 || selects(peer.PodSelector.MatchLabels, pod) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	atExecdAlone := !slices.ContainsFunc(policy.Ingress, func(rule networkingv1.NetworkPolicyIngressRule) bool {
-		return len(rule.Ports) != 1 || rule.Ports[0].Port.String() != execdPort(own.sandbox)
-	})
+	own, other := renderPodPair(t, "microvm", "sb-1"), renderPodPair(t, "microvm", "sb-2")
+	policy := own.policies["sandbox-sb-1"]
 
 	tests := []struct {
 		name  string
 		holds bool
 	}{
-		{"success - its sandbox pod is guarded, its sidecar pod not", guards(own.sandbox) && !guards(own.sidecar)},
-		{"success - its sidecar pod is admitted", admits(own.sidecar)},
-		{"success - no other pod is admitted", !admits(own.sandbox) && !admits(other.sandbox) && !admits(other.sidecar)},
-		{"success - it admits at execd's port alone", atExecdAlone},
+		{"success - its sandbox pod is guarded, its sidecar pod not", guards(policy, own.sandbox) && !guards(policy, own.sidecar)},
+		{"success - its sidecar pod is admitted", admits(policy, own.sidecar)},
+		{"success - no other pod is admitted", !admits(policy, own.sandbox) && !admits(policy, other.sandbox) && !admits(policy, other.sidecar)},
+		{"success - it admits at execd's port alone", atPortAlone(policy, execdPort(own.sandbox))},
 		{"success - it is created before either pod", own.order[0] == "networkpolicy-sandbox-sb-1"},
 	}
 	for _, tt := range tests {
@@ -385,5 +401,96 @@ func TestMicroVMChart_Policy(t *testing.T) {
 				t.Errorf("does not hold for %+v, created in order %v", policy, own.order)
 			}
 		})
+	}
+}
+
+func TestSealedChart_Pods(t *testing.T) {
+	s := renderPodPair(t, "sealed", "sb-1")
+	sandbox, sidecar := s.sandbox.Spec.Containers[0], s.sidecar.Spec.Containers[0]
+	port := execdPort(s.sandbox)
+
+	tests := []struct {
+		name  string
+		holds bool
+	}{
+		{"success - neither pod names a runtime class, so both run on the default", s.sandbox.Spec.RuntimeClassName == nil && s.sidecar.Spec.RuntimeClassName == nil},
+		{"success - execd listens on every interface at podExecdPort, which the sidecar dials", port == strconv.Itoa(podExecdPort) && slices.Contains(sidecar.Env, corev1.EnvVar{Name: "EXECD_ADDRESS", Value: "tcp:" + s.service.Name + ":" + port}) && strconv.Itoa(int(s.service.Spec.Ports[0].Port)) == port},
+		{"success - the sidecar's lookup names the sandbox pod alone", s.service.Spec.ClusterIP == corev1.ClusterIPNone && selects(s.service.Spec.Selector, s.sandbox) && !selects(s.service.Spec.Selector, s.sidecar)},
+		{"success - execd names the sidecar's UID", sandbox.Command[slices.Index(sandbox.Command, "-client-uid")+1] == strconv.FormatInt(*sidecar.SecurityContext.RunAsUser, 10)},
+		{"success - each pod carries its role labels", selects(map[string]string{"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sandbox"}, s.sandbox) && selects(map[string]string{"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sidecar"}, s.sidecar)},
+		{"success - neither pod gets a cluster identity", !*s.sandbox.Spec.AutomountServiceAccountToken && !*s.sidecar.Spec.AutomountServiceAccountToken},
+		{"success - the sidecar restarts when it exits and the sandbox does not", s.sidecar.Spec.RestartPolicy == corev1.RestartPolicyAlways && s.sandbox.Spec.RestartPolicy == corev1.RestartPolicyNever},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !tt.holds {
+				t.Errorf("does not hold in %+v", s)
+			}
+		})
+	}
+}
+
+func TestSealedChart_Policies(t *testing.T) {
+	own, other := renderPodPair(t, "sealed", "sb-1"), renderPodPair(t, "sealed", "sb-2")
+	sandbox, sidecar := own.policies["sandbox-sb-1"], own.policies["sandbox-sb-1-sidecar"]
+	everyPod := []corev1.Pod{own.sandbox, own.sidecar, other.sandbox, other.sidecar}
+	admitsAny := func(policy networkingv1.NetworkPolicySpec, pods ...corev1.Pod) bool {
+		return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return admits(policy, pod) })
+	}
+
+	tests := []struct {
+		name  string
+		holds bool
+	}{
+		{"success - it renders the two policies alone", len(own.policies) == 2},
+		{"success - sandbox-<id> guards its sandbox pod alone", guards(sandbox, own.sandbox) && !guards(sandbox, own.sidecar) && !guards(sandbox, other.sandbox)},
+		{"success - sandbox-<id> governs Ingress and Egress", slices.Equal(sandbox.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress})},
+		{"success - sandbox-<id> admits its sidecar pod and no other", admits(sandbox, own.sidecar) && !admitsAny(sandbox, own.sandbox, other.sandbox, other.sidecar)},
+		{"success - sandbox-<id> admits at execd's port alone", atPortAlone(sandbox, execdPort(own.sandbox))},
+		{"success - sandbox-<id> lets nothing out, DNS included", len(sandbox.Egress) == 0},
+		{"success - sandbox-<id>-sidecar guards its sidecar pod alone", guards(sidecar, own.sidecar) && !guards(sidecar, own.sandbox) && !guards(sidecar, other.sidecar)},
+		{"success - sandbox-<id>-sidecar governs Ingress alone, so its egress stays open", slices.Equal(sidecar.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress})},
+		{"success - sandbox-<id>-sidecar admits nothing", len(sidecar.Ingress) == 0 && !admitsAny(sidecar, everyPod...)},
+		{"success - both policies are created before either pod", strings.HasPrefix(own.order[0], "networkpolicy-") && strings.HasPrefix(own.order[1], "networkpolicy-")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !tt.holds {
+				t.Errorf("does not hold for %+v, created in order %v", own.policies, own.order)
+			}
+		})
+	}
+}
+
+func TestSealedChart_Restricted(t *testing.T) {
+	s := renderPodPair(t, "sealed", "sb-1")
+	for _, pod := range []corev1.Pod{s.sandbox, s.sidecar} {
+		podContext := cmp.Or(pod.Spec.SecurityContext, &corev1.PodSecurityContext{})
+		for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+			t.Run(pod.Name+"/"+c.Name, func(t *testing.T) {
+				sc := cmp.Or(c.SecurityContext, &corev1.SecurityContext{})
+				nonRoot := cmp.Or(sc.RunAsNonRoot, podContext.RunAsNonRoot)
+				uid := cmp.Or(sc.RunAsUser, podContext.RunAsUser)
+				seccomp := cmp.Or(sc.SeccompProfile, podContext.SeccompProfile)
+
+				tests := []struct {
+					name  string
+					holds bool
+				}{
+					{"success - it runs as non-root", nonRoot != nil && *nonRoot},
+					{"success - it names a numeric UID other than root", uid != nil && *uid > 0},
+					{"success - it cannot gain privileges", sc.AllowPrivilegeEscalation != nil && !*sc.AllowPrivilegeEscalation},
+					{"success - it drops every capability and adds none", sc.Capabilities != nil && slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) && len(sc.Capabilities.Add) == 0},
+					{"success - its seccomp profile is RuntimeDefault", seccomp != nil && seccomp.Type == corev1.SeccompProfileTypeRuntimeDefault},
+				}
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						if !tt.holds {
+							t.Errorf("does not hold for %+v in a pod with %+v", sc, podContext)
+						}
+					})
+				}
+			})
+		}
 	}
 }

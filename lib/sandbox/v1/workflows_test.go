@@ -240,17 +240,18 @@ func deliver(env *testsuite.TestWorkflowEnvironment, events []leaseEvent) {
 
 func TestSandboxWorkflow_Execute(t *testing.T) {
 	const requester, gone, late = "agent-1", "agent-gone", "agent-late"
+	// In the order a chart renders them: its policy before its pod.
 	rendered := []*kubev1.Resource{
-		{Id: "pod", ManifestYaml: []byte("apiVersion: v1\nkind: Pod\nmetadata: {name: sandbox-sb-1, namespace: ns-1}\n")},
 		{Id: "policy", ManifestYaml: []byte("apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: sandbox-sb-1, namespace: ns-1}\n")},
+		{Id: "pod", ManifestYaml: []byte("apiVersion: v1\nkind: Pod\nmetadata: {name: sandbox-sb-1, namespace: ns-1}\n")},
 	}
 	named := []*kubev1.ResourceIdentifier{
-		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1"},
 		{Id: "policy", ApiVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy", Name: "sandbox-sb-1", Namespace: "ns-1"},
+		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1"},
 	}
 	created := []*kubev1.ResourceIdentifier{
-		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-1"},
-		{Id: "policy", ApiVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-2"},
+		{Id: "policy", ApiVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-1"},
+		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-2"},
 	}
 	tests := []struct {
 		name                string
@@ -261,6 +262,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		createErr           error
 		readyErr            error
 		deleteErr           error
+		goneErr             error
+		beforeTeardown      bool
 		wantOwners          []string
 		wantDenied          []string
 		wantDuration        time.Duration
@@ -380,6 +383,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			deleteErr: errCluster,
 			wantErr:   true,
 		},
+		{
+			name:    "error - the pod is never gone, so its policy is kept",
+			goneErr: errCluster,
+			wantErr: true,
+		},
+		{
+			name:           "success - a run before teardownChange deletes all at once",
+			beforeTeardown: true,
+			wantDuration:   grace,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -418,27 +431,48 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 
 			var ready bool
+			var teardown, wantTeardown []string
 			if tt.renderErr == nil {
 				kube.EXPECT().Create(mock.Anything, mock.MatchedBy(func(req *kubev1.CreateInput) bool {
 					return proto.Equal(req, &kubev1.CreateInput{Resources: rendered})
 				})).Return(&kubev1.CreateOutput{Resources: created}, tt.createErr).Once()
 
-				wantDeleted := created
+				ids := created
 				if tt.createErr != nil {
-					wantDeleted = named
+					ids = named
 				} else {
 					kube.EXPECT().Ready(mock.Anything, mock.MatchedBy(func(req *kubev1.ReadyInput) bool {
 						return proto.Equal(req, &kubev1.ReadyInput{Resources: created})
 					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
 				}
+				pods, policies := ids[1:], ids[:1]
+				first, deleteFirst := pods, "delete pod"
+				if tt.beforeTeardown {
+					env.OnGetVersion(teardownChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+					first, deleteFirst = ids, "delete policy and pod"
+				}
 				kube.EXPECT().Delete(mock.Anything, mock.MatchedBy(func(req *kubev1.DeleteInput) bool {
-					return proto.Equal(req, &kubev1.DeleteInput{Resources: wantDeleted})
+					return proto.Equal(req, &kubev1.DeleteInput{Resources: first})
 				})).Run(func(context.Context, *kubev1.DeleteInput) {
+					teardown = append(teardown, deleteFirst)
 					meet(deleteStarted, deniedSent)
 					if tt.requestDuringDelete {
 						env.SignalWorkflow(pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: identity(late)})
 					}
 				}).Return(&kubev1.DeleteOutput{}, tt.deleteErr).Once()
+				wantTeardown = []string{deleteFirst}
+				if tt.deleteErr == nil && !tt.beforeTeardown {
+					kube.EXPECT().Gone(mock.Anything, mock.MatchedBy(func(req *kubev1.GoneInput) bool {
+						return proto.Equal(req, &kubev1.GoneInput{Resources: pods})
+					})).Run(func(context.Context, *kubev1.GoneInput) { teardown = append(teardown, "wait for the pod") }).Return(&kubev1.GoneOutput{}, tt.goneErr).Once()
+					wantTeardown = append(wantTeardown, "wait for the pod")
+					if tt.goneErr == nil {
+						kube.EXPECT().Delete(mock.Anything, mock.MatchedBy(func(req *kubev1.DeleteInput) bool {
+							return proto.Equal(req, &kubev1.DeleteInput{Resources: policies})
+						})).Run(func(context.Context, *kubev1.DeleteInput) { teardown = append(teardown, "delete policy") }).Return(&kubev1.DeleteOutput{}, nil).Once()
+						wantTeardown = append(wantTeardown, "delete policy")
+					}
+				}
 			}
 
 			var owners, denied []string
@@ -489,6 +523,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 			if strings.Join(denied, ",") != strings.Join(tt.wantDenied, ",") {
 				t.Errorf("denials went to %v, want %v", denied, tt.wantDenied)
+			}
+			if !slices.Equal(teardown, wantTeardown) {
+				t.Errorf("tore down by %v, want %v", teardown, wantTeardown)
 			}
 			if got := env.Now().Sub(start); !tt.wantErr && got != tt.wantDuration {
 				t.Errorf("sandbox lived %v, want %v", got, tt.wantDuration)
