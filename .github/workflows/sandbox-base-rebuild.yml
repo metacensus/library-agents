@@ -45,7 +45,7 @@ jobs:
               | jq -r --arg r "$release" '[.results[].name | select(startswith($r + "-") and (ltrimstr($r + "-") | test("^[0-9]{8}$")))] | max // $r') \
               || { echo "::error::could not list $release's tags"; failed=1; continue; }
             echo "### sandbox-base:$tag" >> "$GITHUB_STEP_SUMMARY"
-            if scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$tag" "$RUNNER_TEMP/findings.md"; then
+            if FINDINGS=$RUNNER_TEMP/findings.md scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$tag"; then
               echo "No HIGH or CRITICAL finding with a fix." >> "$GITHUB_STEP_SUMMARY"
               [ "$FORCE" = true ] || continue
             else
@@ -118,7 +118,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           no-cache: true
           push: false
-      # Same builder, so this and the push reuse the layers built above.
+      # Same builder, so these and the push reuse the layers built above.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: release/lib/sandbox/v1
@@ -126,9 +126,16 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: sandbox-base:rebuild
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: release/lib/sandbox/v1
+          file: release/lib/sandbox/v1/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: sandbox-base:rebuild-arm64
       - id: clean
         run: |
-          if scripts/image-scan.sh sandbox-base:rebuild "$RUNNER_TEMP/findings.md"; then
+          if FINDINGS=$RUNNER_TEMP/findings.md scripts/image-scan.sh sandbox-base:rebuild sandbox-base:rebuild-arm64; then
             echo clean=true >> "$GITHUB_OUTPUT"
           else
             rc=$?
