@@ -22,6 +22,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
 
 // WaitLimit bounds each wait on the cluster or Temporal.
@@ -68,6 +69,17 @@ func New(t *testing.T) *Scenario {
 // Temporal is the client every worker and Operant runs on.
 func (s *Scenario) Temporal() client.Client {
 	return server
+}
+
+// SandboxesWorker starts another sandboxes worker beside the suite's, as a
+// rolling deploy does.
+func (s *Scenario) SandboxesWorker() {
+	s.t.Helper()
+	running, err := startWorker(s.t.Context(), "sandboxes", sandboxes.Module)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { _ = running.Stop(context.Background()) })
 }
 
 // Agent starts an Operant in a container sandbox, its model giving replies
