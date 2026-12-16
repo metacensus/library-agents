@@ -8,6 +8,23 @@ on:
 permissions: {}
 
 jobs:
+  image-scan:
+    name: Scan ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - worker-agents-sandboxes
+          - worker-agents-infra
+          - worker-agents-sidecar
+          - sandbox-base
+    permissions:
+      packages: read
+      id-token: write
+    uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
+    with:
+      image: docker.io/metacensus/${{ matrix.image }}:latest
+
   content:
     name: Content tag
     runs-on: ubuntu-latest
@@ -21,28 +38,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The one the built-in sandbox types pull in the latest release.
+      # The one the built-in sandbox types pull in the newest release.
       - id: ref
         run: |
-          release=$(scripts/latest-release.sh)
+          release=$(scripts/latest-releases.sh | sed -n 1p)
           ref=$(scripts/sandbox-image.sh "$release")
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-  image-scan:
-    name: Scan ${{ matrix.image }}
+  content-scan:
+    name: Scan the content tag
     needs: content
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - docker.io/metacensus/worker-agents-sandboxes:latest
-          - docker.io/metacensus/worker-agents-infra:latest
-          - docker.io/metacensus/worker-agents-sidecar:latest
-          - docker.io/metacensus/sandbox-base:latest
-          - ${{ needs.content.outputs.ref }}
     permissions:
       packages: read
       id-token: write
     uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
     with:
-      image: ${{ matrix.image }}
+      image: ${{ needs.content.outputs.ref }}
