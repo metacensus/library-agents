@@ -21,6 +21,7 @@ service Sandboxes {
     option (temporal.v1.workflow) = {
       name: "sandbox.v1.SandboxOrchestrator"
       id: 'sandboxes'
+      workflow_id_conflict_policy: WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING
       signal: {ref: "Request"}
     };
   }

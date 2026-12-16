@@ -807,10 +807,10 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tMODE_READ\x10\x01\x12\x0e\n" +
 	"\n" +
-	"MODE_WRITE\x10\x022\xd3\b\n" +
-	"\tSandboxes\x12\x81\x01\n" +
-	"\x13SandboxOrchestrator\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\":\x8a\xc4\x036\x12\t\n" +
-	"\aRequest*\tsandboxesr\x1esandbox.v1.SandboxOrchestrator\x12\x9a\x01\n" +
+	"MODE_WRITE\x10\x022\xd6\b\n" +
+	"\tSandboxes\x12\x84\x01\n" +
+	"\x13SandboxOrchestrator\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"=\x8a\xc4\x039\x12\t\n" +
+	"\aRequest*\tsandboxesr\x1esandbox.v1.SandboxOrchestrator\xa0\x01\x02\x12\x9a\x01\n" +
 	"\aSandbox\x12\x18.sandbox.v1.SandboxInput\x1a\x16.google.protobuf.Empty\"]\x8a\xc4\x03Y\n" +
 	"\n" +
 	"\n" +

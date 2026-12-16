@@ -26,7 +26,6 @@ import (
 	"go.uber.org/fx"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
-	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	"github.com/metacensus/library-agents/lib/workers/config"
@@ -44,9 +43,10 @@ const (
 const sandboxNamespace = "default"
 
 var (
-	server client.Client
-	node   *k3s.K3sContainer
-	model  = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+	server  client.Client
+	address string
+	node    *k3s.K3sContainer
+	model   = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
 
 	temporalPod string
 
@@ -109,7 +109,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		return 1, err
 	}
 
-	address, err := temporal.PortEndpoint(ctx, "7233/tcp", "")
+	address, err = temporal.PortEndpoint(ctx, "7233/tcp", "")
 	if err != nil {
 		return 1, err
 	}
@@ -181,10 +181,8 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {
-		running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
-			TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
-		}))
-		if err := running.Start(ctx); err != nil {
+		running, err := startWorker(ctx, queue, module)
+		if err != nil {
 			return 1, err
 		}
 		defer func() { _ = running.Stop(context.Background()) }()
@@ -195,11 +193,17 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		return 1, err
 	}
 	defer c.Close()
-	if _, err := sandboxv1.NewSandboxesClient(c).SandboxOrchestratorAsync(ctx); err != nil {
-		return 1, err
-	}
 	server, node = c, cluster
 	return m.Run(), nil
+}
+
+// startWorker starts a worker polling queue on the suite's Temporal, as its
+// binary does.
+func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, error) {
+	running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
+		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
+	}))
+	return running, running.Start(ctx)
 }
 
 func kataFC() (wiring []testcontainers.ContainerCustomizer, whyNot string) {
