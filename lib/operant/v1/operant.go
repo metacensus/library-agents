@@ -78,9 +78,10 @@ func (op Operant[C, O]) validate() error {
 	return nil
 }
 
-// fill sets every message field, and gives every list one element, each
-// message type once on a path: a template that fails over it names a field
-// the Charter lacks, never a nil or empty one.
+// fill sets every message field, and gives every list one element and every
+// map one entry under its key's zero value, each message type once on a path:
+// a template that fails over it names a field the Charter lacks, never a nil
+// or empty one, but for an index with a literal key.
 func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protoreflect.Message {
 	name := m.Descriptor().FullName()
 	path[name] = true
@@ -88,17 +89,26 @@ func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protorefl
 	fields := m.Descriptor().Fields()
 	for i := range fields.Len() {
 		f := fields.Get(i)
-		nested := f.Message() != nil && !f.IsMap()
+		msg := f.Message()
+		if f.IsMap() {
+			msg = f.MapValue().Message()
+		}
+		filled := func(v protoreflect.Value) protoreflect.Value {
+			if msg == nil {
+				return v
+			}
+			return protoreflect.ValueOfMessage(fill(v.Message(), path))
+		}
 		switch {
-		case nested && path[f.Message().FullName()]:
-		case f.IsList() && nested:
-			list := m.Mutable(f).List()
-			list.Append(protoreflect.ValueOfMessage(fill(list.NewElement().Message(), path)))
+		case msg != nil && path[msg.FullName()]:
+		case f.IsMap():
+			entries := m.Mutable(f).Map()
+			entries.Set(f.MapKey().Default().MapKey(), filled(entries.NewValue()))
 		case f.IsList():
 			list := m.Mutable(f).List()
-			list.Append(list.NewElement())
-		case nested:
-			m.Set(f, protoreflect.ValueOfMessage(fill(m.NewField(f).Message(), path)))
+			list.Append(filled(list.NewElement()))
+		case msg != nil:
+			m.Set(f, filled(m.NewField(f)))
 		}
 	}
 	return m
