@@ -80,7 +80,8 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		return &pb.CallModelOutput{Reply: reply}, nil
 	case anthropic.StopReasonRefusal:
 		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil)
+			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil,
+			Refusal{Category: string(resp.StopDetails.Category)})
 	default:
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model stopped: %s", resp.StopReason), "Truncated", nil)

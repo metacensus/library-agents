@@ -69,16 +69,17 @@ const everyRoleRequest = `{
 
 func TestAnthropic_CallModel(t *testing.T) {
 	tests := []struct {
-		name       string
-		req        *pb.CallModelInput
-		drop       bool
-		status     int
-		retryAfter string
-		reply      string
-		want       *pb.CallModelOutput
-		wantErr    string
-		wantRetry  bool
-		wantDelay  time.Duration
+		name         string
+		req          *pb.CallModelInput
+		drop         bool
+		status       int
+		retryAfter   string
+		reply        string
+		want         *pb.CallModelOutput
+		wantErr      string
+		wantCategory string
+		wantRetry    bool
+		wantDelay    time.Duration
 	}{
 		{
 			name:    "error - a message of unknown role",
@@ -165,9 +166,16 @@ func TestAnthropic_CallModel(t *testing.T) {
 			wantErr: "ModelMismatch",
 		},
 		{
-			name:    "error - a refusal fails at once",
+			name:         "error - a refusal fails at once with its category",
+			req:          everyRole(),
+			reply:        `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "cyber", "explanation": "no"}, "content": []}`,
+			wantErr:      "Refusal",
+			wantCategory: "cyber",
+		},
+		{
+			name:    "error - a refusal without a category fails at once",
 			req:     everyRole(),
-			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "explanation": "no"}, "content": []}`,
+			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": null, "explanation": "no"}, "content": []}`,
 			wantErr: "Refusal",
 		},
 		{
@@ -233,6 +241,20 @@ func TestAnthropic_CallModel(t *testing.T) {
 				if appErr.NonRetryable() == tt.wantRetry || appErr.NextRetryDelay() != tt.wantDelay {
 					t.Errorf("got retryable %t after %s, want %t after %s",
 						!appErr.NonRetryable(), appErr.NextRetryDelay(), tt.wantRetry, tt.wantDelay)
+				}
+				// What a workflow caller decodes, after the error crosses the wire.
+				converter := temporal.GetDefaultFailureConverter()
+				if !errors.As(converter.FailureToError(converter.ErrorToFailure(appErr)), &appErr) {
+					t.Fatalf("got no ApplicationError back from %v", appErr)
+				}
+				var refusal Refusal
+				if appErr.HasDetails() {
+					if err := appErr.Details(&refusal); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if refusal.Category != tt.wantCategory {
+					t.Errorf("got category %q, want %q", refusal.Category, tt.wantCategory)
 				}
 				return
 			}
