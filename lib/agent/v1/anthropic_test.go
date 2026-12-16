@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -72,6 +73,7 @@ func TestAnthropic_CallModel(t *testing.T) {
 		name         string
 		req          *pb.CallModelInput
 		drop         bool
+		hang         bool
 		status       int
 		retryAfter   string
 		reply        string
@@ -119,6 +121,11 @@ func TestAnthropic_CallModel(t *testing.T) {
 			name: "error - a dropped connection retries as it is",
 			req:  everyRole(),
 			drop: true,
+		},
+		{
+			name: "error - a call without response headers times out and retries as it is",
+			req:  everyRole(),
+			hang: true,
 		},
 		{
 			name:       "error - a rate limit retries after the API's retry-after",
@@ -207,6 +214,10 @@ func TestAnthropic_CallModel(t *testing.T) {
 					_ = conn.Close()
 					return
 				}
+				if tt.hang {
+					<-r.Context().Done()
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				if tt.retryAfter != "" {
 					w.Header().Set("Retry-After", tt.retryAfter)
@@ -214,22 +225,26 @@ func TestAnthropic_CallModel(t *testing.T) {
 				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
 				_, _ = io.WriteString(w, tt.reply)
 			}))
-			a := newAnthropic(option.WithBaseURL(api.URL))
+			a := newAnthropic(time.Second, option.WithBaseURL(api.URL))
 
 			got, err := a.CallModel(t.Context(), "from-file", tt.req)
 			api.Close()
 			wantRequest["model"] = tt.req.GetModel()
 			wantSent := []any{wantRequest}
-			if tt.reply == "" && !tt.drop {
+			if tt.reply == "" && !tt.drop && !tt.hang {
 				wantSent = nil
 			}
 			if !reflect.DeepEqual(sent, wantSent) {
 				t.Errorf("the API was sent %v, want %v", sent, wantSent)
 			}
-			if tt.drop {
+			if tt.drop || tt.hang {
 				var appErr *temporal.ApplicationError
 				if err == nil || errors.As(err, &appErr) {
 					t.Fatalf("got error %v, want one Temporal retries as it is", err)
+				}
+				var netErr net.Error
+				if tt.hang && (!errors.As(err, &netErr) || !netErr.Timeout()) {
+					t.Fatalf("got error %v, want the response-header timeout", err)
 				}
 				return
 			}
