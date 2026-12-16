@@ -69,16 +69,17 @@ const everyRoleRequest = `{
 
 func TestAnthropic_CallModel(t *testing.T) {
 	tests := []struct {
-		name       string
-		req        *pb.CallModelInput
-		drop       bool
-		status     int
-		retryAfter string
-		reply      string
-		want       *pb.CallModelOutput
-		wantErr    string
-		wantRetry  bool
-		wantDelay  time.Duration
+		name        string
+		req         *pb.CallModelInput
+		drop        bool
+		status      int
+		retryAfter  string
+		reply       string
+		want        *pb.CallModelOutput
+		wantErr     string
+		wantRefusal Refusal
+		wantRetry   bool
+		wantDelay   time.Duration
 	}{
 		{
 			name:    "error - a message of unknown role",
@@ -165,10 +166,18 @@ func TestAnthropic_CallModel(t *testing.T) {
 			wantErr: "ModelMismatch",
 		},
 		{
-			name:    "error - a refusal fails at once",
-			req:     everyRole(),
-			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "explanation": "no"}, "content": []}`,
-			wantErr: "Refusal",
+			name:        "error - a refusal fails at once with its category",
+			req:         everyRole(),
+			reply:       `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "cyber", "explanation": "no"}, "content": []}`,
+			wantErr:     "Refusal",
+			wantRefusal: Refusal{Category: "cyber", Explanation: "no"},
+		},
+		{
+			name:        "error - a refusal without a category fails at once",
+			req:         everyRole(),
+			reply:       `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": null, "explanation": "no"}, "content": []}`,
+			wantErr:     "Refusal",
+			wantRefusal: Refusal{Explanation: "no"},
 		},
 		{
 			name:    "error - a max_tokens stop fails at once",
@@ -233,6 +242,15 @@ func TestAnthropic_CallModel(t *testing.T) {
 				if appErr.NonRetryable() == tt.wantRetry || appErr.NextRetryDelay() != tt.wantDelay {
 					t.Errorf("got retryable %t after %s, want %t after %s",
 						!appErr.NonRetryable(), appErr.NextRetryDelay(), tt.wantRetry, tt.wantDelay)
+				}
+				var refusal Refusal
+				if appErr.HasDetails() {
+					if err := appErr.Details(&refusal); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if refusal != tt.wantRefusal {
+					t.Errorf("got refusal %+v, want %+v", refusal, tt.wantRefusal)
 				}
 				return
 			}

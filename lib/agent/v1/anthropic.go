@@ -24,6 +24,13 @@ type Anthropic struct {
 	client anthropic.Client
 }
 
+// Refusal is the details of a Refusal error: the policy category that fired,
+// empty where none maps, and the model's explanation.
+type Refusal struct {
+	Category    string
+	Explanation string
+}
+
 func NewAnthropic() *Anthropic {
 	return newAnthropic()
 }
@@ -80,7 +87,8 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		return &pb.CallModelOutput{Reply: reply}, nil
 	case anthropic.StopReasonRefusal:
 		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil)
+			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil,
+			Refusal{Category: string(resp.StopDetails.Category), Explanation: resp.StopDetails.Explanation})
 	default:
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model stopped: %s", resp.StopReason), "Truncated", nil)
