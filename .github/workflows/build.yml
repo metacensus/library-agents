@@ -153,8 +153,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-check.sh "$IMAGE" "$IMAGE:ci"
-      # Fails a fixable finding before the image is published. The version and
-      # checksum match metacensus/skills' image-scan.yml, at the SHA
+      # Version and checksum match metacensus/skills' image-scan.yml, at the SHA
       # image-scan.yml calls; bump them together.
       - name: Fail on a HIGH or CRITICAL finding with a fix
         env:
