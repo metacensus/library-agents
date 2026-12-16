@@ -28,8 +28,10 @@ These stay as they are, so an application's configuration and workflow histories
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
 - Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
+  - The sandboxes worker rolls forward only.
+  - A type leaves `SANDBOX_TYPES` only once the orchestrator has continued as new past the `sandbox-type-spec` change, and every sandbox it started before then has ended. `temporal workflow describe --workflow-id sandboxes` gives its current run's start time.
 - Charts `sandbox`, `microvm` and `sealed`.
-- Pod labels `app.kubernetes.io/name: sandbox` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
+- Pod labels `app.kubernetes.io/name: sandbox` and `agents.metacensus.org/sandbox-id: <id>` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
 
 ## Model providers
 
@@ -51,16 +53,9 @@ A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime.
 
 - Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
 - Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
-- The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy, and when it does relative to a pod's first packet is the cluster's.
+- The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
 
-Its pods carry these labels, a contract an application's own policies may select on:
-
-| Pod | `app.kubernetes.io/name` | `app.kubernetes.io/component` | `agents.metacensus.org/sandbox-id` |
-|---|---|---|---|
-| Sandbox | `sandbox` | `sandbox` | the sandbox's id |
-| Sidecar | `sandbox` | `sidecar` | the sandbox's id |
-
-NetworkPolicies add: a pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
+A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
 
 ## Reaching a sandbox
 
@@ -93,7 +88,7 @@ Each semver tag publishes the module and the four images at that version. A tag 
 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
-- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own that admits only its sidecar, on execd's port, and denies all egress, DNS included; its sidecar pod admits nothing.
+- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own with no egress at all, DNS included; [Chart `sealed`](#chart-sealed) holds the policies.
 - **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
 - **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
 

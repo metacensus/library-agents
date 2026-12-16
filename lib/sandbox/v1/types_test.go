@@ -418,6 +418,8 @@ func TestSealedChart_Pods(t *testing.T) {
 		{"success - the sidecar's lookup names the sandbox pod alone", s.service.Spec.ClusterIP == corev1.ClusterIPNone && selects(s.service.Spec.Selector, s.sandbox) && !selects(s.service.Spec.Selector, s.sidecar)},
 		{"success - execd names the sidecar's UID", sandbox.Command[slices.Index(sandbox.Command, "-client-uid")+1] == strconv.FormatInt(*sidecar.SecurityContext.RunAsUser, 10)},
 		{"success - each pod carries its role labels", selects(map[string]string{"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sandbox"}, s.sandbox) && selects(map[string]string{"app.kubernetes.io/name": "sandbox", "app.kubernetes.io/component": "sidecar"}, s.sidecar)},
+		{"success - the sidecar mounts the emptyDir data at /data", slices.ContainsFunc(sidecar.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "data" && m.MountPath == "/data" }) &&
+			slices.ContainsFunc(s.sidecar.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == "data" && v.EmptyDir != nil })},
 		{"success - neither pod gets a cluster identity", !*s.sandbox.Spec.AutomountServiceAccountToken && !*s.sidecar.Spec.AutomountServiceAccountToken},
 		{"success - the sidecar restarts when it exits and the sandbox does not", s.sidecar.Spec.RestartPolicy == corev1.RestartPolicyAlways && s.sandbox.Spec.RestartPolicy == corev1.RestartPolicyNever},
 	}

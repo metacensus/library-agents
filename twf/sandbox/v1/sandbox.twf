@@ -1,6 +1,7 @@
 # Sandbox: entity workflows, each the sole authority over one sandbox's pods.
 # Sandbox types: names in the worker's configuration; container and microvm are built in.
-# A configured type's key is its name upper-cased, "-" as "_"; two names on one key are refused at startup.
+# specs, each chart's own values: sandbox, execd's unix address; microvm, its runtime class
+# and execd's port; sealed, execd's port.
 package sandbox
 
 import "github.com/metacensus/library-agents/twf/operant/v1"
@@ -54,7 +55,7 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	lease = null
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	# Chart: sandbox container + sidecar worker polling "sandbox-{sandboxId}".
+	# Chart: the sandbox and a sidecar worker polling "sandbox-{sandboxId}".
 	type = spec
 	if (type == null):
 		type = types[typeName]
@@ -99,21 +100,27 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	# Nothing is in flight by now: any lease has been expired for the whole grace period.
 	# Its pods' termination grace period covers the sidecar's own shutdown.
 	# The pods go first, and the rest, its policies among them, only once they are gone,
-	# so a sealed sandbox stays sealed while it stops. A type of pods alone deletes in one step.
-	activity kube.Delete(ids.pods)
-		options:
-			task_queue: "infra"
-	# Gone fails until each pod is gone; the retry policy is the wait.
-	activity kube.Gone(ids.pods)
-		options:
-			task_queue: "infra"
-			schedule_to_close_timeout: 5m
-			retry_policy:
-				initial_interval: 2s
-				maximum_interval: 10s
-	activity kube.Delete(ids.rest)
-		options:
-			task_queue: "infra"
+	# so a sealed sandbox stays sealed while it stops.
+	# pseudo-twf: workflow.GetVersion, read only where both are non-empty; a failed step keeps the rest.
+	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
+		activity kube.Delete(ids.pods)
+			options:
+				task_queue: "infra"
+		# Gone fails until each pod is gone; the retry policy is the wait.
+		activity kube.Gone(ids.pods)
+			options:
+				task_queue: "infra"
+				schedule_to_close_timeout: 5m
+				retry_policy:
+					initial_interval: 2s
+					maximum_interval: 10s
+		activity kube.Delete(ids.rest)
+			options:
+				task_queue: "infra"
+	else:
+		activity kube.Delete(ids)
+			options:
+				task_queue: "infra"
 	close complete
 
 # Read/write: reads share the sandbox, a write holds it alone, requests wait first in first out.
@@ -184,17 +191,22 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 			timer(min(deadline, leases.earliestExpiry) - workflow.now()):
 				continue
 
-	activity kube.Delete(ids.pods)
-		options:
-			task_queue: "infra"
-	activity kube.Gone(ids.pods)
-		options:
-			task_queue: "infra"
-			schedule_to_close_timeout: 5m
-			retry_policy:
-				initial_interval: 2s
-				maximum_interval: 10s
-	activity kube.Delete(ids.rest)
-		options:
-			task_queue: "infra"
+	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
+		activity kube.Delete(ids.pods)
+			options:
+				task_queue: "infra"
+		activity kube.Gone(ids.pods)
+			options:
+				task_queue: "infra"
+				schedule_to_close_timeout: 5m
+				retry_policy:
+					initial_interval: 2s
+					maximum_interval: 10s
+		activity kube.Delete(ids.rest)
+			options:
+				task_queue: "infra"
+	else:
+		activity kube.Delete(ids)
+			options:
+				task_queue: "infra"
 	close complete

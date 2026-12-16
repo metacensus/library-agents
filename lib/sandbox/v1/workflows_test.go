@@ -240,7 +240,6 @@ func deliver(env *testsuite.TestWorkflowEnvironment, events []leaseEvent) {
 
 func TestSandboxWorkflow_Execute(t *testing.T) {
 	const requester, gone, late = "agent-1", "agent-gone", "agent-late"
-	// In the order a chart renders them: its policy before its pod.
 	rendered := []*kubev1.Resource{
 		{Id: "policy", ManifestYaml: []byte("apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: sandbox-sb-1, namespace: ns-1}\n")},
 		{Id: "pod", ManifestYaml: []byte("apiVersion: v1\nkind: Pod\nmetadata: {name: sandbox-sb-1, namespace: ns-1}\n")},

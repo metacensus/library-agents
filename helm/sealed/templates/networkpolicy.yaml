@@ -19,7 +19,6 @@ spec:
         - port: {{ .Values.execdPort }}
   egress: []
 ---
-# Ingress alone, so the sidecar still reaches Temporal, DNS and its sandbox.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

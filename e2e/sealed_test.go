@@ -29,7 +29,7 @@ timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; echo "outside $?"
 `, strings.Replace(temporal, ":", "/", 1), strings.Replace(node, ":", "/", 1))
 }
 
-func TestSealed_SendsNothing(t *testing.T) {
+func TestSealed(t *testing.T) {
 	t.Parallel()
 	onNode(t, "sh", "-c", "kubectl create namespace "+restricted+" && kubectl label namespace "+restricted+" pod-security.kubernetes.io/enforce=restricted")
 	t.Cleanup(func() { onNode(t, "kubectl", "delete", "namespace", restricted, "--wait=false") })
@@ -52,9 +52,9 @@ func TestSealed_SendsNothing(t *testing.T) {
 	}{
 		{"success - its sidecar is Ready and runs a command in it", got == "reached\n" && strings.HasPrefix(status, "[exited 0 ")},
 		{"success - it reaches neither DNS, Temporal, the node nor an outside address", strings.Contains(reached, "dns ") && !strings.Contains(reached, "dns 0\n") && !strings.Contains(reached, "temporal 0\n") && !strings.Contains(reached, "node 0\n") && !strings.Contains(reached, "outside 0\n")},
-		{"success - a container sandbox reaches DNS, Temporal and the node by the same probes", strings.Contains(control, "dns 0\n") && strings.Contains(control, "temporal 0\n") && strings.Contains(control, "node 0\n")},
+		{"success - a container sandbox reaches DNS, Temporal, the node and an outside address by the same probes", strings.Contains(control, "dns 0\n") && strings.Contains(control, "temporal 0\n") && strings.Contains(control, "node 0\n") && strings.Contains(control, "outside 0\n")},
 		{"success - Pod Security restricted admits both its pods", refused["sandbox-"+id] == "" && refused["sandbox-"+id+"-sidecar"] == ""},
-		{"success - Pod Security restricted refuses a container sandbox's pod", refused["sandbox-"+containerID] != ""},
+		{"success - Pod Security restricted refuses a container sandbox's pod", strings.Contains(refused["sandbox-"+containerID], `violates PodSecurity "restricted`)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,9 +65,7 @@ func TestSealed_SendsNothing(t *testing.T) {
 	}
 }
 
-// refusals submits each pod, as the sandboxes worker created it, to namespace
-// restricted in a server-side dry run, and returns what Pod Security refused,
-// by pod.
+// refusals dry-runs each live pod, as the sandboxes worker created it, in namespace restricted.
 func refusals(t *testing.T, pods ...string) map[string]string {
 	t.Helper()
 	refused := map[string]string{}

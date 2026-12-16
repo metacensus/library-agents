@@ -15,6 +15,11 @@ spec:
     runAsNonRoot: true
     seccompProfile:
       type: RuntimeDefault
+  volumes:
+    # The sidecar's own, which outlasts its restart.
+    - name: data
+      emptyDir:
+        sizeLimit: {{ .Values.workspaceSizeLimit }}
   containers:
     - name: sidecar
       image: {{ .Values.images.sidecar }}
@@ -35,3 +40,6 @@ spec:
           path: /ready
           port: 8080
         periodSeconds: 2
+      volumeMounts:
+        - name: data
+          mountPath: /data

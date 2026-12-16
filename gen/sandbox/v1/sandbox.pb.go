@@ -314,8 +314,7 @@ func (x *SandboxInput) GetSpec() *TypeSpec {
 	return nil
 }
 
-// TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
-// and the image its sidecar runs, the worker's sidecar image if empty.
+// TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's.
 type TypeSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chart         string                 `protobuf:"bytes,1,opt,name=chart,proto3" json:"chart,omitempty"`
