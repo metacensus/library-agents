@@ -197,8 +197,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	return m.Run(), nil
 }
 
-// startWorker starts a worker polling queue on the suite's Temporal, as its
-// binary does.
+// startWorker starts module's worker on queue, as its binary does.
 func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, error) {
 	running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
 		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",

@@ -72,7 +72,7 @@ func (s *Scenario) Temporal() client.Client {
 }
 
 // SandboxesWorker starts another sandboxes worker beside the suite's, as a
-// rolling deploy does, and stops it when the test ends.
+// rolling deploy does.
 func (s *Scenario) SandboxesWorker() {
 	s.t.Helper()
 	running, err := startWorker(s.t.Context(), "sandboxes", sandboxes.Module)

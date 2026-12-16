@@ -8,10 +8,9 @@ import (
 	"github.com/metacensus/library-agents/e2e/harness"
 )
 
-// The harness starts no orchestrator: the sandboxes worker starts it, and a
-// worker started beside one already serving joins it.
-func TestSandboxesWorker_StartsItsOrchestrator(t *testing.T) {
-	t.Parallel()
+// A sandboxes worker started beside one already serving joins its
+// orchestrator. Serial, so stopping it cancels no other test's task.
+func TestSandboxesWorker_JoinsRunningOrchestrator(t *testing.T) {
 	s := harness.New(t)
 	s.SandboxesWorker()
 	if got := len(s.Agent(harness.Sh("true"), harness.Done()).ToolOutputs()); got != 1 {

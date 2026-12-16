@@ -24,8 +24,8 @@ var Module = fx.Module("sandboxes-worker",
 	fx.Invoke(sandbox.RegisterWorkflows, helm.RegisterActivities, startOrchestrator),
 )
 
-// startOrchestrator starts the SandboxOrchestrator every lease request
-// signals, joining the one already running.
+// startOrchestrator starts the SandboxOrchestrator; USE_EXISTING in
+// sandbox.proto makes a second worker's start join the first's.
 func startOrchestrator(lc fx.Lifecycle, c client.Client) {
 	lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		_, err := sandboxv1.NewSandboxesClient(c).SandboxOrchestratorAsync(ctx)
