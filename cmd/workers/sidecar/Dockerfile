@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     sh -c 'go build -o /bin/worker ./cmd/workers/sidecar && go build -o /bin/execd ./cmd/execd'
 
 FROM alpine:3.25
-RUN apk add --no-cache tini
+RUN apk upgrade --no-cache && apk add --no-cache tini
 # The chart's init container copies execd into the sandbox container.
 COPY --from=buildstage /bin/worker /bin/execd /bin/
 ENTRYPOINT ["/sbin/tini", "--", "/bin/worker"]
