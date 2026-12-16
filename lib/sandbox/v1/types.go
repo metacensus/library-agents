@@ -12,7 +12,7 @@ import (
 const (
 	// sandboxImage runs the commands, tagged with Dockerfile's digest; execd
 	// comes from the sidecar's image.
-	sandboxImage = "docker.io/metacensus/sandbox-base:78e431f208e0"
+	sandboxImage = "docker.io/metacensus/sandbox-base:2f10bc8c75c7"
 	// pullPolicy keeps the kubelet from looking on Docker Hub for the images
 	// a test loads into the cluster node.
 	pullPolicy = "IfNotPresent"

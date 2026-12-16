@@ -153,8 +153,9 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-check.sh "$IMAGE" "$IMAGE:ci"
-      # The nightly scan's Trivy, at its version and checksum, so a fixable
-      # finding fails here before the image is published.
+      # Fails a fixable finding before the image is published. The version and
+      # checksum match metacensus/skills' image-scan.yml, at the SHA
+      # image-scan.yml calls; bump them together.
       - name: Fail on a HIGH or CRITICAL finding with a fix
         env:
           IMAGE: ${{ matrix.image }}
