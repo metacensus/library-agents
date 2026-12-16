@@ -72,8 +72,7 @@ jobs:
         run: |
           content=
           if [ "$IMAGE" = sandbox-base ]; then
-            ref=$(sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
-            [ "${ref%:*}" = docker.io/metacensus/sandbox-base ] || { echo "sandboxImage is '$ref'" >&2; exit 1; }
+            ref=$(scripts/sandbox-image.sh)
             content=${ref##*:}
             if out=$(docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" 2>&1); then
               content=
@@ -121,28 +120,13 @@ jobs:
         run: |
           echo "docker.io/metacensus/$IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
           [ -z "$CONTENT_TAG" ] || echo "docker.io/metacensus/$IMAGE:$CONTENT_TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
-      # Anonymous, so it sees what a consumer sees.
       - name: Read the push back
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
           CONTENT_TAG: ${{ steps.tags.outputs.content }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          # buildx may be a plugin under the old config, so the new one keeps it.
-          plugins=${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins
-          DOCKER_CONFIG=$(mktemp -d)
-          export DOCKER_CONFIG
-          [ ! -d "$plugins" ] || ln -s "$plugins" "$DOCKER_CONFIG/cli-plugins"
-          for tag in "$TAG" $CONTENT_TAG; do
-            manifest=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$tag" --format '{{json .Manifest}}')
-            [ "$(jq -r .digest <<<"$manifest")" = "$DIGEST" ] || { echo "$IMAGE:$tag is not $DIGEST" >&2; exit 1; }
-            for platform in linux/amd64 linux/arm64; do
-              jq -e --arg p "$platform" '.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $p)' <<<"$manifest" >/dev/null \
-                || { echo "$IMAGE:$tag lacks $platform" >&2; exit 1; }
-            done
-          done
-          scripts/image-check.sh "$IMAGE" "docker.io/metacensus/$IMAGE@$DIGEST"
+        run: scripts/image-readback.sh "$IMAGE" "$DIGEST" "$TAG" $CONTENT_TAG
 
   module:
     name: Module

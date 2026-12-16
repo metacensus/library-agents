@@ -67,7 +67,8 @@ Each semver tag publishes the module and the four images at that version. A tag 
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
-- Each image's provenance is signed by the release run: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
+- Each image's provenance is signed by the run that pushed it: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
+- A HIGH or CRITICAL finding with a fix on the content tag is fixed by editing `lib/sandbox/v1/Dockerfile`, which mints a new content tag. One on the latest release's `sandbox-base` is fixed by the daily rebuild, which pushes that release's Dockerfile, built cold, as `<tag>-<YYYYMMDD>` and opens an issue here naming its digest.
 
 ## Threat model
 

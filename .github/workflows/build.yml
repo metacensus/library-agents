@@ -130,17 +130,18 @@ jobs:
           platforms: arm64
           image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # QEMU's arm64 layers are slow to rebuild, so they are cached, but under a
+      # scope a day: no scan sees an apk upgrade layer older than that.
+      - id: day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: false
-          # QEMU's arm64 layers are slow to rebuild. The weekly run builds cold,
-          # so the images take fresh packages.
-          cache-to: type=gha,scope=${{ matrix.image }},mode=max
-          cache-from: type=gha,scope=${{ matrix.image }}
-          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-to: type=gha,scope=${{ matrix.image }}-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ steps.day.outputs.day }}
       # Same builder, so this reuses the amd64 layers built above.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -153,16 +154,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-check.sh "$IMAGE" "$IMAGE:ci"
-      # Version and checksum match metacensus/skills' image-scan.yml, at the SHA
-      # image-scan.yml calls; bump them together.
       - name: Fail on a HIGH or CRITICAL finding with a fix
         env:
           IMAGE: ${{ matrix.image }}
-          TRIVY_VERSION: 0.76.2
-          TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-        run: |
-          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archive"
-          echo "$TRIVY_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" trivy
-          "$RUNNER_TEMP/trivy" image --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:ci"
+        run: scripts/image-scan.sh "$IMAGE:ci"

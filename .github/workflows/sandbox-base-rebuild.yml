@@ -1,0 +1,129 @@
+name: sandbox-base rebuild
+
+# Consumers build on a release's sandbox-base, so its Alpine fixes ship without a release.
+on:
+  schedule:
+    - cron: "11 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sandbox-base-rebuild
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan the latest release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.scan.outputs.release }}
+      dirty: ${{ steps.scan.outputs.dirty }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A rebuild supersedes the release's own tag, so the newest is scanned.
+      - id: scan
+        run: |
+          release=$(scripts/latest-release.sh)
+          tag=$(curl -fsS "https://hub.docker.com/v2/namespaces/metacensus/repositories/sandbox-base/tags?name=$release-&page_size=100" \
+            | jq -r --arg r "$release" '[.results[].name | select(startswith($r + "-") and (ltrimstr($r + "-") | test("^[0-9]{8}$")))] | max // $r')
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$tag"; then
+            echo dirty=false >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            [ "$rc" = 3 ] || exit "$rc"
+            echo dirty=true >> "$GITHUB_OUTPUT"
+          fi
+
+  rebuild:
+    name: Rebuild ${{ needs.scan.outputs.release }}
+    needs: scan
+    if: needs.scan.outputs.dirty == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scan.outputs.release }}
+          path: release
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
+        with:
+          username: metacensus
+      - id: tag
+        env:
+          RELEASE: ${{ needs.scan.outputs.release }}
+        run: |
+          tag="$RELEASE-$(date -u +%Y%m%d)"
+          if docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$tag" >/dev/null 2>&1; then
+            echo "sandbox-base:$tag exists, and a tag is never pushed twice" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: release/lib/sandbox/v1
+          file: release/lib/sandbox/v1/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          no-cache: true
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: docker.io/metacensus/sandbox-base:${{ steps.tag.outputs.tag }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/metacensus/sandbox-base
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+      - name: Read the push back
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: scripts/image-readback.sh sandbox-base "$DIGEST" "$TAG"
+      - name: Fail on a HIGH or CRITICAL finding with a fix
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: scripts/image-scan.sh "docker.io/metacensus/sandbox-base@$DIGEST"
+
+  report:
+    name: Open an issue
+    needs: [scan, rebuild]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.scan.outputs.release }}
+          REF: docker.io/metacensus/sandbox-base:${{ needs.rebuild.outputs.tag }}@${{ needs.rebuild.outputs.digest }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create -R "$REPO" \
+            --title "sandbox-base rebuilt for $RELEASE with Alpine's fixes" \
+            --body "\`$REF\` is \`$RELEASE\`'s \`lib/sandbox/v1\`, built cold after a HIGH or CRITICAL finding with a fix. An image that builds on $RELEASE's \`sandbox-base\` takes the fixes by pinning this digest. Built by $RUN."

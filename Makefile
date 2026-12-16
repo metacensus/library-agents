@@ -10,7 +10,7 @@ endif
 TOOL_PATH := PATH="$(CURDIR)/.bin:$$PATH"
 GO_SRC = $(shell git ls-files '*.go' | grep -v '^gen/')
 
-SANDBOX_IMAGE := $(shell sed -n 's/^[[:space:]]*sandboxImage *= *"\([^"]*\)"/\1/p' lib/sandbox/v1/types.go)
+SANDBOX_IMAGE := $(shell scripts/sandbox-image.sh)
 ifeq ($(SANDBOX_IMAGE),)
 $(error could not read sandboxImage from lib/sandbox/v1/types.go)
 endif

@@ -12,5 +12,6 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -o /bin/worker ./cmd/workers/infra
 
 FROM alpine:3.25
+RUN apk upgrade --no-cache
 COPY --from=buildstage /bin/worker /bin/worker
 ENTRYPOINT ["/bin/worker"]
