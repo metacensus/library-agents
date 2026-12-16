@@ -81,7 +81,7 @@ func (op Operant[C, O]) validate() error {
 // fill sets every message field, and gives every list one element and every
 // map one entry under its key's zero value, each message type once on a path:
 // a template that fails over it names a field the Charter lacks, never a nil
-// or empty one.
+// or empty one, but for an index with a literal key.
 func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protoreflect.Message {
 	name := m.Descriptor().FullName()
 	path[name] = true
