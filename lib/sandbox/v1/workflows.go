@@ -35,6 +35,7 @@ const (
 	typesChange    = "sandbox-types"
 	specChange     = "sandbox-type-spec"
 	answersChange  = "holder-signals"
+	teardownChange = "pods-gone-first"
 )
 
 // TaskQueue is where a sandbox's sidecar polls for tool calls.
@@ -205,11 +206,28 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 
 	// Nothing is in flight by now: any lease has been expired for the whole
 	// grace period. Its pods' termination grace period covers the sidecar.
+	// The pods go first, and the rest, its policies among them, only once
+	// they are gone, so a sealed sandbox stays sealed while it stops. A run
+	// that deleted before teardownChange deletes all at once.
+	first, rest := splitPods(resources)
+	if len(first) == 0 || len(rest) == 0 || workflow.GetVersion(ctx, teardownChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		first, rest = resources, nil
+	}
 	// Started first so denying queued requests cannot delay it.
-	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: resources},
+	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: first},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
 	p.denyQueued(ctx, reason)
 	_, deleteErr := deleted.Get(ctx)
+	if deleteErr == nil && len(rest) > 0 {
+		deleteErr = deleteOnceGone(ctx, first, rest)
+	}
+	if deleteErr != nil && len(rest) > 0 {
+		var kept []string
+		for _, r := range rest {
+			kept = append(kept, r.GetKind()+"/"+r.GetName())
+		}
+		workflow.GetLogger(ctx).Error("policies and Service kept while a pod may still run", "sandbox", p.input.GetSandboxId(), "kept", kept, "error", deleteErr)
+	}
 	p.denyQueued(ctx, reason)
 	if err == nil {
 		return deleteErr
@@ -217,6 +235,31 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 	if deleteErr != nil {
 		workflow.GetLogger(ctx).Error("pod not deleted", "sandbox", p.input.GetSandboxId(), "error", deleteErr)
 	}
+	return err
+}
+
+func splitPods(resources []*kubev1.ResourceIdentifier) (pods, rest []*kubev1.ResourceIdentifier) {
+	for _, r := range resources {
+		if r.GetApiVersion() == "v1" && r.GetKind() == "Pod" {
+			pods = append(pods, r)
+		} else {
+			rest = append(rest, r)
+		}
+	}
+	return pods, rest
+}
+
+func deleteOnceGone(ctx workflow.Context, deleted, rest []*kubev1.ResourceIdentifier) error {
+	// Gone fails until each is gone; the retry policy is the wait.
+	_, err := kubev1.Gone(ctx, &kubev1.GoneInput{Resources: deleted},
+		kubev1.NewGoneActivityOptions().WithTaskQueue(infraQueue).
+			WithScheduleToCloseTimeout(podTimeout).
+			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
+	if err != nil {
+		return err
+	}
+	_, err = kubev1.Delete(ctx, &kubev1.DeleteInput{Resources: rest},
+		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
 	return err
 }
 

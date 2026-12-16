@@ -39,17 +39,23 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
-// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default.
+// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default. <NAME>
+// is the name upper-cased with "-" as "_", and no two names share one.
 //
 // A type is safe to drop only once the orchestrator has continued as new past
-// the deploy, and every sandbox it started before then has ended.
+// sandbox-type-spec, and every sandbox it started before then has ended.
 func parseTypes(list string) (map[string]sandboxType, error) {
 	types := map[string]sandboxType{}
+	names := map[string]string{}
 	for _, name := range strings.Split(list, ",") {
 		name = strings.TrimSpace(name)
+		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		if other, ok := names[key]; ok && other != name {
+			return nil, fmt.Errorf("SANDBOX_TYPES: %q and %q both read %s_*", other, name, key)
+		}
+		names[key] = name
 		typ, ok := builtinTypes[name]
 		if !ok {
-			key := "SANDBOX_TYPE_" + strings.ToUpper(name)
 			typ = sandboxType{chart: cmp.Or(os.Getenv(key+"_CHART"), defaultChart), image: os.Getenv(key + "_IMAGE"), sidecarImage: os.Getenv(key + "_SIDECAR_IMAGE")}
 			if typ.image == "" {
 				return nil, fmt.Errorf("SANDBOX_TYPES: %q is not built in and %s_IMAGE is unset", name, key)

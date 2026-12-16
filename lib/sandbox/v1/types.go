@@ -39,8 +39,8 @@ const (
 
 	// microVMRuntimeClass runs a microVM's sandbox pod, not its sidecar's.
 	microVMRuntimeClass = "kata-fc"
-	// microVMExecdPort is the one port a microVM's sidecar reaches its sandbox at.
-	microVMExecdPort = 7070
+	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
+	podExecdPort = 7070
 
 	// defaultType is the type an unset name asks for, and defaultChart the
 	// chart a configured type renders unless it names one.
@@ -65,7 +65,8 @@ func typeOf(spec *pb.TypeSpec) sandboxType {
 
 var chartSpecs = map[string]map[string]any{
 	defaultChart: {"execdAddress": containerExecdAddress},
-	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": microVMExecdPort},
+	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": podExecdPort},
+	"sealed":     {"execdPort": podExecdPort},
 }
 
 var builtinTypes = map[string]sandboxType{

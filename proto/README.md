@@ -3100,8 +3100,7 @@ go_name: State</pre></td>
 ### sandbox.v1.TypeSpec
 
 <pre>
-TypeSpec is a sandbox type: its chart in helm/, the image its sandbox runs,
-and the image its sidecar runs, the worker's sidecar image if empty.
+TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's.
 </pre>
 
 <table>

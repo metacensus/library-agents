@@ -144,7 +144,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		if typ.Image == "" {
 			return 1, fmt.Errorf("sandbox type %q has no image", typ.Name)
 		}
-		key := "SANDBOX_TYPE_" + strings.ToUpper(typ.Name)
+		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(typ.Name, "-", "_"))
 		if err := errors.Join(os.Setenv(key+"_IMAGE", typ.Image), os.Setenv(key+"_CHART", typ.Chart), os.Setenv(key+"_SIDECAR_IMAGE", typ.SidecarImage)); err != nil {
 			return 1, err
 		}
