@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Rebuild as if each scan had found a fixable finding
+        description: Rebuild as if each scan had found a fixable finding; a second run on the same UTC day fails at the existing tag
         type: boolean
         default: false
 
@@ -36,29 +36,38 @@ jobs:
         env:
           FORCE: ${{ inputs.force }}
         run: |
+          set -o pipefail
           releases=$(scripts/latest-releases.sh)
           dirty='[]'
+          failed=
           for release in $releases; do
             tag=$(curl -fsS "https://hub.docker.com/v2/namespaces/metacensus/repositories/sandbox-base/tags?name=$release-&page_size=100" \
-              | jq -r --arg r "$release" '[.results[].name | select(startswith($r + "-") and (ltrimstr($r + "-") | test("^[0-9]{8}$")))] | max // $r')
+              | jq -r --arg r "$release" '[.results[].name | select(startswith($r + "-") and (ltrimstr($r + "-") | test("^[0-9]{8}$")))] | max // $r') \
+              || { echo "::error::could not list $release's tags"; failed=1; continue; }
             echo "### sandbox-base:$tag" >> "$GITHUB_STEP_SUMMARY"
             if scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$tag" "$RUNNER_TEMP/findings.md"; then
               echo "No HIGH or CRITICAL finding with a fix." >> "$GITHUB_STEP_SUMMARY"
               [ "$FORCE" = true ] || continue
             else
               rc=$?
-              [ "$rc" = 3 ] || exit "$rc"
+              if [ "$rc" != 3 ]; then
+                echo "::error::scanning sandbox-base:$tag failed ($rc)"
+                failed=1
+                continue
+              fi
               cat "$RUNNER_TEMP/findings.md" >> "$GITHUB_STEP_SUMMARY"
             fi
             dirty=$(jq -c --arg r "$release" --arg t "$tag" --rawfile f "$RUNNER_TEMP/findings.md" '. + [{release: $r, scanned: $t, findings: $f}]' <<<"$dirty")
           done
           echo "dirty=$dirty" >> "$GITHUB_OUTPUT"
+          [ -z "$failed" ]
 
   # Builds cold at the release's commit, and pushes only an image that scans clean.
   rebuild:
     name: Rebuild ${{ matrix.release }}
     needs: scan
-    if: needs.scan.outputs.dirty != '[]'
+    # A release that scanned dirty rebuilds even when another's scan failed.
+    if: ${{ !cancelled() && needs.scan.outputs.dirty != '' && needs.scan.outputs.dirty != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Docker Hub's OIDC connection admits this environment.
@@ -101,6 +110,7 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git -C release rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: release/lib/sandbox/v1
@@ -126,14 +136,14 @@ jobs:
             cat "$RUNNER_TEMP/findings.md" >> "$GITHUB_STEP_SUMMARY"
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
-      - name: Open an issue, once, for the Dockerfile edit a clean image needs
+      - name: Open an issue, once, for the release a clean image needs
         if: steps.clean.outputs.clean == 'false'
         run: |
-          title="sandbox-base $RELEASE needs a Dockerfile edit"
+          title="sandbox-base $RELEASE: edit the Dockerfile and cut a release"
           open=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json title --jq '.[].title')
           if ! grep -qxF "$title" <<<"$open"; then
             {
-              echo "A cold rebuild of \`$RELEASE\`'s \`lib/sandbox/v1\` still has HIGH or CRITICAL findings with a fix, so nothing was pushed. Found by $RUN."
+              echo "A cold rebuild of \`$RELEASE\`'s \`lib/sandbox/v1\` still has HIGH or CRITICAL findings with a fix, so nothing was pushed; edit the Dockerfile and cut a release. Found by $RUN."
               echo
               cat "$RUNNER_TEMP/findings.md"
             } | gh issue create -R "$REPO" --title "$title" --body-file -
@@ -154,6 +164,10 @@ jobs:
           sbom: true
           provenance: mode=max
           tags: docker.io/metacensus/sandbox-base:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.tag.outputs.tag }}
+            org.opencontainers.image.revision=${{ steps.tag.outputs.revision }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: docker.io/metacensus/sandbox-base
