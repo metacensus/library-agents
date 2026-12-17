@@ -122,6 +122,70 @@ func (Mode) EnumDescriptor() ([]byte, []int) {
 	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{1}
 }
 
+// DenyCause is why a holder was denied; unset is a deny sent before causes.
+type DenyCause int32
+
+const (
+	DenyCause_DENY_CAUSE_UNSPECIFIED DenyCause = 0
+	// The sealed sandbox's probe got out, so it was torn down.
+	DenyCause_DENY_CAUSE_NOT_SEALED DenyCause = 1
+	// The sandboxes worker serves no such type.
+	DenyCause_DENY_CAUSE_TYPE_NOT_SERVED DenyCause = 2
+	// The sandbox stopped serving.
+	DenyCause_DENY_CAUSE_SANDBOX_CLOSED DenyCause = 3
+	// The sandbox failed to start.
+	DenyCause_DENY_CAUSE_START_FAILED DenyCause = 4
+	// Another holder's lease is live.
+	DenyCause_DENY_CAUSE_LEASED DenyCause = 5
+)
+
+// Enum value maps for DenyCause.
+var (
+	DenyCause_name = map[int32]string{
+		0: "DENY_CAUSE_UNSPECIFIED",
+		1: "DENY_CAUSE_NOT_SEALED",
+		2: "DENY_CAUSE_TYPE_NOT_SERVED",
+		3: "DENY_CAUSE_SANDBOX_CLOSED",
+		4: "DENY_CAUSE_START_FAILED",
+		5: "DENY_CAUSE_LEASED",
+	}
+	DenyCause_value = map[string]int32{
+		"DENY_CAUSE_UNSPECIFIED":     0,
+		"DENY_CAUSE_NOT_SEALED":      1,
+		"DENY_CAUSE_TYPE_NOT_SERVED": 2,
+		"DENY_CAUSE_SANDBOX_CLOSED":  3,
+		"DENY_CAUSE_START_FAILED":    4,
+		"DENY_CAUSE_LEASED":          5,
+	}
+)
+
+func (x DenyCause) Enum() *DenyCause {
+	p := new(DenyCause)
+	*p = x
+	return p
+}
+
+func (x DenyCause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DenyCause) Descriptor() protoreflect.EnumDescriptor {
+	return file_sandbox_v1_sandbox_proto_enumTypes[2].Descriptor()
+}
+
+func (DenyCause) Type() protoreflect.EnumType {
+	return &file_sandbox_v1_sandbox_proto_enumTypes[2]
+}
+
+func (x DenyCause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DenyCause.Descriptor instead.
+func (DenyCause) EnumDescriptor() ([]byte, []int) {
+	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{2}
+}
+
 type Identity struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WorkflowId    string                 `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
@@ -623,6 +687,7 @@ func (x *SandboxLeaseGrantInput) GetLease() *Lease {
 type SandboxLeaseDenyInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	Cause         DenyCause              `protobuf:"varint,2,opt,name=cause,proto3,enum=sandbox.v1.DenyCause" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -662,6 +727,13 @@ func (x *SandboxLeaseDenyInput) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *SandboxLeaseDenyInput) GetCause() DenyCause {
+	if x != nil {
+		return x.Cause
+	}
+	return DenyCause_DENY_CAUSE_UNSPECIFIED
 }
 
 type GetLeaseOutput struct {
@@ -792,9 +864,10 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\"A\n" +
 	"\x16SandboxLeaseGrantInput\x12'\n" +
-	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"/\n" +
+	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"\\\n" +
 	"\x15SandboxLeaseDenyInput\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"9\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12+\n" +
+	"\x05cause\x18\x02 \x01(\x0e2\x15.sandbox.v1.DenyCauseR\x05cause\"9\n" +
 	"\x0eGetLeaseOutput\x12'\n" +
 	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"<\n" +
 	"\x0fGetLeasesOutput\x12)\n" +
@@ -806,7 +879,14 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tMODE_READ\x10\x01\x12\x0e\n" +
 	"\n" +
-	"MODE_WRITE\x10\x022\xd6\b\n" +
+	"MODE_WRITE\x10\x02*\xb5\x01\n" +
+	"\tDenyCause\x12\x1a\n" +
+	"\x16DENY_CAUSE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15DENY_CAUSE_NOT_SEALED\x10\x01\x12\x1e\n" +
+	"\x1aDENY_CAUSE_TYPE_NOT_SERVED\x10\x02\x12\x1d\n" +
+	"\x19DENY_CAUSE_SANDBOX_CLOSED\x10\x03\x12\x1b\n" +
+	"\x17DENY_CAUSE_START_FAILED\x10\x04\x12\x15\n" +
+	"\x11DENY_CAUSE_LEASED\x10\x052\xd6\b\n" +
 	"\tSandboxes\x12\x84\x01\n" +
 	"\x13SandboxOrchestrator\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"=\x8a\xc4\x039\x12\t\n" +
 	"\aRequest*\tsandboxesr\x1esandbox.v1.SandboxOrchestrator\xa0\x01\x02\x12\x9a\x01\n" +
@@ -846,68 +926,70 @@ func file_sandbox_v1_sandbox_proto_rawDescGZIP() []byte {
 	return file_sandbox_v1_sandbox_proto_rawDescData
 }
 
-var file_sandbox_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_sandbox_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_sandbox_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_sandbox_v1_sandbox_proto_goTypes = []any{
 	(Kind)(0),                      // 0: sandbox.v1.Kind
 	(Mode)(0),                      // 1: sandbox.v1.Mode
-	(*Identity)(nil),               // 2: sandbox.v1.Identity
-	(*Lease)(nil),                  // 3: sandbox.v1.Lease
-	(*SandboxInput)(nil),           // 4: sandbox.v1.SandboxInput
-	(*TypeSpec)(nil),               // 5: sandbox.v1.TypeSpec
-	(*RequestInput)(nil),           // 6: sandbox.v1.RequestInput
-	(*LeaseRequestInput)(nil),      // 7: sandbox.v1.LeaseRequestInput
-	(*LeaseReleaseInput)(nil),      // 8: sandbox.v1.LeaseReleaseInput
-	(*SandboxAssignInput)(nil),     // 9: sandbox.v1.SandboxAssignInput
-	(*SandboxLeaseGrantInput)(nil), // 10: sandbox.v1.SandboxLeaseGrantInput
-	(*SandboxLeaseDenyInput)(nil),  // 11: sandbox.v1.SandboxLeaseDenyInput
-	(*GetLeaseOutput)(nil),         // 12: sandbox.v1.GetLeaseOutput
-	(*GetLeasesOutput)(nil),        // 13: sandbox.v1.GetLeasesOutput
-	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),    // 15: google.protobuf.Duration
-	(*emptypb.Empty)(nil),          // 16: google.protobuf.Empty
+	(DenyCause)(0),                 // 2: sandbox.v1.DenyCause
+	(*Identity)(nil),               // 3: sandbox.v1.Identity
+	(*Lease)(nil),                  // 4: sandbox.v1.Lease
+	(*SandboxInput)(nil),           // 5: sandbox.v1.SandboxInput
+	(*TypeSpec)(nil),               // 6: sandbox.v1.TypeSpec
+	(*RequestInput)(nil),           // 7: sandbox.v1.RequestInput
+	(*LeaseRequestInput)(nil),      // 8: sandbox.v1.LeaseRequestInput
+	(*LeaseReleaseInput)(nil),      // 9: sandbox.v1.LeaseReleaseInput
+	(*SandboxAssignInput)(nil),     // 10: sandbox.v1.SandboxAssignInput
+	(*SandboxLeaseGrantInput)(nil), // 11: sandbox.v1.SandboxLeaseGrantInput
+	(*SandboxLeaseDenyInput)(nil),  // 12: sandbox.v1.SandboxLeaseDenyInput
+	(*GetLeaseOutput)(nil),         // 13: sandbox.v1.GetLeaseOutput
+	(*GetLeasesOutput)(nil),        // 14: sandbox.v1.GetLeasesOutput
+	(*timestamppb.Timestamp)(nil),  // 15: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),    // 16: google.protobuf.Duration
+	(*emptypb.Empty)(nil),          // 17: google.protobuf.Empty
 }
 var file_sandbox_v1_sandbox_proto_depIdxs = []int32{
-	2,  // 0: sandbox.v1.Lease.owner:type_name -> sandbox.v1.Identity
-	14, // 1: sandbox.v1.Lease.expiry:type_name -> google.protobuf.Timestamp
-	15, // 2: sandbox.v1.Lease.renew_before:type_name -> google.protobuf.Duration
+	3,  // 0: sandbox.v1.Lease.owner:type_name -> sandbox.v1.Identity
+	15, // 1: sandbox.v1.Lease.expiry:type_name -> google.protobuf.Timestamp
+	16, // 2: sandbox.v1.Lease.renew_before:type_name -> google.protobuf.Duration
 	1,  // 3: sandbox.v1.Lease.mode:type_name -> sandbox.v1.Mode
-	5,  // 4: sandbox.v1.SandboxInput.spec:type_name -> sandbox.v1.TypeSpec
-	2,  // 5: sandbox.v1.RequestInput.requester:type_name -> sandbox.v1.Identity
+	6,  // 4: sandbox.v1.SandboxInput.spec:type_name -> sandbox.v1.TypeSpec
+	3,  // 5: sandbox.v1.RequestInput.requester:type_name -> sandbox.v1.Identity
 	0,  // 6: sandbox.v1.RequestInput.kind:type_name -> sandbox.v1.Kind
-	2,  // 7: sandbox.v1.LeaseRequestInput.requester:type_name -> sandbox.v1.Identity
+	3,  // 7: sandbox.v1.LeaseRequestInput.requester:type_name -> sandbox.v1.Identity
 	1,  // 8: sandbox.v1.LeaseRequestInput.mode:type_name -> sandbox.v1.Mode
-	2,  // 9: sandbox.v1.LeaseReleaseInput.requester:type_name -> sandbox.v1.Identity
-	3,  // 10: sandbox.v1.SandboxLeaseGrantInput.lease:type_name -> sandbox.v1.Lease
-	3,  // 11: sandbox.v1.GetLeaseOutput.lease:type_name -> sandbox.v1.Lease
-	3,  // 12: sandbox.v1.GetLeasesOutput.leases:type_name -> sandbox.v1.Lease
-	16, // 13: sandbox.v1.Sandboxes.SandboxOrchestrator:input_type -> google.protobuf.Empty
-	4,  // 14: sandbox.v1.Sandboxes.Sandbox:input_type -> sandbox.v1.SandboxInput
-	4,  // 15: sandbox.v1.Sandboxes.ReadWriteSandbox:input_type -> sandbox.v1.SandboxInput
-	6,  // 16: sandbox.v1.Sandboxes.Request:input_type -> sandbox.v1.RequestInput
-	7,  // 17: sandbox.v1.Sandboxes.LeaseRequest:input_type -> sandbox.v1.LeaseRequestInput
-	8,  // 18: sandbox.v1.Sandboxes.LeaseRelease:input_type -> sandbox.v1.LeaseReleaseInput
-	9,  // 19: sandbox.v1.Sandboxes.SandboxAssign:input_type -> sandbox.v1.SandboxAssignInput
-	10, // 20: sandbox.v1.Sandboxes.SandboxLeaseGrant:input_type -> sandbox.v1.SandboxLeaseGrantInput
-	11, // 21: sandbox.v1.Sandboxes.SandboxLeaseDeny:input_type -> sandbox.v1.SandboxLeaseDenyInput
-	16, // 22: sandbox.v1.Sandboxes.GetLease:input_type -> google.protobuf.Empty
-	16, // 23: sandbox.v1.Sandboxes.GetLeases:input_type -> google.protobuf.Empty
-	16, // 24: sandbox.v1.Sandboxes.SandboxOrchestrator:output_type -> google.protobuf.Empty
-	16, // 25: sandbox.v1.Sandboxes.Sandbox:output_type -> google.protobuf.Empty
-	16, // 26: sandbox.v1.Sandboxes.ReadWriteSandbox:output_type -> google.protobuf.Empty
-	16, // 27: sandbox.v1.Sandboxes.Request:output_type -> google.protobuf.Empty
-	16, // 28: sandbox.v1.Sandboxes.LeaseRequest:output_type -> google.protobuf.Empty
-	16, // 29: sandbox.v1.Sandboxes.LeaseRelease:output_type -> google.protobuf.Empty
-	16, // 30: sandbox.v1.Sandboxes.SandboxAssign:output_type -> google.protobuf.Empty
-	16, // 31: sandbox.v1.Sandboxes.SandboxLeaseGrant:output_type -> google.protobuf.Empty
-	16, // 32: sandbox.v1.Sandboxes.SandboxLeaseDeny:output_type -> google.protobuf.Empty
-	12, // 33: sandbox.v1.Sandboxes.GetLease:output_type -> sandbox.v1.GetLeaseOutput
-	13, // 34: sandbox.v1.Sandboxes.GetLeases:output_type -> sandbox.v1.GetLeasesOutput
-	24, // [24:35] is the sub-list for method output_type
-	13, // [13:24] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	3,  // 9: sandbox.v1.LeaseReleaseInput.requester:type_name -> sandbox.v1.Identity
+	4,  // 10: sandbox.v1.SandboxLeaseGrantInput.lease:type_name -> sandbox.v1.Lease
+	2,  // 11: sandbox.v1.SandboxLeaseDenyInput.cause:type_name -> sandbox.v1.DenyCause
+	4,  // 12: sandbox.v1.GetLeaseOutput.lease:type_name -> sandbox.v1.Lease
+	4,  // 13: sandbox.v1.GetLeasesOutput.leases:type_name -> sandbox.v1.Lease
+	17, // 14: sandbox.v1.Sandboxes.SandboxOrchestrator:input_type -> google.protobuf.Empty
+	5,  // 15: sandbox.v1.Sandboxes.Sandbox:input_type -> sandbox.v1.SandboxInput
+	5,  // 16: sandbox.v1.Sandboxes.ReadWriteSandbox:input_type -> sandbox.v1.SandboxInput
+	7,  // 17: sandbox.v1.Sandboxes.Request:input_type -> sandbox.v1.RequestInput
+	8,  // 18: sandbox.v1.Sandboxes.LeaseRequest:input_type -> sandbox.v1.LeaseRequestInput
+	9,  // 19: sandbox.v1.Sandboxes.LeaseRelease:input_type -> sandbox.v1.LeaseReleaseInput
+	10, // 20: sandbox.v1.Sandboxes.SandboxAssign:input_type -> sandbox.v1.SandboxAssignInput
+	11, // 21: sandbox.v1.Sandboxes.SandboxLeaseGrant:input_type -> sandbox.v1.SandboxLeaseGrantInput
+	12, // 22: sandbox.v1.Sandboxes.SandboxLeaseDeny:input_type -> sandbox.v1.SandboxLeaseDenyInput
+	17, // 23: sandbox.v1.Sandboxes.GetLease:input_type -> google.protobuf.Empty
+	17, // 24: sandbox.v1.Sandboxes.GetLeases:input_type -> google.protobuf.Empty
+	17, // 25: sandbox.v1.Sandboxes.SandboxOrchestrator:output_type -> google.protobuf.Empty
+	17, // 26: sandbox.v1.Sandboxes.Sandbox:output_type -> google.protobuf.Empty
+	17, // 27: sandbox.v1.Sandboxes.ReadWriteSandbox:output_type -> google.protobuf.Empty
+	17, // 28: sandbox.v1.Sandboxes.Request:output_type -> google.protobuf.Empty
+	17, // 29: sandbox.v1.Sandboxes.LeaseRequest:output_type -> google.protobuf.Empty
+	17, // 30: sandbox.v1.Sandboxes.LeaseRelease:output_type -> google.protobuf.Empty
+	17, // 31: sandbox.v1.Sandboxes.SandboxAssign:output_type -> google.protobuf.Empty
+	17, // 32: sandbox.v1.Sandboxes.SandboxLeaseGrant:output_type -> google.protobuf.Empty
+	17, // 33: sandbox.v1.Sandboxes.SandboxLeaseDeny:output_type -> google.protobuf.Empty
+	13, // 34: sandbox.v1.Sandboxes.GetLease:output_type -> sandbox.v1.GetLeaseOutput
+	14, // 35: sandbox.v1.Sandboxes.GetLeases:output_type -> sandbox.v1.GetLeasesOutput
+	25, // [25:36] is the sub-list for method output_type
+	14, // [14:25] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_sandbox_v1_sandbox_proto_init() }
@@ -920,7 +1002,7 @@ func file_sandbox_v1_sandbox_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_v1_sandbox_proto_rawDesc), len(file_sandbox_v1_sandbox_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,

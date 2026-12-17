@@ -159,8 +159,9 @@ func TestOperant_Workflow(t *testing.T) {
 		resume  *operantv1.Resume
 		// oldVersion runs as a run past its first lease before release-on-finish.
 		oldVersion bool
-		leaseFor   time.Duration // each grant's term; 25h, past a day asleep, when unset
-		assign     string        // the orchestrator's answer: "deny", "none", or the sandbox
+		leaseFor   time.Duration                    // each grant's term; 25h, past a day asleep, when unset
+		assign     string                           // the orchestrator's answer: "none", or the sandbox
+		deny       *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
 		unansweredAt int
 		replies      []*agentv1.CallModelOutput
@@ -182,6 +183,7 @@ func TestOperant_Workflow(t *testing.T) {
 		wantSteps   []string
 		wantResume  func(*testing.T, *operantv1.Resume)
 		wantErrType string
+		wantDenied  LeaseDenied
 		wantCancel  bool
 	}{
 		{
@@ -556,9 +558,40 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType: "BadCharter",
 		},
 		{
-			name:        "error - a denied request fails the Operant",
-			assign:      "deny",
+			name:        "error - a sealed sandbox that leaked fails the Operant as not sealed",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED, Reason: "sandbox not sealed: tcp 1.1.1.1:443 got out"},
 			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED, Message: "sandbox not sealed: tcp 1.1.1.1:443 got out"},
+		},
+		{
+			name:        "error - a type not served fails the Operant as type not served",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Reason: "type not served"},
+			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Message: "type not served"},
+		},
+		{
+			name:        "error - a closed sandbox fails the Operant as sandbox closed",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"},
+			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Message: "sandbox closed"},
+		},
+		{
+			name:        "error - a failed start fails the Operant as start failed",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED, Reason: "pod never ready"},
+			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED, Message: "pod never ready"},
+		},
+		{
+			name:        "error - a live lease elsewhere fails the Operant as leased",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased to another holder"},
+			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Message: "leased to another holder"},
+		},
+		{
+			name:        "error - a deny sent before causes fails the Operant with its cause unspecified",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Reason: "type not served"},
+			wantErrType: "SandboxLeaseDenied",
+			wantDenied:  LeaseDenied{Message: "type not served"},
 		},
 		{
 			name:        "error - no sandbox assigned in time",
@@ -667,10 +700,10 @@ func TestOperant_Workflow(t *testing.T) {
 				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != sandboxv1.Kind_KIND_UNSPECIFIED {
 					t.Errorf("requested %v", req)
 				}
-				switch tt.assign {
-				case "deny":
-					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{Reason: "type not served"})
-				case "":
+				switch {
+				case tt.deny != nil:
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, tt.deny)
+				case tt.assign == "":
 					env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: current})
 				}
 				return nil
@@ -777,6 +810,20 @@ func TestOperant_Workflow(t *testing.T) {
 				var app *temporal.ApplicationError
 				if !errors.As(err, &app) || app.Type() != tt.wantErrType {
 					t.Fatalf("want error type %q, got %v", tt.wantErrType, err)
+				}
+				// What the Operant's caller decodes, after the error crosses the wire.
+				converter := temporal.GetDefaultFailureConverter()
+				if !errors.As(converter.FailureToError(converter.ErrorToFailure(app)), &app) {
+					t.Fatalf("got no ApplicationError back from %v", app)
+				}
+				var denied LeaseDenied
+				if app.HasDetails() {
+					if err := app.Details(&denied); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if denied != tt.wantDenied {
+					t.Errorf("got details %+v, want %+v", denied, tt.wantDenied)
 				}
 				return
 			case tt.wantCancel:

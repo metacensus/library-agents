@@ -54,7 +54,7 @@ A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime.
 - Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
 - Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
 - The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
-- Once its pods are ready, and before any lease, execd tries three ways out from the sandbox pod: a lookup of `kubernetes.default.svc.cluster.local` through the pod's resolver, TCP to the kube API at `KUBERNETES_SERVICE_HOST:KUBERNETES_SERVICE_PORT`, and TCP to `1.1.1.1:443`. Only a timeout, refusal or unreachable network counts as blocked. If any attempt gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`; a holder waiting on it receives `SandboxLeaseDenied`, its reason containing `sandbox not sealed` and naming each attempt that got out. If an attempt fails any other way, or execd cannot run them, the start fails without that type.
+- Once its pods are ready, and before any lease, execd tries three ways out from the sandbox pod: a lookup of `kubernetes.default.svc.cluster.local` through the pod's resolver, TCP to the kube API at `KUBERNETES_SERVICE_HOST:KUBERNETES_SERVICE_PORT`, and TCP to `1.1.1.1:443`. Only a timeout, refusal or unreachable network counts as blocked. If any attempt gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`; a holder waiting on it is denied with cause `DENY_CAUSE_NOT_SEALED`, its message naming each attempt that got out. If an attempt fails any other way, or execd cannot run them, the start fails without that type.
 
 A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
 
@@ -68,6 +68,28 @@ An Operant's definition takes the handle at two points:
 - `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
 
 The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
+
+An Operant denied a sandbox fails with a non-retryable `ApplicationError` of type `SandboxLeaseDenied`, its details an `operant.LeaseDenied`: `Cause`, a `sandboxv1.DenyCause`, and `Message`, the sandbox's reason. Each cause is a `sandboxv1.DenyCause_` constant:
+
+| Cause | Denied because |
+|---|---|
+| `DENY_CAUSE_NOT_SEALED` | the sealed sandbox's probe got out |
+| `DENY_CAUSE_TYPE_NOT_SERVED` | the sandboxes worker serves no such type |
+| `DENY_CAUSE_SANDBOX_CLOSED` | the sandbox stopped serving |
+| `DENY_CAUSE_START_FAILED` | the sandbox failed to start |
+| `DENY_CAUSE_LEASED` | another holder's lease is live |
+| `DENY_CAUSE_UNSPECIFIED` | the sandbox sent no cause |
+
+A worker reads it from the Operant's failure:
+
+```go
+var appErr *temporal.ApplicationError
+var denied operant.LeaseDenied
+if errors.As(err, &appErr) && appErr.Type() == "SandboxLeaseDenied" && appErr.Details(&denied) == nil &&
+	denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED {
+	// report the run as unsealed
+}
+```
 
 ## What an image promises
 

@@ -121,7 +121,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 		}
 	}
 	if !served {
-		deny(ctx, req.GetRequester(), "type not served")
+		deny(ctx, req.GetRequester(), pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
 	}
 	var id string
@@ -202,15 +202,19 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 }
 
 func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
-	reason := "sandbox closed"
+	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
-	if err == nil {
+	var app *temporal.ApplicationError
+	switch {
+	case err == nil:
 		serve(ctx)
-	} else {
-		reason = err.Error()
+	case errors.As(err, &app) && app.Type() == notSealedType:
+		cause, reason = pb.DenyCause_DENY_CAUSE_NOT_SEALED, err.Error()
+	default:
+		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
 	}
 	if len(resources) == 0 {
-		p.denyQueued(ctx, reason)
+		p.denyQueued(ctx, cause, reason)
 		return err
 	}
 
@@ -226,7 +230,7 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 	// Started first so denying queued requests cannot delay it.
 	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: first},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
-	p.denyQueued(ctx, reason)
+	p.denyQueued(ctx, cause, reason)
 	_, deleteErr := deleted.Get(ctx)
 	if deleteErr == nil && len(rest) > 0 {
 		deleteErr = deleteOnceGone(ctx, first, rest)
@@ -238,7 +242,7 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 		}
 		workflow.GetLogger(ctx).Error("policies and Service kept while a pod may still run", "sandbox", p.input.GetSandboxId(), "kept", kept, "error", deleteErr)
 	}
-	p.denyQueued(ctx, reason)
+	p.denyQueued(ctx, cause, reason)
 	if err == nil {
 		return deleteErr
 	}
@@ -331,14 +335,14 @@ func probeSeal(ctx workflow.Context, id string) error {
 	return nil
 }
 
-func (p pod) denyQueued(ctx workflow.Context, reason string) {
+func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string) {
 	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
-		deny(ctx, r.GetRequester(), reason)
+		deny(ctx, r.GetRequester(), cause, reason)
 	}
 }
 
-func deny(ctx workflow.Context, requester *pb.Identity, reason string) {
-	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason}); err != nil {
+func deny(ctx workflow.Context, requester *pb.Identity, cause pb.DenyCause, reason string) {
+	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason, Cause: cause}); err != nil {
 		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)
 	}
 }
@@ -413,7 +417,7 @@ func (s *sandbox) serve(ctx workflow.Context) {
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
-		deny(ctx, requester, "leased to another holder")
+		deny(ctx, requester, pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
 		return
 	}
 	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {

@@ -49,6 +49,13 @@ type Result[O proto.Message] struct {
 	Artifacts []string
 }
 
+// LeaseDenied is the details of a SandboxLeaseDenied error; Cause is
+// unspecified when the sandbox sent none.
+type LeaseDenied struct {
+	Cause   sandboxv1.DenyCause `json:"cause"`
+	Message string              `json:"message"`
+}
+
 // Register panics, as RegisterWorkflow does, on a definition its workflow
 // cannot run: one Validate refuses, a gate that does not parse, or a
 // template naming a field C lacks.

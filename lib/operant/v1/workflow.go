@@ -426,7 +426,8 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 	sel.AddReceive(r.deny, func(c workflow.ReceiveChannel, _ bool) {
 		var in *sandboxv1.SandboxLeaseDenyInput
 		c.ReceiveAsync(&in)
-		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), "SandboxLeaseDenied", nil)
+		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), "SandboxLeaseDenied", nil,
+			LeaseDenied{Cause: in.GetCause(), Message: in.GetReason()})
 	})
 	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
 		// A cancelled run's timer answers its cancellation.

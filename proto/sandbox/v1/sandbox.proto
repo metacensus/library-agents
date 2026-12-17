@@ -109,6 +109,21 @@ enum Mode {
   MODE_WRITE = 2;
 }
 
+// DenyCause is why a holder was denied; unset is a deny sent before causes.
+enum DenyCause {
+  DENY_CAUSE_UNSPECIFIED = 0;
+  // The sealed sandbox's probe got out, so it was torn down.
+  DENY_CAUSE_NOT_SEALED = 1;
+  // The sandboxes worker serves no such type.
+  DENY_CAUSE_TYPE_NOT_SERVED = 2;
+  // The sandbox stopped serving.
+  DENY_CAUSE_SANDBOX_CLOSED = 3;
+  // The sandbox failed to start.
+  DENY_CAUSE_START_FAILED = 4;
+  // Another holder's lease is live.
+  DENY_CAUSE_LEASED = 5;
+}
+
 message Identity {
   string workflow_id = 1;
 }
@@ -173,6 +188,7 @@ message SandboxLeaseGrantInput {
 
 message SandboxLeaseDenyInput {
   string reason = 1;
+  DenyCause cause = 2;
 }
 
 message GetLeaseOutput {

@@ -20,8 +20,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	signal SandboxLeaseGrant(grant: Lease):
 		granted = grant
 
-	signal SandboxLeaseDeny(reason: Reason):
-		denied = reason
+	# Fails the Operant as SandboxLeaseDenied, its details a LeaseDenied.
+	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause):
+		denied = LeaseDenied{cause, message: reason}
 
 	# The last Result, kept while the Agent works again: null until it first stops.
 	query GetResult() -> (Result):
