@@ -486,9 +486,7 @@ SandboxOrchestrator is the singleton that creates sandboxes.
 Sandbox is the sole authority over one sandbox's pods. They are created
 immediately, ownerless, and live until grace past the latest lease, or
 grace past ready if no lease ever arrives. If creation fails it deletes
-whatever it made and fails. A sandbox of chart sealed proves, once ready,
-that a DNS lookup and TCP to a public address both fail, or fails as
-SandboxNotSealed. Its lease is exclusive: once its pods are
+whatever it made and fails. Its lease is exclusive: once its pods are
 ready, a request is granted write when no live lease exists or the
 requester owns it, and denied otherwise.
 </pre>

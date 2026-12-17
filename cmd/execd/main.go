@@ -17,7 +17,12 @@ import (
 func main() {
 	address := flag.String("address", "", "where to listen: unix:PATH or tcp:HOST:PORT")
 	clientUID := flag.Uint("client-uid", 0, "the one UID answered at a unix: address; never root")
+	sealProbe := flag.Bool("seal-probe", false, "try each way out of a sealed sandbox, print a line per attempt, and exit")
 	flag.Parse()
+	if *sealProbe {
+		probeSeal(os.Stdout, sealAttempts(os.Getenv), sealTimeout)
+		return
+	}
 	if *address == "" || *clientUID == 0 {
 		log.Fatal("usage: execd -address ADDRESS -client-uid UID")
 	}

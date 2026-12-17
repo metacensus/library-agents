@@ -48,16 +48,14 @@ func TestSealed(t *testing.T) {
 	containerID := s.Agent(harness.Sh("echo reached"), harness.Done()).SandboxID()
 	control := s.Exec(containerID, "sandbox", probes(temporal, node))
 	refused := refusals(t, "sandbox-"+id, "sandbox-"+id+"-sidecar", "sandbox-"+containerID)
-	probed, controlProbed := sealProbe(t, s, id), sealProbe(t, s, containerID)
-	t.Logf("the sealed sandbox's seal probe printed %q", probed)
+	probed := sealProbe(t, s, id)
 
 	tests := []struct {
 		name  string
 		holds bool
 	}{
 		{"success - its sidecar is Ready and runs a command in it", got == "reached\n" && strings.HasPrefix(status, "[exited 0 ")},
-		{"success - its seal probe ran before its lease, and neither DNS nor TCP got out", strings.Contains(probed, "dns ") && strings.Contains(probed, "tcp ") && !strings.Contains(probed, "dns 0\n") && !strings.Contains(probed, "tcp 0\n")},
-		{"success - a container sandbox runs no seal probe", controlProbed == ""},
+		{"success - its seal probe ran, and cluster DNS, the kube API and a public address were each blocked", strings.Count(probed, ": blocked\n") == 3 && !strings.Contains(probed, ": out\n") && !strings.Contains(probed, ": error ")},
 		{"success - it reaches neither DNS, Temporal, the node nor an outside address", strings.Contains(reached, "dns ") && !strings.Contains(reached, "dns 0\n") && !strings.Contains(reached, "temporal 0\n") && !strings.Contains(reached, "node 0\n") && !strings.Contains(reached, "outside 0\n")},
 		{"success - a container sandbox reaches DNS, Temporal, the node and an outside address by the same probes", strings.Contains(control, "dns 0\n") && strings.Contains(control, "temporal 0\n") && strings.Contains(control, "node 0\n") && strings.Contains(control, "outside 0\n")},
 		{"success - Pod Security restricted admits both its pods", refused["sandbox-"+id] == "" && refused["sandbox-"+id+"-sidecar"] == ""},
@@ -66,7 +64,7 @@ func TestSealed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if !tt.holds {
-				t.Errorf("does not hold: the sealed sandbox's seal probe printed %q and a container sandbox's %q; its command printed %q then %q; dialing Temporal at %q and the node at %q, the sealed sandbox printed %q and a container sandbox %q; restricted refused %q", probed, controlProbed, got, status, temporal, node, reached, control, refused)
+				t.Errorf("does not hold: the sealed sandbox's seal probe printed %q; its command printed %q then %q; dialing Temporal at %q and the node at %q, the sealed sandbox printed %q and a container sandbox %q; restricted refused %q", probed, got, status, temporal, node, reached, control, refused)
 			}
 		})
 	}

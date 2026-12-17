@@ -54,7 +54,7 @@ A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime.
 - Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
 - Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
 - The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
-- Once its pods are ready, and before any lease, the sandbox proves its seal: it tries a DNS lookup, and TCP to `1.1.1.1:443`. If either gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`, `sandbox.NotSealedType`; a holder waiting on it is denied, the denial's reason naming what got out. A probe that cannot run fails it too, plainly.
+- Once its pods are ready, and before any lease, execd tries three ways out from the sandbox pod: a lookup of `kubernetes.default.svc.cluster.local` through the pod's resolver, TCP to the kube API at `KUBERNETES_SERVICE_HOST:KUBERNETES_SERVICE_PORT`, and TCP to `1.1.1.1:443`. Only a timeout, refusal or unreachable network counts as blocked. If any attempt gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`; a holder waiting on it receives `SandboxLeaseDenied`, its reason containing `sandbox not sealed` and naming each attempt that got out. If an attempt fails any other way, or execd cannot run them, the start fails without that type.
 
 A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
 
@@ -72,7 +72,7 @@ The lease is released once the Agent quits or `After` returns nil, and the sandb
 ## What an image promises
 
 - The sidecar's `data` volume outlasts the sidecar's restart.
-- The sidecar image has `/bin/worker` and `/bin/execd`, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
+- The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
 
 ## Using a release

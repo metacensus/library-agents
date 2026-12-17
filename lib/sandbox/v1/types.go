@@ -46,8 +46,9 @@ const (
 	// chart a configured type renders unless it names one.
 	defaultType  = "container"
 	defaultChart = "sandbox"
-	// sealedChart lets its sandbox pod nothing out, which a sandbox proves before any lease.
-	sealedChart = "sealed"
+	sealedChart  = "sealed"
+	// sealedExecd is where chart sealed's init container copies execd.
+	sealedExecd = "/execd/execd"
 )
 
 // sandboxType is a TypeSpec as this worker holds it.
