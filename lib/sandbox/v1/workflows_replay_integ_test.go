@@ -32,7 +32,8 @@ import (
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
 // configured-type's holder leases a type the replayer does not serve, and
-// sealed's a type on chart sealed, recorded before sealChange.
+// sealed's a type on chart sealed. Sandbox/sealed.json was recorded at v0.2.1,
+// before sealChange: the recorder serves no Commands worker for the probe.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")

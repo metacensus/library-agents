@@ -68,6 +68,9 @@ func TestSealed(t *testing.T) {
 			}
 		})
 	}
+	if !t.Failed() {
+		t.Logf("seal probe printed %q", probed)
+	}
 }
 
 // sealProbe returns what the sandbox's first Run printed, as its history

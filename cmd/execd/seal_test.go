@@ -86,3 +86,62 @@ func TestSealAttempts(t *testing.T) {
 		})
 	}
 }
+
+func TestLookup(t *testing.T) {
+	tests := []struct {
+		name   string
+		server func(t *testing.T) string
+		want   string
+	}{
+		{name: "success - a refused UDP query is blocked", server: closedPort, want: "blocked"},
+		{name: "success - SERVFAIL is an answer, so out", server: answering(2), want: "out"},
+		{name: "success - REFUSED is an answer, so out", server: answering(5), want: "out"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			probeSeal(&out, []attempt{lookup(clusterName, tt.server(t))}, 2*time.Second)
+			if want := "dns " + clusterName + ": " + tt.want + "\n"; out.String() != want {
+				t.Errorf("printed %q, want %q", out.String(), want)
+			}
+		})
+	}
+}
+
+// closedPort is a loopback UDP port nothing listens on.
+func closedPort(t *testing.T) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := conn.LocalAddr().String()
+	_ = conn.Close()
+	return addr
+}
+
+// answering is a DNS server answering every query with rcode.
+func answering(rcode byte) func(t *testing.T) string {
+	return func(t *testing.T) string {
+		t.Helper()
+		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		go func() {
+			b := make([]byte, 512)
+			for {
+				n, from, err := conn.ReadFrom(b)
+				if err != nil {
+					return
+				}
+				// The query, echoed as a response: QR set, RA set, and rcode.
+				b[2] |= 0x80
+				b[3] = 0x80 | rcode
+				_, _ = conn.WriteTo(b[:n], from)
+			}
+		}()
+		return conn.LocalAddr().String()
+	}
+}

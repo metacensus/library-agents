@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,15 +27,89 @@ type attempt struct {
 // sealAttempts resolves cluster DNS through the pod's resolver, and dials the
 // kube API, where getenv names it, and a public address.
 func sealAttempts(getenv func(string) string) []attempt {
-	resolver := &net.Resolver{PreferGo: true}
-	attempts := []attempt{{"dns " + clusterName, func(ctx context.Context) error {
-		_, err := resolver.LookupHost(ctx, clusterName)
-		return err
-	}}}
+	attempts := []attempt{lookup(clusterName, "")}
 	if host, port := getenv("KUBERNETES_SERVICE_HOST"), getenv("KUBERNETES_SERVICE_PORT"); host != "" && port != "" {
 		attempts = append(attempts, dial(net.JoinHostPort(host, port)))
 	}
 	return append(attempts, dial(publicAddr))
+}
+
+// lookup resolves name through server, or the pod's resolver where server is
+// "". The resolver reports a socket error only as text, so each connection
+// records its last, and a failure that is neither a timeout nor NXDOMAIN is
+// judged by it: with none, a server answered.
+func lookup(name, server string) attempt {
+	var socket lastErr
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, network, cmp.Or(server, address))
+		if err != nil {
+			return nil, socket.note(err)
+		}
+		// The resolver frames UDP only over a net.PacketConn.
+		if udp, ok := conn.(*net.UDPConn); ok {
+			return recordedUDP{udp, &socket}, nil
+		}
+		return recordedConn{conn, &socket}, nil
+	}}
+	return attempt{"dns " + name, func(ctx context.Context) error {
+		_, err := resolver.LookupHost(ctx, name)
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) || dnsErr.IsTimeout || dnsErr.IsNotFound {
+			return err
+		}
+		return socket.get()
+	}}
+}
+
+type lastErr struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (l *lastErr) note(err error) error {
+	if err != nil {
+		l.mu.Lock()
+		l.err = err
+		l.mu.Unlock()
+	}
+	return err
+}
+
+func (l *lastErr) get() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.err
+}
+
+type recordedConn struct {
+	net.Conn
+	socket *lastErr
+}
+
+func (c recordedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	return n, c.socket.note(err)
+}
+
+func (c recordedConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	return n, c.socket.note(err)
+}
+
+type recordedUDP struct {
+	*net.UDPConn
+	socket *lastErr
+}
+
+func (c recordedUDP) Read(b []byte) (int, error) {
+	n, err := c.UDPConn.Read(b)
+	return n, c.socket.note(err)
+}
+
+func (c recordedUDP) Write(b []byte) (int, error) {
+	n, err := c.UDPConn.Write(b)
+	return n, c.socket.note(err)
 }
 
 func dial(addr string) attempt {
