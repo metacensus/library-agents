@@ -49,6 +49,14 @@ type Result[O proto.Message] struct {
 	Artifacts []string
 }
 
+// LeaseDeniedType is the type of the ApplicationError an Operant denied a sandbox fails with.
+const LeaseDeniedType = "SandboxLeaseDenied"
+
+// LeaseDenied is the details of a SandboxLeaseDenied error.
+type LeaseDenied struct {
+	Cause sandboxv1.DenyCause `json:"cause"`
+}
+
 // Register panics, as RegisterWorkflow does, on a definition its workflow
 // cannot run: one Validate refuses, a gate that does not parse, or a
 // template naming a field C lacks.

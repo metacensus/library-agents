@@ -113,8 +113,8 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			denied := 0
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", denial, mock.Anything).
 				Return(func(_, _, _, _ string, arg any) error {
-					if arg.(*pb.SandboxLeaseDenyInput).GetReason() == "" {
-						t.Error("denied without a reason")
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED {
+						t.Errorf("denied %v, want it type not served", in)
 					}
 					denied++
 					return nil
@@ -273,6 +273,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		beforeSeal          bool
 		wantOwners          []string
 		wantDenied          []string
+		wantCause           pb.DenyCause // the cause every denial in wantDenied carries
 		wantDuration        time.Duration
 		wantErr             bool
 		wantErrType         string
@@ -328,6 +329,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			},
 			wantOwners:   []string{requester},
 			wantDenied:   []string{"agent-2"},
+			wantCause:    pb.DenyCause_DENY_CAUSE_LEASED,
 			wantDuration: leaseDuration + grace,
 		},
 		{
@@ -338,6 +340,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			},
 			wantOwners:   []string{requester},
 			wantDenied:   []string{"agent-2"},
+			wantCause:    pb.DenyCause_DENY_CAUSE_LEASED,
 			wantDuration: leaseDuration + grace,
 		},
 		{
@@ -372,6 +375,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			name:                "success - request during pod deletion denied",
 			requestDuringDelete: true,
 			wantDenied:          []string{late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			wantDuration:        grace,
 		},
 		{
@@ -379,6 +383,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			events:     []leaseEvent{{requester: requester}},
 			renderErr:  errCluster,
 			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:    true,
 		},
 		{
@@ -386,6 +391,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			events:     []leaseEvent{{requester: requester}},
 			createErr:  errCluster,
 			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:    true,
 		},
 		{
@@ -393,6 +399,15 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			events:     []leaseEvent{{requester: requester}},
 			readyErr:   errCluster,
 			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_START_FAILED,
+			wantErr:    true,
+		},
+		{
+			name:       "error - cancelled while starting, the queue is denied as closed",
+			events:     []leaseEvent{{requester: requester}},
+			readyErr:   temporal.NewCanceledError(),
+			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			wantErr:    true,
 		},
 		{
@@ -401,6 +416,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			readyErr:   errCluster,
 			deleteErr:  errCluster,
 			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:    true,
 		},
 		{
@@ -409,6 +425,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probe:       "dns kubernetes.default.svc.cluster.local: out\ntcp 1.1.1.1:443: blocked\n[exited 0]",
 			events:      []leaseEvent{{requester: requester}},
 			wantDenied:  []string{requester},
+			wantCause:   pb.DenyCause_DENY_CAUSE_NOT_SEALED,
 			wantErr:     true,
 			wantErrType: notSealedType,
 			wantErrText: "dns kubernetes.default.svc.cluster.local got out",
@@ -419,6 +436,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probe:       "dns kubernetes.default.svc.cluster.local: error socket: permission denied\ntcp 10.43.0.1:443: out\ntcp 1.1.1.1:443: out\n[exited 0]",
 			events:      []leaseEvent{{requester: requester}},
 			wantDenied:  []string{requester},
+			wantCause:   pb.DenyCause_DENY_CAUSE_NOT_SEALED,
 			wantErr:     true,
 			wantErrType: notSealedType,
 			wantErrText: "tcp 10.43.0.1:443, tcp 1.1.1.1:443 got out",
@@ -429,6 +447,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probe:       "dns kubernetes.default.svc.cluster.local: error socket: permission denied\ntcp 1.1.1.1:443: blocked\n[exited 0]",
 			events:      []leaseEvent{{requester: requester}},
 			wantDenied:  []string{requester},
+			wantCause:   pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:     true,
 			wantErrText: "could not try dns kubernetes.default.svc.cluster.local: error socket: permission denied",
 		},
@@ -439,6 +458,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probeExit:   2,
 			events:      []leaseEvent{{requester: requester}},
 			wantDenied:  []string{requester},
+			wantCause:   pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:     true,
 			wantErrText: "seal probe did not run",
 		},
@@ -448,6 +468,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probeErr:    errCluster,
 			events:      []leaseEvent{{requester: requester}},
 			wantDenied:  []string{requester},
+			wantCause:   pb.DenyCause_DENY_CAUSE_START_FAILED,
 			wantErr:     true,
 			wantErrText: "seal probe: ",
 		},
@@ -589,8 +610,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				})
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
-					if arg.(*pb.SandboxLeaseDenyInput).GetReason() == "" {
-						t.Error("denied without a reason")
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != tt.wantCause {
+						t.Errorf("denied %v, want cause %v and a reason", in, tt.wantCause)
 					}
 					meet(deniedSent, deleteStarted)
 					denied = append(denied, workflowID)

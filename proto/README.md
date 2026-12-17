@@ -50,6 +50,7 @@
         - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
         - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
   - Messages
+    - [sandbox.v1.DenyCause](#sandbox-v1-denycause)
     - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
     - [sandbox.v1.EditInput](#sandbox-v1-editinput)
     - [sandbox.v1.EditResult](#sandbox-v1-editresult)
@@ -827,6 +828,12 @@ SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
 <th>Description</th>
 </tr>
 <tr>
+<td>cause</td>
+<td><a href="#sandbox-v1-denycause">sandbox.v1.DenyCause</a></td>
+<td><pre>
+json_name: cause
+go_name: Cause</pre></td>
+</tr><tr>
 <td>reason</td>
 <td>string</td>
 <td><pre>
@@ -1721,6 +1728,42 @@ go_name: Path</pre></td>
 
 <a name="sandbox-v1-messages"></a>
 ## Messages
+
+<a name="sandbox-v1-denycause"></a>
+### sandbox.v1.DenyCause
+
+<pre>
+DenyCause is why a holder was denied.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>DENY_CAUSE_UNSPECIFIED</td>
+<td><pre>
+The sandbox sent no cause.
+</pre></td>
+</tr><tr>
+<td>DENY_CAUSE_NOT_SEALED</td>
+<td><pre>
+The sealed sandbox's probe got out, so it was torn down.
+</pre></td>
+</tr><tr>
+<td>DENY_CAUSE_TYPE_NOT_SERVED</td>
+<td><pre>
+The sandboxes worker serves no such type.
+</pre></td>
+</tr><tr>
+<td>DENY_CAUSE_SANDBOX_CLOSED</td>
+<td></td>
+</tr><tr>
+<td>DENY_CAUSE_START_FAILED</td>
+<td></td>
+</tr><tr>
+<td>DENY_CAUSE_LEASED</td>
+<td></td>
+</tr>
+</table>
 
 <a name="sandbox-v1-editargs"></a>
 ### sandbox.v1.EditArgs
@@ -2803,6 +2846,12 @@ go_name: TypeName</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>cause</td>
+<td><a href="#sandbox-v1-denycause">sandbox.v1.DenyCause</a></td>
+<td><pre>
+json_name: cause
+go_name: Cause</pre></td>
+</tr><tr>
 <td>reason</td>
 <td>string</td>
 <td><pre>
