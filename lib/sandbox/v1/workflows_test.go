@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -21,7 +22,9 @@ import (
 	helmmocks "github.com/metacensus/library-temporal-kube/mocks/helm/v1"
 	kubemocks "github.com/metacensus/library-temporal-kube/mocks/kube/v1"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
 // errCluster is non-retryable so a failing activity is called exactly once.
@@ -252,6 +255,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		{Id: "policy", ApiVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-1"},
 		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-2"},
 	}
+	sealed := &pb.TypeSpec{Chart: sealedChart, Image: "app:1"}
 	tests := []struct {
 		name                string
 		spec                *pb.TypeSpec
@@ -263,18 +267,40 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		deleteErr           error
 		goneErr             error
 		beforeTeardown      bool
+		probe               string
+		probeExit           int32
+		probeErr            error
+		beforeSeal          bool
 		wantOwners          []string
 		wantDenied          []string
 		wantDuration        time.Duration
 		wantErr             bool
+		wantErrType         string
+		wantErrText         string
 	}{
 		{
-			name:         "success - no request, pod deleted after grace",
+			name:         "success - no request, a container is not probed and its pod deleted after grace",
 			wantDuration: grace,
 		},
 		{
 			name:         "success - a spec its worker no longer serves renders, its pod leased then deleted",
 			spec:         &pb.TypeSpec{Chart: "microvm", Image: "app:1"},
+			events:       []leaseEvent{{requester: requester}},
+			wantOwners:   []string{requester},
+			wantDuration: leaseDuration + grace,
+		},
+		{
+			name:         "success - a sealed sandbox whose every attempt is blocked is leased once probed",
+			spec:         sealed,
+			probe:        "dns kubernetes.default.svc.cluster.local: blocked\ntcp 10.43.0.1:443: blocked\ntcp 1.1.1.1:443: blocked\n[exited 0]",
+			events:       []leaseEvent{{requester: requester}},
+			wantOwners:   []string{requester},
+			wantDuration: leaseDuration + grace,
+		},
+		{
+			name:         "success - a sealed sandbox readied before sealChange is leased unprobed",
+			spec:         sealed,
+			beforeSeal:   true,
 			events:       []leaseEvent{{requester: requester}},
 			wantOwners:   []string{requester},
 			wantDuration: leaseDuration + grace,
@@ -378,6 +404,54 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantErr:    true,
 		},
 		{
+			name:        "error - a sealed sandbox whose DNS lookup gets out fails as SandboxNotSealed and is torn down",
+			spec:        sealed,
+			probe:       "dns kubernetes.default.svc.cluster.local: out\ntcp 1.1.1.1:443: blocked\n[exited 0]",
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrType: notSealedType,
+			wantErrText: "dns kubernetes.default.svc.cluster.local got out",
+		},
+		{
+			name:        "error - every attempt that got out is named, and wins over one that could not be tried",
+			spec:        sealed,
+			probe:       "dns kubernetes.default.svc.cluster.local: error socket: permission denied\ntcp 10.43.0.1:443: out\ntcp 1.1.1.1:443: out\n[exited 0]",
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrType: notSealedType,
+			wantErrText: "tcp 10.43.0.1:443, tcp 1.1.1.1:443 got out",
+		},
+		{
+			name:        "error - an attempt that could not be tried fails the start plainly, and is torn down",
+			spec:        sealed,
+			probe:       "dns kubernetes.default.svc.cluster.local: error socket: permission denied\ntcp 1.1.1.1:443: blocked\n[exited 0]",
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrText: "could not try dns kubernetes.default.svc.cluster.local: error socket: permission denied",
+		},
+		{
+			name:        "error - an execd without the probe fails the start plainly, and is torn down",
+			spec:        sealed,
+			probe:       "flag provided but not defined: -seal-probe\n[exited 2]",
+			probeExit:   2,
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrText: "seal probe did not run",
+		},
+		{
+			name:        "error - a Run that fails fails the start plainly, and is torn down",
+			spec:        sealed,
+			probeErr:    errCluster,
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrText: "seal probe: ",
+		},
+		{
 			name:      "error - delete fails after serving",
 			deleteErr: errCluster,
 			wantErr:   true,
@@ -401,10 +475,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 
 			render := helmmocks.NewMockHelmActivities(t)
 			kube := kubemocks.NewMockKubernetesActivities(t)
+			commands := sandboxmocks.NewMockCommandsActivities(t)
 			helmv1.RegisterHelmActivities(env, render)
 			kubev1.RegisterKubernetesActivities(env, kube)
+			pb.RegisterCommandsActivities(env, commands)
 			// Registrations must precede any env.On… mock.
 			client := pb.NewTestSandboxesClient(env, Workflows{pods: Pods{Namespace: "ns-1"}}, nil)
+			probed := tt.spec.GetChart() == sealedChart && !tt.beforeSeal
+			if tt.beforeSeal {
+				env.OnGetVersion(sealChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
 			if tt.spec != nil {
@@ -442,7 +522,17 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				} else {
 					kube.EXPECT().Ready(mock.Anything, mock.MatchedBy(func(req *kubev1.ReadyInput) bool {
 						return proto.Equal(req, &kubev1.ReadyInput{Resources: created})
-					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
+					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil && !probed }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
+				}
+				if probed && tt.readyErr == nil {
+					commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *pb.RunInput) bool {
+						return in.GetArgs().GetCommand() == sealProbe
+					})).Run(func(ctx context.Context, _ *pb.RunInput) {
+						if q := activity.GetInfo(ctx).TaskQueue; q != TaskQueue("sb-1") {
+							t.Errorf("probe ran on queue %q", q)
+						}
+						ready = !tt.wantErr
+					}).Return(&pb.RunResult{Process: "p1", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.probeExit}, Output: tt.probe}, tt.probeErr).Once()
 				}
 				pods, policies := ids[1:], ids[:1]
 				first, deleteFirst := pods, "delete pod"
@@ -517,6 +607,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+			var app *temporal.ApplicationError
+			if tt.wantErrType != "" && (!errors.As(err, &app) || app.Type() != tt.wantErrType || !app.NonRetryable()) {
+				t.Errorf("failed with %v, want a non-retryable %s", err, tt.wantErrType)
+			}
+			if tt.wantErrType == "" && errors.As(err, &app) && app.Type() == notSealedType {
+				t.Errorf("failed with %v, want no %s", err, notSealedType)
+			}
+			if !strings.Contains(fmt.Sprint(err), tt.wantErrText) {
+				t.Errorf("failed with %v, want %q in it", err, tt.wantErrText)
+			}
 			if strings.Join(owners, ",") != strings.Join(tt.wantOwners, ",") {
 				t.Errorf("leases went to %v, want %v", owners, tt.wantOwners)
 			}
@@ -545,6 +645,7 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 	const gone = "agent-gone"
 	tests := []struct {
 		name         string
+		spec         *pb.TypeSpec
 		events       []leaseEvent
 		queryAt      time.Duration
 		wantLeases   []string
@@ -554,6 +655,13 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 		{
 			name:         "success - no request, pod deleted after grace",
 			wantDuration: grace,
+		},
+		{
+			name:         "success - a sealed sandbox is probed before its first grant",
+			spec:         &pb.TypeSpec{Chart: sealedChart, Image: "app:1"},
+			events:       []leaseEvent{{requester: "agent-1", mode: read}},
+			wantGrants:   []grant{{0, "agent-1", read}},
+			wantDuration: leaseDuration + grace,
 		},
 		{
 			name:         "success - a write on an idle pod is granted at once",
@@ -682,19 +790,30 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			// Pod failures are tested through Sandbox, which shares them.
 			render := helmmocks.NewMockHelmActivities(t)
 			kube := kubemocks.NewMockKubernetesActivities(t)
+			commands := sandboxmocks.NewMockCommandsActivities(t)
 			helmv1.RegisterHelmActivities(env, render)
 			kubev1.RegisterKubernetesActivities(env, kube)
+			pb.RegisterCommandsActivities(env, commands)
 			client := pb.NewTestSandboxesClient(env, Workflows{}, nil)
 			render.EXPECT().RenderChart(mock.Anything, mock.Anything).Return(&helmv1.RenderChartOutput{}, nil).Once()
 			kube.EXPECT().Create(mock.Anything, mock.Anything).Return(&kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil).Once()
 			kube.EXPECT().Ready(mock.Anything, mock.Anything).Return(&kubev1.ReadyOutput{}, nil).Once()
 			kube.EXPECT().Delete(mock.Anything, mock.Anything).Return(&kubev1.DeleteOutput{}, nil).Once()
+			probed := tt.spec == nil
+			if !probed {
+				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *pb.RunInput) bool { return in.GetArgs().GetCommand() == sealProbe })).
+					Run(func(context.Context, *pb.RunInput) { probed = true }).
+					Return(&pb.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}, Output: "tcp 1.1.1.1:443: blocked\n[exited 0]"}, nil).Once()
+			}
 
 			var grants []grant
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseGrantSignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
 					if workflowID == gone {
 						return errRequesterGone
+					}
+					if !probed {
+						t.Error("lease granted before the probe")
 					}
 					lease := arg.(*pb.SandboxLeaseGrantInput).GetLease()
 					grants = append(grants, grant{env.Now().Sub(start), lease.GetOwner().GetWorkflowId(), lease.GetMode()})
@@ -724,7 +843,7 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 				}, tt.queryAt)
 			}
 
-			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1"}); err != nil {
+			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1", Spec: tt.spec}); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if !slices.Equal(grants, tt.wantGrants) {

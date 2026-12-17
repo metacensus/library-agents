@@ -75,6 +75,11 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 			retry_policy:
 				initial_interval: 2s
 				maximum_interval: 10s
+	# pseudo-twf: handle.Run; workflow.GetVersion, read only for chart sealed; a failure skips the main loop.
+	if (type.chart == "sealed" and workflow.getVersion("seal-probe") == 1):
+		activity Run(sealProbe, "") -> probe
+			options:
+				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
 	for:
@@ -162,6 +167,11 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 			retry_policy:
 				initial_interval: 2s
 				maximum_interval: 10s
+	# pseudo-twf: handle.Run; workflow.GetVersion, read only for chart sealed; a failure skips the main loop.
+	if (type.chart == "sealed" and workflow.getVersion("seal-probe") == 1):
+		activity Run(sealProbe, "") -> probe
+			options:
+				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
 	for:

@@ -46,6 +46,9 @@ const (
 	// chart a configured type renders unless it names one.
 	defaultType  = "container"
 	defaultChart = "sandbox"
+	sealedChart  = "sealed"
+	// sealedExecd is where chart sealed's init container copies execd.
+	sealedExecd = "/execd/execd"
 )
 
 // sandboxType is a TypeSpec as this worker holds it.
@@ -66,7 +69,7 @@ func typeOf(spec *pb.TypeSpec) sandboxType {
 var chartSpecs = map[string]map[string]any{
 	defaultChart: {"execdAddress": containerExecdAddress},
 	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": podExecdPort},
-	"sealed":     {"execdPort": podExecdPort},
+	sealedChart:  {"execdPort": podExecdPort},
 }
 
 var builtinTypes = map[string]sandboxType{

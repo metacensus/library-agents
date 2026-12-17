@@ -31,12 +31,14 @@ import (
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
-// configured-type's holder leases a type the replayer does not serve.
+// configured-type's holder leases a type the replayer does not serve, and
+// sealed's a type on chart sealed. Sandbox/sealed.json was recorded at v0.2.1,
+// before sealChange: the recorder serves no Commands worker for the probe.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	for name, typeName := range map[string]string{"holder-signals": "", "configured-type": "app"} {
+	for name, typeName := range map[string]string{"holder-signals": "", "configured-type": "app", "sealed": "sealed"} {
 		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, typeName) })
 	}
 }
@@ -63,7 +65,7 @@ func recordSandboxes(t *testing.T, name, typeName string) {
 	ctx := t.Context()
 
 	sandboxes := worker.New(c, "sandboxes", worker.Options{})
-	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: sandboxImage}}})
+	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: sandboxImage}, "sealed": {chart: "sealed", image: sandboxImage}}})
 	helmv1.RegisterRenderChartActivity(sandboxes, func(context.Context, *helmv1.RenderChartInput) (*helmv1.RenderChartOutput, error) {
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})
