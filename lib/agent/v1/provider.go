@@ -22,6 +22,11 @@ type Provider interface {
 	CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
 }
 
+// Refusal is the details of a Refusal error; Category is empty when the response names none.
+type Refusal struct {
+	Category string `json:"category"`
+}
+
 // builtinProvider serves a run recorded before its provider was.
 const builtinProvider = "anthropic"
 

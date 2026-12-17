@@ -1,0 +1,33 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-{{ .Values.sandboxId }}
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sandbox
+      agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: sidecar
+              agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+      ports:
+        - port: {{ .Values.execdPort }}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-{{ .Values.sandboxId }}-sidecar
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sidecar
+      agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+  policyTypes: [Ingress]
+  ingress: []

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -67,18 +68,45 @@ const everyRoleRequest = `{
 	}}]
 }`
 
+// The SDK keeps its request config internal, so the client's options are
+// applied to one through reflection, as each request applies them.
+func TestNewAnthropic(t *testing.T) {
+	opts := NewAnthropic().client.Options
+	apply := reflect.ValueOf(opts[0]).MethodByName("Apply")
+	cfg := reflect.New(apply.Type().In(0).Elem())
+	for _, o := range opts {
+		if err, _ := reflect.ValueOf(o).MethodByName("Apply").Call([]reflect.Value{cfg})[0].Interface().(error); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := cfg.Elem().FieldByName("HTTPClient").Interface().(*http.Client)
+	if transport, ok := client.Transport.(*http.Transport); !ok || transport.ResponseHeaderTimeout != responseHeaderTimeout {
+		t.Errorf("got transport %T, want an *http.Transport whose ResponseHeaderTimeout is %s", client.Transport, responseHeaderTimeout)
+	}
+}
+
+// fault is how the test API fails a request without answering it.
+type fault int
+
+const (
+	none fault = iota
+	dropped
+	hung
+)
+
 func TestAnthropic_CallModel(t *testing.T) {
 	tests := []struct {
-		name       string
-		req        *pb.CallModelInput
-		drop       bool
-		status     int
-		retryAfter string
-		reply      string
-		want       *pb.CallModelOutput
-		wantErr    string
-		wantRetry  bool
-		wantDelay  time.Duration
+		name         string
+		req          *pb.CallModelInput
+		fault        fault
+		status       int
+		retryAfter   string
+		reply        string
+		want         *pb.CallModelOutput
+		wantErr      string
+		wantCategory string
+		wantRetry    bool
+		wantDelay    time.Duration
 	}{
 		{
 			name:    "error - a message of unknown role",
@@ -115,9 +143,14 @@ func TestAnthropic_CallModel(t *testing.T) {
 			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
 		},
 		{
-			name: "error - a dropped connection retries as it is",
-			req:  everyRole(),
-			drop: true,
+			name:  "error - a dropped connection retries as it is",
+			req:   everyRole(),
+			fault: dropped,
+		},
+		{
+			name:  "error - a call without response headers times out and retries as it is",
+			req:   everyRole(),
+			fault: hung,
 		},
 		{
 			name:       "error - a rate limit retries after the API's retry-after",
@@ -165,9 +198,16 @@ func TestAnthropic_CallModel(t *testing.T) {
 			wantErr: "ModelMismatch",
 		},
 		{
-			name:    "error - a refusal fails at once",
+			name:         "error - a refusal fails at once with its category",
+			req:          everyRole(),
+			reply:        `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "cyber", "explanation": "no"}, "content": []}`,
+			wantErr:      "Refusal",
+			wantCategory: "cyber",
+		},
+		{
+			name:    "error - a refusal without a category fails at once",
 			req:     everyRole(),
-			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "explanation": "no"}, "content": []}`,
+			reply:   `{"model": "claude-sonnet-5-5", "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": null, "explanation": "no"}, "content": []}`,
 			wantErr: "Refusal",
 		},
 		{
@@ -194,9 +234,13 @@ func TestAnthropic_CallModel(t *testing.T) {
 				var body any
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				sent = append(sent, body)
-				if tt.drop {
+				switch tt.fault {
+				case dropped:
 					conn, _, _ := w.(http.Hijacker).Hijack()
 					_ = conn.Close()
+					return
+				case hung:
+					<-r.Context().Done()
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -206,22 +250,26 @@ func TestAnthropic_CallModel(t *testing.T) {
 				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
 				_, _ = io.WriteString(w, tt.reply)
 			}))
-			a := newAnthropic(option.WithBaseURL(api.URL))
+			a := newAnthropic(time.Second, option.WithBaseURL(api.URL))
 
 			got, err := a.CallModel(t.Context(), "from-file", tt.req)
 			api.Close()
 			wantRequest["model"] = tt.req.GetModel()
 			wantSent := []any{wantRequest}
-			if tt.reply == "" && !tt.drop {
+			if tt.reply == "" && tt.fault == none {
 				wantSent = nil
 			}
 			if !reflect.DeepEqual(sent, wantSent) {
 				t.Errorf("the API was sent %v, want %v", sent, wantSent)
 			}
-			if tt.drop {
+			if tt.fault != none {
 				var appErr *temporal.ApplicationError
 				if err == nil || errors.As(err, &appErr) {
 					t.Fatalf("got error %v, want one Temporal retries as it is", err)
+				}
+				var netErr net.Error
+				if tt.fault == hung && (!errors.As(err, &netErr) || !netErr.Timeout()) {
+					t.Fatalf("got error %v, want the response-header timeout", err)
 				}
 				return
 			}
@@ -233,6 +281,20 @@ func TestAnthropic_CallModel(t *testing.T) {
 				if appErr.NonRetryable() == tt.wantRetry || appErr.NextRetryDelay() != tt.wantDelay {
 					t.Errorf("got retryable %t after %s, want %t after %s",
 						!appErr.NonRetryable(), appErr.NextRetryDelay(), tt.wantRetry, tt.wantDelay)
+				}
+				// What a workflow caller decodes, after the error crosses the wire.
+				converter := temporal.GetDefaultFailureConverter()
+				if !errors.As(converter.FailureToError(converter.ErrorToFailure(appErr)), &appErr) {
+					t.Fatalf("got no ApplicationError back from %v", appErr)
+				}
+				var refusal Refusal
+				if appErr.HasDetails() {
+					if err := appErr.Details(&refusal); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if refusal.Category != tt.wantCategory {
+					t.Errorf("got category %q, want %q", refusal.Category, tt.wantCategory)
 				}
 				return
 			}

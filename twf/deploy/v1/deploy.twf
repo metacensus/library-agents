@@ -30,6 +30,7 @@ worker infra:
 	activity kube.Create
 	activity kube.Ready
 	activity kube.Delete
+	activity kube.Gone
 
 worker sidecar:
 	activity sandbox.Run

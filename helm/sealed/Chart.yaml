@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sealed
+description: One sealed sandbox. Untrusted work in a pod that admits only its sidecar and sends nothing, its Temporal sidecar in a pod of its own that admits nothing.
+type: application
+version: 0.1.0
