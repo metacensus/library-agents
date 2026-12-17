@@ -77,7 +77,9 @@ type SandboxesClient interface {
 	// Sandbox is the sole authority over one sandbox's pods. They are created
 	// immediately, ownerless, and live until grace past the latest lease, or
 	// grace past ready if no lease ever arrives. If creation fails it deletes
-	// whatever it made and fails. Its lease is exclusive: once its pods are
+	// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+	// that a DNS lookup and TCP to a public address both fail, or fails as
+	// SandboxNotSealed. Its lease is exclusive: once its pods are
 	// ready, a request is granted write when no live lease exists or the
 	// requester owns it, and denied otherwise.
 	Sandbox(ctx context.Context, req *SandboxInput, opts ...*SandboxOptions) error
@@ -245,7 +247,9 @@ func (c *sandboxesClient) GetReadWriteSandbox(ctx context.Context, workflowID st
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 func (c *sandboxesClient) Sandbox(ctx context.Context, req *SandboxInput, options ...*SandboxOptions) error {
@@ -259,7 +263,9 @@ func (c *sandboxesClient) Sandbox(ctx context.Context, req *SandboxInput, option
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 func (c *sandboxesClient) SandboxAsync(ctx context.Context, req *SandboxInput, options ...*SandboxOptions) (SandboxRun, error) {
@@ -1002,7 +1008,9 @@ var (
 	// Sandbox is the sole authority over one sandbox's pods. They are created
 	// immediately, ownerless, and live until grace past the latest lease, or
 	// grace past ready if no lease ever arrives. If creation fails it deletes
-	// whatever it made and fails. Its lease is exclusive: once its pods are
+	// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+	// that a DNS lookup and TCP to a public address both fail, or fails as
+	// SandboxNotSealed. Its lease is exclusive: once its pods are
 	// ready, a request is granted write when no live lease exists or the
 	// requester owns it, and denied otherwise.
 	SandboxFunction func(workflow.Context, *SandboxInput) error
@@ -1022,7 +1030,9 @@ type (
 		// Sandbox is the sole authority over one sandbox's pods. They are created
 		// immediately, ownerless, and live until grace past the latest lease, or
 		// grace past ready if no lease ever arrives. If creation fails it deletes
-		// whatever it made and fails. Its lease is exclusive: once its pods are
+		// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+		// that a DNS lookup and TCP to a public address both fail, or fails as
+		// SandboxNotSealed. Its lease is exclusive: once its pods are
 		// ready, a request is granted write when no live lease exists or the
 		// requester owns it, and denied otherwise.
 		Sandbox(workflow.Context, *SandboxInput) error
@@ -1051,7 +1061,9 @@ func (f *sandboxesWorkflowFunctions) ReadWriteSandbox(ctx workflow.Context, req 
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 func (f *sandboxesWorkflowFunctions) Sandbox(ctx workflow.Context, req *SandboxInput) error {
@@ -1080,7 +1092,9 @@ type SandboxesWorkflows interface {
 	// Sandbox is the sole authority over one sandbox's pods. They are created
 	// immediately, ownerless, and live until grace past the latest lease, or
 	// grace past ready if no lease ever arrives. If creation fails it deletes
-	// whatever it made and fails. Its lease is exclusive: once its pods are
+	// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+	// that a DNS lookup and TCP to a public address both fail, or fails as
+	// SandboxNotSealed. Its lease is exclusive: once its pods are
 	// ready, a request is granted write when no live lease exists or the
 	// requester owns it, and denied otherwise.
 	Sandbox(ctx workflow.Context, input *SandboxWorkflowInput) (SandboxWorkflow, error)
@@ -1453,7 +1467,9 @@ type SandboxWorkflowInput struct {
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 //
@@ -1469,7 +1485,9 @@ type SandboxWorkflow interface {
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 func SandboxChild(ctx workflow.Context, req *SandboxInput, options ...*SandboxChildOptions) error {
@@ -1483,7 +1501,9 @@ func SandboxChild(ctx workflow.Context, req *SandboxInput, options ...*SandboxCh
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
-// whatever it made and fails. Its lease is exclusive: once its pods are
+// whatever it made and fails. A sandbox of chart sealed proves, once ready,
+// that a DNS lookup and TCP to a public address both fail, or fails as
+// SandboxNotSealed. Its lease is exclusive: once its pods are
 // ready, a request is granted write when no live lease exists or the
 // requester owns it, and denied otherwise.
 func SandboxChildAsync(ctx workflow.Context, req *SandboxInput, options ...*SandboxChildOptions) (*SandboxChildRun, error) {

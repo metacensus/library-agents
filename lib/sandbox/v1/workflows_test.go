@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -21,7 +22,9 @@ import (
 	helmmocks "github.com/metacensus/library-temporal-kube/mocks/helm/v1"
 	kubemocks "github.com/metacensus/library-temporal-kube/mocks/kube/v1"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
 // errCluster is non-retryable so a failing activity is called exactly once.
@@ -252,6 +255,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		{Id: "policy", ApiVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-1"},
 		{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1", Uid: "uid-2"},
 	}
+	sealed := &pb.TypeSpec{Chart: sealedChart, Image: "app:1"}
 	tests := []struct {
 		name                string
 		spec                *pb.TypeSpec
@@ -263,10 +267,14 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		deleteErr           error
 		goneErr             error
 		beforeTeardown      bool
-		wantOwners          []string
-		wantDenied          []string
-		wantDuration        time.Duration
-		wantErr             bool
+		// probe is what the seal probe prints, for a sealed spec.
+		probe        string
+		beforeSeal   bool
+		wantOwners   []string
+		wantDenied   []string
+		wantDuration time.Duration
+		wantErr      bool
+		wantErrType  string
 	}{
 		{
 			name:         "success - no request, pod deleted after grace",
@@ -275,6 +283,22 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		{
 			name:         "success - a spec its worker no longer serves renders, its pod leased then deleted",
 			spec:         &pb.TypeSpec{Chart: "microvm", Image: "app:1"},
+			events:       []leaseEvent{{requester: requester}},
+			wantOwners:   []string{requester},
+			wantDuration: leaseDuration + grace,
+		},
+		{
+			name:         "success - a sealed sandbox whose probe gets nowhere is leased once proven",
+			spec:         sealed,
+			probe:        "dns 1\ntcp 124\n[exited 0]",
+			events:       []leaseEvent{{requester: requester}},
+			wantOwners:   []string{requester},
+			wantDuration: leaseDuration + grace,
+		},
+		{
+			name:         "success - a sealed sandbox readied before sealChange is leased unproven",
+			spec:         sealed,
+			beforeSeal:   true,
 			events:       []leaseEvent{{requester: requester}},
 			wantOwners:   []string{requester},
 			wantDuration: leaseDuration + grace,
@@ -378,6 +402,40 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantErr:    true,
 		},
 		{
+			name:        "error - a sealed sandbox whose DNS lookup gets out fails as SandboxNotSealed and is torn down",
+			spec:        sealed,
+			probe:       "dns 0\ntcp 124\n[exited 0]",
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrType: NotSealedType,
+		},
+		{
+			name:        "error - a sealed sandbox whose TCP connection gets out fails as SandboxNotSealed and is torn down",
+			spec:        sealed,
+			probe:       "dns 1\ntcp 0\n[exited 0]",
+			events:      []leaseEvent{{requester: requester}},
+			wantDenied:  []string{requester},
+			wantErr:     true,
+			wantErrType: NotSealedType,
+		},
+		{
+			name:       "error - a seal probe missing its tool fails the start and is torn down",
+			spec:       sealed,
+			probe:      "dns 127\ntcp 124\n[exited 0]",
+			events:     []leaseEvent{{requester: requester}},
+			wantDenied: []string{requester},
+			wantErr:    true,
+		},
+		{
+			name:       "error - a seal probe cut short fails the start and is torn down",
+			spec:       sealed,
+			probe:      "dns 1\n[exited 137]",
+			events:     []leaseEvent{{requester: requester}},
+			wantDenied: []string{requester},
+			wantErr:    true,
+		},
+		{
 			name:      "error - delete fails after serving",
 			deleteErr: errCluster,
 			wantErr:   true,
@@ -401,10 +459,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 
 			render := helmmocks.NewMockHelmActivities(t)
 			kube := kubemocks.NewMockKubernetesActivities(t)
+			// Registered for every case, so one probed that should not be fails.
+			commands := sandboxmocks.NewMockCommandsActivities(t)
 			helmv1.RegisterHelmActivities(env, render)
 			kubev1.RegisterKubernetesActivities(env, kube)
+			pb.RegisterCommandsActivities(env, commands)
 			// Registrations must precede any env.On… mock.
 			client := pb.NewTestSandboxesClient(env, Workflows{pods: Pods{Namespace: "ns-1"}}, nil)
+			if tt.beforeSeal {
+				env.OnGetVersion(sealChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
 			if tt.spec != nil {
@@ -442,7 +506,17 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				} else {
 					kube.EXPECT().Ready(mock.Anything, mock.MatchedBy(func(req *kubev1.ReadyInput) bool {
 						return proto.Equal(req, &kubev1.ReadyInput{Resources: created})
-					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
+					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil && tt.probe == "" }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
+				}
+				if tt.probe != "" {
+					commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *pb.RunInput) bool {
+						return in.GetArgs().GetCommand() == sealProbe
+					})).Run(func(ctx context.Context, _ *pb.RunInput) {
+						if q := activity.GetInfo(ctx).TaskQueue; q != TaskQueue("sb-1") {
+							t.Errorf("probe ran on queue %q", q)
+						}
+						ready = !tt.wantErr
+					}).Return(&pb.RunResult{Process: "p1", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}, Output: tt.probe}, nil).Once()
 				}
 				pods, policies := ids[1:], ids[:1]
 				first, deleteFirst := pods, "delete pod"
@@ -516,6 +590,10 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			var app *temporal.ApplicationError
+			if tt.wantErrType != "" && (!errors.As(err, &app) || app.Type() != tt.wantErrType || !app.NonRetryable()) {
+				t.Errorf("failed with %v, want a non-retryable %s", err, tt.wantErrType)
 			}
 			if strings.Join(owners, ",") != strings.Join(tt.wantOwners, ",") {
 				t.Errorf("leases went to %v, want %v", owners, tt.wantOwners)

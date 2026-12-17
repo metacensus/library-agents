@@ -54,6 +54,7 @@ A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime.
 - Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
 - Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
 - The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
+- Once its pods are ready, and before any lease, the sandbox proves its seal: it tries a DNS lookup, and TCP to `1.1.1.1:443`. If either gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`, `sandbox.NotSealedType`; a holder waiting on it is denied, the denial's reason naming what got out. A probe that cannot run fails it too, plainly.
 
 A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
 

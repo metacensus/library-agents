@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
 const (
@@ -36,7 +38,20 @@ const (
 	specChange     = "sandbox-type-spec"
 	answersChange  = "holder-signals"
 	teardownChange = "pods-gone-first"
+	sealChange     = "seal-probe"
+	// sealProbe prints each attempt's exit status, 0 where it got out: a DNS
+	// lookup, then TCP to a literal public address, which needs no lookup.
+	sealProbe = `timeout 3 nslookup example.com >/dev/null 2>&1; echo "dns $?"
+timeout 3 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; echo "tcp $?"`
+	sealProbeTimeout = time.Minute
 )
+
+// NotSealedType is the type of the non-retryable ApplicationError a sandbox of
+// chart sealed fails with when its probe gets out.
+const NotSealedType = "SandboxNotSealed"
+
+// sealProbeLine reads one of sealProbe's lines.
+var sealProbeLine = regexp.MustCompile(`(?m)^(dns|tcp) (\d+)$`)
 
 // TaskQueue is where a sandbox's sidecar polls for tool calls.
 func TaskQueue(sandboxID string) string {
@@ -287,7 +302,38 @@ func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, erro
 		kubev1.NewReadyActivityOptions().WithTaskQueue(infraQueue).
 			WithScheduleToCloseTimeout(podTimeout).
 			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
-	return created.GetResources(), err
+	// A sealed sandbox proves its seal before any lease. A run that readied
+	// its pods before sealChange does not.
+	if err != nil || p.typ.chart != sealedChart || workflow.GetVersion(ctx, sealChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return created.GetResources(), err
+	}
+	return created.GetResources(), proveSealed(ctx, id)
+}
+
+// proveSealed runs sealProbe in the sandbox. It fails as NotSealedType if
+// either attempt got out, and plainly if the probe could not run to its end.
+func proveSealed(ctx workflow.Context, id string) error {
+	exit, err := handle.Run(ctx, &pb.Handle{SandboxId: id, TaskQueue: TaskQueue(id)}, sealProbe, sealProbeTimeout)
+	if err != nil {
+		return fmt.Errorf("seal probe: %w", err)
+	}
+	attempts := sealProbeLine.FindAllStringSubmatch(exit.Output, -1)
+	if len(attempts) != 2 {
+		return fmt.Errorf("seal probe did not finish: %s", exit.Output)
+	}
+	var out []string
+	for _, a := range attempts {
+		switch a[2] {
+		case "0":
+			out = append(out, a[1])
+		case "126", "127":
+			return fmt.Errorf("seal probe could not run its %s attempt: %s", a[1], exit.Output)
+		}
+	}
+	if len(out) > 0 {
+		return temporal.NewNonRetryableApplicationError("sandbox not sealed: "+strings.Join(out, " and ")+" got out", NotSealedType, nil)
+	}
+	return nil
 }
 
 func (p pod) denyQueued(ctx workflow.Context, reason string) {
