@@ -122,21 +122,19 @@ func (Mode) EnumDescriptor() ([]byte, []int) {
 	return file_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{1}
 }
 
-// DenyCause is why a holder was denied; unset is a deny sent before causes.
+// DenyCause is why a holder was denied.
 type DenyCause int32
 
 const (
+	// The sandbox sent no cause.
 	DenyCause_DENY_CAUSE_UNSPECIFIED DenyCause = 0
 	// The sealed sandbox's probe got out, so it was torn down.
 	DenyCause_DENY_CAUSE_NOT_SEALED DenyCause = 1
 	// The sandboxes worker serves no such type.
 	DenyCause_DENY_CAUSE_TYPE_NOT_SERVED DenyCause = 2
-	// The sandbox stopped serving.
-	DenyCause_DENY_CAUSE_SANDBOX_CLOSED DenyCause = 3
-	// The sandbox failed to start.
-	DenyCause_DENY_CAUSE_START_FAILED DenyCause = 4
-	// Another holder's lease is live.
-	DenyCause_DENY_CAUSE_LEASED DenyCause = 5
+	DenyCause_DENY_CAUSE_SANDBOX_CLOSED  DenyCause = 3
+	DenyCause_DENY_CAUSE_START_FAILED    DenyCause = 4
+	DenyCause_DENY_CAUSE_LEASED          DenyCause = 5
 )
 
 // Enum value maps for DenyCause.

@@ -273,7 +273,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		beforeSeal          bool
 		wantOwners          []string
 		wantDenied          []string
-		wantCause           pb.DenyCause // each denial's
+		wantCause           pb.DenyCause // the cause every denial in wantDenied carries
 		wantDuration        time.Duration
 		wantErr             bool
 		wantErrType         string
@@ -400,6 +400,14 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			readyErr:   errCluster,
 			wantDenied: []string{requester},
 			wantCause:  pb.DenyCause_DENY_CAUSE_START_FAILED,
+			wantErr:    true,
+		},
+		{
+			name:       "error - cancelled while starting, the queue is denied as closed",
+			events:     []leaseEvent{{requester: requester}},
+			readyErr:   temporal.NewCanceledError(),
+			wantDenied: []string{requester},
+			wantCause:  pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			wantErr:    true,
 		},
 		{

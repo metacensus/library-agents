@@ -204,14 +204,17 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
-	var app *temporal.ApplicationError
-	switch {
-	case err == nil:
+	if err == nil {
 		serve(ctx)
-	case errors.As(err, &app) && app.Type() == notSealedType:
-		cause, reason = pb.DenyCause_DENY_CAUSE_NOT_SEALED, err.Error()
-	default:
+	} else {
 		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
+		var app *temporal.ApplicationError
+		switch {
+		case errors.As(err, &app) && app.Type() == notSealedType:
+			cause = pb.DenyCause_DENY_CAUSE_NOT_SEALED
+		case temporal.IsCanceledError(err):
+			cause = pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED
+		}
 	}
 	if len(resources) == 0 {
 		p.denyQueued(ctx, cause, reason)

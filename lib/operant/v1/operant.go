@@ -49,11 +49,12 @@ type Result[O proto.Message] struct {
 	Artifacts []string
 }
 
-// LeaseDenied is the details of a SandboxLeaseDenied error; Cause is
-// unspecified when the sandbox sent none.
+// LeaseDeniedType is the type of the ApplicationError an Operant denied a sandbox fails with.
+const LeaseDeniedType = "SandboxLeaseDenied"
+
+// LeaseDenied is the details of a SandboxLeaseDenied error.
 type LeaseDenied struct {
-	Cause   sandboxv1.DenyCause `json:"cause"`
-	Message string              `json:"message"`
+	Cause sandboxv1.DenyCause `json:"cause"`
 }
 
 // Register panics, as RegisterWorkflow does, on a definition its workflow

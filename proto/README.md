@@ -1733,14 +1733,16 @@ go_name: Path</pre></td>
 ### sandbox.v1.DenyCause
 
 <pre>
-DenyCause is why a holder was denied; unset is a deny sent before causes.
+DenyCause is why a holder was denied.
 </pre>
 
 <table>
 <tr><th>Value</th><th>Description</th></tr>
 <tr>
 <td>DENY_CAUSE_UNSPECIFIED</td>
-<td></td>
+<td><pre>
+The sandbox sent no cause.
+</pre></td>
 </tr><tr>
 <td>DENY_CAUSE_NOT_SEALED</td>
 <td><pre>
@@ -1753,19 +1755,13 @@ The sandboxes worker serves no such type.
 </pre></td>
 </tr><tr>
 <td>DENY_CAUSE_SANDBOX_CLOSED</td>
-<td><pre>
-The sandbox stopped serving.
-</pre></td>
+<td></td>
 </tr><tr>
 <td>DENY_CAUSE_START_FAILED</td>
-<td><pre>
-The sandbox failed to start.
-</pre></td>
+<td></td>
 </tr><tr>
 <td>DENY_CAUSE_LEASED</td>
-<td><pre>
-Another holder's lease is live.
-</pre></td>
+<td></td>
 </tr>
 </table>
 

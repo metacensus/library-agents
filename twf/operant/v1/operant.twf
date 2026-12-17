@@ -20,7 +20,6 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	signal SandboxLeaseGrant(grant: Lease):
 		granted = grant
 
-	# Fails the Operant as SandboxLeaseDenied, its details a LeaseDenied.
 	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause):
 		denied = LeaseDenied{cause, message: reason}
 

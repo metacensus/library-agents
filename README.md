@@ -69,27 +69,20 @@ An Operant's definition takes the handle at two points:
 
 The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
 
-An Operant denied a sandbox fails with a non-retryable `ApplicationError` of type `SandboxLeaseDenied`, its details an `operant.LeaseDenied`: `Cause`, a `sandboxv1.DenyCause`, and `Message`, the sandbox's reason. Each cause is a `sandboxv1.DenyCause_` constant:
-
-| Cause | Denied because |
-|---|---|
-| `DENY_CAUSE_NOT_SEALED` | the sealed sandbox's probe got out |
-| `DENY_CAUSE_TYPE_NOT_SERVED` | the sandboxes worker serves no such type |
-| `DENY_CAUSE_SANDBOX_CLOSED` | the sandbox stopped serving |
-| `DENY_CAUSE_START_FAILED` | the sandbox failed to start |
-| `DENY_CAUSE_LEASED` | another holder's lease is live |
-| `DENY_CAUSE_UNSPECIFIED` | the sandbox sent no cause |
-
-A worker reads it from the Operant's failure:
+An Operant denied a sandbox fails with a non-retryable `ApplicationError` of type `operant.LeaseDeniedType`, its message the sandbox's reason and its details an `operant.LeaseDenied`, whose `Cause` is a [`sandboxv1.DenyCause`](proto/README.md#sandbox-v1-denycause). A worker reads it from the Operant's failure, falling back to the message when the sandbox sent no cause:
 
 ```go
 var appErr *temporal.ApplicationError
 var denied operant.LeaseDenied
-if errors.As(err, &appErr) && appErr.Type() == "SandboxLeaseDenied" && appErr.Details(&denied) == nil &&
-	denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED {
-	// report the run as unsealed
+if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr.Details(&denied) == nil {
+	unsealed := denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED
+	if denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_UNSPECIFIED {
+		unsealed = strings.Contains(appErr.Message(), "sandbox not sealed")
+	}
 }
 ```
+
+An Operant built before the cause cannot decode a deny that carries one, and fails denied with an empty reason. So a release with causes deploys in order: consumers bump the library keeping any match on the message, then the sandboxes worker deploys, then consumers match on the cause.
 
 ## What an image promises
 

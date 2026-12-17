@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -152,7 +153,7 @@ func TestOperant_Workflow(t *testing.T) {
 		}
 		return nil
 	}
-	tests := []struct {
+	type testCase struct {
 		name    string
 		edit    func(*testOperant)
 		charter string // charterJSON when empty
@@ -185,7 +186,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantErrType string
 		wantDenied  LeaseDenied
 		wantCancel  bool
-	}{
+	}
+	tests := []testCase{
 		{
 			name:       "success - finish passes the gates, sets the Result, and continues as new after a day asleep",
 			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
@@ -558,42 +560,6 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType: "BadCharter",
 		},
 		{
-			name:        "error - a sealed sandbox that leaked fails the Operant as not sealed",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED, Reason: "sandbox not sealed: tcp 1.1.1.1:443 got out"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED, Message: "sandbox not sealed: tcp 1.1.1.1:443 got out"},
-		},
-		{
-			name:        "error - a type not served fails the Operant as type not served",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Reason: "type not served"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Message: "type not served"},
-		},
-		{
-			name:        "error - a closed sandbox fails the Operant as sandbox closed",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Message: "sandbox closed"},
-		},
-		{
-			name:        "error - a failed start fails the Operant as start failed",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED, Reason: "pod never ready"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED, Message: "pod never ready"},
-		},
-		{
-			name:        "error - a live lease elsewhere fails the Operant as leased",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased to another holder"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Message: "leased to another holder"},
-		},
-		{
-			name:        "error - a deny sent before causes fails the Operant with its cause unspecified",
-			deny:        &sandboxv1.SandboxLeaseDenyInput{Reason: "type not served"},
-			wantErrType: "SandboxLeaseDenied",
-			wantDenied:  LeaseDenied{Message: "type not served"},
-		},
-		{
 			name:        "error - no sandbox assigned in time",
 			assign:      "none",
 			wantErrType: "SandboxLeaseTimeout",
@@ -642,6 +608,15 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult:  &operantv1.Result{Quit: "blocked"},
 			wantCancel:  true,
 		},
+	}
+	for _, v := range slices.Sorted(maps.Keys(sandboxv1.DenyCause_name)) {
+		cause := sandboxv1.DenyCause(v)
+		tests = append(tests, testCase{
+			name:        "error - a deny of cause " + cause.String() + " fails the Operant with it in the details",
+			deny:        &sandboxv1.SandboxLeaseDenyInput{Cause: cause, Reason: "denied"},
+			wantErrType: LeaseDeniedType,
+			wantDenied:  LeaseDenied{Cause: cause},
+		})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
