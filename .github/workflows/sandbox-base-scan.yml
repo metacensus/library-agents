@@ -1,0 +1,54 @@
+name: sandbox-base scan
+
+# Consumers build on a release's sandbox-base, and a patch release carries its fix.
+on:
+  schedule:
+    - cron: "11 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Scan the latest releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          failed=
+          for release in $(scripts/latest-releases.sh); do
+            echo "### sandbox-base:$release" >> "$GITHUB_STEP_SUMMARY"
+            FINDINGS=$RUNNER_TEMP/findings.md scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$release" && rc=0 || rc=$?
+            if [ "$rc" = 0 ]; then
+              echo "No HIGH or CRITICAL finding with a fix." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            failed=1
+            if [ "$rc" != 3 ]; then
+              echo "::error::scanning sandbox-base:$release failed ($rc)"
+              continue
+            fi
+            cat "$RUNNER_TEMP/findings.md" >> "$GITHUB_STEP_SUMMARY"
+            title="sandbox-base $release: fixable findings"
+            open=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json title --jq '.[].title')
+            if ! grep -qxF "$title" <<<"$open"; then
+              {
+                echo "\`sandbox-base:$release\` has HIGH or CRITICAL findings with a fix; a patch release carries the fix. Found by $RUN."
+                echo
+                cat "$RUNNER_TEMP/findings.md"
+              } | gh issue create -R "$REPO" --title "$title" --body-file -
+            fi
+          done
+          [ -z "$failed" ]

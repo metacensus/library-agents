@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Reads each docker.io/metacensus/<image>:<tag> back anonymously, as a consumer
-# would, and checks it is <digest> for both platforms and keeps what <image> promises
-# by $IMAGE_CHECK, this directory's image-check.sh when unset.
+# would, and checks it is <digest> for both platforms and keeps what <image> promises.
 set -euo pipefail
 
 usage='usage: image-readback.sh <image> <digest> <tag>...'
@@ -24,4 +23,4 @@ for tag in "$@"; do
       || { echo "$image:$tag lacks $platform" >&2; exit 1; }
   done
 done
-"${IMAGE_CHECK:-$(dirname "$0")/image-check.sh}" "$image" "docker.io/metacensus/$image@$digest"
+"$(dirname "$0")/image-check.sh" "$image" "docker.io/metacensus/$image@$digest"
