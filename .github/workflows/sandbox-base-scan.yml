@@ -1,12 +1,16 @@
 name: sandbox-base scan
 
-# Consumers build on a release's sandbox-base, and a patch release carries its fix.
+# Consumers build on a release's sandbox-base, and a new release carries its fix.
 on:
   schedule:
     - cron: "11 5 * * *"
   workflow_dispatch:
 
 permissions: {}
+
+concurrency:
+  group: sandbox-base-scan
+  cancel-in-progress: false
 
 jobs:
   scan:
@@ -16,39 +20,45 @@ jobs:
     permissions:
       contents: read
       issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
-          set -o pipefail
+      # Holds no token, since Trivy runs here; a release's findings land in findings/<release>.md.
+      - name: Scan
+        run: |
+          releases=$(scripts/latest-releases.sh)
+          mkdir "$RUNNER_TEMP/findings"
           failed=
-          for release in $(scripts/latest-releases.sh); do
+          for release in $releases; do
             echo "### sandbox-base:$release" >> "$GITHUB_STEP_SUMMARY"
-            FINDINGS=$RUNNER_TEMP/findings.md scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$release" && rc=0 || rc=$?
-            if [ "$rc" = 0 ]; then
-              echo "No HIGH or CRITICAL finding with a fix." >> "$GITHUB_STEP_SUMMARY"
-              continue
-            fi
-            failed=1
-            if [ "$rc" != 3 ]; then
-              echo "::error::scanning sandbox-base:$release failed ($rc)"
-              continue
-            fi
-            cat "$RUNNER_TEMP/findings.md" >> "$GITHUB_STEP_SUMMARY"
-            title="sandbox-base $release: fixable findings"
-            open=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json title --jq '.[].title')
-            if ! grep -qxF "$title" <<<"$open"; then
-              {
-                echo "\`sandbox-base:$release\` has HIGH or CRITICAL findings with a fix; a patch release carries the fix. Found by $RUN."
-                echo
-                cat "$RUNNER_TEMP/findings.md"
-              } | gh issue create -R "$REPO" --title "$title" --body-file -
-            fi
+            findings=$RUNNER_TEMP/findings/$release.md
+            FINDINGS=$findings scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$release" && rc=0 || rc=$?
+            [ "$rc" = 0 ] || failed=1
+            case $rc in
+              0) rm -f "$findings"; echo "No HIGH or CRITICAL finding with a fix." >> "$GITHUB_STEP_SUMMARY" ;;
+              3) cat "$findings" >> "$GITHUB_STEP_SUMMARY" ;;
+              *) rm -f "$findings"; echo "::error::scanning sandbox-base:$release failed ($rc)" ;;
+            esac
           done
           [ -z "$failed" ]
+      - name: Open an issue, once, per release with findings
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for findings in "$RUNNER_TEMP"/findings/*.md; do
+            [ -e "$findings" ] || continue
+            release=$(basename "$findings" .md)
+            title="sandbox-base $release: fixable findings"
+            open=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json title --jq '.[].title')
+            grep -qxF "$title" <<<"$open" && continue
+            {
+              echo "\`sandbox-base:$release\` has HIGH or CRITICAL findings with a fix; a new release carries the fix. Found by $RUN."
+              echo
+              cat "$findings"
+            } | gh issue create -R "$REPO" --title "$title" --body-file -
+          done
