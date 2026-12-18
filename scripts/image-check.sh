@@ -25,9 +25,11 @@ fi
 
 failed=0
 # The sidecar and the workers set an entrypoint, so --entrypoint sh replaces it.
+# Arguments after the script are docker run's.
 expect() {
   local what=$1 script=$2 err
-  if err=$(docker run --rm --entrypoint sh "$ref" -c "$script" 2>&1 >/dev/null); then
+  shift 2
+  if err=$(docker run --rm "$@" --entrypoint sh "$ref" -c "$script" 2>&1 >/dev/null); then
     echo "ok   $image: $what"
   else
     echo "FAIL $image: $what" >&2
@@ -54,6 +56,9 @@ case $image in
     expect 'has perl, python3, curl, jq and make' 'perl -v && python3 --version && curl --version && jq --version && make --version'
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
     expect 'has neither git nor gh' "$no_git && ! command -v gh"
+    expect 'runs as 1000:1000 on a read-only root, writing only HOME (/home/sandbox), /tmp and /workspace' \
+      'test "$(id -u):$(id -g)" = 1000:1000 && test "$HOME" = /home/sandbox && touch "$HOME/probe" /tmp/probe /workspace/probe && grep -Eq "^[^ ]+ / [^ ]+ ro[, ]" /proc/self/mounts' \
+      --read-only --tmpfs /home/sandbox:mode=1777 --tmpfs /tmp --tmpfs /workspace
     ;;
 esac
 
