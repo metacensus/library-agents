@@ -29,14 +29,13 @@ const (
 	// closeGrace outlasts a Create still in flight when its run was
 	// terminated: twice its schedule_to_close.
 	closeGrace = 10 * time.Minute
-	// Every policy and Service selects on it.
+	// Every pod, policy and Service of a sandbox carries it.
 	idLabel = "agents.metacensus.org/sandbox-id"
 )
 
-// reaper deletes what a sandbox's teardown kept because a pod might still
-// run: its NetworkPolicies and Service, once its workflow has been closed for
-// closeGrace and no pod of it is left. A run that failed, timed out or was
-// terminated keeps them for good, and nothing else deletes them.
+// reaper deletes what a sandbox's teardown left once its workflow has been
+// closed for closeGrace. A run that failed, timed out or was terminated leaves
+// it for good, and nothing else deletes it.
 type reaper struct {
 	kube      kubernetes.Interface
 	workflows describer
@@ -78,17 +77,38 @@ type kept struct {
 	uid    types.UID
 }
 
+// group is what a sandbox left: its pods, and its policies and Service.
+type group struct {
+	pods, objects []kept
+}
+
 // reapAll makes one pass. A sandbox it cannot read is left for the next.
 func (r *reaper) reapAll(ctx context.Context) error {
-	bySandbox := map[string][]kept{}
+	bySandbox := map[string]*group{}
+	of := func(id string) *group {
+		if bySandbox[id] == nil {
+			bySandbox[id] = &group{}
+		}
+		return bySandbox[id]
+	}
 	var errs []error
+	pods := r.kube.CoreV1().Pods(r.namespace)
+	if list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: idLabel}); err != nil {
+		errs = append(errs, fmt.Errorf("list pods: %w", err))
+	} else {
+		for _, p := range list.Items {
+			if id := sandboxOf(p.Name, p.Labels); id != "" && metav1.GetControllerOf(&p) == nil {
+				of(id).pods = append(of(id).pods, kept{pods.Delete, p.Name, p.UID})
+			}
+		}
+	}
 	policies := r.kube.NetworkingV1().NetworkPolicies(r.namespace)
 	if list, err := policies.List(ctx, metav1.ListOptions{}); err != nil {
 		errs = append(errs, fmt.Errorf("list policies: %w", err))
 	} else {
 		for _, p := range list.Items {
 			if id := sandboxOf(p.Name, p.Spec.PodSelector.MatchLabels); id != "" {
-				bySandbox[id] = append(bySandbox[id], kept{policies.Delete, p.Name, p.UID})
+				of(id).objects = append(of(id).objects, kept{policies.Delete, p.Name, p.UID})
 			}
 		}
 	}
@@ -98,7 +118,7 @@ func (r *reaper) reapAll(ctx context.Context) error {
 	} else {
 		for _, s := range list.Items {
 			if id := sandboxOf(s.Name, s.Spec.Selector); id != "" {
-				bySandbox[id] = append(bySandbox[id], kept{services.Delete, s.Name, s.UID})
+				of(id).objects = append(of(id).objects, kept{services.Delete, s.Name, s.UID})
 			}
 		}
 	}
@@ -118,14 +138,23 @@ func sandboxOf(name string, selector map[string]string) string {
 	return id
 }
 
-func (r *reaper) reap(ctx context.Context, id string, objects []kept) error {
+func (r *reaper) reap(ctx context.Context, id string, g *group) error {
 	if ended, err := r.ended(ctx, id); err != nil || !ended {
 		return err
 	}
-	pods, err := r.kube.CoreV1().Pods(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: idLabel + "=" + id, Limit: 1})
-	if err != nil || len(pods.Items) > 0 {
+	// Policies wait for a later pass, so a sealed pod stays sealed while it stops.
+	if len(g.pods) > 0 {
+		return deleteAll(ctx, g.pods)
+	}
+	// The check current at the moment of the delete, not the pass's list.
+	left, err := r.kube.CoreV1().Pods(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: idLabel + "=" + id, Limit: 1})
+	if err != nil || len(left.Items) > 0 {
 		return err
 	}
+	return deleteAll(ctx, g.objects)
+}
+
+func deleteAll(ctx context.Context, objects []kept) error {
 	var errs []error
 	for _, o := range objects {
 		// The UID pins the object listed, never one a reset run made since.
