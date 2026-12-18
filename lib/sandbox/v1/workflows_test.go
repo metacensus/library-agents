@@ -32,6 +32,23 @@ var errCluster = temporal.NewNonRetryableApplicationError("cluster unavailable",
 
 var errRequesterGone = &temporal.UnknownExternalWorkflowExecutionError{}
 
+// errPodExists stands in for Gone's Kube.Exists while a pod is present:
+// retryable, so the retry policy is the wait. Gone's real error carries no
+// delay; this one's 2 minutes spans more than podTimeout within the ten
+// attempts the test environment allows.
+var errPodExists = temporal.NewApplicationErrorWithOptions("still present", "Kube.Exists", temporal.ApplicationErrorOptions{NextRetryDelay: 2 * time.Minute})
+
+// stuckWarning is what a run logs once a pod outlasts podTimeout.
+const stuckWarning = "pod still present after podTimeout; policies and Service wait for it"
+
+// warnings records the messages a workflow warns with.
+type warnings struct{ messages []string }
+
+func (w *warnings) Debug(string, ...any)      {}
+func (w *warnings) Info(string, ...any)       {}
+func (w *warnings) Error(string, ...any)      {}
+func (w *warnings) Warn(msg string, _ ...any) { w.messages = append(w.messages, msg) }
+
 func identity(workflowID string) *pb.Identity {
 	return &pb.Identity{WorkflowId: workflowID}
 }
@@ -273,6 +290,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		readyErr            error
 		deleteErr           error
 		goneErr             error
+		podOutlasts         time.Duration // the first wait for the pod, before it is gone
+		beforeStuckWarn     bool
 		beforeTeardown      bool
 		beforeCancel        bool
 		probe               string
@@ -283,6 +302,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		wantDenied          []string
 		wantCause           pb.DenyCause // the cause every denial in wantDenied carries
 		wantDuration        time.Duration
+		wantStuckWarn       bool
 		wantErr             bool
 		wantCanceled        bool
 		wantErrType         string
@@ -519,9 +539,21 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:    "error - the pod is never gone, so its policy is kept",
+			name:    "error - waiting on the pod fails, so its policy is kept",
 			goneErr: errCluster,
 			wantErr: true,
+		},
+		{
+			name:          "success - a pod that outlasts any wait still takes its policy with it, warned of once",
+			podOutlasts:   2 * podTimeout,
+			wantDuration:  grace + 2*podTimeout,
+			wantStuckWarn: true,
+		},
+		{
+			name:            "success - a run that waited before stuckChange waits unwarned",
+			podOutlasts:     2 * podTimeout,
+			beforeStuckWarn: true,
+			wantDuration:    grace + 2*podTimeout,
 		},
 		{
 			name:           "success - a run before teardownChange deletes all at once",
@@ -531,7 +563,10 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			logs := &warnings{}
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(logs)
+			env := suite.NewTestWorkflowEnvironment()
 			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			env.SetStartTime(start)
 
@@ -546,6 +581,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			probed := tt.spec.GetChart() == sealedChart && !tt.beforeSeal
 			if tt.beforeSeal {
 				env.OnGetVersion(sealChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforeStuckWarn {
+				env.OnGetVersion(stuckChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.beforeCancel {
 				env.OnGetVersion(cancelChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
@@ -575,6 +613,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 
 			var ready bool
+			var waitFrom time.Time
 			var teardown, wantTeardown []string
 			if tt.renderErr == nil {
 				kube.EXPECT().Create(mock.Anything, mock.MatchedBy(func(req *kubev1.CreateInput) bool {
@@ -624,7 +663,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				if tt.deleteErr == nil && !tt.beforeTeardown {
 					kube.EXPECT().Gone(mock.Anything, mock.MatchedBy(func(req *kubev1.GoneInput) bool {
 						return proto.Equal(req, &kubev1.GoneInput{Resources: pods})
-					})).Run(func(context.Context, *kubev1.GoneInput) { teardown = append(teardown, "wait for the pod") }).Return(&kubev1.GoneOutput{}, tt.goneErr).Once()
+					})).RunAndReturn(func(context.Context, *kubev1.GoneInput) (*kubev1.GoneOutput, error) {
+						if waitFrom.IsZero() {
+							waitFrom = env.Now()
+						}
+						if env.Now().Before(waitFrom.Add(tt.podOutlasts)) {
+							return nil, errPodExists
+						}
+						teardown = append(teardown, "wait for the pod")
+						return &kubev1.GoneOutput{}, tt.goneErr
+					})
 					wantTeardown = append(wantTeardown, "wait for the pod")
 					if tt.goneErr == nil {
 						kube.EXPECT().Delete(mock.Anything, mock.MatchedBy(func(req *kubev1.DeleteInput) bool {
@@ -699,6 +747,13 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 			if !slices.Equal(teardown, wantTeardown) {
 				t.Errorf("tore down by %v, want %v", teardown, wantTeardown)
+			}
+			wantWarnings := 0
+			if tt.wantStuckWarn {
+				wantWarnings = 1
+			}
+			if warned := slices.DeleteFunc(slices.Clone(logs.messages), func(m string) bool { return m != stuckWarning }); len(warned) != wantWarnings {
+				t.Errorf("warned %q, want the stuck-pod warning once: %v", logs.messages, tt.wantStuckWarn)
 			}
 			if got := env.Now().Sub(start); !tt.wantErr && got != tt.wantDuration {
 				t.Errorf("sandbox lived %v, want %v", got, tt.wantDuration)

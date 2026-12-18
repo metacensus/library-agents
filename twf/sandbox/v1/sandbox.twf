@@ -116,11 +116,13 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 		activity kube.Delete(ids.pods)
 			options:
 				task_queue: "infra"
-		# Gone fails until each pod is gone; the retry policy is the wait.
+		# Gone fails until each pod is gone; the retry policy is the wait, uncapped,
+		# so the rest goes once the pods do, however long they last.
+		# pseudo-twf: workflow.GetVersion("stuck-pod-warn"); a timer of 5m raced against Gone
+		# warns once, if it fires first, that the pods are still present.
 		activity kube.Gone(ids.pods)
 			options:
 				task_queue: "infra"
-				schedule_to_close_timeout: 5m
 				retry_policy:
 					initial_interval: 2s
 					maximum_interval: 10s
@@ -214,10 +216,10 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 		activity kube.Delete(ids.pods)
 			options:
 				task_queue: "infra"
+		# pseudo-twf: workflow.GetVersion("stuck-pod-warn"); as Sandbox's.
 		activity kube.Gone(ids.pods)
 			options:
 				task_queue: "infra"
-				schedule_to_close_timeout: 5m
 				retry_policy:
 					initial_interval: 2s
 					maximum_interval: 10s
