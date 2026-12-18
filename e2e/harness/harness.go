@@ -27,6 +27,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/library-agents/lib/workers/infra"
@@ -91,9 +92,9 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if app.Operants == nil {
 		return 1, errors.New("App.Operants is required")
 	}
-	sidecarImage, sandboxImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("SANDBOX_IMAGE"), os.Getenv("NODE_IMAGE")
-	if sidecarImage == "" || sandboxImage == "" || nodeImage == "" {
-		return 1, errors.New("SIDECAR_IMAGE, SANDBOX_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
+	sidecarImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("NODE_IMAGE")
+	if sidecarImage == "" || nodeImage == "" {
+		return 1, errors.New("SIDECAR_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -145,7 +146,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 			return 1, err
 		}
 	}
-	images, types := []string{sidecarImage, sandboxImage}, []string{"container"}
+	images, types := []string{sidecarImage, sandbox.BaseImage}, []string{"container"}
 	for _, typ := range appTypes {
 		if typ.Image == "" {
 			return 1, fmt.Errorf("sandbox type %q has no image", typ.Name)

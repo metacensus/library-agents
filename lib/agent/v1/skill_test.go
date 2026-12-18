@@ -27,7 +27,6 @@ func TestDef_LoadSkill(t *testing.T) {
 		{name: "error - a directory", input: `{"name":"tidy","file":"references"}`, wantErr: `has no file "references"`},
 		{name: "error - a path leaving the skill", input: `{"name":"tidy","file":"../../go.mod"}`, wantErr: `leaves the skill tidy`},
 		{name: "error - a sibling the definition has", input: `{"name":"tidy","file":"../other/SKILL.md"}`, wantErr: `leaves the skill tidy`},
-		{name: "error - a skill the definition lacks", input: `{"name":"tidy","file":"../sdlc/SKILL.md"}`, wantErr: `"sdlc" is not among your skills`},
 		{name: "error - an absolute path", input: `{"name":"tidy","file":"/etc/passwd"}`, wantErr: `leaves the skill tidy`},
 		{name: "success - SKILL.md", input: `{"name":"tidy"}`, want: "Read the diff as another's."},
 		{name: "success - a reference", input: `{"name":"tidy","file":"references/checklist.md"}`, want: "Nothing in the diff is unmeant."},

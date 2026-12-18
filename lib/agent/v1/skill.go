@@ -91,13 +91,6 @@ func (d Def) LoadSkill(input string) (string, error) {
 	}
 	file := path.Clean(cmp.Or(in.File, "SKILL.md"))
 	if !fs.ValidPath(file) {
-		// A link to a sibling skill, such as ../sdlc/SKILL.md.
-		if rest, ok := strings.CutPrefix(file, "../"); ok && !strings.HasPrefix(rest, "../") {
-			sibling, _, _ := strings.Cut(rest, "/")
-			if !slices.ContainsFunc(d.Skills, func(s Skill) bool { return s.name == sibling }) {
-				return "", fmt.Errorf("%q is not among your skills", sibling)
-			}
-		}
 		return "", fmt.Errorf("%q leaves the skill %s", in.File, in.Name)
 	}
 	doc, err := fs.ReadFile(d.Skills[i].fsys, file)

@@ -89,7 +89,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 	ctx := t.Context()
 
 	sandboxes := worker.New(c, "sandboxes", options)
-	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: sandboxImage}, "sealed": {chart: "sealed", image: sandboxImage}}})
+	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: BaseImage}, "sealed": {chart: "sealed", image: BaseImage}}})
 	helmv1.RegisterRenderChartActivity(sandboxes, func(context.Context, *helmv1.RenderChartInput) (*helmv1.RenderChartOutput, error) {
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})

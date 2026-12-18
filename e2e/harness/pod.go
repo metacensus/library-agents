@@ -15,6 +15,8 @@ import (
 
 	"github.com/testcontainers/testcontainers-go/exec"
 	corev1 "k8s.io/api/core/v1"
+
+	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 )
 
 // Exec runs script with sh -c in a container of the sandbox's pod, failing the
@@ -52,7 +54,7 @@ EOF`)
 		// The deletion reaches the network plugin later; a pod the policy would
 		// select reaches the kube API again once it has.
 		s.onNode("sh", "-c", `until kubectl run offline-probe -n `+sandboxNamespace+` --rm -i --quiet --restart=Never \
-  --image=`+os.Getenv("SANDBOX_IMAGE")+` --image-pull-policy=IfNotPresent -l app.kubernetes.io/name=sandbox \
+  --image=`+sandbox.BaseImage+` --image-pull-policy=IfNotPresent -l app.kubernetes.io/name=sandbox \
   --command -- curl -sk -m 3 -o /dev/null https://kubernetes.default.svc; do sleep 1; done`)
 	})
 }
