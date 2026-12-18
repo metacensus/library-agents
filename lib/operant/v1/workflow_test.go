@@ -774,8 +774,11 @@ func TestOperant_Workflow(t *testing.T) {
 						})
 					}).
 					Return(&sandboxv1.RunResult{Process: "make test", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil).Once()
+				// The loss can cancel the first make lint before it starts.
+				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == "make lint" })).
+					Return(&sandboxv1.RunResult{Process: "make lint", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil).Maybe()
 			},
-			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0, 0}},
+			gateExits:  map[string][]int32{"make test": {0}},
 			after:      time.Hour,
 			wantSaid:   map[int][]string{1: {finishLost + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
 			wantRelets: 1,
