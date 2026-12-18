@@ -89,8 +89,7 @@ sandbox-image:
 	@docker build -t $(BASE_IMAGE) - < lib/sandbox/v1/Dockerfile
 
 ## test-integration — tests that start their own dependencies in containers, against the images built here
-# The sidecar and node images are tagged per checkout, so worktrees testing at once never load each
-# other's; the sandbox image takes BaseImage's tag, which its pods run.
+# Tagged per checkout, so worktrees testing at once never load each other's images.
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
 test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)

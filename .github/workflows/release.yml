@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 
-# Each tag's run is its own; runs that share sandbox-base's content tag queue in job base.
+# One run per tag.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -77,33 +77,37 @@ jobs:
           DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
         with:
           username: metacensus
-      # Every image takes the git tag, once, and `latest` on a release.
+      # Every image takes the git tag, once, so a re-run reads back and attests
+      # the digest already there; `latest` goes only to the highest release.
       - id: tags
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
-          if out=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$TAG" 2>&1); then
-            echo "$IMAGE:$TAG exists, and a tag is never pushed twice; release the fix as a new tag" >&2
-            exit 1
+          if out=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$TAG" --format '{{json .Manifest}}' 2>&1); then
+            echo "existing=$(jq -r .digest <<<"$out")" >> "$GITHUB_OUTPUT"
+            exit 0
           elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
             echo "$out" >&2
             exit 1
           fi
+          git fetch -q --tags origin
+          highest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           {
             echo 'list<<EOF'
             echo 'type=ref,event=tag'
-            [ "$PRERELEASE" = true ] || echo 'type=raw,value=latest'
+            [ "$TAG" != "$highest" ] || echo 'type=raw,value=latest'
             echo EOF
           } >> "$GITHUB_OUTPUT"
       - id: meta
+        if: steps.tags.outputs.existing == ''
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: docker.io/metacensus/${{ matrix.image }}
           flavor: latest=false
           tags: ${{ steps.tags.outputs.list }}
       - id: build
+        if: steps.tags.outputs.existing == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
@@ -117,26 +121,28 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: docker.io/metacensus/${{ matrix.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
           push-to-registry: false
       - name: Summarize
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
         run: echo "docker.io/metacensus/$IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Read the push back
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
         run: scripts/image-readback.sh "$IMAGE" "$DIGEST" "$TAG"
 
   # sandbox-base also takes BaseImage's tag, which the built-in sandbox types
-  # pull, but only once, so the image under that tag never changes.
+  # pull, but only once, so the image under that tag never changes. It needs
+  # only sandbox-base's leg, so it runs when another leg fails.
   base:
     name: Tag sandbox-base ${{ needs.base-tag.outputs.tag }}
     needs: [base-tag, publish]
+    if: ${{ !cancelled() && needs.base-tag.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -168,7 +174,9 @@ jobs:
             echo "$out" >&2
             exit 1
           fi
-          digest=$(docker buildx imagetools inspect "$base:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          manifest=$(docker buildx imagetools inspect "$base:$TAG" --format '{{json .Manifest}}') \
+            || { echo "$base:$TAG is not pushed, so its content tag waits for a re-run" >&2; exit 1; }
+          digest=$(jq -r .digest <<<"$manifest")
           docker buildx imagetools create --tag "$base:$CONTENT_TAG" "$base@$digest"
           echo "$base:$CONTENT_TAG@$digest" >> "$GITHUB_STEP_SUMMARY"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

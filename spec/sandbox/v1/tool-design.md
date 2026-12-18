@@ -30,7 +30,7 @@
 - Forwarding strings is a shell with extra steps
 - Ladder: read/list/search → write/edit → closed named run operations → shell
 - Edit is where typing pays most: exact-match checks, diff, actionable failure
-- Closed named run operations (test, build, lint): rare in existing tool surfaces
+- Closed named run operations (test, build, lint): none in the surveyed tools
 - Wrapping every toolchain command is a treadmill
 
 ## Evaluation Angles

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints BaseImage, the image the built-in sandbox types pull, from types.go
-# at <git-ref>, or in the working tree. A release before BaseImage was exported
-# names it sandboxImage.
+# at <git-ref>, or in the working tree.
+# image-scan.yml reads old releases, which name it sandboxImage.
 set -euo pipefail
 
 file=lib/sandbox/v1/types.go

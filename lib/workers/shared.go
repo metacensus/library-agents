@@ -24,8 +24,6 @@ var Module = fx.Options(
 
 var dial = client.Dial
 
-// The health server drops a client that is slow to send its headers, or idle
-// between requests, so none holds a goroutine and a socket open.
 const (
 	healthReadHeaderTimeout = 5 * time.Second
 	healthIdleTimeout       = time.Minute
