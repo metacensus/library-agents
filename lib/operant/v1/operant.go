@@ -41,7 +41,9 @@ type Operant[C, O proto.Message] struct {
 	// Agent, as a gate's failure is; any other error fails the Operant.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 	// OneShot completes the workflow once a stop's Result is set and its lease
-	// released, where otherwise it sleeps until a Message.
+	// released, where otherwise it sleeps until a Message. One that loses its
+	// sandbox relets without a Message, and past its third relet quits, its
+	// After given an empty handle.
 	OneShot bool
 }
 

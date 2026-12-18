@@ -93,6 +93,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	releases = workflow.getVersion("release-on-finish") == 1
 	# pseudo-twf: workflow.GetVersion, read once per run, and only where the definition is one-shot.
 	oneShot = definition.oneShot and workflow.getVersion("one-shot-completes") == 1
+	# A one-shot run's relets, each 1m later than the last, so it always ends.
+	relets = 0
 
 	await one:
 		await all:
@@ -104,11 +106,25 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 
 				# Asleep until input is unread: only a one-shot Operant completes.
 				# A sleeper's history grows by its renewals, so it continues as new daily.
-				if (not running):
+				if (not running and not (oneShot and lease == null)):
 					await one:
 						unread:
 						timer(1d):
 							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held})
+				# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
+				# 1m and 2m later, and past its third quits as its Agent would, naming the sandbox lost.
+				# After runs on that Result with no sandbox, its refusal moot, and the workflow completes.
+				if (not running and oneShot and lease == null):
+					if (relets == 3):
+						# pseudo-twf: lostSandbox is the sandbox the last loss named.
+						result = Result{quit: GaveUp{lostSandbox, relets}}
+						if (definition.after != null):
+							definition.after(charter, result, Handle{})
+						close complete
+					await one:
+						unread:
+						timer(1m * relets):
+					relets = relets + 1
 
 				if (lease == null):
 					# Unread again only by a Message the relet outlasts.
@@ -290,7 +306,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								# answer "not run: the sandbox closed", and the Operant sleeps, the Agent told
 								# at its next Message that the step was cut short, or that its stop was
 								# not taken, unless the Result was set; an idle holder cancels nothing.
-								# The next Message relets.
+								# The next Message relets, or a one-shot Operant relets at once.
 								lease = null
 								unset leased
 						timer(renewAt - workflow.now()):

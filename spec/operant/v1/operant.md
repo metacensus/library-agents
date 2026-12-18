@@ -15,7 +15,7 @@
 - **Result:** what the Operant delivers, read through `GetResult`
 - **Gate:** a check the Operant must pass before its Result stands
 - **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; the Agent holds a lock under it
-- **One-shot:** an Operant that completes its workflow once its first Result is set and its lease released, where any other sleeps until a Message
+- **One-shot:** an Operant that completes its workflow once its first Result is set and its lease released, where any other sleeps until a Message; it always ends
 
 ## Type
 
@@ -35,7 +35,8 @@ type Operant[C, O proto.Message] struct {
 	// failure is; any other error fails the Operant. nil skips it.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 	// OneShot completes the workflow once a stop's Result is set and its lease
-	// released.
+	// released. One that loses its sandbox relets without a Message, and past
+	// its third relet quits, its After given an empty handle.
 	OneShot bool
 }
 
@@ -135,10 +136,11 @@ skill(name: string, file?: Path) -> {output: string}
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - After runs on a quit only where the Operant is one-shot, its Result's `Quit` set and `Output` and `Artifacts` unset; a quit that is not one-shot is the Result as it stands
+- A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past its third relet in a run it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, its refusal moot, and the workflow completes
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
-- Each run of a one-shot definition reads the `one-shot-completes` version once, past its first lease, and a run of any other reads none: a run started before it deployed sleeps after a stop, runs no After on a quit, and continues as new, as one not one-shot does
+- Each run of a one-shot definition reads the `one-shot-completes` version once, past its first lease, and a run of any other reads none: a run started before it deployed sleeps after a stop or a loss, runs no After on a quit, and continues as new, as one not one-shot does
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions

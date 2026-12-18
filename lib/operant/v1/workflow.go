@@ -28,6 +28,11 @@ const (
 	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
 	asleepPerRun = 24 * time.Hour
 	reminder     = "Stop by calling finish or quit."
+	// maxRelets bounds a one-shot Operant's relets in a run, each reletBackoff
+	// later than the last.
+	maxRelets    = 3
+	reletBackoff = time.Minute
+	gaveUp       = "The sandbox %s was lost, and %d relets found none to replace it."
 	// releaseChange gates After and the release on a stop (spec Conventions).
 	releaseChange = "release-on-finish"
 	reletChange   = "relet-sleeps-on-failure"
@@ -70,6 +75,11 @@ type run[C, O proto.Message] struct {
 	result   *operantv1.Result
 	running  bool
 	held     bool
+
+	// relets counts a one-shot run's relets, and lostSandbox names the
+	// sandbox it lost last.
+	relets      int
+	lostSandbox string
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
@@ -133,17 +143,29 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	for {
-		// Asleep until input is unread: only a one-shot Operant completes.
+		// Asleep until input is unread, or a one-shot Operant without a lease
+		// until its next relet is due: only a one-shot Operant completes.
 		if !r.running {
-			woke, err := sleep(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
+			retry := r.oneShot && r.lease == nil
+			if retry && r.relets >= maxRelets {
+				return r.giveUp(ctx)
+			}
+			wait := asleepPerRun
+			if retry {
+				wait = reletBackoff * time.Duration(r.relets)
+			}
+			woke, err := sleep(ctx, wait, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
 			if err != nil {
 				return err
 			}
-			if !woke {
+			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
 		}
 		if r.lease == nil {
+			if r.oneShot {
+				r.relets++
+			}
 			// Read first, so a Message the relet outlasts is told from the one that woke it.
 			r.read()
 			err := r.relet(ctx, cancel)
@@ -196,6 +218,17 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return nil
 		}
 	}
+}
+
+// giveUp ends a one-shot run whose relets ran out as if its Agent had quit.
+// After runs with no sandbox, its refusal moot, as no Agent can act on it.
+func (r *run[C, O]) giveUp(ctx workflow.Context) error {
+	stop := &stop[O]{quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}
+	if _, err := r.finish(ctx, stop); err != nil {
+		return err
+	}
+	r.result = &operantv1.Result{Quit: stop.quit}
+	return nil
 }
 
 // sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
@@ -268,6 +301,7 @@ func (r *run[C, O]) working(ctx workflow.Context) workflow.Context {
 
 // drop lets a lost lease go, cancelling the step in flight on it.
 func (r *run[C, O]) drop(denied error) {
+	r.lostSandbox = r.sandboxID
 	r.lease, r.sandboxID = nil, ""
 	if r.unwork != nil {
 		r.lostWork = denied
