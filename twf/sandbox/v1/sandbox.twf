@@ -17,7 +17,7 @@ workflow SandboxOrchestrator():
 		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
 		spec = workflow.sideEffect(types[typeName])
 		if (spec == null):
-			signal operant.Operant.SandboxLeaseDeny("type not served", TypeNotServed)
+			signal operant.Operant.SandboxLeaseDeny("type not served", TypeNotServed, null)
 				id: requester.workflowId
 			return
 		sandboxId = newId()
@@ -97,7 +97,7 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 					signal operant.Operant.SandboxLeaseGrant(lease)
 						id: requester.workflowId
 				else:
-					signal operant.Operant.SandboxLeaseDeny("leased to another holder", Leased)
+					signal operant.Operant.SandboxLeaseDeny("leased to another holder", Leased, sandboxId)
 						id: requester.workflowId
 			signal LeaseRelease:
 				continue
