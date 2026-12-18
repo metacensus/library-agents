@@ -38,4 +38,6 @@ message Resume {
   bool running = 5;
   // held is set while a failed relet's inbox waits for the next Message.
   bool held = 6;
+  // one_shot is the definition's OneShot, recorded at the first run's start.
+  bool one_shot = 7;
 }

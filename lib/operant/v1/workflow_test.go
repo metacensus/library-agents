@@ -153,6 +153,25 @@ func TestOperant_Workflow(t *testing.T) {
 		}
 		return nil
 	}
+	afterQuit := func(op *testOperant) {
+		op.OneShot = true
+		op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
+			steps = append(steps, fmt.Sprintf("after %q on %s at %v", result.Quit, sandbox.GetSandboxId(), workflow.Now(ctx).Sub(start)))
+			return nil
+		}
+	}
+	closesOnBuild := func(times int) func(*testsuite.TestWorkflowEnvironment, *sandboxmocks.MockCommandsActivities) {
+		return func(env *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+			commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "make build"}})).
+				Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+						SandboxId: strings.TrimPrefix(activity.GetInfo(ctx).TaskQueue, "sandbox-"), Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+					})
+				}).
+				Return(&sandboxv1.RunResult{Process: "p1"}, nil).Times(times)
+		}
+	}
+	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
 	type testCase struct {
 		name    string
 		edit    func(*testOperant)
@@ -162,9 +181,11 @@ func TestOperant_Workflow(t *testing.T) {
 		oldVersion  bool
 		beforeRelet bool
 		beforeLoss  bool
-		leaseFor    time.Duration                    // each grant's term; 25h, past a day asleep, when unset
-		assign      string                           // the orchestrator's answer: "none", or the sandbox
-		deny        *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
+		// beforeOneShot runs as a run started before one-shot-completes.
+		beforeOneShot bool
+		leaseFor      time.Duration                    // each grant's term; 25h, past a day asleep, when unset
+		assign        string                           // the orchestrator's answer: "none", or the sandbox
+		deny          *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
 		// typeDeniedAt is the request, counted from 1, the orchestrator denies as a type not served.
 		typeDeniedAt int
 		// assignAfter delays the orchestrator's answer to a request, counted from 1.
@@ -174,6 +195,8 @@ func TestOperant_Workflow(t *testing.T) {
 		// deniedAt is the lease request, counted from 1, its sandbox denies, for deniedCause or Leased.
 		deniedAt    int
 		deniedCause sandboxv1.DenyCause
+		// deniedFrom is the lease request, counted from 1, from which its sandbox denies every one.
+		deniedFrom int
 		// staleDenyAt is the lease request, counted from 1, answered first by a deny naming sb-1.
 		staleDenyAt int
 		replies     []*agentv1.CallModelOutput
@@ -196,13 +219,14 @@ func TestOperant_Workflow(t *testing.T) {
 		wantRelets int
 		// wantKept is a run continued as new with its lease held.
 		wantKept bool
-		// wantLost is a sandbox leased then closed, never released.
-		wantLost    bool
-		wantSteps   []string
-		wantResume  func(*testing.T, *operantv1.Resume)
-		wantErrType string
-		wantDenied  LeaseDenied
-		wantCancel  bool
+		// wantLost counts the sandboxes leased then closed, never released.
+		wantLost     int
+		wantSteps    []string
+		wantResume   func(*testing.T, *operantv1.Resume)
+		wantErrType  string
+		wantDenied   LeaseDenied
+		wantCancel   bool
+		wantComplete bool
 	}
 	tests := []testCase{
 		{
@@ -395,6 +419,95 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
 			wantResult: &operantv1.Result{Quit: "blocked"},
 			wantSteps:  []string{"release sb-1"},
+		},
+		{
+			name:         "success - a one-shot finish runs After, releases its lease, then completes",
+			edit:         oneShot,
+			replies:      []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			gateExits:    map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
+			wantSaid:     map[int][]string{1: {"Your finish was refused:\nnotes.md is empty"}},
+			wantResult:   finished("done"),
+			wantSteps:    []string{"after", "after", "release sb-1"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a one-shot quit stands though After refuses every quit, and completes",
+			edit: func(op *testOperant) {
+				op.OneShot = true
+				op.After = func(workflow.Context, *agentv1.Task, *Result[*agentv1.Instructions], *sandboxv1.Handle) error {
+					steps = append(steps, "after")
+					return temporal.NewNonRetryableApplicationError("cannot post a quit", "Refused", nil)
+				}
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult:   &operantv1.Result{Quit: "blocked"},
+			wantSteps:    []string{"after", "release sb-1"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a one-shot whose lease is lost once After has set its Result completes without a relet",
+			edit: func(op *testOperant) {
+				op.OneShot = true
+				op.After = func(ctx workflow.Context, _ *agentv1.Task, _ *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
+					_ = workflow.Sleep(ctx, 2*time.Hour)
+					steps = append(steps, "after")
+					return nil
+				}
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", finish("done"))},
+			gateExits:    map[string][]int32{"make test": {0}, "make lint": {0}},
+			closedAt:     time.Hour,
+			closed:       "sb-1",
+			wantLost:     1,
+			wantResult:   finished("done"),
+			wantSteps:    []string{"after"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a run resumed one-shot completes on its stop, though the definition is no longer one-shot",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Inbox:   []string{"Message from alice:\nresumed"},
+				Lease:   &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(start), RenewBefore: durationpb.New(5 * time.Minute)},
+				OneShot: true,
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult:   &operantv1.Result{Quit: "blocked"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a run resumed one-shot with its Result set and no lease completes at once",
+			resume: &operantv1.Resume{
+				Agent:   &agentv1.State{Provider: "test", Model: "claude-test"},
+				Inbox:   []string{"Message from alice:\nlate"},
+				Result:  &operantv1.Result{Quit: "first"},
+				OneShot: true,
+			},
+			wantResult:   &operantv1.Result{Quit: "first"},
+			wantComplete: true,
+		},
+		{
+			name: "success - After reads a one-shot quit's reason, and no output or artifacts",
+			edit: func(op *testOperant) {
+				op.OneShot = true
+				op.After = func(_ workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
+					steps = append(steps, fmt.Sprintf("after %q %v %v", result.Quit, result.Output, result.Artifacts))
+					return nil
+				}
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult:   &operantv1.Result{Quit: "blocked"},
+			wantSteps:    []string{`after "blocked" <nil> []`, "release sb-1"},
+			wantComplete: true,
+		},
+		{
+			name:          "success - a one-shot run started before one-shot-completes quits as one not one-shot, and continues as new",
+			edit:          oneShot,
+			beforeOneShot: true,
+			replies:       []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult:    &operantv1.Result{Quit: "blocked"},
+			wantSteps:     []string{"release sb-1"},
 		},
 		{
 			name: "success - a Message after the release leases a new sandbox, prepares it again, and resets the cwd and cursors",
@@ -663,6 +776,17 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name:     "success - a one-shot run continues as new at the turn bound, carrying OneShot",
+			edit:     oneShot,
+			replies:  bound,
+			wantKept: true,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if !r.GetOneShot() {
+					t.Error("resume drops OneShot")
+				}
+			},
+		},
+		{
 			name:        "error - a Charter that does not decode fails before any sandbox",
 			charter:     `{"scope": "fix #7", "nope": 1}`,
 			wantErrType: "BadCharter",
@@ -747,7 +871,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
 			wantSaid:     map[int][]string{0: {cutShort + "sandbox lease timed out: no answer to the lease request", "Message from alice:\nonce more"}},
 			wantRelets:   1,
-			wantLost:     true,
+			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: "second"},
 		},
 		{
@@ -760,7 +884,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
 			wantSaid:    map[int][]string{0: {cutShort + "sandbox lease denied: denied", "Message from alice:\nonce more"}},
 			wantRelets:  1,
-			wantLost:    true,
+			wantLost:    1,
 			wantResult:  &operantv1.Result{Quit: "second"},
 		},
 		{
@@ -780,9 +904,9 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			gateExits:  map[string][]int32{"make test": {0}},
 			after:      time.Hour,
-			wantSaid:   map[int][]string{1: {finishLost + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
+			wantSaid:   map[int][]string{1: {fmt.Sprintf(stopLost, "finish") + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
 			wantRelets: 1,
-			wantLost:   true,
+			wantLost:   1,
 			wantResult: finished("again"),
 		},
 		{
@@ -794,7 +918,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
 			wantSaid:   map[int][]string{0: {"This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
 			wantRelets: 1,
-			wantLost:   true,
+			wantLost:   1,
 			wantResult: &operantv1.Result{Quit: "second"},
 		},
 		{
@@ -815,8 +939,70 @@ func TestOperant_Workflow(t *testing.T) {
 			after:      time.Hour,
 			wantSaid:   map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
 			wantRelets: 1,
-			wantLost:   true,
+			wantLost:   1,
 			wantResult: &operantv1.Result{Quit: "second"},
+		},
+		{
+			name: "success - a one-shot Operant that loses its lease relets at once, and completes on the new sandbox",
+			edit: afterQuit,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`)),
+				reply("", call("q", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock:    closesOnBuild(1),
+			wantSaid:     map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed"}},
+			wantRelets:   1,
+			wantLost:     1,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			wantSteps:    []string{`after "second" on sb-2 at 0s`, "release sb-2"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a one-shot Operant's relets count only those since its Agent last finished a turn",
+			edit: afterQuit,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`)), reply("thinking"),
+				reply("", call("c2", "run", `{"command": "make build"}`)), reply("thinking"),
+				reply("", call("c3", "run", `{"command": "make build"}`)), reply("thinking"),
+				reply("", call("c4", "run", `{"command": "make build"}`)), reply("thinking"),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			toolsMock:    closesOnBuild(4),
+			wantRelets:   4,
+			wantLost:     4,
+			wantResult:   &operantv1.Result{Quit: "done"},
+			wantSteps:    []string{`after "done" on sb-5 at 0s`, "release sb-5"},
+			wantComplete: true,
+		},
+		{
+			name: "success - a one-shot Operant whose relets run out quits naming the lost sandbox, and completes though After fails with no sandbox",
+			edit: func(op *testOperant) {
+				op.OneShot = true
+				op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
+					_, err := handle.Get(ctx, sandbox, "/work/notes.md")
+					steps = append(steps, fmt.Sprintf("after %q at %v: %v", result.Quit, workflow.Now(ctx).Sub(start), err != nil))
+					return err
+				}
+			},
+			replies: []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
+			toolsMock: func(env *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				closesOnBuild(1)(env, commands)
+				sandboxv1.RegisterGetFileActivity(env, func(ctx context.Context, _ *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+					return nil, temporal.NewNonRetryableApplicationError("no sandbox serves "+activity.GetInfo(ctx).TaskQueue, "NoSandbox", nil)
+				})
+			},
+			deniedFrom:   2,
+			wantRelets:   3,
+			wantLost:     1,
+			wantResult:   &operantv1.Result{Quit: fmt.Sprintf(gaveUp, "sb-1", maxRelets)},
+			wantSteps:    []string{"release sb-2", "release sb-3", "release sb-4", fmt.Sprintf("after %q at 3m0s: true", fmt.Sprintf(gaveUp, "sb-1", maxRelets))},
+			wantComplete: true,
+		},
+		{
+			name:      "success - an Operant not one-shot that loses its lease leases no new sandbox without a Message, and continues as new after a day asleep",
+			replies:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
+			toolsMock: closesOnBuild(1),
+			wantLost:  1,
 		},
 		{
 			name: "success - a lease lost by a holder resumed asleep is dropped, and the next Message relets",
@@ -917,6 +1103,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.beforeLoss {
 				env.OnGetVersion(lostChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeOneShot {
+				env.OnGetVersion(oneShotChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -970,13 +1159,13 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				return nil
 			}).Maybe()
-			for _, id := range []string{"sb-1", "sb-2", "sb-3"} {
+			for _, id := range []string{"sb-1", "sb-2", "sb-3", "sb-4", "sb-5"} {
 				signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseRequestSignalName, func(any) error {
 					leased[id] = true
-					switch leaseRequests++; leaseRequests {
-					case tt.unansweredAt:
+					switch leaseRequests++; {
+					case leaseRequests == tt.unansweredAt:
 						return nil
-					case tt.deniedAt:
+					case leaseRequests == tt.deniedAt, tt.deniedFrom > 0 && leaseRequests >= tt.deniedFrom:
 						cause := tt.deniedCause
 						if cause == sandboxv1.DenyCause_DENY_CAUSE_UNSPECIFIED {
 							cause = sandboxv1.DenyCause_DENY_CAUSE_LEASED
@@ -985,7 +1174,7 @@ func TestOperant_Workflow(t *testing.T) {
 							SandboxId: id, Cause: cause, Reason: "denied",
 						})
 						return nil
-					case tt.staleDenyAt:
+					case leaseRequests == tt.staleDenyAt:
 						env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
 							SandboxId: "sb-1", Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
 						})
@@ -1065,9 +1254,7 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantKept {
 				wantReleases--
 			}
-			if tt.wantLost {
-				wantReleases--
-			}
+			wantReleases -= tt.wantLost
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
@@ -1120,6 +1307,11 @@ func TestOperant_Workflow(t *testing.T) {
 			case tt.wantCancel:
 				if !temporal.IsCanceledError(err) {
 					t.Fatalf("want cancelled, got %v", err)
+				}
+			case tt.wantComplete:
+				var value *operantv1.Result
+				if err != nil || env.GetWorkflowResult(&value) != nil || !proto.Equal(value, tt.wantResult) {
+					t.Fatalf("want completed with %v, got %v and %v", tt.wantResult, value, err)
 				}
 			default:
 				var can *workflow.ContinueAsNewError

@@ -25,7 +25,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		denied = LeaseDenied{cause, message: reason}
 		deniedSandbox = sandboxId
 
-	# The last Result, kept while the Agent works again: null until it first stops.
+	# The last Result, kept while the Agent works again and once a one-shot Operant completes: null until it first stops.
 	query GetResult() -> (Result):
 		return result
 
@@ -91,6 +91,15 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		prepared = true
 	# pseudo-twf: workflow.GetVersion, read once per run.
 	releases = workflow.getVersion("release-on-finish") == 1
+	# Recorded once, at the first run's start, so a later definition never reaches a run in flight or retained.
+	if (resume == null):
+		# pseudo-twf: workflow.GetVersion, read at the first run's start.
+		# pseudo-twf: workflow.MutableSideEffect, whose marker a worker without the change skips.
+		oneShot = workflow.getVersion("one-shot-completes") == 1 and workflow.sideEffect(definition.oneShot)
+	else:
+		oneShot = resume.oneShot
+	# A one-shot run's relets since its Agent last finished a turn, each 1m later than the last.
+	relets = 0
 
 	await one:
 		await all:
@@ -100,13 +109,31 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
 					prepared = true
 
-				# Asleep until input is unread: no Operant completes in V0.
+				# A one-shot Operant resumed with its Result and no lease has nothing left to do.
+				if (oneShot and lease == null and result != null):
+					close complete(result)
+				# Asleep until input is unread: only a one-shot Operant completes.
 				# A sleeper's history grows by its renewals, so it continues as new daily.
-				if (not running):
+				if (not running and not (oneShot and lease == null)):
 					await one:
 						unread:
 						timer(1d):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held, oneShot})
+				# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
+				# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
+				# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
+				# the workflow completes.
+				if (not running and oneShot and lease == null):
+					if (relets == 3):
+						# pseudo-twf: lostSandbox is the sandbox the last loss named.
+						result = Result{quit: GaveUp{lostSandbox, relets}}
+						if (definition.after != null):
+							definition.after(charter, result, Handle{})
+						close complete(result)
+					await one:
+						unread:
+						timer(1m * relets):
+					relets = relets + 1
 
 				if (lease == null):
 					# Unread again only by a Message the relet outlasts.
@@ -223,14 +250,15 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						else:
 							context = context + ToolOutput{stopCall.id, Stopped{}}
 					turns = turns + 1
+					relets = 0
 					if (stop == null and turns >= 50):
 						# pseudo-twf: compaction of context happens here, later.
-						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held})
+						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held, oneShot})
 				running = false
 
-				# Quit is a judgment returned to the delegator, and skips the gates and After.
+				# Quit is a judgment returned to the delegator, and skips the gates.
 				if (stopCall.name == "quit"):
-					result = Result{quit: stop.reason}
+					stopped = Result{quit: stop.reason}
 				else:
 					failures = []
 					await all:
@@ -251,16 +279,18 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					artifacts = stop.artifacts
 					if (artifacts == null and result != null):
 						artifacts = result.artifacts
-					if (releases and definition.after != null):
-						# pseudo-twf: the definition's Go, reaching the sandbox through its handle; a non-retryable
-						# failure is feedback, as a gate's is, and any other fails the Operant.
-						refusal = definition.after(charter, Result{output: stop.output, artifacts: artifacts}, Handle{lease.sandboxId, lease.taskQueue})
-						if (refusal != null):
-							inbox = inbox + Refused{refusal}
-							set unread
-							continue
 					# LeftOut is the judge's, so empty until one runs.
-					result = Result{output: stop.output, artifacts: artifacts}
+					stopped = Result{output: stop.output, artifacts: artifacts}
+				# After runs on a quit only where the Operant is one-shot, and a quit stands though refused.
+				if (releases and definition.after != null and (stopCall.name == "finish" or oneShot)):
+					# pseudo-twf: the definition's Go, reaching the sandbox through its handle; a non-retryable
+					# failure is feedback, as a gate's is, and any other fails the Operant.
+					refusal = definition.after(charter, stopped, Handle{lease.sandboxId, lease.taskQueue})
+					if (refusal != null and stopCall.name == "finish"):
+						inbox = inbox + Refused{refusal}
+						set unread
+						continue
+				result = stopped
 
 				# The sandbox expires on its grace; a Message leases a new one.
 				if (releases):
@@ -268,6 +298,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						id: "sandbox/{lease.sandboxId}"
 					lease = null
 					unset leased
+				# A one-shot Operant is done once its lease is released.
+				if (oneShot):
+					close complete(result)
 		await all:
 			for:
 				await leased
@@ -281,9 +314,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								# pseudo-twf: lost. A lost lease cancels the step in flight on it (Prepare,
 								# the Agent's turns, the gates or After), the Agent's calls left unanswered
 								# answer "not run: the sandbox closed", and the Operant sleeps, the Agent told
-								# at its next Message that the step was cut short, or that its finish was
-								# not taken, unless the Result was set; an idle holder cancels nothing.
-								# The next Message relets.
+								# at its next Message that the step was cut short, or that its stop was
+								# not taken, unless the Result was set, where a one-shot Operant completes;
+								# an idle holder cancels nothing.
+								# The next Message relets, or a one-shot Operant relets at once.
 								lease = null
 								unset leased
 						timer(renewAt - workflow.now()):
@@ -310,6 +344,6 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								lease = null
 								unset leased
 
-	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases any lease it holds; continue_as_new keeps it.
+	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{lease.sandboxId}"

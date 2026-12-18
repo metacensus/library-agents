@@ -5,6 +5,7 @@ package operant
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// TestOperant_Record records the histories testdata/replay/Test lacks, on the
+// TestOperant_Record records the histories testdata/replay lacks, on the
 // SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
 // about 31 minutes:
 //
@@ -56,12 +57,17 @@ func TestOperant_Record(t *testing.T) {
 	tests := []struct {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
+		oneShot bool // the definition is one-shot, and the run completes
 		turns   []*agentv1.CallModelOutput
 		message string // sent once the first Result stands, or the run sleeps on a lost lease
 		lost    bool   // sb-1 is closed while the first run command runs
 		relet   bool   // the message leases sb-2, its lease released
 		bounded string // sent while the turn bound's last model call runs
 		want    func(*operantv1.Result) bool
+
+		// deniedRelets is how many relets, sb-2 onward, have their lease
+		// denied as leased once sb-1 is closed.
+		deniedRelets int
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -123,6 +129,26 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
 		},
 		{
+			name:    "one-shot-finished",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{reply("", finish("done"))},
+			want:    func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:    "one-shot-quit",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{quit("blocked")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			name:         "one-shot-relets-run-out",
+			oneShot:      true,
+			turns:        []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
+			lost:         true,
+			deniedRelets: maxRelets,
+			want:         func(r *operantv1.Result) bool { return r.GetQuit() == fmt.Sprintf(gaveUp, sandboxID, maxRelets) },
+		},
+		{
 			name:    "resumed",
 			resumed: true,
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},
@@ -145,7 +171,7 @@ func TestOperant_Record(t *testing.T) {
 	c := server.Client()
 	ctx := t.Context()
 
-	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID), sandboxWorkflowID("sb-2")} {
+	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID), sandboxWorkflowID("sb-2"), sandboxWorkflowID("sb-3"), sandboxWorkflowID("sb-4")} {
 		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "unpolled"}, "placeholder"); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +191,7 @@ func TestOperant_Record(t *testing.T) {
 		case scenario == "gate-timing-out" && command == "make test" && first:
 			hold(ctx, 30*time.Second) // Run's default wait
 			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
-		case scenario == "lease-lost" && command == "make build":
+		case (scenario == "lease-lost" || scenario == "one-shot-relets-run-out") && command == "make build":
 			closed := &sandboxv1.SandboxLeaseDenyInput{SandboxId: sandboxID, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"}
 			if err := c.SignalWorkflow(ctx, scenario, "", sandboxv1.SandboxLeaseDenySignalName, closed); err != nil {
 				return nil, err
@@ -199,13 +225,14 @@ func TestOperant_Record(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file := filepath.Join("testdata/replay/Test", tt.name+".json")
+			op := recorded(tt.oneShot)
+			file := filepath.Join("testdata/replay", op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
 			}
 
 			operants := worker.New(c, "operant", options)
-			Register(operants, recorded())
+			Register(operants, op)
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
@@ -243,7 +270,7 @@ func TestOperant_Record(t *testing.T) {
 				}
 				args = append(args, converter.NewRawValue(resume))
 			}
-			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, "Test", args...)
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -280,12 +307,32 @@ func TestOperant_Record(t *testing.T) {
 				assign(2, "sb-2")
 				grant(2, "sb-2")
 			}
-			resulted(t, c, run, tt.want)
-			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
-				t.Fatal(err)
+			if tt.deniedRelets > 0 {
+				cancelled(t, c, run)
 			}
-			if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
-				t.Fatalf("want cancelled, got %v", err)
+			for n := 2; n <= 1+tt.deniedRelets; n++ {
+				id := fmt.Sprintf("sb-%d", n)
+				assign(n, id)
+				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
+				leased := &sandboxv1.SandboxLeaseDenyInput{SandboxId: id, Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased"}
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseDenySignalName, leased); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.oneShot {
+				// A completed run still answers GetResult.
+				if err := run.Get(ctx, nil); err != nil {
+					t.Fatalf("want completed, got %v", err)
+				}
+				resulted(t, c, run, tt.want)
+			} else {
+				resulted(t, c, run, tt.want)
+				if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
+					t.Fatalf("want cancelled, got %v", err)
+				}
 			}
 			// As `temporal workflow show --output json` writes it.
 			data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, started))
