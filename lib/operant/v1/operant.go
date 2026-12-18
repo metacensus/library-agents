@@ -34,12 +34,15 @@ type Operant[C, O proto.Message] struct {
 	Agent   agent.Def
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
-	// After runs once the gates pass, with the sandbox the Agent worked in, and
-	// reads the Result finish gave, which it does not edit; nil skips it. A
-	// non-retryable ApplicationError from it, one from an activity it calls
-	// included, is feedback to the Agent, as a gate's failure is; any other
-	// error fails the Operant.
+	// After runs once the gates pass, and on a quit where OneShot holds, with
+	// the sandbox the Agent worked in, and reads the Result the stop gave,
+	// which it does not edit; nil skips it. A non-retryable ApplicationError
+	// from it, one from an activity it calls included, is feedback to the
+	// Agent, as a gate's failure is; any other error fails the Operant.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
+	// OneShot completes the workflow once a stop's Result is set and its lease
+	// released, where otherwise it sleeps until a Message.
+	OneShot bool
 }
 
 type Result[O proto.Message] struct {

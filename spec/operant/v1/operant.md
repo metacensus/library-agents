@@ -14,7 +14,8 @@
 - **Charter:** what an Operant is handed: the Task and the choices it owns
 - **Result:** what the Operant delivers, read through `GetResult`
 - **Gate:** a check the Operant must pass before its Result stands
-- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Agent quits or After returns nil; the Agent holds a lock under it
+- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; the Agent holds a lock under it
+- **One-shot:** an Operant that completes its workflow once its first Result is set and its lease released, where any other sleeps until a Message
 
 ## Type
 
@@ -28,11 +29,14 @@ type Operant[C, O proto.Message] struct {
 	// renewals; nil skips it.
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
-	// After runs once the gates pass, with the sandbox the Agent worked in. Its
-	// non-retryable ApplicationError, one from an activity it calls included,
-	// is feedback to the Agent, as a gate's failure is; any other error fails
-	// the Operant. nil skips it.
+	// After runs once the gates pass, and on a quit where OneShot holds, with
+	// the sandbox the Agent worked in. Its non-retryable ApplicationError, one
+	// from an activity it calls included, is feedback to the Agent, as a gate's
+	// failure is; any other error fails the Operant. nil skips it.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
+	// OneShot completes the workflow once a stop's Result is set and its lease
+	// released.
+	OneShot bool
 }
 
 // Quit set, Output and Artifacts are unset.
@@ -52,6 +56,8 @@ func Command[C proto.Message](name, command string) Gate[C]
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 
 // GetResult reads an Operant's last Result; nil until its Agent first stops.
+// A completed one-shot Operant's is read the same way, while the namespace
+// retains its workflow and a worker serves its task queue.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
 ```
 
@@ -128,9 +134,11 @@ skill(name: string, file?: Path) -> {output: string}
 
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
 - The Result is set once After returns nil; a released sandbox expires on its grace
+- After runs on a quit only where the Operant is one-shot, its Result's `Quit` set and `Output` and `Artifacts` unset; a quit that is not one-shot is the Result as it stands
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
+- Each run of a one-shot definition reads the `one-shot-completes` version once, past its first lease, and a run of any other reads none: a run started before it deployed sleeps after a stop, runs no After on a quit, and continues as new, as one not one-shot does
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions

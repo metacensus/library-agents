@@ -20,6 +20,14 @@ type stop[O proto.Message] struct {
 	quit      string
 }
 
+// name is the stop tool called.
+func (s *stop[O]) name() string {
+	if s.quit != "" {
+		return "quit"
+	}
+	return "finish"
+}
+
 func stopTools[O proto.Message]() []*agentv1.Tool {
 	finish, _ := json.Marshal(map[string]any{
 		"type": "object",

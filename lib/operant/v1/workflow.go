@@ -32,10 +32,13 @@ const (
 	releaseChange = "release-on-finish"
 	reletChange   = "relet-sleeps-on-failure"
 	lostChange    = "hear-lease-lost"
+	oneShotChange = "one-shot-completes"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	cutShort         = "Your sandbox closed and cut short what was running in it: "
-	finishLost       = "Your sandbox closed during your finish, so the finish was not taken; make it again: "
+	// stopLost and stopRefused take the stop tool's name.
+	stopLost    = "Your sandbox closed during your %[1]s, so the %[1]s was not taken; make it again: "
+	stopRefused = "Your %s was refused:\n"
 )
 
 // sleepCauses are the denies a later relet may not meet.
@@ -52,6 +55,7 @@ type run[C, O proto.Message] struct {
 	// lease is nil while asleep after a release.
 	lease       *sandboxv1.Lease
 	releases    bool
+	oneShot     bool
 	reletSleeps bool
 	hearsLoss   bool
 	// unkeep stops the renewals of the lease, where releases holds.
@@ -113,6 +117,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
+	// Read only where it holds, so an Operant not one-shot records no marker.
+	r.oneShot = r.op.OneShot && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1
 
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
@@ -127,7 +133,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	for {
-		// Asleep until input is unread: no Operant completes in V0.
+		// Asleep until input is unread: only a one-shot Operant completes.
 		if !r.running {
 			woke, err := sleep(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
 			if err != nil {
@@ -163,14 +169,15 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		r.running = false
 
-		// Quit is a judgment returned to the delegator, and skips the gates and After.
-		if stop.quit != "" {
+		// Quit is a judgment returned to the delegator, and skips the gates, and
+		// After where the Operant is not one-shot.
+		if stop.quit != "" && !r.oneShot {
 			r.result = &operantv1.Result{Quit: stop.quit}
 		} else {
 			set, err := r.finish(r.working(ctx), stop)
-			note := finishLost
-			if set {
-				note = ""
+			note := ""
+			if !set {
+				note = fmt.Sprintf(stopLost, stop.name())
 			}
 			if r.lostDuring(ctx, note) {
 				continue
@@ -184,6 +191,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		if r.releases {
 			r.release(ctx)
+		}
+		if r.oneShot {
+			return nil
 		}
 	}
 }
@@ -200,39 +210,43 @@ func sleep(ctx workflow.Context, d time.Duration, wake func() bool) (bool, error
 	return false, ctx.Err()
 }
 
-// finish sets the Result once the gates pass and, where it runs, After
-// returns nil; otherwise their feedback waits in the inbox.
+// finish sets the Result once a finish's gates pass and, where it runs,
+// After returns nil; otherwise their feedback waits in the inbox.
 func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (set bool, err error) {
-	failures, err := r.gates(ctx)
-	if err != nil {
-		return false, err
-	}
-	if len(failures) > 0 {
-		r.inbox = append(r.inbox, failures...)
-		return false, nil
-	}
-	// [] names none; nil keeps the last Result's.
-	artifacts := stop.artifacts
-	if artifacts == nil {
-		artifacts = r.result.GetArtifacts()
-	}
-	output := &anypb.Any{}
-	if err := anypb.MarshalFrom(output, stop.output, proto.MarshalOptions{Deterministic: true}); err != nil {
-		return false, err
+	result := &operantv1.Result{Quit: stop.quit}
+	if stop.quit == "" {
+		failures, err := r.gates(ctx)
+		if err != nil {
+			return false, err
+		}
+		if len(failures) > 0 {
+			r.inbox = append(r.inbox, failures...)
+			return false, nil
+		}
+		// [] names none; nil keeps the last Result's.
+		artifacts := stop.artifacts
+		if artifacts == nil {
+			artifacts = r.result.GetArtifacts()
+		}
+		output := &anypb.Any{}
+		if err := anypb.MarshalFrom(output, stop.output, proto.MarshalOptions{Deterministic: true}); err != nil {
+			return false, err
+		}
+		// LeftOut is the judge's, so empty until one runs.
+		result = &operantv1.Result{Output: output, Artifacts: artifacts}
 	}
 	if r.releases && r.op.After != nil {
-		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Artifacts: artifacts}, r.handle())
+		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Quit: stop.quit, Artifacts: result.GetArtifacts()}, r.handle())
 		var app *temporal.ApplicationError
 		if errors.As(err, &app) && app.NonRetryable() {
-			r.inbox = append(r.inbox, "Your finish was refused:\n"+app.Message())
+			r.inbox = append(r.inbox, fmt.Sprintf(stopRefused, stop.name())+app.Message())
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
 	}
-	// LeftOut is the judge's, so empty until one runs.
-	r.result = &operantv1.Result{Output: output, Artifacts: artifacts}
+	r.result = result
 	return true, nil
 }
 

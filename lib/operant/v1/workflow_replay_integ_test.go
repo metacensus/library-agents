@@ -30,7 +30,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// TestOperant_Record records the histories testdata/replay/Test lacks, on the
+// TestOperant_Record records the histories testdata/replay lacks, on the
 // SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
 // about 31 minutes:
 //
@@ -56,6 +56,7 @@ func TestOperant_Record(t *testing.T) {
 	tests := []struct {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
+		oneShot bool // the definition is one-shot, and the run completes
 		turns   []*agentv1.CallModelOutput
 		message string // sent once the first Result stands, or the run sleeps on a lost lease
 		lost    bool   // sb-1 is closed while the first run command runs
@@ -121,6 +122,18 @@ func TestOperant_Record(t *testing.T) {
 			lost:    true,
 			relet:   true,
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
+			name:    "one-shot-finished",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{reply("", finish("done"))},
+			want:    func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:    "one-shot-quit",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{quit("blocked")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
 			name:    "resumed",
@@ -199,13 +212,14 @@ func TestOperant_Record(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file := filepath.Join("testdata/replay/Test", tt.name+".json")
+			op := recorded(tt.oneShot)
+			file := filepath.Join("testdata/replay", op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
 			}
 
 			operants := worker.New(c, "operant", options)
-			Register(operants, recorded())
+			Register(operants, op)
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
@@ -243,7 +257,7 @@ func TestOperant_Record(t *testing.T) {
 				}
 				args = append(args, converter.NewRawValue(resume))
 			}
-			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, "Test", args...)
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -280,12 +294,20 @@ func TestOperant_Record(t *testing.T) {
 				assign(2, "sb-2")
 				grant(2, "sb-2")
 			}
-			resulted(t, c, run, tt.want)
-			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
-				t.Fatalf("want cancelled, got %v", err)
+			if tt.oneShot {
+				// A completed run still answers GetResult.
+				if err := run.Get(ctx, nil); err != nil {
+					t.Fatalf("want completed, got %v", err)
+				}
+				resulted(t, c, run, tt.want)
+			} else {
+				resulted(t, c, run, tt.want)
+				if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
+					t.Fatalf("want cancelled, got %v", err)
+				}
 			}
 			// As `temporal workflow show --output json` writes it.
 			data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, started))
