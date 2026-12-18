@@ -113,7 +113,8 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	# Its pods' termination grace period covers the sidecar's own shutdown.
 	# The pods go first, and the rest, its policies among them, only once they are gone,
 	# so a sealed sandbox stays sealed while it stops.
-	# pseudo-twf: workflow.GetVersion, read only where both are non-empty; a failed step keeps the rest.
+	# pseudo-twf: workflow.GetVersion, read only where both are non-empty; a failed step keeps the rest,
+	# which the infra worker reaps once this run has been closed 10m and its pods are gone.
 	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
 		activity kube.Delete(ids.pods)
 			options:

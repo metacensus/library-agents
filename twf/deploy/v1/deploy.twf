@@ -23,6 +23,7 @@ worker sandboxes:
 	activity helm.RenderChart
 
 # Holds the cluster credentials.
+# Also reaps what a teardown kept; see README.
 worker infra:
 	activity kube.Create
 	activity kube.Ready
