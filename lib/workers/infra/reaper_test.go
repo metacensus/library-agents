@@ -5,15 +5,20 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
+	"go.uber.org/fx"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -25,23 +30,40 @@ const (
 	sandboxB = "6f1c2d3e-0000-4000-8000-00000000000b"
 )
 
+var now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
 var (
 	errTemporalUnavailable = errors.New("temporal unavailable")
 	errKubeUnavailable     = errors.New("kube unavailable")
 )
 
-// workflowsAt answers Describe from a status per workflow id; an id it lacks
-// is past retention.
+// workflowsAt answers Describe per workflow id: RUNNING, a closedAgo, or an
+// error. An id it lacks is past retention.
 type workflowsAt map[string]any
+
+type closedAgo time.Duration
 
 func (w workflowsAt) DescribeWorkflowExecution(_ context.Context, workflowID, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	switch v := w[workflowID].(type) {
 	case enumspb.WorkflowExecutionStatus:
 		return &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: v}}, nil
+	case closedAgo:
+		return &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{
+			Status:    enumspb.WORKFLOW_EXECUTION_STATUS_FAILED,
+			CloseTime: timestamppb.New(now.Add(-time.Duration(v))),
+		}}, nil
 	case error:
 		return nil, v
 	}
 	return nil, serviceerror.NewNotFound("workflow not found")
+}
+
+// shutdowns counts the worker's shutdowns.
+type shutdowns int
+
+func (s *shutdowns) Shutdown(...fx.ShutdownOption) error {
+	*s++
+	return nil
 }
 
 func selector(id string) map[string]string {
@@ -76,28 +98,26 @@ func pod(id string) *corev1.Pod {
 }
 
 func TestReaper_ReapAll(t *testing.T) {
+	ended, recent := closedAgo(closeGrace+time.Minute), closedAgo(closeGrace-time.Minute)
 	tests := []struct {
-		name      string
-		objects   []runtime.Object
-		workflows workflowsAt
-		listErr   error
-		wantKept  []string
-		wantErr   error
+		name       string
+		objects    []runtime.Object
+		workflows  workflowsAt
+		failList   string
+		wantKept   []string
+		podsUnread bool
+		wantErr    error
 	}{
 		{
-			name:      "success - a failed run's kept policies and Service go once its pods are gone",
+			name:      "success - a run closed past the grace has its kept policies and Service go once its pods are gone",
 			objects:   sealed(sandboxA),
-			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_FAILED},
+			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
 		},
 		{
-			name:      "success - a terminated run's go",
+			name:      "success - a run closed within the grace keeps its objects, for a Create still in flight",
 			objects:   sealed(sandboxA),
-			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED},
-		},
-		{
-			name:      "success - a run that timed out waiting on its pods has its kept objects go",
-			objects:   sealed(sandboxA),
-			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT},
+			workflows: workflowsAt{"sandbox/" + sandboxA: recent},
+			wantKept:  sealedNames(sandboxA),
 		},
 		{
 			name:    "success - a run past retention has its kept objects go",
@@ -110,22 +130,23 @@ func TestReaper_ReapAll(t *testing.T) {
 			wantKept:  sealedNames(sandboxA),
 		},
 		{
-			name:      "success - a live sandbox keeps its objects beside its pods",
-			objects:   append(sealed(sandboxA), pod(sandboxA)),
-			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING},
-			wantKept:  sealedNames(sandboxA),
+			name:       "success - a live sandbox's run is read first, and its pods never",
+			objects:    append(sealed(sandboxA), pod(sandboxA)),
+			workflows:  workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING},
+			wantKept:   sealedNames(sandboxA),
+			podsUnread: true,
 		},
 		{
-			name:      "success - a closed run whose pod outlasts it stays sealed",
+			name:      "success - an ended run whose pod outlasts it stays sealed",
 			objects:   append(sealed(sandboxA), pod(sandboxA)),
-			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_FAILED},
+			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
 			wantKept:  sealedNames(sandboxA),
 		},
 		{
 			name:    "success - only the ended sandbox's objects go",
 			objects: append(sealed(sandboxA), append(sealed(sandboxB), pod(sandboxB))...),
 			workflows: workflowsAt{
-				"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+				"sandbox/" + sandboxA: ended,
 				"sandbox/" + sandboxB: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
 			},
 			wantKept: sealedNames(sandboxB),
@@ -140,10 +161,17 @@ func TestReaper_ReapAll(t *testing.T) {
 			wantKept: []string{"app", "default-deny", "other-" + sandboxA},
 		},
 		{
-			name:     "error - a list that fails reaps nothing",
+			name:     "error - a failed policy list still reaps the Services",
 			objects:  sealed(sandboxA),
-			listErr:  errKubeUnavailable,
-			wantKept: sealedNames(sandboxA),
+			failList: "networkpolicies",
+			wantKept: []string{"sandbox-" + sandboxA, "sandbox-" + sandboxA + "-sidecar"},
+			wantErr:  errKubeUnavailable,
+		},
+		{
+			name:     "error - a failed Service list still reaps the policies",
+			objects:  sealed(sandboxA),
+			failList: "services",
+			wantKept: []string{"sandbox-" + sandboxA},
 			wantErr:  errKubeUnavailable,
 		},
 		{
@@ -151,7 +179,7 @@ func TestReaper_ReapAll(t *testing.T) {
 			objects: append(sealed(sandboxA), sealed(sandboxB)...),
 			workflows: workflowsAt{
 				"sandbox/" + sandboxA: errTemporalUnavailable,
-				"sandbox/" + sandboxB: enumspb.WORKFLOW_EXECUTION_STATUS_FAILED,
+				"sandbox/" + sandboxB: ended,
 			},
 			wantKept: sealedNames(sandboxA),
 			wantErr:  errTemporalUnavailable,
@@ -160,12 +188,12 @@ func TestReaper_ReapAll(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kube := fake.NewClientset(tt.objects...)
-			if tt.listErr != nil {
-				kube.PrependReactor("list", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
-					return true, nil, tt.listErr
+			if tt.failList != "" {
+				kube.PrependReactor("list", tt.failList, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errKubeUnavailable
 				})
 			}
-			r := &reaper{kube: kube, workflows: tt.workflows, namespace: ns}
+			r := &reaper{kube: kube, workflows: tt.workflows, namespace: ns, now: func() time.Time { return now }}
 
 			err := r.reapAll(t.Context())
 
@@ -176,6 +204,9 @@ func TestReaper_ReapAll(t *testing.T) {
 				t.Errorf("kept %v, want %v", got, tt.wantKept)
 			}
 			for _, a := range kube.Actions() {
+				if tt.podsUnread && a.Matches("list", "pods") {
+					t.Errorf("pods listed for a live sandbox")
+				}
 				if d, ok := a.(k8stesting.DeleteAction); ok {
 					uid := d.GetDeleteOptions().Preconditions.UID
 					if uid == nil || *uid != types.UID("uid-"+d.GetName()) {
@@ -187,7 +218,46 @@ func TestReaper_ReapAll(t *testing.T) {
 	}
 }
 
-// remaining names every policy and Service left in ns, sorted.
+func TestReaper_Run(t *testing.T) {
+	tests := []struct {
+		name          string
+		listErr       error
+		wantShutdowns shutdowns
+	}{
+		{
+			name:          "error - a forbidden list shuts the worker down",
+			listErr:       apierrors.NewForbidden(schema.GroupResource{Group: "networking.k8s.io", Resource: "networkpolicies"}, "", errKubeUnavailable),
+			wantShutdowns: 1,
+		},
+		{
+			name:    "error - any other failure is retried on the next pass",
+			listErr: errKubeUnavailable,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kube := fake.NewClientset()
+			kube.PrependReactor("list", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, tt.listErr
+			})
+			var got shutdowns
+			r := &reaper{kube: kube, workflows: workflowsAt{}, namespace: ns, now: func() time.Time { return now }, shutdown: &got}
+			// Bounded, so a shutdown that never comes fails rather than hangs.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			if tt.wantShutdowns == 0 {
+				cancel()
+			}
+			defer cancel()
+
+			r.run(ctx)
+
+			if got != tt.wantShutdowns {
+				t.Errorf("shutdowns = %d, want %d", got, tt.wantShutdowns)
+			}
+		})
+	}
+}
+
 func remaining(t *testing.T, kube *fake.Clientset) []string {
 	t.Helper()
 	var names []string

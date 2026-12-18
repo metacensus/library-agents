@@ -38,8 +38,7 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	return Workflows{pods: pods, types: types}, nil
 }
 
-// PodNamespace is where sandbox pods run, read by the sandboxes worker that
-// puts them there and the infra worker that reaps what they leave.
+// PodNamespace is where sandbox pods run.
 func PodNamespace() string {
 	return cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default")
 }
