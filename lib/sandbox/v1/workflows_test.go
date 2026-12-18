@@ -130,8 +130,8 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			denied := 0
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", denial, mock.Anything).
 				Return(func(_, _, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED {
-						t.Errorf("denied %v, want it type not served", in)
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED || in.GetSandboxId() != "" {
+						t.Errorf("denied %v, want it type not served, naming no sandbox", in)
 					}
 					denied++
 					return nil
@@ -708,8 +708,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				})
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != tt.wantCause {
-						t.Errorf("denied %v, want cause %v and a reason", in, tt.wantCause)
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != tt.wantCause || in.GetSandboxId() != "sb-1" {
+						t.Errorf("denied %v, want cause %v and a reason for sb-1", in, tt.wantCause)
 					}
 					meet(deniedSent, deleteStarted)
 					denied = append(denied, workflowID)
@@ -965,8 +965,8 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED {
-						t.Errorf("denied %v, want it closed", in)
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED || in.GetSandboxId() != "sb-1" {
+						t.Errorf("denied %v, want sb-1 closed", in)
 					}
 					denied = append(denied, workflowID)
 					return nil

@@ -123,7 +123,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 		}
 	}
 	if !served {
-		deny(ctx, req.GetRequester(), pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
+		deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
 	}
 	var id string
@@ -244,7 +244,7 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identi
 	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: first},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
 	for _, w := range waiting {
-		deny(ctx, w, cause, reason)
+		deny(ctx, w, p.input.GetSandboxId(), cause, reason)
 	}
 	p.denyQueued(ctx, cause, reason)
 	_, deleteErr := deleted.Get(ctx)
@@ -369,12 +369,12 @@ func probeSeal(ctx workflow.Context, id string) error {
 
 func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string) {
 	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
-		deny(ctx, r.GetRequester(), cause, reason)
+		deny(ctx, r.GetRequester(), p.input.GetSandboxId(), cause, reason)
 	}
 }
 
-func deny(ctx workflow.Context, requester *pb.Identity, cause pb.DenyCause, reason string) {
-	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason, Cause: cause}); err != nil {
+func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause pb.DenyCause, reason string) {
+	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: sandboxID, Reason: reason, Cause: cause}); err != nil {
 		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)
 	}
 }
@@ -455,7 +455,7 @@ func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
 		return
 	}
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
-		deny(ctx, requester, pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
+		deny(ctx, requester, s.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
 		return
 	}
 	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {
