@@ -34,6 +34,8 @@ const (
 	lostChange    = "hear-lease-lost"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
+	cutShort         = "Your sandbox closed and cut short what was running in it: "
+	finishLost       = "Your sandbox closed during your finish, so the finish was not taken; make it again: "
 )
 
 // sleepCauses are the denies a later relet may not meet.
@@ -119,7 +121,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	if resume == nil {
-		if err := r.prepare(ctx); !r.lostDuring(ctx) && err != nil {
+		if err := r.prepare(ctx); !r.lostDuring(ctx, cutShort) && err != nil {
 			return err
 		}
 	}
@@ -139,7 +141,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			// Read first, so a Message the relet outlasts is told from the one that woke it.
 			r.read()
 			err := r.relet(ctx, cancel)
-			if r.lostDuring(ctx) {
+			if r.lostDuring(ctx, cutShort) {
 				continue
 			}
 			if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
@@ -153,7 +155,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		r.running = true
 		stop, err := r.work(r.working(ctx), raw)
-		if r.lostDuring(ctx) {
+		if !workflow.IsContinueAsNewError(err) && r.lostDuring(ctx, cutShort) {
 			continue
 		}
 		if err != nil {
@@ -166,7 +168,11 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			r.result = &operantv1.Result{Quit: stop.quit}
 		} else {
 			set, err := r.finish(r.working(ctx), stop)
-			if r.lostDuring(ctx) {
+			note := finishLost
+			if set {
+				note = ""
+			}
+			if r.lostDuring(ctx, note) {
 				continue
 			}
 			if err != nil {
@@ -257,16 +263,18 @@ func (r *run[C, O]) drop(denied error) {
 
 // lostDuring ends a step on the lease. Where the lease was lost during it,
 // the Agent's calls left unanswered are answered as interrupted, and the run
-// sleeps on the deny as on a relet denied.
-func (r *run[C, O]) lostDuring(ctx workflow.Context) bool {
+// sleeps, note and the loss left for the next Message unless note is empty.
+func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 	r.unwork = nil
-	denied := r.lostWork
-	if denied == nil || ctx.Err() != nil {
+	lost := r.lostWork
+	if lost == nil || ctx.Err() != nil {
 		return false
 	}
 	r.lostWork, r.running = nil, false
 	r.agent.Interrupt("not run: the sandbox closed")
-	r.sleepOn(ctx, denied)
+	if note != "" {
+		r.leave(note + reason(lost))
+	}
 	return true
 }
 
@@ -306,14 +314,22 @@ func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
 	if r.sandboxID != "" {
 		r.release(ctx)
 	}
-	text := failure.Error()
-	if app := (*temporal.ApplicationError)(nil); errors.As(failure, &app) {
-		text = app.Message()
-	}
+	r.leave("No new sandbox was ready for the input above, so it waited for your next Message: " + reason(failure))
+}
+
+// leave puts note in the inbox, held for the next Message unless one arrived.
+func (r *run[C, O]) leave(note string) {
 	read := len(r.inbox)
 	r.read()
 	r.held = len(r.inbox) == read
-	r.inbox = append(r.inbox, "No new sandbox was ready for the input above, so it waited for your next Message: "+text)
+	r.inbox = append(r.inbox, note)
+}
+
+func reason(err error) string {
+	if app := (*temporal.ApplicationError)(nil); errors.As(err, &app) {
+		return app.Message()
+	}
+	return err.Error()
 }
 
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
@@ -506,10 +522,9 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 	}
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		err := r.renew(ctx)
-		var app *temporal.ApplicationError
 		switch {
 		case ctx.Err() != nil:
-		case r.hearsLoss && errors.As(err, &app) && app.Type() == LeaseDeniedType:
+		case r.hearsLoss:
 			r.drop(err)
 		default:
 			r.lost = err
