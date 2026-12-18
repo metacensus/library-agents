@@ -16,7 +16,6 @@ var Module = fx.Module("infra-worker",
 	fx.Invoke(kube.RegisterActivities),
 )
 
-// restConfig is the kubeconfig KUBECONFIG names, or in-cluster credentials.
 func restConfig(cfg *config.KubernetesConfig) (*rest.Config, error) {
 	return kube.LoadConfig(cfg.KubeconfigPath, "")
 }

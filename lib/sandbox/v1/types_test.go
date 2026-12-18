@@ -77,7 +77,7 @@ func TestChartValues(t *testing.T) {
 				{"success - the sidecar runs the configured image", strings.Contains(manifests, "image: "+pods.SidecarImage+"\n")},
 				{"success - the sidecar runs its type's own image, where it names one", typeSidecar(t, typ, pods)},
 				{"success - the sidecar reaches the configured Temporal", strings.Contains(manifests, `value: "`+pods.TemporalAddress+"\"\n") && strings.Contains(manifests, `value: "`+pods.TemporalNamespace+"\"\n")},
-				{"success - the sandbox runs its type's image", sandbox.Image == sandboxImage},
+				{"success - the sandbox runs its type's image", sandbox.Image == typ.image},
 				{"success - every container pulls by pullPolicy", slices.Equal(slices.Compact(pulls), []corev1.PullPolicy{pullPolicy})},
 				{"success - commands run as sandboxUID and the sidecar as sidecarUID", *sandbox.SecurityContext.RunAsUser == sandboxUID && *sidecar.SecurityContext.RunAsUser == sidecarUID},
 				{"success - the sidecar's pod grants it terminationGraceSeconds", *podOf["sidecar"].TerminationGracePeriodSeconds == terminationGraceSeconds},
@@ -85,6 +85,9 @@ func TestChartValues(t *testing.T) {
 				{"success - the sandbox's workspace has sizeLimit workspaceSizeLimit", slices.ContainsFunc(podOf["sandbox"].Volumes, func(v corev1.Volume) bool {
 					return v.Name == "workspace" && v.EmptyDir.SizeLimit.String() == workspaceSizeLimit
 				})},
+				{"success - the sidecar's data volume, where its chart has one, has sizeLimit dataSizeLimit", slices.ContainsFunc(podOf["sidecar"].Volumes, func(v corev1.Volume) bool {
+					return v.Name == "data" && v.EmptyDir.SizeLimit.String() == dataSizeLimit
+				}) == (chart == defaultChart || chart == sealedChart)},
 			}
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
@@ -210,25 +213,13 @@ func quantities(list corev1.ResourceList) map[corev1.ResourceName]string {
 }
 
 func TestImages_MatchDockerfiles(t *testing.T) {
-	tests := []struct {
-		name       string
-		dockerfile string
-		repository string
-		image      string
-	}{
-		{"success - the sandbox image", "Dockerfile", "docker.io/metacensus/sandbox-base", sandboxImage},
+	raw, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			raw, err := os.ReadFile(tt.dockerfile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sum := sha256.Sum256(raw)
-			if want := tt.repository + ":" + hex.EncodeToString(sum[:])[:12]; tt.image != want {
-				t.Errorf("the image is %q; %s's digest wants %q, so retag it in this PR", tt.image, tt.dockerfile, want)
-			}
-		})
+	sum := sha256.Sum256(raw)
+	if want := "docker.io/metacensus/sandbox-base:" + hex.EncodeToString(sum[:])[:12]; sandboxImage != want {
+		t.Errorf("sandboxImage is %q; Dockerfile's digest wants %q, so retag it in this PR", sandboxImage, want)
 	}
 }
 

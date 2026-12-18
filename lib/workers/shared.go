@@ -2,7 +2,10 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net"
+	"net/http"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -12,43 +15,61 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
-// Module is what every worker binary shares: config, client, worker, and
-// the lifecycle that runs them. Each worker adds its own registrations.
+// Module is what every worker binary shares; each worker adds its own registrations.
 var Module = fx.Options(
-	fx.Provide(config.FromEnv, NewClient, fx.Annotate(NewWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
-	fx.Invoke(StartHealthcheck, RunWorker),
+	fx.Provide(config.FromEnv, newClient, fx.Annotate(newWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
+	fx.Invoke(startHealthcheck, run),
 )
 
-func NewClient(cfg *config.Config) (client.Client, error) {
-	return client.Dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+var dial = client.Dial
+
+// newClient closes the client on stop, after every hook that uses it.
+func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
+	c, err := dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+	if err != nil {
+		return nil, err
+	}
+	lc.Append(fx.StopHook(c.Close))
+	return c, nil
 }
 
-func NewWorker(c client.Client, cfg *config.Config) worker.Worker {
-	return worker.New(c, cfg.TaskQueue, worker.Options{})
+func newWorker(c client.Client, cfg *config.Config, s fx.Shutdowner) worker.Worker {
+	return worker.New(c, cfg.TaskQueue, worker.Options{OnFatalError: fatal(s)})
 }
 
-func StartHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config) {
-	lc.Append(fx.Hook{OnStart: func(context.Context) error {
-		go func() {
-			if err := healthcheck.NewServer(c).Run(cfg.HealthAddress); err != nil {
-				log.Fatalln("healthcheck:", err)
-			}
-		}()
-		return nil
-	}})
+// fatal ends the process with exit code 1 through fx, so the stop hooks run.
+func fatal(s fx.Shutdowner) func(error) {
+	return func(err error) {
+		log.Println("fatal:", err)
+		_ = s.Shutdown(fx.ExitCode(1))
+	}
 }
 
-// RunWorker starts the worker after every fx.Invoke has registered on it.
-func RunWorker(lc fx.Lifecycle, w worker.Worker, cfg *config.Config) {
+func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner) {
+	server := &http.Server{Handler: healthcheck.Handler(c)}
 	lc.Append(fx.Hook{
 		OnStart: func(context.Context) error {
+			l, err := net.Listen("tcp", cfg.HealthAddress)
+			if err != nil {
+				return err
+			}
 			go func() {
-				log.Println("polling task queue", cfg.TaskQueue)
-				if err := w.Run(worker.InterruptCh()); err != nil {
-					log.Fatalln("worker:", err)
+				if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+					fatal(s)(err)
 				}
 			}()
 			return nil
+		},
+		OnStop: server.Shutdown,
+	})
+}
+
+// run starts the worker after every fx.Invoke has registered on it.
+func run(lc fx.Lifecycle, w worker.Worker, cfg *config.Config) {
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			log.Println("polling task queue", cfg.TaskQueue)
+			return w.Start()
 		},
 		OnStop: func(context.Context) error {
 			w.Stop()

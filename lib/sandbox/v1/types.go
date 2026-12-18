@@ -33,6 +33,8 @@ const (
 	// home and tmp, and in chart sandbox the sidecar's data.
 	sandboxStorageLimit = "8Gi"
 	workspaceSizeLimit  = "4Gi"
+	// dataSizeLimit bounds the sidecar's data volume, in charts sandbox and sealed.
+	dataSizeLimit = "1Gi"
 
 	// containerExecdAddress is on the volume a container's sandbox and sidecar share.
 	containerExecdAddress = "unix:/execd/execd.sock"
@@ -42,8 +44,6 @@ const (
 	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
 	podExecdPort = 7070
 
-	// defaultType is the type an unset name asks for, and defaultChart the
-	// chart a configured type renders unless it names one.
 	defaultType  = "container"
 	defaultChart = "sandbox"
 	sealedChart  = "sealed"
@@ -87,6 +87,7 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
+		"dataSizeLimit":                 dataSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
 		"resources": map[string]any{"sandbox": map[string]any{
 			"requests": map[string]any{"cpu": sandboxCPURequest, "memory": sandboxMemoryRequest, "ephemeral-storage": sandboxStorageRequest},

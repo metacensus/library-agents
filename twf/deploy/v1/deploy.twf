@@ -15,9 +15,7 @@ worker operant:
 	activity agent.CallModel
 
 # Sandbox provider, serving the sandbox types its configuration lists.
-# Swap the helm and kube backed implementation for another provider
-# without touching the operant worker. RenderChart is hosted here so
-# each type's chart compiles into the same binary.
+# RenderChart is hosted here so each type's chart compiles into the same binary.
 worker sandboxes:
 	workflow sandbox.SandboxOrchestrator
 	workflow sandbox.Sandbox

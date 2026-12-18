@@ -21,6 +21,7 @@ resources:
       memory: ""
       ephemeral-storage: ""
 workspaceSizeLimit: ""
+dataSizeLimit: ""
 temporal:
   address: ""
   namespace: ""

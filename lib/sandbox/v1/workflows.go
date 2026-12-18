@@ -75,7 +75,7 @@ func (w Workflows) SandboxOrchestrator(_ workflow.Context, input *pb.SandboxOrch
 }
 
 func (w Workflows) Sandbox(_ workflow.Context, input *pb.SandboxWorkflowInput) (pb.SandboxWorkflow, error) {
-	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	p, err := w.newPod(input.Req, input.LeaseRequest, input.LeaseRelease)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (w Workflows) Sandbox(_ workflow.Context, input *pb.SandboxWorkflowInput) (
 }
 
 func (w Workflows) ReadWriteSandbox(_ workflow.Context, input *pb.ReadWriteSandboxWorkflowInput) (pb.ReadWriteSandboxWorkflow, error) {
-	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	p, err := w.newPod(input.Req, input.LeaseRequest, input.LeaseRelease)
 	if err != nil {
 		return nil, err
 	}
@@ -186,14 +186,14 @@ type pod struct {
 	pods     Pods
 }
 
-func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal, pods Pods, types map[string]sandboxType) (pod, error) {
+func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal) (pod, error) {
 	if input.GetSandboxId() == "" {
 		return pod{}, errors.New("sandbox_id is required")
 	}
 	typ, ok := typeOf(input.GetSpec()), input.GetSpec() != nil
 	name := cmp.Or(input.GetTypeName(), defaultType)
 	if !ok {
-		typ, ok = types[name]
+		typ, ok = w.types[name]
 	}
 	// A built-in outlives a redeploy that stops serving it.
 	if !ok {
@@ -202,7 +202,7 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	if !ok {
 		return pod{}, fmt.Errorf("sandbox type %q is not served", name)
 	}
-	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: pods}, nil
+	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: w.pods}, nil
 }
 
 // Only a cancelled run leaves any waiting or live holders.
@@ -327,8 +327,6 @@ func deleteOnceGone(ctx workflow.Context, deleted, rest []*kubev1.ResourceIdenti
 // createPod returns what to delete when the sandbox is done, even when it fails.
 func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, error) {
 	id := p.input.GetSandboxId()
-
-	// Chart: sandbox container + sidecar worker polling the sandbox's queue.
 	values, err := chartValues(id, p.typeName, p.pods, p.typ)
 	if err != nil {
 		return nil, err

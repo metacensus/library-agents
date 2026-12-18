@@ -15,8 +15,7 @@ import (
 )
 
 // Module is the sandbox provider. RenderChart is hosted here so each type's
-// chart compiles into the same binary as the workflows that render it. Swap
-// the helm and kube backed implementation without touching the operant worker.
+// chart compiles into the same binary as the workflows that render it.
 var Module = fx.Module("sandboxes-worker",
 	fx.Provide(func() fs.FS { return charts.FS }),
 	helm.Module,

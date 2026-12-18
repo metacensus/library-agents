@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"os"
 )
@@ -15,10 +16,10 @@ type Config struct {
 
 func FromEnv() (*Config, error) {
 	c := &Config{
-		TemporalAddress:   envOr("TEMPORAL_ADDRESS", "localhost:7233"),
-		TemporalNamespace: envOr("TEMPORAL_NAMESPACE", "default"),
+		TemporalAddress:   cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
+		TemporalNamespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
 		TaskQueue:         os.Getenv("TEMPORAL_TASK_QUEUE"),
-		HealthAddress:     envOr("HEALTH_CHECK_ADDRESS", ":8080"),
+		HealthAddress:     cmp.Or(os.Getenv("HEALTH_CHECK_ADDRESS"), ":8080"),
 	}
 	if c.TaskQueue == "" {
 		return nil, errors.New("TEMPORAL_TASK_QUEUE is required")
@@ -34,11 +35,4 @@ type KubernetesConfig struct {
 
 func KubernetesFromEnv() *KubernetesConfig {
 	return &KubernetesConfig{KubeconfigPath: os.Getenv("KUBECONFIG")}
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

@@ -172,7 +172,7 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 	}
 }
 
-func TestNewPod(t *testing.T) {
+func TestWorkflows_NewPod(t *testing.T) {
 	tests := []struct {
 		name      string
 		input     *pb.SandboxInput
@@ -222,7 +222,7 @@ func TestNewPod(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := newPod(tt.input, nil, nil, Pods{}, map[string]sandboxType{"app": {chart: "microvm", image: "app:1"}})
+			p, err := Workflows{types: map[string]sandboxType{"app": {chart: "microvm", image: "app:1"}}}.newPod(tt.input, nil, nil)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)

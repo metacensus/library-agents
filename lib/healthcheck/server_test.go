@@ -19,7 +19,7 @@ var bounded = mock.MatchedBy(func(ctx context.Context) bool {
 	return ok
 })
 
-func TestServer_Handler(t *testing.T) {
+func TestHandler(t *testing.T) {
 	tests := []struct {
 		name      string
 		cancelled bool
@@ -66,7 +66,7 @@ func TestServer_Handler(t *testing.T) {
 				defer cancel()
 			}
 			rec := httptest.NewRecorder()
-			NewServer(c).handler(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
+			Handler(c).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
 			if rec.Code != tt.want {
 				t.Errorf("the probe answers %d, want %d", rec.Code, tt.want)
 			}

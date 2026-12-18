@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
@@ -32,6 +31,8 @@ const (
 
 	killGrace  = 5 * time.Second
 	maxCommand = 80
+	// settle spaces reads once only a process's end counts, not each write.
+	settle = 250 * time.Millisecond
 )
 
 const wrapper = `trap '[ -f /dev/stdout ] || printf "\0agents:cwd=%s\0" "$PWD"' EXIT
@@ -174,7 +175,7 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 			break
 		}
 		if full {
-			time.Sleep(250 * time.Millisecond) // past the head only the end counts, not each write
+			time.Sleep(settle)
 		}
 	}
 	c.state = read.GetState()
@@ -336,7 +337,7 @@ func spec(v fmt.Stringer) string {
 func refusal(err error) error {
 	var refused *execd.Error
 	if errors.As(err, &refused) {
-		return temporal.NewNonRetryableApplicationError(refused.Message, refused.Code.String(), nil)
+		return refuse(refused.Code.String(), "%s", refused.Message)
 	}
 	return err
 }
@@ -390,7 +391,7 @@ type output struct {
 func newOutput(info activity.Info, input *pb.OutputInput) (output, error) {
 	args := input.GetArgs()
 	if args.Since != nil && args.GetTail() > 0 {
-		return output{}, temporal.NewNonRetryableApplicationError("since and tail exclude each other", "CODE_INVALID_ARGUMENT", nil)
+		return output{}, refuse("CODE_INVALID_ARGUMENT", "since and tail exclude each other")
 	}
 	from := input.GetSince()
 	if args.Since != nil {
@@ -494,7 +495,7 @@ func unwritten(ctx context.Context, client execd.Client, process string, err err
 	case held.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING:
 		return err
 	}
-	return temporal.NewNonRetryableApplicationError(fmt.Sprintf("process %s is %s", process, statePart(held.GetState(), held, time.Now())), "CODE_FAILED_PRECONDITION", nil)
+	return refuse("CODE_FAILED_PRECONDITION", "process %s is %s", process, statePart(held.GetState(), held, time.Now()))
 }
 
 func (a *Activities) Stop(ctx context.Context, args *pb.StopArgs) (_ *pb.StopResult, err error) {
@@ -534,7 +535,7 @@ func newStop(args *pb.StopArgs) (string, error) {
 	case "kill":
 		return "SIGKILL", nil
 	}
-	return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("unknown signal %q", args.GetSignal()), "CODE_INVALID_ARGUMENT", nil)
+	return "", refuse("CODE_INVALID_ARGUMENT", "unknown signal %q", args.GetSignal())
 }
 
 // signal sends process sig, and returns its state once it ends or killGrace
@@ -554,7 +555,7 @@ func signal(ctx context.Context, client execd.Client, process, sig string) (*exe
 			return read.GetState(), nil
 		}
 		cursor = read.GetEnd()
-		time.Sleep(250 * time.Millisecond) // only the end counts, not each write
+		time.Sleep(settle)
 	}
 }
 
@@ -564,7 +565,7 @@ func holding(ctx context.Context, client execd.Client, process string) error {
 		return err
 	}
 	if held.GetState().GetStatus() != execdv1.Status_STATUS_LOST && held.GetHolder() != activity.GetInfo(ctx).WorkflowExecution.ID {
-		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("process %s is another agent's", process), "CODE_PERMISSION_DENIED", nil)
+		return refuse("CODE_PERMISSION_DENIED", "process %s is another agent's", process)
 	}
 	return nil
 }
