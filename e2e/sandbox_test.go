@@ -43,12 +43,10 @@ func TestSandbox_IsolatesWorkspaces(t *testing.T) {
 	}
 }
 
-// Every chart runs the sandbox on a read-only root, with HOME, /tmp and
-// /workspace mounted for what a command writes.
 func TestSandbox_WritesOnlyItsVolumes(t *testing.T) {
 	t.Parallel()
-	const command = `id -u; echo "$HOME"; for d in "$HOME" /tmp /workspace; do touch "$d/probe" && echo "wrote $d"; done; touch /probe 2>/dev/null || echo "root is read-only"`
-	const want = "1000\n/home/sandbox\nwrote /home/sandbox\nwrote /tmp\nwrote /workspace\nroot is read-only\n"
+	const command = `id -u; echo "$HOME"; for d in "$HOME" /tmp /workspace; do touch "$d/probe" && echo "wrote $d"; done; awk '$2 == "/" { o = $4 } END { split(o, a, ","); print "root " a[1] }' /proc/self/mounts`
+	const want = "1000\n/home/sandbox\nwrote /home/sandbox\nwrote /tmp\nwrote /workspace\nroot ro\n"
 	tests := []struct {
 		name string
 		run  func(*harness.Scenario, ...harness.Reply) harness.Run

@@ -20,7 +20,6 @@ spec:
     - name: workspace
       emptyDir:
         sizeLimit: {{ .Values.workspaceSizeLimit }}
-    # The sandbox's root is read-only; these and /workspace are all it writes.
     - name: home
       emptyDir: {}
     - name: tmp

@@ -57,7 +57,7 @@ case $image in
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
     expect 'has neither git nor gh' "$no_git && ! command -v gh"
     expect 'runs as 1000:1000 on a read-only root, writing only HOME (/home/sandbox), /tmp and /workspace' \
-      'test "$(id -u):$(id -g)" = 1000:1000 && test "$HOME" = /home/sandbox && touch "$HOME/probe" /tmp/probe /workspace/probe && ! touch /probe 2>/dev/null' \
+      'test "$(id -u):$(id -g)" = 1000:1000 && test "$HOME" = /home/sandbox && touch "$HOME/probe" /tmp/probe /workspace/probe && grep -Eq "^[^ ]+ / [^ ]+ ro[, ]" /proc/self/mounts' \
       --read-only --tmpfs /home/sandbox:mode=1777 --tmpfs /tmp --tmpfs /workspace
     ;;
 esac

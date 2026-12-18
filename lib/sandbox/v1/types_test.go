@@ -121,11 +121,8 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 	}
 }
 
-// sandboxHome is the HOME the sandbox image declares and every chart mounts.
 const sandboxHome = "/home/sandbox"
 
-// The sandbox image runs on a read-only root only while every chart mounts
-// each path a command writes.
 func TestCharts_SandboxWritesOnlyItsVolumes(t *testing.T) {
 	for chart := range chartSpecs {
 		t.Run(chart, func(t *testing.T) {
@@ -140,7 +137,7 @@ func TestCharts_SandboxWritesOnlyItsVolumes(t *testing.T) {
 					if c.Name != "sandbox" {
 						continue
 					}
-					readOnly = c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
+					readOnly = c.SecurityContext != nil && c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
 					for _, m := range c.VolumeMounts {
 						if slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == m.Name && v.EmptyDir != nil }) && !m.ReadOnly {
 							writable = append(writable, m.MountPath)
@@ -148,20 +145,13 @@ func TestCharts_SandboxWritesOnlyItsVolumes(t *testing.T) {
 					}
 				}
 			}
-
-			tests := []struct {
-				name  string
-				holds bool
-			}{
-				{"success - the sandbox's root is read-only", readOnly},
-				{"success - HOME, /tmp and /workspace are emptyDirs it writes", !slices.ContainsFunc([]string{sandboxHome, "/tmp", "/workspace"}, func(p string) bool { return !slices.Contains(writable, p) })},
+			if !readOnly {
+				t.Error("the sandbox's root is not read-only")
 			}
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					if !tt.holds {
-						t.Errorf("does not hold: read-only root %t, writable %q", readOnly, writable)
-					}
-				})
+			for _, p := range []string{sandboxHome, "/tmp", "/workspace"} {
+				if !slices.Contains(writable, p) {
+					t.Errorf("%s is not an emptyDir the sandbox writes; it writes %q", p, writable)
+				}
 			}
 		})
 	}
