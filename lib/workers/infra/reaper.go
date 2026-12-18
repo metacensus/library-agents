@@ -29,15 +29,13 @@ const (
 	// closeGrace outlasts a Create still in flight when its run was
 	// terminated: twice its schedule_to_close.
 	closeGrace = 10 * time.Minute
-	// Every policy and Service selects on it.
+	// Every pod, policy and Service of a sandbox carries it.
 	idLabel = "agents.metacensus.org/sandbox-id"
 )
 
 // reaper deletes what a sandbox's teardown left once its workflow has been
-// closed for closeGrace: its pods first, then, on a later pass and once no pod
-// of it is left, its NetworkPolicies and Service, so a sealed pod stays sealed
-// while it stops. A run that failed, timed out or was terminated leaves them
-// for good, and nothing else deletes them.
+// closed for closeGrace. A run that failed, timed out or was terminated leaves
+// it for good, and nothing else deletes it.
 type reaper struct {
 	kube      kubernetes.Interface
 	workflows describer
@@ -79,17 +77,28 @@ type kept struct {
 	uid    types.UID
 }
 
+// group is what a sandbox left: its pods, and its policies and Service.
+type group struct {
+	pods, objects []kept
+}
+
 // reapAll makes one pass. A sandbox it cannot read is left for the next.
 func (r *reaper) reapAll(ctx context.Context) error {
-	podsBySandbox, bySandbox := map[string][]kept{}, map[string][]kept{}
+	bySandbox := map[string]*group{}
+	of := func(id string) *group {
+		if bySandbox[id] == nil {
+			bySandbox[id] = &group{}
+		}
+		return bySandbox[id]
+	}
 	var errs []error
 	pods := r.kube.CoreV1().Pods(r.namespace)
 	if list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: idLabel}); err != nil {
 		errs = append(errs, fmt.Errorf("list pods: %w", err))
 	} else {
 		for _, p := range list.Items {
-			if id := sandboxOf(p.Name, p.Labels); id != "" {
-				podsBySandbox[id] = append(podsBySandbox[id], kept{pods.Delete, p.Name, p.UID})
+			if id := sandboxOf(p.Name, p.Labels); id != "" && metav1.GetControllerOf(&p) == nil {
+				of(id).pods = append(of(id).pods, kept{pods.Delete, p.Name, p.UID})
 			}
 		}
 	}
@@ -99,7 +108,7 @@ func (r *reaper) reapAll(ctx context.Context) error {
 	} else {
 		for _, p := range list.Items {
 			if id := sandboxOf(p.Name, p.Spec.PodSelector.MatchLabels); id != "" {
-				bySandbox[id] = append(bySandbox[id], kept{policies.Delete, p.Name, p.UID})
+				of(id).objects = append(of(id).objects, kept{policies.Delete, p.Name, p.UID})
 			}
 		}
 	}
@@ -109,14 +118,12 @@ func (r *reaper) reapAll(ctx context.Context) error {
 	} else {
 		for _, s := range list.Items {
 			if id := sandboxOf(s.Name, s.Spec.Selector); id != "" {
-				bySandbox[id] = append(bySandbox[id], kept{services.Delete, s.Name, s.UID})
+				of(id).objects = append(of(id).objects, kept{services.Delete, s.Name, s.UID})
 			}
 		}
 	}
-	ids := slices.Concat(slices.Collect(maps.Keys(podsBySandbox)), slices.Collect(maps.Keys(bySandbox)))
-	slices.Sort(ids)
-	for _, id := range slices.Compact(ids) {
-		if err := r.reap(ctx, id, podsBySandbox[id], bySandbox[id]); err != nil {
+	for _, id := range slices.Sorted(maps.Keys(bySandbox)) {
+		if err := r.reap(ctx, id, bySandbox[id]); err != nil {
 			errs = append(errs, fmt.Errorf("sandbox %s: %w", id, err))
 		}
 	}
@@ -131,20 +138,20 @@ func sandboxOf(name string, selector map[string]string) string {
 	return id
 }
 
-// reap deletes an ended sandbox's pods, or, once none is listed or left, its
-// policies and Service.
-func (r *reaper) reap(ctx context.Context, id string, pods, objects []kept) error {
+func (r *reaper) reap(ctx context.Context, id string, g *group) error {
 	if ended, err := r.ended(ctx, id); err != nil || !ended {
 		return err
 	}
-	if len(pods) > 0 {
-		return deleteAll(ctx, pods)
+	// Policies wait for a later pass, so a sealed pod stays sealed while it stops.
+	if len(g.pods) > 0 {
+		return deleteAll(ctx, g.pods)
 	}
+	// The check current at the moment of the delete, not the pass's list.
 	left, err := r.kube.CoreV1().Pods(r.namespace).List(ctx, metav1.ListOptions{LabelSelector: idLabel + "=" + id, Limit: 1})
 	if err != nil || len(left.Items) > 0 {
 		return err
 	}
-	return deleteAll(ctx, objects)
+	return deleteAll(ctx, g.objects)
 }
 
 func deleteAll(ctx context.Context, objects []kept) error {
