@@ -5,10 +5,11 @@ set -euo pipefail
 image=${1:?usage: image-check.sh <image> <ref>}
 ref=${2:?usage: image-check.sh <image> <ref>}
 
-# Each promise is its name, then an sh script that exits 0 while it holds.
+# Each promise is its name, an sh script that exits 0 while it holds, and the
+# docker run arguments it needs, space-separated.
 promises=()
 expect() {
-  promises+=("$1" "$2")
+  promises+=("$1" "$2" "${*:3}")
 }
 
 # git-http-backend lives in git's exec path, off PATH. Each one found is printed.
@@ -29,6 +30,9 @@ case $image in
     expect 'has perl, python3, curl, jq and make' 'perl -v && python3 --version && curl --version && jq --version && make --version'
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
     expect 'has neither git nor gh' "$no_git; ! command -v gh >&2"
+    expect 'runs as 1000:1000 on a read-only root, writing only HOME (/home/sandbox), /tmp and /workspace' \
+      'test "$(id -u):$(id -g)" = 1000:1000 && test "$HOME" = /home/sandbox && touch "$HOME/probe" /tmp/probe /workspace/probe && grep -Eq "^[^ ]+ / [^ ]+ ro[, ]" /proc/self/mounts' \
+      --read-only --tmpfs /home/sandbox:mode=1777 --tmpfs /tmp --tmpfs /workspace
     ;;
   *)
     echo "unknown image: $image" >&2
@@ -47,10 +51,11 @@ if ! docker run --rm --entrypoint sh "$ref" -c true >/dev/null; then
 fi
 
 failed=0
-for ((i = 0; i < ${#promises[@]}; i += 2)); do
+for ((i = 0; i < ${#promises[@]}; i += 3)); do
   what=${promises[i]}
+  read -ra args <<<"${promises[i + 2]}"
   # The sidecar and the workers set an entrypoint, so --entrypoint sh replaces it.
-  if err=$(docker run --rm --entrypoint sh "$ref" -c "${promises[i + 1]}" 2>&1 >/dev/null); then
+  if err=$(docker run --rm ${args[@]+"${args[@]}"} --entrypoint sh "$ref" -c "${promises[i + 1]}" 2>&1 >/dev/null); then
     echo "ok   $image: $what"
   else
     echo "FAIL $image: $what" >&2

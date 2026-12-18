@@ -33,6 +33,10 @@ func (r *registry) RegisterWorkflowWithOptions(_ any, options workflow.RegisterO
 	r.names = append(r.names, options.Name)
 }
 
+func (r *registry) RegisterDynamicWorkflow(any, workflow.DynamicRegisterOptions) {
+	panic("registered dynamically")
+}
+
 func TestRegister(t *testing.T) {
 	tests := []struct {
 		name      string

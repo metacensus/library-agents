@@ -135,6 +135,10 @@ type CallModelActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -148,6 +152,18 @@ func (o *CallModelActivityOptions) Build(ctx workflow.Context) (workflow.Context
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -213,6 +229,30 @@ func (o *CallModelActivityOptions) WithScheduleToStartTimeout(d time.Duration) *
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *CallModelActivityOptions) WithStartToCloseTimeout(d time.Duration) *CallModelActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *CallModelActivityOptions) WithPriority(p temporal.Priority) *CallModelActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *CallModelActivityOptions) WithPriorityKey(priorityKey int) *CallModelActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *CallModelActivityOptions) WithFairnessKey(fairnessKey string) *CallModelActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *CallModelActivityOptions) WithFairnessWeight(fairnessWeight float32) *CallModelActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 

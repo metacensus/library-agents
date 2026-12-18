@@ -120,7 +120,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	for {
 		// Asleep until input is unread: no Operant completes in V0.
 		if !r.running {
-			woke, err := workflow.AwaitWithTimeout(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
+			woke, err := sleep(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
 			if err != nil {
 				return err
 			}
@@ -164,6 +164,18 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			r.release(ctx)
 		}
 	}
+}
+
+// sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
+func sleep(ctx workflow.Context, d time.Duration, wake func() bool) (bool, error) {
+	timer := workflow.NewTimerWithOptions(ctx, d, workflow.TimerOptions{Summary: "AwaitWithTimeout"})
+	if err := workflow.Await(ctx, func() bool { return wake() || timer.IsReady() }); err != nil {
+		return false, err
+	}
+	if wake() {
+		return true, nil
+	}
+	return false, ctx.Err()
 }
 
 // finish sets the Result once the gates pass and, where it runs, After

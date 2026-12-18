@@ -53,3 +53,27 @@ func TestSandbox_OfflineLeavesOnlyTemporal(t *testing.T) {
 		t.Errorf("curl still reached 1.1.1.1 from an offline sandbox after five tries: %q then %q", printed, status)
 	}
 }
+
+func TestSandbox_WritesOnlyItsVolumes(t *testing.T) {
+	t.Parallel()
+	const command = `id -u; echo "$HOME"; for d in "$HOME" /tmp /workspace; do touch "$d/probe" && echo "wrote $d"; done; awk '$2 == "/" { o = $4 } END { split(o, a, ","); print "root " a[1] }' /proc/self/mounts`
+	const want = "1000\n/home/sandbox\nwrote /home/sandbox\nwrote /tmp\nwrote /workspace\nroot ro\n"
+	tests := []struct {
+		name string
+		run  func(*harness.Scenario, ...harness.Reply) harness.Run
+	}{
+		{"success - in a container", (*harness.Scenario).Agent},
+		{"success - in a microVM", (*harness.Scenario).MicroVM},
+		{"success - sealed", func(s *harness.Scenario, replies ...harness.Reply) harness.Run {
+			return s.Sandbox("sealed", replies...)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got, _ := harness.Cut(tt.run(harness.New(t), harness.Sh(command), harness.Done()).ToolOutputs()[0]); got != want {
+				t.Errorf("%q printed %q, want %q", command, got, want)
+			}
+		})
+	}
+}
