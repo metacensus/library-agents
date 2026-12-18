@@ -9,19 +9,20 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-type Gate[C Charter] struct {
+type Gate[C proto.Message] struct {
 	name    string
 	command *template.Template
 	err     error // from Command, reported by Register
 }
 
-func Command[C Charter](name, command string) Gate[C] {
+func Command[C proto.Message](name, command string) Gate[C] {
 	t, err := template.New(name).Parse(command)
 	return Gate[C]{name: name, command: t, err: err}
 }

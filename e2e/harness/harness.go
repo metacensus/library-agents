@@ -35,8 +35,8 @@ import (
 )
 
 const (
-	// Must match what CI pulls ahead of the test.
-	temporalImage = "temporalio/temporal:1.5.1"
+	// build.yml reads this line with sed and pulls it ahead of the test, so it stays one line.
+	temporalImage = "temporalio/temporal:1.5.1@sha256:597a5dbbcc6e7716b326dde4a51622d5ea0879eb0cf06ff8a94381361d0a987d"
 	namespace     = "default"
 )
 
@@ -62,7 +62,8 @@ type App struct {
 	Types func(context.Context, Env) ([]Type, error)
 }
 
-// Env is the cluster, its network up and its workers not yet started.
+// Env is the cluster, its network up and its workers not yet started. An app
+// keeps the one App.Types receives, to call OnNode from its tests.
 type Env struct {
 	// Cluster is the node sandbox pods run on, which holds kubectl.
 	Cluster *k3s.K3sContainer

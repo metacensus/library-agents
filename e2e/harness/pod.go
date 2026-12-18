@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go/exec"
@@ -75,7 +76,6 @@ func (s *Scenario) Crash(sandboxID string) {
 func (s *Scenario) sidecarStatus(sandboxID string) (ready bool, status corev1.ContainerStatus) {
 	s.t.Helper()
 	var pod corev1.Pod
-	// onNode puts any stderr after stdout, past the one JSON value Decode reads.
 	out := s.onNode("kubectl", "get", "pod", "-n", sandboxNamespace, "sandbox-"+sandboxID, "-o", "json")
 	if err := json.NewDecoder(strings.NewReader(out)).Decode(&pod); err != nil {
 		s.t.Fatal(err)
@@ -130,19 +130,26 @@ func (s *Scenario) Execd(sandboxID string) string {
 
 func (s *Scenario) onNode(argv ...string) string {
 	s.t.Helper()
+	return Env{Cluster: node}.OnNode(s.t, argv...)
+}
+
+// OnNode runs argv on the node, failing the test unless it exits 0, and
+// returns what it printed, any stderr after stdout.
+func (e Env) OnNode(t testing.TB, argv ...string) string {
+	t.Helper()
 	// Not the test's context, which a Cleanup finds cancelled.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.t.Context()), WaitLimit)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), WaitLimit)
 	defer cancel()
-	code, reader, err := node.Exec(ctx, argv, exec.Multiplexed())
+	code, reader, err := e.Cluster.Exec(ctx, argv, exec.Multiplexed())
 	if err != nil {
-		s.t.Fatal(err)
+		t.Fatal(err)
 	}
 	out, err := io.ReadAll(reader)
 	if err != nil {
-		s.t.Fatal(err)
+		t.Fatal(err)
 	}
 	if code != 0 {
-		s.t.Fatalf("%q exited %d:\n%s", argv, code, out)
+		t.Fatalf("%q exited %d:\n%s", argv, code, out)
 	}
 	return string(out)
 }
