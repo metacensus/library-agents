@@ -344,8 +344,6 @@ func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string)
 	}
 }
 
-// deny names sandboxID, empty from the orchestrator, so a holder tells a late
-// deny for a sandbox it released from its current request's.
 func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause pb.DenyCause, reason string) {
 	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: sandboxID, Reason: reason, Cause: cause}); err != nil {
 		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)

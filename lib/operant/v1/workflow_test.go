@@ -159,16 +159,20 @@ func TestOperant_Workflow(t *testing.T) {
 		charter string // charterJSON when empty
 		resume  *operantv1.Resume
 		// oldVersion runs as a run past its first lease before release-on-finish.
-		oldVersion bool
-		// beforeRelet runs as a run started before relet-sleeps-on-failure.
+		oldVersion  bool
 		beforeRelet bool
 		leaseFor    time.Duration                    // each grant's term; 25h, past a day asleep, when unset
 		assign      string                           // the orchestrator's answer: "none", or the sandbox
 		deny        *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
+		// typeDeniedAt is the request, counted from 1, the orchestrator denies as a type not served.
+		typeDeniedAt int
+		// assignAfter delays the orchestrator's answer to a request, counted from 1.
+		assignAfter map[int]time.Duration
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
 		unansweredAt int
-		// deniedAt is the lease request, counted from 1, its sandbox denies.
-		deniedAt int
+		// deniedAt is the lease request, counted from 1, its sandbox denies, for deniedCause or Leased.
+		deniedAt    int
+		deniedCause sandboxv1.DenyCause
 		// staleDenyAt is the lease request, counted from 1, answered first by a deny naming sb-1.
 		staleDenyAt int
 		replies     []*agentv1.CallModelOutput
@@ -477,7 +481,7 @@ func TestOperant_Workflow(t *testing.T) {
 			after:      time.Hour,
 			deniedAt:   2,
 			again:      2 * time.Hour,
-			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more\n\n" + slept("sandbox lease denied: leased to another holder") + "\n\nMessage from alice:\nagain"}},
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more\n\n" + slept("sandbox lease denied: denied") + "\n\nMessage from alice:\nagain"}},
 			wantRelets: 2,
 			wantResult: &operantv1.Result{Quit: "again"},
 		},
@@ -503,6 +507,30 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
 		},
 		{
+			name: "success - a Message during a failing relet retries it at once",
+			edit: func(op *testOperant) {
+				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if steps = append(steps, "prepare "+sandbox.GetSandboxId()); sandbox.GetSandboxId() == "sb-2" {
+						if err := workflow.Sleep(ctx, 10*time.Minute); err != nil {
+							return err
+						}
+						return temporal.NewApplicationError("clone failed", "PrepareBroke")
+					}
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:      time.Hour,
+			again:      time.Hour + 5*time.Minute,
+			wantSaid:   map[int][]string{1: {"Message from alice:\nonce more\n\nMessage from alice:\nagain\n\n" + slept("clone failed")}},
+			wantRelets: 2,
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
+		},
+		{
 			name:       "success - a relet denied with no Message after continues as new, its input held and its Result kept",
 			replies:    []*agentv1.CallModelOutput{reply("", finish("first"))},
 			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
@@ -511,7 +539,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantRelets: 1,
 			wantResult: finished("first"),
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				want := []string{"Message from alice:\nonce more", slept("sandbox lease denied: leased to another holder")}
+				want := []string{"Message from alice:\nonce more", slept("sandbox lease denied: denied")}
 				if !r.GetHeld() || !slices.Equal(r.GetInbox(), want) || r.GetLease() != nil || r.GetRunning() {
 					t.Errorf("resume carries held %v, inbox %q, lease %v and running %v", r.GetHeld(), r.GetInbox(), r.GetLease(), r.GetRunning())
 				}
@@ -642,6 +670,33 @@ func TestOperant_Workflow(t *testing.T) {
 			name:        "error - no sandbox assigned in time",
 			assign:      "none",
 			wantErrType: "SandboxLeaseTimeout",
+		},
+		{
+			name:        "error - a relet with no sandbox assigned in time ends the run, its late assignment taken by none",
+			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:       time.Hour,
+			assignAfter: map[int]time.Duration{2: leaseWait + time.Minute},
+			wantRelets:  1,
+			wantErrType: "SandboxLeaseTimeout",
+		},
+		{
+			name:        "error - a relet denied as not sealed ends the run with its cause",
+			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:       time.Hour,
+			deniedAt:    2,
+			deniedCause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED,
+			wantRelets:  1,
+			wantErrType: LeaseDeniedType,
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED},
+		},
+		{
+			name:         "error - a relet denied as a type not served ends the run with its cause",
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:        time.Hour,
+			typeDeniedAt: 2,
+			wantRelets:   1,
+			wantErrType:  LeaseDeniedType,
+			wantDenied:   LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED},
 		},
 		{
 			name:        "error - a run before relet-sleeps-on-failure fails on a deny naming its released sandbox",
@@ -778,11 +833,20 @@ func TestOperant_Workflow(t *testing.T) {
 				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != sandboxv1.Kind_KIND_UNSPECIFIED {
 					t.Errorf("requested %v", req)
 				}
+				assigned := current
 				switch {
 				case tt.deny != nil:
 					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, tt.deny)
+				case requests == tt.typeDeniedAt:
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+						Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Reason: "type not served",
+					})
+				case tt.assignAfter[requests] > 0:
+					env.RegisterDelayedCallback(func() {
+						env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: assigned})
+					}, tt.assignAfter[requests])
 				case tt.assign == "":
-					env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: current})
+					env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: assigned})
 				}
 				return nil
 			}).Maybe()
@@ -793,8 +857,12 @@ func TestOperant_Workflow(t *testing.T) {
 					case tt.unansweredAt:
 						return nil
 					case tt.deniedAt:
+						cause := tt.deniedCause
+						if cause == sandboxv1.DenyCause_DENY_CAUSE_UNSPECIFIED {
+							cause = sandboxv1.DenyCause_DENY_CAUSE_LEASED
+						}
 						env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
-							SandboxId: id, Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased to another holder",
+							SandboxId: id, Cause: cause, Reason: "denied",
 						})
 						return nil
 					case tt.staleDenyAt:
