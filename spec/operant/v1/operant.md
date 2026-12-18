@@ -21,7 +21,7 @@
 ```go
 package operant // lib/operant/v1
 
-type Operant[C proto.Message, O proto.Message] struct {
+type Operant[C, O proto.Message] struct {
 	Name  string
 	Agent agent.Def
 	// Prepare runs on each new sandbox, after its lease is granted, under its
@@ -49,7 +49,7 @@ type Gate[C proto.Message] struct{ /* unexported */ }
 // sandbox's default directory, and cds where it needs.
 func Command[C proto.Message](name, command string) Gate[C]
 
-func Register[C proto.Message, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
+func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 
 // GetResult reads an Operant's last Result; nil until its Agent first stops.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)

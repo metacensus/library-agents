@@ -126,7 +126,9 @@ func TestOperant_Record(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Every identity reads replay, as the recorded histories do.
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: "replay"}})
+	const replay = "replay"
+	options := worker.Options{Identity: replay}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestOperant_Record(t *testing.T) {
 		return *n.(*int)
 	}
 	running := &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}
-	tools := worker.New(c, queue, worker.Options{Identity: "replay"})
+	tools := worker.New(c, queue, options)
 	sandboxv1.RegisterRunActivity(tools, func(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 		scenario, command := activity.GetInfo(ctx).WorkflowExecution.ID, in.GetArgs().GetCommand()
 		first := count(scenario+"/"+command) == 1
@@ -187,7 +189,7 @@ func TestOperant_Record(t *testing.T) {
 				t.Skipf("%s is recorded", file)
 			}
 
-			operants := worker.New(c, "operant", worker.Options{Identity: "replay"})
+			operants := worker.New(c, "operant", options)
 			Register(operants, recorded())
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
@@ -276,7 +278,7 @@ func TestOperant_Record(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}

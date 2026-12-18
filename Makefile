@@ -109,7 +109,8 @@ kata-fc:
 		sudo truncate -s 10G /var/lib/kata-pool/data && sudo truncate -s 1G /var/lib/kata-pool/meta && \
 		data=$$(sudo losetup --find --show /var/lib/kata-pool/data) && meta=$$(sudo losetup --find --show /var/lib/kata-pool/meta) && \
 		sudo dmsetup create kata-pool --table "0 $$(sudo blockdev --getsz $$data) thin-pool $$meta $$data 128 32768 1 skip_block_zeroing"
-	@mkdir -p .bin && curl -fsSL -o $(KATA_TARBALL) https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-go-static-$(KATA_VERSION)-amd64.tar.zst
+	@echo "$(KATA_SHA256)  $(KATA_TARBALL)" | sha256sum -c --quiet --status 2>/dev/null || \
+		{ mkdir -p .bin && curl -fsSL -o $(KATA_TARBALL) https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-go-static-$(KATA_VERSION)-amd64.tar.zst; }
 	@echo "$(KATA_SHA256)  $(KATA_TARBALL)" | sha256sum -c --quiet
 	@zstd -dc $(KATA_TARBALL) | sudo tar -x -C /
 	@sudo install -D -m 644 e2e/harness/kata.toml /opt/kata/share/defaults/kata-containers/config.d/50-user-overrides.toml

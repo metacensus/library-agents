@@ -40,7 +40,7 @@ var sleepCauses = []sandboxv1.DenyCause{
 	sandboxv1.DenyCause_DENY_CAUSE_LEASED, sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, sandboxv1.DenyCause_DENY_CAUSE_START_FAILED,
 }
 
-type run[C proto.Message, O proto.Message] struct {
+type run[C, O proto.Message] struct {
 	op      Operant[C, O]
 	charter C
 	me      *sandboxv1.Identity

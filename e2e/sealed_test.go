@@ -45,6 +45,8 @@ func TestSealed(t *testing.T) {
 	containerID := s.Agent(harness.Sh("echo reached"), harness.Done()).SandboxID()
 	control := s.Exec(containerID, "sandbox", probes(temporal, node))
 	refused := refusals(t, "sandbox-"+id, "sandbox-"+id+"-sidecar", "sandbox-"+containerID)
+	_, sandboxRefused := refused["sandbox-"+id]
+	_, sidecarRefused := refused["sandbox-"+id+"-sidecar"]
 	probed := sealProbe(t, s, id)
 
 	tests := []struct {
@@ -55,7 +57,7 @@ func TestSealed(t *testing.T) {
 		{"success - its seal probe ran, and cluster DNS, the kube API and a public address were each blocked", strings.Count(probed, ": blocked\n") == 3 && !strings.Contains(probed, ": out\n") && !strings.Contains(probed, ": error ")},
 		{"success - it reaches neither DNS, Temporal, the node nor an outside address", strings.Contains(reached, "dns ") && !strings.Contains(reached, "dns 0\n") && !strings.Contains(reached, "temporal 0\n") && !strings.Contains(reached, "node 0\n") && !strings.Contains(reached, "outside 0\n")},
 		{"success - a container sandbox reaches DNS, Temporal, the node and an outside address by the same probes", strings.Contains(control, "dns 0\n") && strings.Contains(control, "temporal 0\n") && strings.Contains(control, "node 0\n") && strings.Contains(control, "outside 0\n")},
-		{"success - Pod Security restricted admits both its pods", refused["sandbox-"+id] == "" && refused["sandbox-"+id+"-sidecar"] == ""},
+		{"success - Pod Security restricted admits both its pods", !sandboxRefused && !sidecarRefused},
 		{"success - Pod Security restricted refuses a container sandbox's pod", strings.Contains(refused["sandbox-"+containerID], `violates PodSecurity "restricted`)},
 	}
 	for _, tt := range tests {
@@ -100,7 +102,6 @@ func refusals(t *testing.T, pods ...string) map[string]string {
 	refused := map[string]string{}
 	for _, name := range pods {
 		var live corev1.Pod
-		// OnNode puts any stderr after stdout, past the one JSON value Decode reads.
 		if err := json.NewDecoder(strings.NewReader(env.OnNode(t, "kubectl", "get", "pod", "-n", env.Namespace, name, "-o", "json"))).Decode(&live); err != nil {
 			t.Fatal(err)
 		}
@@ -113,8 +114,8 @@ func refusals(t *testing.T, pods ...string) map[string]string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		printed := env.OnNode(t, "sh", "-c", "kubectl create --dry-run=server -f - 2>&1 <<'EOF' || echo refused\n"+string(manifest)+"\nEOF")
-		if out, ok := strings.CutSuffix(printed, "refused\n"); ok {
+		printed := env.OnNode(t, "sh", "-c", "kubectl create --dry-run=server -f - 2>&1 <<'EOF' || echo REFUSED\n"+string(manifest)+"\nEOF")
+		if out, ok := strings.CutSuffix(printed, "REFUSED\n"); ok {
 			refused[name] = out
 		}
 	}

@@ -29,7 +29,7 @@ const (
 	GetResultQueryName = "GetResult"
 )
 
-type Operant[C proto.Message, O proto.Message] struct {
+type Operant[C, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
@@ -61,7 +61,7 @@ type LeaseDenied struct {
 // cannot run: one Validate refuses, a gate that does not parse, a template
 // naming a field C lacks, or, where MODEL_PROVIDERS lists the providers this
 // worker serves, a provider it leaves out.
-func Register[C proto.Message, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
+func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
 	}

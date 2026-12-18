@@ -26,6 +26,9 @@ import (
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
+// replay is every identity and sticky queue host the recorded histories name.
+const replay = "replay"
+
 // TestSandboxes_Record records the histories testdata/replay lacks, on the
 // SDK's dev server over the temporal CLI on PATH, helm and kube stubbed and
 // each holder a workflow on a queue no worker polls:
@@ -57,8 +60,8 @@ func recordSandboxes(t *testing.T, name, typeName string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every identity reads replay, as the recorded histories do.
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: "replay"}})
+	options := worker.Options{Identity: replay}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,12 +69,12 @@ func recordSandboxes(t *testing.T, name, typeName string) {
 	c := server.Client()
 	ctx := t.Context()
 
-	sandboxes := worker.New(c, "sandboxes", worker.Options{Identity: "replay"})
+	sandboxes := worker.New(c, "sandboxes", options)
 	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: sandboxImage}, "sealed": {chart: "sealed", image: sandboxImage}}})
 	helmv1.RegisterRenderChartActivity(sandboxes, func(context.Context, *helmv1.RenderChartInput) (*helmv1.RenderChartOutput, error) {
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})
-	infra := worker.New(c, infraQueue, worker.Options{Identity: "replay"})
+	infra := worker.New(c, infraQueue, options)
 	kubev1.RegisterCreateActivity(infra, func(context.Context, *kubev1.CreateInput) (*kubev1.CreateOutput, error) {
 		return &kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil
 	})
@@ -161,7 +164,7 @@ func record(t *testing.T, c client.Client, workflowID, signal, file string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}

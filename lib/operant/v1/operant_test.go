@@ -38,8 +38,7 @@ func (r *registry) RegisterDynamicWorkflow(any, workflow.DynamicRegisterOptions)
 	panic("registered dynamically")
 }
 
-// stateOperant registers an Operant whose Charter template is charter over
-// State, a message with nested, repeated and map fields.
+// stateOperant's Charter, State, has nested, repeated and map fields.
 func stateOperant(charter string) func(worker.WorkflowRegistry) {
 	return func(r worker.WorkflowRegistry) {
 		def := definition().Agent

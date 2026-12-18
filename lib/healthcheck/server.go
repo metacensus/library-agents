@@ -8,8 +8,7 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
-// checkTimeout bounds a probe, so a stalled Temporal connection answers 503
-// rather than holding it open.
+// checkTimeout bounds a probe, so a stalled Temporal connection can't hold it open.
 const checkTimeout = 5 * time.Second
 
 // Server answers /health and /ready with the Temporal connection's health.

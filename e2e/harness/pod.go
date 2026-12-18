@@ -76,7 +76,6 @@ func (s *Scenario) Crash(sandboxID string) {
 func (s *Scenario) sidecarStatus(sandboxID string) (ready bool, status corev1.ContainerStatus) {
 	s.t.Helper()
 	var pod corev1.Pod
-	// onNode puts any stderr after stdout, past the one JSON value Decode reads.
 	out := s.onNode("kubectl", "get", "pod", "-n", sandboxNamespace, "sandbox-"+sandboxID, "-o", "json")
 	if err := json.NewDecoder(strings.NewReader(out)).Decode(&pod); err != nil {
 		s.t.Fatal(err)
