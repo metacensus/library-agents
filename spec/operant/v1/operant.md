@@ -132,6 +132,9 @@ skill(name: string, file?: Path) -> {output: string}
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
+- A relet that fails, its lease denied or its Prepare failing, releases what it was assigned and sleeps with its Result; its failure waits in the inbox for the next Message, which retries the relet
+- A deny naming a sandbox other than the one requested is ignored; the orchestrator's names none
+- Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed fails on a failed relet, and takes any deny as its answer
 
 ## Possible Additions
 

@@ -121,7 +121,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 		}
 	}
 	if !served {
-		deny(ctx, req.GetRequester(), pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
+		deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
 	}
 	var id string
@@ -340,12 +340,14 @@ func probeSeal(ctx workflow.Context, id string) error {
 
 func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string) {
 	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
-		deny(ctx, r.GetRequester(), cause, reason)
+		deny(ctx, r.GetRequester(), p.input.GetSandboxId(), cause, reason)
 	}
 }
 
-func deny(ctx workflow.Context, requester *pb.Identity, cause pb.DenyCause, reason string) {
-	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason, Cause: cause}); err != nil {
+// deny names sandboxID, empty from the orchestrator, so a holder tells a late
+// deny for a sandbox it released from its current request's.
+func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause pb.DenyCause, reason string) {
+	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: sandboxID, Reason: reason, Cause: cause}); err != nil {
 		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)
 	}
 }
@@ -420,7 +422,7 @@ func (s *sandbox) serve(ctx workflow.Context) {
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
-		deny(ctx, requester, pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
+		deny(ctx, requester, s.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
 		return
 	}
 	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {

@@ -839,6 +839,15 @@ go_name: Cause</pre></td>
 <td><pre>
 json_name: reason
 go_name: Reason</pre></td>
+</tr><tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+sandbox_id is the sandbox denied, unset from the orchestrator, which
+assigned none.<br>
+
+json_name: sandboxId
+go_name: SandboxId</pre></td>
 </tr>
 </table>   
 
@@ -2857,6 +2866,15 @@ go_name: Cause</pre></td>
 <td><pre>
 json_name: reason
 go_name: Reason</pre></td>
+</tr><tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+sandbox_id is the sandbox denied, unset from the orchestrator, which
+assigned none.<br>
+
+json_name: sandboxId
+go_name: SandboxId</pre></td>
 </tr>
 </table>
 

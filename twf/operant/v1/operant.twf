@@ -20,8 +20,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	signal SandboxLeaseGrant(grant: Lease):
 		granted = grant
 
-	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause):
+	# sandboxId is null from the orchestrator, which assigned none.
+	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause, sandboxId: SandboxId):
 		denied = LeaseDenied{cause, message: reason}
+		deniedSandbox = sandboxId
 
 	# The last Result, kept while the Agent works again: null until it first stops.
 	query GetResult() -> (Result):
@@ -66,6 +68,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
 		inbox = [brief.text]
 		set unread
+		held = false
 		running = false
 		result = null
 	else:
@@ -80,7 +83,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		cwd = resume.agent.cwd
 		cursors = resume.agent.cursors
 		inbox = resume.inbox
-		if (inbox != []):
+		held = resume.held
+		if (inbox != [] and not held):
 			set unread
 		running = resume.running
 		result = resume.result
@@ -102,16 +106,23 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					await one:
 						unread:
 						timer(1d):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held})
 
 				if (lease == null):
-					# pseudo-twf: requested, assigned and granted as at the start, its grant naming the
-					# sandbox assigned, failing as the start fails.
-					lease = leaseSandbox(definition.agent.sandbox)
+					# pseudo-twf: requested, assigned and granted as at the start, a deny naming another
+					# sandbox ignored, then prepared; on a failure, it releases any sandbox assigned and returns it.
+					relet = newSandbox(definition.agent.sandbox, charter)
+					# Asleep with its Result: the failure waits for the next Message, which retries.
+					if (relet.error != null):
+						inbox = inbox + ReletFailed{relet.error}
+						held = true
+						unset unread
+						continue
+					held = false
+					lease = relet.lease
 					set leased
 					cwd = ""
 					cursors = {}
-					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
 					inbox = [NewSandbox{prepared: definition.prepare != null}] + inbox
 
 				# pseudo-twf: the Agent, an object inside this workflow.
@@ -208,7 +219,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					turns = turns + 1
 					if (stop == null and turns >= 50):
 						# pseudo-twf: compaction of context happens here, later.
-						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running})
+						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held})
 				running = false
 
 				# Quit is a judgment returned to the delegator, and skips the gates and After.
@@ -265,7 +276,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							if (granted.sandboxId == assigned):
 								lease = granted
 						signal SandboxLeaseDeny:
-							close fail(denied)
+							# A deny from a released sandbox is not this renewal's answer.
+							if (deniedSandbox == assigned):
+								close fail(denied)
 						timer(renewBy - workflow.now()):
 							close fail(LeaseTimeout{"no answer to the lease request"})
 

@@ -30,6 +30,8 @@ const (
 	reminder     = "Stop by calling finish or quit."
 	// releaseChange gates After and the release on a stop (spec Conventions).
 	releaseChange = "release-on-finish"
+	// reletChange gates a failed relet's sleep and the deny's sandbox (spec Conventions).
+	reletChange = "relet-sleeps-on-failure"
 )
 
 type run[C Charter, O proto.Message] struct {
@@ -41,6 +43,9 @@ type run[C Charter, O proto.Message] struct {
 	// lease is nil while asleep after a release.
 	lease    *sandboxv1.Lease
 	releases bool
+	// reletSleeps sleeps through a failed relet, and ignores a deny naming
+	// another sandbox.
+	reletSleeps bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep  workflow.CancelFunc
 	lost    error
@@ -48,6 +53,8 @@ type run[C Charter, O proto.Message] struct {
 	inbox   []string
 	result  *operantv1.Result
 	running bool
+	// held keeps a failed relet's inbox asleep until the next Message.
+	held bool
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
@@ -82,12 +89,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &r.charter); err != nil {
 		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("charter: %v", err), "BadCharter", nil)
 	}
+	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
 		}
 	} else {
-		r.lease, r.inbox, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetResult(), resume.GetRunning()
+		r.lease, r.inbox, r.held, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning()
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.lease.GetTaskQueue())
 	}
@@ -109,7 +117,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	for {
 		// Asleep until input is unread: no Operant completes in V0.
 		if !r.running {
-			woke, err := workflow.AwaitWithTimeout(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 || r.messages.Len() > 0 })
+			woke, err := workflow.AwaitWithTimeout(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
 			if err != nil {
 				return err
 			}
@@ -118,8 +126,14 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		if r.lease == nil {
-			if err := r.relet(ctx, cancel); err != nil {
+			err := r.relet(ctx, cancel)
+			if err != nil && (!r.reletSleeps || ctx.Err() != nil) {
 				return err
+			}
+			r.held = err != nil
+			if r.held {
+				r.sleepOn(ctx, err)
+				continue
 			}
 		}
 		r.running = true
@@ -205,6 +219,20 @@ func (r *run[C, O]) sendRelease(ctx workflow.Context) {
 	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
 }
 
+// sleepOn releases what a failed relet was assigned, keeping the Result, and
+// leaves its failure for the next Message, which retries.
+func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
+	if r.sandboxID != "" {
+		r.release(ctx)
+	}
+	text := failure.Error()
+	if app := (*temporal.ApplicationError)(nil); errors.As(failure, &app) {
+		text = app.Message()
+	}
+	r.read()
+	r.inbox = append(r.inbox, "No new sandbox was ready for the input above, so it waited for your next Message: "+text)
+}
+
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	if err := r.leaseSandbox(ctx); err != nil {
 		return err
@@ -277,13 +305,15 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
-		var in *sandboxv1.SandboxAssignInput
-		c.ReceiveAsync(&in)
-		r.sandboxID = in.GetSandboxId()
-	})
-	if err != nil {
-		return err
+	for r.sandboxID == "" {
+		err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
+			var in *sandboxv1.SandboxAssignInput
+			c.ReceiveAsync(&in)
+			r.sandboxID = in.GetSandboxId()
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if err := r.requestLease(ctx, r.sandboxID, sandboxv1.Mode_MODE_UNSPECIFIED); err != nil {
 		return err
@@ -372,7 +402,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	r.read()
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
-		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running,
+		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running, Held: r.held,
 	})
 	if err != nil {
 		return err
@@ -416,7 +446,8 @@ func (r *run[C, O]) requestLease(ctx workflow.Context, sandboxID string, mode sa
 }
 
 // await hands answered the channel once ch holds the sandbox's answer: a deny,
-// or none by deadline, fails.
+// or none by deadline, fails. Where reletSleeps holds, a deny naming another
+// sandbox than r.sandboxID, empty until one is assigned, answers nothing.
 func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, deadline time.Time, waited string, answered func(workflow.ReceiveChannel)) error {
 	timerCtx, cancelTimer := workflow.WithCancel(ctx)
 	defer cancelTimer()
@@ -426,6 +457,9 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 	sel.AddReceive(r.deny, func(c workflow.ReceiveChannel, _ bool) {
 		var in *sandboxv1.SandboxLeaseDenyInput
 		c.ReceiveAsync(&in)
+		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
+			return
+		}
 		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
 	})
 	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {

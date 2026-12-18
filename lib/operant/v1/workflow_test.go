@@ -160,18 +160,25 @@ func TestOperant_Workflow(t *testing.T) {
 		resume  *operantv1.Resume
 		// oldVersion runs as a run past its first lease before release-on-finish.
 		oldVersion bool
-		leaseFor   time.Duration                    // each grant's term; 25h, past a day asleep, when unset
-		assign     string                           // the orchestrator's answer: "none", or the sandbox
-		deny       *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
+		// beforeRelet runs as a run started before relet-sleeps-on-failure.
+		beforeRelet bool
+		leaseFor    time.Duration                    // each grant's term; 25h, past a day asleep, when unset
+		assign      string                           // the orchestrator's answer: "none", or the sandbox
+		deny        *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
 		unansweredAt int
-		replies      []*agentv1.CallModelOutput
-		toolsMock    func(*testsuite.TestWorkflowEnvironment, *sandboxmocks.MockCommandsActivities)
-		gateExits    map[string][]int32 // each run's exit, by gate command
-		during       map[int]string     // a message sent while the i-th model call runs
-		after        time.Duration      // a message sent once asleep
-		cancelAfter  time.Duration
-		grantAfter   map[int]time.Duration // delays the answer to a lease request, counted from 1
+		// deniedAt is the lease request, counted from 1, its sandbox denies.
+		deniedAt int
+		// staleDenyAt is the lease request, counted from 1, answered first by a deny naming sb-1.
+		staleDenyAt int
+		replies     []*agentv1.CallModelOutput
+		toolsMock   func(*testsuite.TestWorkflowEnvironment, *sandboxmocks.MockCommandsActivities)
+		gateExits   map[string][]int32 // each run's exit, by gate command
+		during      map[int]string     // a message sent while the i-th model call runs
+		after       time.Duration      // a message sent once asleep
+		again       time.Duration      // a second message, "again", sent once asleep
+		cancelAfter time.Duration
+		grantAfter  map[int]time.Duration // delays the answer to a lease request, counted from 1
 		// wantSaid holds what the i-th model call reads.
 		wantSaid   map[int][]string
 		wantResult *operantv1.Result
@@ -464,6 +471,78 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:         []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 		},
 		{
+			name:       "success - a relet denied sleeps with its Result, and the next Message tells the Agent and leases again",
+			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", call("q", "quit", `{"reason": "again"}`))},
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
+			after:      time.Hour,
+			deniedAt:   2,
+			again:      2 * time.Hour,
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more\n\n" + slept("sandbox lease denied: leased to another holder") + "\n\nMessage from alice:\nagain"}},
+			wantRelets: 2,
+			wantResult: &operantv1.Result{Quit: "again"},
+		},
+		{
+			name: "success - a relet whose Prepare fails sleeps with its Result, and the next Message prepares a new sandbox",
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if steps = append(steps, "prepare "+sandbox.GetSandboxId()); sandbox.GetSandboxId() == "sb-2" {
+						return temporal.NewApplicationError("clone failed", "PrepareBroke")
+					}
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:      time.Hour,
+			again:      2 * time.Hour,
+			wantSaid:   map[int][]string{1: {slept("clone failed"), "Its preparation has run again."}},
+			wantRelets: 2,
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
+		},
+		{
+			name:       "success - a relet denied with no Message after continues as new, its input held and its Result kept",
+			replies:    []*agentv1.CallModelOutput{reply("", finish("first"))},
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
+			after:      time.Hour,
+			deniedAt:   2,
+			wantRelets: 1,
+			wantResult: finished("first"),
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				want := []string{"Message from alice:\nonce more", slept("sandbox lease denied: leased to another holder")}
+				if !r.GetHeld() || !slices.Equal(r.GetInbox(), want) || r.GetLease() != nil || r.GetRunning() {
+					t.Errorf("resume carries held %v, inbox %q, lease %v and running %v", r.GetHeld(), r.GetInbox(), r.GetLease(), r.GetRunning())
+				}
+			},
+		},
+		{
+			name: "success - a run resumed holding its inbox sleeps until a Message",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Inbox:  []string{"Message from alice:\nheld"},
+				Held:   true,
+				Result: &operantv1.Result{Quit: "first"},
+			},
+			wantResult: &operantv1.Result{Quit: "first"},
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if !r.GetHeld() || len(r.GetInbox()) != 1 {
+					t.Errorf("resume carries held %v and inbox %q", r.GetHeld(), r.GetInbox())
+				}
+			},
+		},
+		{
+			name:        "success - a deny naming a released sandbox answers nothing, and the relet takes its grant",
+			replies:     []*agentv1.CallModelOutput{reply("", call("q1", "quit", `{"reason": "first"}`)), reply("", call("q2", "quit", `{"reason": "second"}`))},
+			after:       time.Hour,
+			staleDenyAt: 2,
+			grantAfter:  map[int]time.Duration{2: time.Minute},
+			wantRelets:  1,
+			wantResult:  &operantv1.Result{Quit: "second"},
+		},
+		{
 			name: "success - a non-retryable failure of an activity After calls is feedback",
 			edit: func(op *testOperant) {
 				op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
@@ -565,6 +644,27 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType: "SandboxLeaseTimeout",
 		},
 		{
+			name:        "error - a run before relet-sleeps-on-failure fails on a deny naming its released sandbox",
+			beforeRelet: true,
+			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:       time.Hour,
+			staleDenyAt: 2,
+			grantAfter:  map[int]time.Duration{2: time.Minute},
+			wantRelets:  1,
+			wantErrType: LeaseDeniedType,
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED},
+		},
+		{
+			name:        "error - a run before relet-sleeps-on-failure fails on a relet denied",
+			beforeRelet: true,
+			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:       time.Hour,
+			deniedAt:    2,
+			wantRelets:  1,
+			wantErrType: LeaseDeniedType,
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED},
+		},
+		{
 			name:         "error - a lease never granted fails the Operant, which releases the assigned sandbox",
 			unansweredAt: 1,
 			wantErrType:  "SandboxLeaseTimeout",
@@ -639,6 +739,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.oldVersion {
 				env.OnGetVersion(releaseChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeRelet {
+				env.OnGetVersion(reletChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -683,11 +786,21 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				return nil
 			}).Maybe()
-			for _, id := range []string{"sb-1", "sb-2"} {
+			for _, id := range []string{"sb-1", "sb-2", "sb-3"} {
 				signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseRequestSignalName, func(any) error {
 					leased[id] = true
-					if leaseRequests++; leaseRequests == tt.unansweredAt {
+					switch leaseRequests++; leaseRequests {
+					case tt.unansweredAt:
 						return nil
+					case tt.deniedAt:
+						env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+							SandboxId: id, Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased to another holder",
+						})
+						return nil
+					case tt.staleDenyAt:
+						env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+							SandboxId: "sb-1", Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+						})
 					}
 					term := tt.leaseFor
 					if term == 0 {
@@ -716,6 +829,11 @@ func TestOperant_Workflow(t *testing.T) {
 				env.RegisterDelayedCallback(func() {
 					env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"})
 				}, tt.after)
+			}
+			if tt.again > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "again"})
+				}, tt.again)
 			}
 			if tt.cancelAfter > 0 {
 				env.RegisterDelayedCallback(env.CancelWorkflow, tt.cancelAfter)
@@ -836,6 +954,11 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// slept is what the Agent reads of a relet that failed with failure.
+func slept(failure string) string {
+	return "No new sandbox was ready for the input above, so it waited for your next Message: " + failure
 }
 
 func equals[T proto.Message](want T) any {
