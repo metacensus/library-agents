@@ -42,3 +42,13 @@ func TestSandbox_IsolatesWorkspaces(t *testing.T) {
 		})
 	}
 }
+
+// Not parallel: Offline cuts every sandbox's network.
+func TestSandbox_OfflineLeavesOnlyTemporal(t *testing.T) {
+	s := harness.New(t)
+	s.Offline()
+	printed, status := harness.Cut(s.Agent(harness.Sh("curl -sS -m 5 -o /dev/null http://1.1.1.1"), harness.Done()).ToolOutputs()[0])
+	if strings.HasPrefix(status, "[exited 0 ") {
+		t.Errorf("curl reached 1.1.1.1 from an offline sandbox: %q then %q", printed, status)
+	}
+}

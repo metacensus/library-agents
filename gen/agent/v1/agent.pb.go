@@ -698,13 +698,13 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05input\x18\x03 \x01(\tR\x05input\"\\\n" +
+	"\x05input\x18\x03 \x01(\tR\x05input\"b\n" +
 	"\n" +
 	"ToolOutput\x12 \n" +
 	"\ftool_call_id\x18\x01 \x01(\tR\n" +
 	"toolCallId\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\bR\x05error\"\x96\x01\n" +
+	"\x05error\x18\x04 \x01(\bR\x05errorJ\x04\b\x03\x10\x04\"\x96\x01\n" +
 	"\x0eCallModelInput\x12+\n" +
 	"\acontext\x18\x01 \x01(\v2\x11.agent.v1.ContextR\acontext\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12\x14\n" +

@@ -5,14 +5,6 @@ set -euo pipefail
 image=${1:?usage: image-check.sh <image> <ref>}
 ref=${2:?usage: image-check.sh <image> <ref>}
 
-case $image in
-  worker-agents-sandboxes | worker-agents-infra | worker-agents-sidecar | sandbox-base) ;;
-  *)
-    echo "unknown image: $image" >&2
-    exit 2
-    ;;
-esac
-
 # A ref that cannot be fetched is not a failed promise.
 if ! docker image inspect "$ref" >/dev/null 2>&1 && ! docker pull -q "$ref" >/dev/null; then
   echo "could not fetch $ref" >&2
@@ -36,8 +28,8 @@ expect() {
   fi
 }
 
-# git-http-backend lives in git's exec path, off PATH.
-no_git='! command -v git && ! command -v git-http-backend && ! test -e /usr/libexec/git-core/git && ! test -e /usr/libexec/git-core/git-http-backend'
+# git-http-backend lives in git's exec path, off PATH. Each one found is printed.
+no_git='found=$(command -v git; command -v git-http-backend; ls /usr/libexec/git-core/git /usr/libexec/git-core/git-http-backend 2>/dev/null); [ -z "$found" ] || { echo "$found" >&2; exit 1; }'
 
 case $image in
   worker-agents-sandboxes | worker-agents-infra)
@@ -53,7 +45,11 @@ case $image in
     expect 'has the GNU tools' 'for t in grep sed find awk ls; do "$t" --version | grep -q GNU || { echo "$t is not GNU" >&2; exit 1; }; done'
     expect 'has perl, python3, curl, jq and make' 'perl -v && python3 --version && curl --version && jq --version && make --version'
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
-    expect 'has neither git nor gh' "$no_git && ! command -v gh"
+    expect 'has neither git nor gh' "$no_git; ! command -v gh >&2"
+    ;;
+  *)
+    echo "unknown image: $image" >&2
+    exit 2
     ;;
 esac
 

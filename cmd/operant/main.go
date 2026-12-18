@@ -69,6 +69,9 @@ func run(ctx context.Context, c client.Client, from string, args []string, out i
 		if err := flags.Parse(args[3:]); err != nil {
 			return err
 		}
+		if flags.NArg() > 0 {
+			return errUsage
+		}
 		return start(ctx, c, args[1], args[2], *id, out)
 	case len(args) == 3 && args[0] == "send" && args[2] != "":
 		return send(ctx, c, args[1], from, args[2])

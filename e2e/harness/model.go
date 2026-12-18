@@ -24,9 +24,14 @@ type Reply struct {
 	next  bool
 }
 
-func (r Reply) With(input string, value any) Reply {
-	r.input = maps.Clone(r.input)
-	r.input[input] = value
+// With sets key in the call's input; on Done, in finish's, beside its Output.
+func (r Reply) With(key string, value any) Reply {
+	input := maps.Clone(r.input)
+	if input == nil {
+		input = map[string]any{}
+	}
+	input[key] = value
+	r.input = input
 	return r
 }
 
@@ -39,7 +44,9 @@ func stepText(step int) string {
 
 func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, error) {
 	if r.tool == "" {
-		r = Reply{tool: "finish", input: map[string]any{"output": map[string]any{"text": stepText(step)}}}
+		input := map[string]any{"output": map[string]any{"text": stepText(step)}}
+		maps.Copy(input, r.input)
+		r = Reply{tool: "finish", input: input}
 	}
 	if r.next {
 		var latest *agentv1.ToolOutput
