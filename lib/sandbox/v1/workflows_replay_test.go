@@ -11,12 +11,12 @@ import (
 
 // Histories come from real runs: `temporal workflow show --workflow-id <id> --output json`.
 func TestSandboxesWorkflows_Replay(t *testing.T) {
-	files, err := filepath.Glob("testdata/replay/*/*.json")
+	files, err := filepath.Glob("testdata/replay*/*/*.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(files) == 0 {
-		t.Skip("no recorded histories under testdata/replay")
+		t.Skip("no recorded histories under testdata/replay*")
 	}
 	for _, file := range files {
 		t.Run(file, func(t *testing.T) {

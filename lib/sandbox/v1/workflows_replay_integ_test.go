@@ -4,10 +4,12 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	helmv1 "github.com/metacensus/library-temporal-kube/gen/helm/v1"
 	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
@@ -36,10 +39,15 @@ const replay = "replay"
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
+// REPLAY_DIR names the directory, testdata/replay by default, so a set
+// recorded under another SDK sits beside it:
+//
+//	REPLAY_RECORD=1 REPLAY_DIR=testdata/replay-1.53 go test -tags=integration -run Record ./lib/sandbox/v1/
+//
 // configured-type's holder leases a type the replayer does not serve,
-// sealed's a type on chart sealed, and cancelled-holder's holds its lease
-// while the Sandbox is cancelled, recording the Sandbox alone. Sandbox/sealed.json was recorded at v0.2.1,
-// before sealChange: the recorder serves no Commands worker for the probe.
+// sealed's a type on chart sealed, its probe answered blocked by a Run worker
+// on the new sandbox's queue, and cancelled-holder's holds its lease while the
+// Sandbox is cancelled, recording the Sandbox alone.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
@@ -53,8 +61,14 @@ func TestSandboxes_Record(t *testing.T) {
 }
 
 func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
-	orchestratorFile := filepath.Join("testdata/replay/SandboxOrchestrator", name+".json")
-	sandboxFile := filepath.Join("testdata/replay/Sandbox", name+".json")
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay")
+	orchestratorFile := filepath.Join(dir, "SandboxOrchestrator", name+".json")
+	sandboxFile := filepath.Join(dir, "Sandbox", name+".json")
+	for _, file := range []string{orchestratorFile, sandboxFile} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, orchestratorErr := os.Stat(orchestratorFile)
 	_, sandboxErr := os.Stat(sandboxFile)
 	if (cancel || orchestratorErr == nil) && sandboxErr == nil {
@@ -114,6 +128,17 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 
 	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder, TypeName: typeName})
 	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: other, TypeName: "microvm"})
+	if typeName == "sealed" {
+		// The seal probe runs on the new sandbox's queue before it assigns.
+		probed := worker.New(c, TaskQueue(sandboxStarted(t, c, orchestrator.ID())), options)
+		pb.RegisterRunActivity(probed, func(context.Context, *pb.RunInput) (*pb.RunResult, error) {
+			return &pb.RunResult{Output: "cluster dns: blocked\nkube api: blocked\npublic address: blocked\n", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
+		})
+		if err := probed.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer probed.Stop()
+	}
 	var assign pb.SandboxAssignInput
 	if err := converter.GetDefaultDataConverter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
 		t.Fatal(err)
@@ -141,6 +166,19 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 	}
 	signal(sandbox, pb.LeaseReleaseSignalName, &pb.LeaseReleaseInput{Requester: holder})
 	record(t, c, sandbox, pb.LeaseReleaseSignalName, sandboxFile)
+}
+
+// sandboxStarted waits for the orchestrator to start a Sandbox, and returns its id.
+func sandboxStarted(t *testing.T, c client.Client, orchestratorID string) string {
+	t.Helper()
+	for {
+		for _, e := range history(t, c, orchestratorID).GetEvents() {
+			if a := e.GetChildWorkflowExecutionStartedEventAttributes(); a != nil {
+				return strings.TrimPrefix(a.GetWorkflowExecution().GetWorkflowId(), "sandbox/")
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // received waits for the holder's history to hold signal, and returns its input.

@@ -14,12 +14,12 @@ import (
 
 // Histories come from TestOperant_Record.
 func TestOperant_Replay(t *testing.T) {
-	files, err := filepath.Glob("testdata/replay/*/*.json")
+	files, err := filepath.Glob("testdata/replay*/*/*.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(files) == 0 {
-		t.Fatal("no recorded histories under testdata/replay")
+		t.Fatal("no recorded histories under testdata/replay*")
 	}
 	for _, file := range files {
 		t.Run(file, func(t *testing.T) {
