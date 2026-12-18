@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -294,12 +295,14 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		beforeStuckWarn     bool
 		beforeTeardown      bool
 		beforeCancel        bool
+		beforeHolders       bool
 		probe               string
 		probeExit           int32
 		probeErr            error
 		beforeSeal          bool
 		wantOwners          []string
 		wantDenied          []string
+		wantTold            []string     // each denied before the pod's delete runs
 		wantCause           pb.DenyCause // the cause every denial in wantDenied carries
 		wantDuration        time.Duration
 		wantStuckWarn       bool
@@ -408,7 +411,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration:        grace,
 		},
 		{
-			name: "error - cancelled while serving, requests at the cancel and during teardown are denied as closed and the pod torn down",
+			name: "error - cancelled while serving, the live holder is told before the pod goes, requests at the cancel and during teardown are denied as closed",
 			events: []leaseEvent{
 				{requester: requester},
 				{at: 5 * time.Minute, cancel: true},
@@ -416,7 +419,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			},
 			requestDuringDelete: true,
 			wantOwners:          []string{requester},
-			wantDenied:          []string{"agent-2", late},
+			wantDenied:          []string{requester, "agent-2", late},
+			wantTold:            []string{requester},
 			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			wantErr:             true,
 			wantCanceled:        true,
@@ -426,6 +430,27 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			cancelDuringDelete: true,
 			wantErr:            true,
 			wantCanceled:       true,
+		},
+		{
+			name: "error - a run cancelled before holdersChange tells its live holder nothing",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, cancel: true},
+			},
+			beforeHolders: true,
+			wantOwners:    []string{requester},
+			wantErr:       true,
+			wantCanceled:  true,
+		},
+		{
+			name: "error - a run cancelled after its lease expired tells no holder",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: leaseDuration + time.Minute, cancel: true},
+			},
+			wantOwners:   []string{requester},
+			wantErr:      true,
+			wantCanceled: true,
 		},
 		{
 			name: "error - a run cancelled before cancelChange tears down on its cancelled context, deleting nothing",
@@ -588,6 +613,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			if tt.beforeCancel {
 				env.OnGetVersion(cancelChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeHolders {
+				env.OnGetVersion(holdersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			input, name, typ := &pb.SandboxInput{SandboxId: "sb-1"}, defaultType, builtinTypes["container"]
 			if tt.spec != nil {
@@ -614,6 +642,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 
 			var ready bool
 			var waitFrom time.Time
+			// denied is appended by the workflow and read by the delete's activity.
+			var deniedMu sync.Mutex
+			var told, denied []string
 			var teardown, wantTeardown []string
 			if tt.renderErr == nil {
 				kube.EXPECT().Create(mock.Anything, mock.MatchedBy(func(req *kubev1.CreateInput) bool {
@@ -650,6 +681,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				kube.EXPECT().Delete(mock.Anything, mock.MatchedBy(func(req *kubev1.DeleteInput) bool {
 					return proto.Equal(req, &kubev1.DeleteInput{Resources: first})
 				})).Run(func(context.Context, *kubev1.DeleteInput) {
+					deniedMu.Lock()
+					told = slices.Clone(denied)
+					deniedMu.Unlock()
 					teardown = append(teardown, deleteFirst)
 					meet(deleteStarted, deniedSent)
 					if tt.requestDuringDelete {
@@ -683,7 +717,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				}
 			}
 
-			var owners, denied []string
+			var owners []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseGrantSignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
 					if !ready {
@@ -712,7 +746,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 						t.Errorf("denied %v, want cause %v and a reason for sb-1", in, tt.wantCause)
 					}
 					meet(deniedSent, deleteStarted)
+					deniedMu.Lock()
 					denied = append(denied, workflowID)
+					deniedMu.Unlock()
 					return nil
 				})
 
@@ -745,6 +781,11 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			if strings.Join(denied, ",") != strings.Join(tt.wantDenied, ",") {
 				t.Errorf("denials went to %v, want %v", denied, tt.wantDenied)
 			}
+			for _, h := range tt.wantTold {
+				if !slices.Contains(told, h) {
+					t.Errorf("denied %v before the pod's delete, want %s among them", told, h)
+				}
+			}
 			if !slices.Equal(teardown, wantTeardown) {
 				t.Errorf("tore down by %v, want %v", teardown, wantTeardown)
 			}
@@ -773,15 +814,16 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 	const read, write = pb.Mode_MODE_READ, pb.Mode_MODE_WRITE
 	const gone = "agent-gone"
 	tests := []struct {
-		name         string
-		spec         *pb.TypeSpec
-		events       []leaseEvent
-		queryAt      time.Duration
-		wantLeases   []string
-		wantGrants   []grant
-		wantDenied   []string // each denied as closed
-		wantDuration time.Duration
-		wantCanceled bool
+		name          string
+		spec          *pb.TypeSpec
+		events        []leaseEvent
+		beforeHolders bool
+		queryAt       time.Duration
+		wantLeases    []string
+		wantGrants    []grant
+		wantDenied    []string // each denied as closed, in sorted order
+		wantDuration  time.Duration
+		wantCanceled  bool
 	}{
 		{
 			name:         "success - no request, pod deleted after grace",
@@ -912,16 +954,41 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration: 3*time.Minute + leaseDuration + grace,
 		},
 		{
-			name: "error - cancelled while a read waits, the waiter is denied as closed and the pod torn down",
+			name: "error - cancelled while a read waits, the holder and the waiter are denied as closed and the pod torn down",
 			events: []leaseEvent{
 				{requester: "agent-1", mode: write},
 				{at: time.Minute, requester: "agent-2", mode: read},
 				{at: 2 * time.Minute, cancel: true},
 			},
 			wantGrants:   []grant{{0, "agent-1", write}},
-			wantDenied:   []string{"agent-2"},
+			wantDenied:   []string{"agent-1", "agent-2"},
 			wantDuration: 2 * time.Minute,
 			wantCanceled: true,
+		},
+		{
+			name: "error - cancelled while reads share the pod, every live reader is denied as closed",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			wantGrants:   []grant{{0, "agent-1", read}, {time.Minute, "agent-2", read}},
+			wantDenied:   []string{"agent-1", "agent-2"},
+			wantDuration: 2 * time.Minute,
+			wantCanceled: true,
+		},
+		{
+			name: "error - a run cancelled before holdersChange denies only its waiter",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: write},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			beforeHolders: true,
+			wantGrants:    []grant{{0, "agent-1", write}},
+			wantDenied:    []string{"agent-2"},
+			wantDuration:  2 * time.Minute,
+			wantCanceled:  true,
 		},
 	}
 	for _, tt := range tests {
@@ -938,6 +1005,9 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			kubev1.RegisterKubernetesActivities(env, kube)
 			pb.RegisterCommandsActivities(env, commands)
 			client := pb.NewTestSandboxesClient(env, Workflows{}, nil)
+			if tt.beforeHolders {
+				env.OnGetVersion(holdersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			render.EXPECT().RenderChart(mock.Anything, mock.Anything).Return(&helmv1.RenderChartOutput{}, nil).Once()
 			kube.EXPECT().Create(mock.Anything, mock.Anything).Return(&kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil).Once()
 			kube.EXPECT().Ready(mock.Anything, mock.Anything).Return(&kubev1.ReadyOutput{}, nil).Once()
@@ -962,13 +1032,17 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 					grants = append(grants, grant{env.Now().Sub(start), lease.GetOwner().GetWorkflowId(), lease.GetMode()})
 					return nil
 				})
+			// Holders are denied at once, each on its own goroutine.
+			var deniedMu sync.Mutex
 			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
 					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED || in.GetSandboxId() != "sb-1" {
 						t.Errorf("denied %v, want sb-1 closed", in)
 					}
+					deniedMu.Lock()
 					denied = append(denied, workflowID)
+					deniedMu.Unlock()
 					return nil
 				})
 
@@ -996,7 +1070,7 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			if !slices.Equal(grants, tt.wantGrants) {
 				t.Errorf("granted %v, want %v", grants, tt.wantGrants)
 			}
-			if !slices.Equal(denied, tt.wantDenied) {
+			if slices.Sort(denied); !slices.Equal(denied, tt.wantDenied) {
 				t.Errorf("denied %v, want %v", denied, tt.wantDenied)
 			}
 			if !slices.Equal(leases, tt.wantLeases) {

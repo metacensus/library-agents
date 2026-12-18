@@ -41,6 +41,7 @@ const (
 	sealChange     = "seal-probe"
 	stuckChange    = "stuck-pod-warn"
 	cancelChange   = "teardown-disconnected"
+	holdersChange  = "tell-holders"
 	// sealProbe tries cluster DNS, the kube API and a public address from the
 	// sandbox, printing "<attempt>: out", "<attempt>: blocked" or "<attempt>: error <err>".
 	sealProbe        = sealedExecd + " -seal-probe"
@@ -204,12 +205,13 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: pods}, nil
 }
 
-func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identity) error {
+// Only a cancelled run leaves any waiting or live holders.
+func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, holders []*pb.Identity)) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
-	var waiting []*pb.Identity
+	var waiting, holders []*pb.Identity
 	if err == nil {
-		waiting = serve(ctx)
+		waiting, holders = serve(ctx)
 	} else {
 		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
 		var app *temporal.ApplicationError
@@ -229,6 +231,18 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identi
 	if len(resources) == 0 {
 		p.denyQueued(ctx, cause, reason)
 		return cmp.Or(err, cancelled())
+	}
+
+	if len(holders) > 0 && cancelled() != nil && workflow.GetVersion(ctx, holdersChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		told := make([]workflow.Future, len(holders))
+		for i, h := range holders {
+			told[i] = answerAsync(ctx, h.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: p.input.GetSandboxId(), Reason: reason, Cause: cause})
+		}
+		for i, f := range told {
+			if err := f.Get(ctx, nil); err != nil {
+				workflow.GetLogger(ctx).Warn("holder not told", "holder", holders[i].GetWorkflowId(), "error", err)
+			}
+		}
 	}
 
 	// Unless the run was cancelled, nothing is in flight by now: any lease has
@@ -383,10 +397,14 @@ func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause 
 // answer signals a holder. A run that answered before the holder's signals
 // moved to sandbox.v1 answers on agent.v1's, as its history holds.
 func answer(ctx workflow.Context, holder, signal string, in proto.Message) error {
+	return answerAsync(ctx, holder, signal, in).Get(ctx, nil)
+}
+
+func answerAsync(ctx workflow.Context, holder, signal string, in proto.Message) workflow.Future {
 	if workflow.GetVersion(ctx, answersChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		signal = strings.Replace(signal, "sandbox.v1.Sandboxes.", "agent.v1.Agents.", 1)
 	}
-	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in).Get(ctx, nil)
+	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in)
 }
 
 func (p pod) grant(ctx workflow.Context, to *pb.Identity, mode pb.Mode) *pb.Lease {
@@ -425,7 +443,7 @@ func (s *sandbox) GetLease() (*pb.GetLeaseOutput, error) {
 	return &pb.GetLeaseOutput{Lease: s.lease}, nil
 }
 
-func (s *sandbox) serve(ctx workflow.Context) []*pb.Identity {
+func (s *sandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
 	deadline := workflow.Now(ctx).Add(grace)
 	for ctx.Err() == nil {
 		if s.lease != nil {
@@ -447,7 +465,10 @@ func (s *sandbox) serve(ctx workflow.Context) []*pb.Identity {
 		sel.Select(ctx)
 		cancelTimer()
 	}
-	return s.waiting
+	if s.lease != nil && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
+		holders = []*pb.Identity{s.lease.GetOwner()}
+	}
+	return s.waiting, holders
 }
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
@@ -478,7 +499,7 @@ func (r *readWriteSandbox) GetLeases() (*pb.GetLeasesOutput, error) {
 	return &pb.GetLeasesOutput{Leases: r.leases}, nil
 }
 
-func (r *readWriteSandbox) serve(ctx workflow.Context) []*pb.Identity {
+func (r *readWriteSandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
 	deadline := workflow.Now(ctx).Add(grace)
 	for ctx.Err() == nil {
 		r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return !workflow.Now(ctx).Before(l.GetExpiry().AsTime()) })
@@ -504,12 +525,15 @@ func (r *readWriteSandbox) serve(ctx workflow.Context) []*pb.Identity {
 		sel.Select(ctx)
 		cancelTimer()
 	}
-	// Only a cancelled run leaves holders waiting.
-	var waiting []*pb.Identity
 	for _, w := range r.waiting {
 		waiting = append(waiting, w.GetRequester())
 	}
-	return waiting
+	for _, l := range r.leases {
+		if workflow.Now(ctx).Before(l.GetExpiry().AsTime()) {
+			holders = append(holders, l.GetOwner())
+		}
+	}
+	return waiting, holders
 }
 
 func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {

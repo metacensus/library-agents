@@ -31,8 +31,11 @@ const (
 	// releaseChange gates After and the release on a stop (spec Conventions).
 	releaseChange = "release-on-finish"
 	reletChange   = "relet-sleeps-on-failure"
+	lostChange    = "hear-lease-lost"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
+	cutShort         = "Your sandbox closed and cut short what was running in it: "
+	finishLost       = "Your sandbox closed during your finish, so the finish was not taken; make it again: "
 )
 
 // sleepCauses are the denies a later relet may not meet.
@@ -50,14 +53,19 @@ type run[C, O proto.Message] struct {
 	lease       *sandboxv1.Lease
 	releases    bool
 	reletSleeps bool
+	hearsLoss   bool
 	// unkeep stops the renewals of the lease, where releases holds.
-	unkeep  workflow.CancelFunc
-	lost    error
-	agent   *loop.Agent
-	inbox   []string
-	result  *operantv1.Result
-	running bool
-	held    bool
+	unkeep workflow.CancelFunc
+	lost   error
+	// unwork cancels the step in flight on the lease, and lostWork is the
+	// deny that cancelled it.
+	unwork   workflow.CancelFunc
+	lostWork error
+	agent    *loop.Agent
+	inbox    []string
+	result   *operantv1.Result
+	running  bool
+	held     bool
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
@@ -93,6 +101,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("charter: %v", err), "BadCharter", nil)
 	}
 	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
+	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -112,7 +121,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	if resume == nil {
-		if err := r.prepare(ctx); err != nil {
+		if err := r.prepare(ctx); !r.lostDuring(ctx, cutShort) && err != nil {
 			return err
 		}
 	}
@@ -132,6 +141,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			// Read first, so a Message the relet outlasts is told from the one that woke it.
 			r.read()
 			err := r.relet(ctx, cancel)
+			if r.lostDuring(ctx, cutShort) {
+				continue
+			}
 			if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
 				return err
 			}
@@ -142,7 +154,10 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			r.held = false
 		}
 		r.running = true
-		stop, err := r.work(ctx, raw)
+		stop, err := r.work(r.working(ctx), raw)
+		if !workflow.IsContinueAsNewError(err) && r.lostDuring(ctx, cutShort) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -152,7 +167,14 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if stop.quit != "" {
 			r.result = &operantv1.Result{Quit: stop.quit}
 		} else {
-			set, err := r.finish(ctx, stop)
+			set, err := r.finish(r.working(ctx), stop)
+			note := finishLost
+			if set {
+				note = ""
+			}
+			if r.lostDuring(ctx, note) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -218,7 +240,42 @@ func (r *run[C, O]) prepare(ctx workflow.Context) error {
 	if r.op.Prepare == nil {
 		return nil
 	}
-	return r.op.Prepare(ctx, r.charter, r.handle())
+	return r.op.Prepare(r.working(ctx), r.charter, r.handle())
+}
+
+// working is ctx for a step on the lease, cancelled if the lease is lost.
+func (r *run[C, O]) working(ctx workflow.Context) workflow.Context {
+	if !r.hearsLoss {
+		return ctx
+	}
+	ctx, r.unwork = workflow.WithCancel(ctx)
+	return ctx
+}
+
+// drop lets a lost lease go, cancelling the step in flight on it.
+func (r *run[C, O]) drop(denied error) {
+	r.lease, r.sandboxID = nil, ""
+	if r.unwork != nil {
+		r.lostWork = denied
+		r.unwork()
+	}
+}
+
+// lostDuring ends a step on the lease. Where the lease was lost during it,
+// the Agent's calls left unanswered are answered as interrupted, and the run
+// sleeps, note and the loss left for the next Message unless note is empty.
+func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
+	r.unwork = nil
+	lost := r.lostWork
+	if lost == nil || ctx.Err() != nil {
+		return false
+	}
+	r.lostWork, r.running = nil, false
+	r.agent.Interrupt("not run: the sandbox closed")
+	if note != "" {
+		r.leave(note + reason(lost))
+	}
+	return true
 }
 
 func (r *run[C, O]) release(ctx workflow.Context) {
@@ -257,14 +314,22 @@ func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
 	if r.sandboxID != "" {
 		r.release(ctx)
 	}
-	text := failure.Error()
-	if app := (*temporal.ApplicationError)(nil); errors.As(failure, &app) {
-		text = app.Message()
-	}
+	r.leave("No new sandbox was ready for the input above, so it waited for your next Message: " + reason(failure))
+}
+
+// leave puts note in the inbox, held for the next Message unless one arrived.
+func (r *run[C, O]) leave(note string) {
 	read := len(r.inbox)
 	r.read()
 	r.held = len(r.inbox) == read
-	r.inbox = append(r.inbox, "No new sandbox was ready for the input above, so it waited for your next Message: "+text)
+	r.inbox = append(r.inbox, note)
+}
+
+func reason(err error) string {
+	if app := (*temporal.ApplicationError)(nil); errors.As(err, &app) {
+		return app.Message()
+	}
+	return err.Error()
 }
 
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
@@ -456,7 +521,12 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 		ctx, r.unkeep = workflow.WithCancel(ctx)
 	}
 	workflow.Go(ctx, func(ctx workflow.Context) {
-		if err := r.renew(ctx); ctx.Err() == nil {
+		err := r.renew(ctx)
+		switch {
+		case ctx.Err() != nil:
+		case r.hearsLoss:
+			r.drop(err)
+		default:
 			r.lost = err
 			cancel()
 		}
@@ -466,7 +536,7 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 func (r *run[C, O]) renew(ctx workflow.Context) error {
 	for {
 		renewBefore := r.lease.GetRenewBefore().AsDuration()
-		if err := workflow.Sleep(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore).Sub(workflow.Now(ctx))); err != nil {
+		if err := r.untilRenewal(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore)); err != nil {
 			return err
 		}
 		if err := r.requestLease(ctx, r.lease.GetSandboxId(), r.lease.GetMode()); err != nil {
@@ -479,6 +549,27 @@ func (r *run[C, O]) renew(ctx workflow.Context) error {
 			}
 		}
 	}
+}
+
+// untilRenewal waits for renewAt, returning a deny naming the leased sandbox.
+func (r *run[C, O]) untilRenewal(ctx workflow.Context, renewAt time.Time) error {
+	if !r.hearsLoss {
+		return workflow.Sleep(ctx, renewAt.Sub(workflow.Now(ctx)))
+	}
+	for workflow.Now(ctx).Before(renewAt) {
+		waitCtx, stopWait := workflow.WithCancel(ctx)
+		woke, err := sleep(waitCtx, renewAt.Sub(workflow.Now(ctx)), func() bool { return r.deny.Len() > 0 })
+		stopWait()
+		if err != nil || !woke {
+			return err
+		}
+		var in *sandboxv1.SandboxLeaseDenyInput
+		r.deny.ReceiveAsync(&in)
+		if in.GetSandboxId() == r.sandboxID {
+			return leaseDenied(in)
+		}
+	}
+	return nil
 }
 
 func (r *run[C, O]) requestLease(ctx workflow.Context, sandboxID string, mode sandboxv1.Mode) error {
@@ -499,7 +590,7 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
 			return
 		}
-		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
+		err = leaseDenied(in)
 	})
 	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
 		// A cancelled run's timer answers its cancellation.
@@ -509,6 +600,10 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 	})
 	sel.Select(ctx)
 	return err
+}
+
+func leaseDenied(in *sandboxv1.SandboxLeaseDenyInput) error {
+	return temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
 }
 
 func (r *run[C, O]) granted(c workflow.ReceiveChannel) {

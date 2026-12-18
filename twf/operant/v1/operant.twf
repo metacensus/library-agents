@@ -271,22 +271,44 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		await all:
 			for:
 				await leased
-				await timer(lease.expiry - lease.renewBefore - workflow.now())
-				signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)
-					id: "sandbox/{lease.sandboxId}"
-				renewBy = workflow.now() + lease.renewBefore
-				renewed = lease
-				for (lease == renewed):
+				renewAt = lease.expiry - lease.renewBefore
+				# pseudo-twf: workflow.GetVersion("hear-lease-lost"), read once per run, at its start (spec Conventions).
+				for (lease != null and workflow.now() < renewAt):
 					await one:
-						signal SandboxLeaseGrant:
-							if (granted.sandboxId == assigned):
-								lease = granted
 						signal SandboxLeaseDeny:
-							# A deny from a released sandbox is not this renewal's answer.
+							# A cancelled Sandbox tells its live holders their lease is lost.
 							if (deniedSandbox == assigned):
-								close fail(denied)
-						timer(renewBy - workflow.now()):
-							close fail(LeaseTimeout{"no answer to the lease request"})
+								# pseudo-twf: lost. A lost lease cancels the step in flight on it (Prepare,
+								# the Agent's turns, the gates or After), the Agent's calls left unanswered
+								# answer "not run: the sandbox closed", and the Operant sleeps, the Agent told
+								# at its next Message that the step was cut short, or that its finish was
+								# not taken, unless the Result was set; an idle holder cancels nothing.
+								# The next Message relets.
+								lease = null
+								unset leased
+						timer(renewAt - workflow.now()):
+							continue
+				if (lease != null):
+					# pseudo-twf: a send that fails is lost, as above.
+					signal sandbox.Sandbox.LeaseRequest(workflow.id, lease.mode)
+						id: "sandbox/{lease.sandboxId}"
+					renewBy = workflow.now() + lease.renewBefore
+					renewed = lease
+					for (lease == renewed):
+						await one:
+							signal SandboxLeaseGrant:
+								if (granted.sandboxId == assigned):
+									lease = granted
+							signal SandboxLeaseDeny:
+								# A deny from a released sandbox is not this renewal's answer.
+								if (deniedSandbox == assigned):
+									# pseudo-twf: lost, as above.
+									lease = null
+									unset leased
+							timer(renewBy - workflow.now()):
+								# pseudo-twf: lost, as above.
+								lease = null
+								unset leased
 
 	# pseudo-twf: an Operant cancelled, V0's one end, or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
