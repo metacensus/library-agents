@@ -54,7 +54,9 @@ var (
 )
 
 type App struct {
-	Operants func(worker.WorkflowRegistry) // required
+	// Operants registers the app's Operants, required. MODEL_PROVIDERS is
+	// scripted, so each Operant's Def.Provider is scripted too.
+	Operants func(worker.WorkflowRegistry)
 	// Types starts what the app's sandbox types need beside the cluster, and
 	// returns them.
 	Types func(context.Context, Env) ([]Type, error)
