@@ -27,8 +27,10 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a type's name is a label value, and a dashed one reads its keys with `-` as `_`.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
+  - A type's name must be a valid label value: at most 63 characters of `[A-Za-z0-9._-]`, alphanumeric at each end. A worker refuses any other name at startup.
   - The sandboxes worker rolls forward only.
+    - A sandbox carries `agents.metacensus.org/sandbox-type` only if it started after every sandboxes worker runs a version that sets it.
   - A type leaves `SANDBOX_TYPES` only once the orchestrator has continued as new past the `sandbox-type-spec` change, and every sandbox it started before then has ended. `temporal workflow describe --workflow-id sandboxes` gives its current run's start time.
 - Charts `sandbox`, `microvm` and `sealed`.
 - Pod labels `app.kubernetes.io/name: sandbox`, `agents.metacensus.org/sandbox-id: <id>` and `agents.metacensus.org/sandbox-type: <type's name>` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
