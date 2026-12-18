@@ -10,10 +10,6 @@ A Go library for running AI agents on Temporal. An Operant is one Agent harnesse
 
 | Name | Value |
 |---|---|
-| Go module | `github.com/metacensus/library-agents`, laid out as `cmd/`, `lib/`, `gen/`, `mocks/`, `proto/`, `twf/`, `spec/`, `helm/` and `e2e/` |
-| `go_package` | `github.com/metacensus/library-agents/gen/<pkg>/v1;<pkg>v1` |
-| twf module | `github.com/metacensus/library-agents` |
-| `gen.go` package | `agents` |
 | Pod label keys, published for an operator's policy to select on | `agents.metacensus.org/sandbox-id`, `agents.metacensus.org/sandbox-type` |
 | Kubernetes field manager | `library-agents` |
 | Default Temporal namespace (`cmd/operant`) and `SANDBOX_NAMESPACE` | `default`; an application sets its own |
@@ -88,14 +84,16 @@ An Operant built before a deny's cause or `sandbox_id` cannot decode a deny that
 
 ## What an image promises
 
-- The sidecar's `data` volume outlasts the sidecar's restart.
+- In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
 - The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
 - The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
 
+`scripts/image-check.sh` holds each image to these, before and after each push.
+
 ## Using a release
 
-Each semver tag publishes the module and the four images at that version. A tag with a prerelease suffix does not move `latest`. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+A semver tag is the module's release, and publishes the four images at that version. A tag with a prerelease suffix does not move `latest`. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
@@ -107,10 +105,10 @@ Each semver tag publishes the module and the four images at that version. A tag 
 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
-- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 on a read-only root, without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own with no egress at all, DNS included; [Chart `sealed`](#chart-sealed) holds the policies.
+- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 on a read-only root, without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, whose policy admits only pods carrying its sidecar's two labels, on execd's port. That holds only where the cluster's network plugin enforces NetworkPolicy, since over tcp execd checks no peer. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own with no egress at all, DNS included; [Chart `sealed`](#chart-sealed) holds the policies.
 - **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
-- **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
+- **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; a network plugin that enforces NetworkPolicy; and the network policy that limits what its sandboxes reach.
 
 ## Building
 
-`make help` lists the targets, and `make check` is the gate. buf, mockery and the protoc plugins are pinned in `tools/go.mod`, so the module's consumers never inherit them; golangci-lint and twf are pinned in the Makefile.
+`make help` lists the targets, and `make check` is the gate.

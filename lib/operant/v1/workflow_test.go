@@ -858,6 +858,7 @@ func TestOperant_Workflow(t *testing.T) {
 			commands := sandboxmocks.NewMockCommandsActivities(t)
 			agentv1.RegisterAgentsActivities(env, agents)
 			sandboxv1.RegisterCommandsActivities(env, commands)
+			t.Setenv("MODEL_PROVIDERS", "")
 			op := definition()
 			if tt.edit != nil {
 				tt.edit(&op)

@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -85,12 +84,9 @@ func afterOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesANewSandbox(t *testing.T) {
 	t.Parallel()
 	s := harness.New(t)
-	// Each finish's Output is what harness.Run.Result waits for at its step.
-	finish := func(step int) harness.Reply {
-		return harness.Call("finish").With("output", map[string]any{"text": fmt.Sprintf("step %d", step)}).With("artifacts", []string{afterOutput})
-	}
+	finish := harness.Done().With("artifacts", []string{afterOutput})
 	upcase := harness.Sh("tr a-z A-Z < " + afterInput + " > " + afterOutput)
-	run := s.Operant("after", &agentv1.Task{Scope: "hello"}, upcase, finish(0), upcase, finish(1))
+	run := s.Operant("after", &agentv1.Task{Scope: "hello"}, upcase, finish, upcase, finish)
 
 	run.Result()
 	first := recorded(t.Name())
@@ -98,6 +94,9 @@ func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesANewSandbox(t *testin
 		t.Fatalf("Prepare ran on %q and After got %q, want one sandbox and HELLO", first.prepared, first.got)
 	}
 	s.Await(first.prepared[0], "release "+t.Name())
+	if asleep := harness.Asleep[*agentv1.Instructions](run); !slices.Equal(asleep.Artifacts, []string{afterOutput}) {
+		t.Fatalf("the Operant sleeps holding artifacts %q, want %q", asleep.Artifacts, afterOutput)
+	}
 
 	run.Message("once more")
 	run.Result()

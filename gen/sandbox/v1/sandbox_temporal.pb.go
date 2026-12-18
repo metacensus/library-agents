@@ -88,7 +88,7 @@ type SandboxesClient interface {
 	// GetSandbox retrieves a handle to an existing sandbox.v1.Sandbox workflow execution
 	GetSandbox(ctx context.Context, workflowID string, runID string) SandboxRun
 
-	// SandboxOrchestrator is the singleton that creates sandboxes.
+	// SandboxOrchestrator executes a(n) sandbox.v1.SandboxOrchestrator workflow and blocks until error or response received
 	SandboxOrchestrator(ctx context.Context, opts ...*SandboxOrchestratorOptions) error
 
 	// SandboxOrchestratorAsync starts a(n) sandbox.v1.SandboxOrchestrator workflow and returns a handle to the workflow run
@@ -109,7 +109,7 @@ type SandboxesClient interface {
 	// sandbox.v1.Sandboxes.GetLeases executes a(n) sandbox.v1.Sandboxes.GetLeases query
 	GetLeases(ctx context.Context, workflowID string, runID string) (*GetLeasesOutput, error)
 
-	// LeaseRelease ends the requester's lease, if it holds one.
+	// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal
 	LeaseRelease(ctx context.Context, workflowID string, runID string, signal *LeaseReleaseInput) error
 
 	// LeaseRequest serves acquire and extend alike.
@@ -119,14 +119,13 @@ type SandboxesClient interface {
 	// type.
 	Request(ctx context.Context, workflowID string, runID string, signal *RequestInput) error
 
-	// SandboxAssign answers a holder's Request: the sandbox to lease.
+	// sandbox.v1.Sandboxes.SandboxAssign sends a(n) sandbox.v1.Sandboxes.SandboxAssign signal
 	SandboxAssign(ctx context.Context, workflowID string, runID string, signal *SandboxAssignInput) error
 
-	// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
-	// live holder of a cancelled sandbox that its lease is lost.
+	// sandbox.v1.Sandboxes.SandboxLeaseDeny sends a(n) sandbox.v1.Sandboxes.SandboxLeaseDeny signal
 	SandboxLeaseDeny(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseDenyInput) error
 
-	// SandboxLeaseGrant grants a holder's LeaseRequest.
+	// sandbox.v1.Sandboxes.SandboxLeaseGrant sends a(n) sandbox.v1.Sandboxes.SandboxLeaseGrant signal
 	SandboxLeaseGrant(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseGrantInput) error
 }
 
@@ -295,7 +294,7 @@ func (c *sandboxesClient) GetSandbox(ctx context.Context, workflowID string, run
 	}
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// sandbox.v1.Sandboxes.SandboxOrchestrator executes a sandbox.v1.SandboxOrchestrator workflow and blocks until error or response received
 func (c *sandboxesClient) SandboxOrchestrator(ctx context.Context, options ...*SandboxOrchestratorOptions) error {
 	run, err := c.SandboxOrchestratorAsync(ctx, options...)
 	if err != nil {
@@ -304,7 +303,7 @@ func (c *sandboxesClient) SandboxOrchestrator(ctx context.Context, options ...*S
 	return run.Get(ctx)
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// SandboxOrchestratorAsync starts a(n) sandbox.v1.SandboxOrchestrator workflow and returns a handle to the workflow run
 func (c *sandboxesClient) SandboxOrchestratorAsync(ctx context.Context, options ...*SandboxOrchestratorOptions) (SandboxOrchestratorRun, error) {
 	var o *SandboxOrchestratorOptions
 	if len(options) > 0 && options[0] != nil {
@@ -369,7 +368,7 @@ func (c *sandboxesClient) GetLeases(ctx context.Context, workflowID string, runI
 	return &resp, nil
 }
 
-// LeaseRelease ends the requester's lease, if it holds one.
+// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal to an existing workflow
 func (c *sandboxesClient) LeaseRelease(ctx context.Context, workflowID string, runID string, signal *LeaseReleaseInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, LeaseReleaseSignalName, signal)
 }
@@ -385,18 +384,17 @@ func (c *sandboxesClient) Request(ctx context.Context, workflowID string, runID 
 	return c.client.SignalWorkflow(ctx, workflowID, runID, RequestSignalName, signal)
 }
 
-// SandboxAssign answers a holder's Request: the sandbox to lease.
+// sandbox.v1.Sandboxes.SandboxAssign sends a(n) sandbox.v1.Sandboxes.SandboxAssign signal to an existing workflow
 func (c *sandboxesClient) SandboxAssign(ctx context.Context, workflowID string, runID string, signal *SandboxAssignInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, SandboxAssignSignalName, signal)
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
-// live holder of a cancelled sandbox that its lease is lost.
+// sandbox.v1.Sandboxes.SandboxLeaseDeny sends a(n) sandbox.v1.Sandboxes.SandboxLeaseDeny signal to an existing workflow
 func (c *sandboxesClient) SandboxLeaseDeny(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseDenyInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, SandboxLeaseDenySignalName, signal)
 }
 
-// SandboxLeaseGrant grants a holder's LeaseRequest.
+// sandbox.v1.Sandboxes.SandboxLeaseGrant sends a(n) sandbox.v1.Sandboxes.SandboxLeaseGrant signal to an existing workflow
 func (c *sandboxesClient) SandboxLeaseGrant(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseGrantInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, SandboxLeaseGrantSignalName, signal)
 }
@@ -617,7 +615,7 @@ type ReadWriteSandboxRun interface {
 	// LeaseRequest serves acquire and extend alike.
 	LeaseRequest(ctx context.Context, req *LeaseRequestInput) error
 
-	// LeaseRelease ends the requester's lease, if it holds one.
+	// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal
 	LeaseRelease(ctx context.Context, req *LeaseReleaseInput) error
 }
 
@@ -667,7 +665,7 @@ func (r *readWriteSandboxRun) LeaseRequest(ctx context.Context, req *LeaseReques
 	return r.client.LeaseRequest(ctx, r.ID(), "", req)
 }
 
-// LeaseRelease ends the requester's lease, if it holds one.
+// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal
 func (r *readWriteSandboxRun) LeaseRelease(ctx context.Context, req *LeaseReleaseInput) error {
 	return r.client.LeaseRelease(ctx, r.ID(), "", req)
 }
@@ -888,7 +886,7 @@ type SandboxRun interface {
 	// LeaseRequest serves acquire and extend alike.
 	LeaseRequest(ctx context.Context, req *LeaseRequestInput) error
 
-	// LeaseRelease ends the requester's lease, if it holds one.
+	// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal
 	LeaseRelease(ctx context.Context, req *LeaseReleaseInput) error
 }
 
@@ -938,7 +936,7 @@ func (r *sandboxRun) LeaseRequest(ctx context.Context, req *LeaseRequestInput) e
 	return r.client.LeaseRequest(ctx, r.ID(), "", req)
 }
 
-// LeaseRelease ends the requester's lease, if it holds one.
+// sandbox.v1.Sandboxes.LeaseRelease sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal
 func (r *sandboxRun) LeaseRelease(ctx context.Context, req *LeaseReleaseInput) error {
 	return r.client.LeaseRelease(ctx, r.ID(), "", req)
 }
@@ -1218,7 +1216,7 @@ var (
 	// ready, a request is granted write when no live lease exists or the
 	// requester owns it, and denied otherwise.
 	SandboxFunction func(workflow.Context, *SandboxInput) error
-	// SandboxOrchestrator is the singleton that creates sandboxes.
+	// SandboxOrchestratorFunction implements a "sandbox.v1.SandboxOrchestrator" workflow
 	SandboxOrchestratorFunction func(workflow.Context) error
 )
 
@@ -1238,7 +1236,7 @@ type (
 		// ready, a request is granted write when no live lease exists or the
 		// requester owns it, and denied otherwise.
 		Sandbox(workflow.Context, *SandboxInput) error
-		// SandboxOrchestrator is the singleton that creates sandboxes.
+		// SandboxOrchestrator executes a "sandbox.v1.SandboxOrchestrator" workflow inline
 		SandboxOrchestrator(workflow.Context) error
 	}
 	// sandboxesWorkflowFunctions provides an internal SandboxesWorkflowFunctions implementation
@@ -1273,7 +1271,7 @@ func (f *sandboxesWorkflowFunctions) Sandbox(ctx workflow.Context, req *SandboxI
 	return SandboxFunction(ctx, req)
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// SandboxOrchestrator executes a "sandbox.v1.SandboxOrchestrator" workflow inline
 func (f *sandboxesWorkflowFunctions) SandboxOrchestrator(ctx workflow.Context) error {
 	if SandboxOrchestratorFunction == nil {
 		return errors.New("SandboxOrchestrator requires workflow registration via RegisterSandboxesWorkflows or RegisterSandboxOrchestratorWorkflow")
@@ -1297,7 +1295,7 @@ type SandboxesWorkflows interface {
 	// requester owns it, and denied otherwise.
 	Sandbox(ctx workflow.Context, input *SandboxWorkflowInput) (SandboxWorkflow, error)
 
-	// SandboxOrchestrator is the singleton that creates sandboxes.
+	// SandboxOrchestrator initializes a new a(n) SandboxOrchestratorWorkflow implementation
 	SandboxOrchestrator(ctx workflow.Context, input *SandboxOrchestratorWorkflowInput) (SandboxOrchestratorWorkflow, error)
 }
 
@@ -2088,15 +2086,15 @@ func (i *SandboxOrchestratorWorkflowInput) ContinueAsNew(ctx workflow.Context, o
 	return workflow.NewContinueAsNewError(ctx, SandboxOrchestratorWorkflowName)
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// SandboxOrchestratorWorkflow describes a(n) sandbox.v1.SandboxOrchestrator workflow implementation
 //
-// workflow details: (name: "sandbox.v1.SandboxOrchestrator", id: "sandboxes")
+// workflow details: (id: "sandboxes")
 type SandboxOrchestratorWorkflow interface {
 	// Execute defines the entrypoint to a(n) sandbox.v1.SandboxOrchestrator workflow
 	Execute(ctx workflow.Context) error
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// SandboxOrchestratorChild executes a child sandbox.v1.SandboxOrchestrator workflow and blocks until error or response received
 func SandboxOrchestratorChild(ctx workflow.Context, options ...*SandboxOrchestratorChildOptions) error {
 	childRun, err := SandboxOrchestratorChildAsync(ctx, options...)
 	if err != nil {
@@ -2105,7 +2103,7 @@ func SandboxOrchestratorChild(ctx workflow.Context, options ...*SandboxOrchestra
 	return childRun.Get(ctx)
 }
 
-// SandboxOrchestrator is the singleton that creates sandboxes.
+// SandboxOrchestratorChildAsync starts a child sandbox.v1.SandboxOrchestrator workflow and returns a handle to the child workflow run
 func SandboxOrchestratorChildAsync(ctx workflow.Context, options ...*SandboxOrchestratorChildOptions) (*SandboxOrchestratorChildRun, error) {
 	var o *SandboxOrchestratorChildOptions
 	if len(options) > 0 && options[0] != nil {
@@ -2425,12 +2423,12 @@ func (s *LeaseReleaseSignal) Select(sel workflow.Selector, fn func(*LeaseRelease
 	})
 }
 
-// LeaseRelease ends the requester's lease, if it holds one.
+// LeaseReleaseExternal sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal to an existing workflow
 func LeaseReleaseExternal(ctx workflow.Context, workflowID string, runID string, req *LeaseReleaseInput) error {
 	return LeaseReleaseExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
-// LeaseRelease ends the requester's lease, if it holds one.
+// LeaseReleaseExternalAsync sends a(n) sandbox.v1.Sandboxes.LeaseRelease signal to an existing workflow
 func LeaseReleaseExternalAsync(ctx workflow.Context, workflowID string, runID string, req *LeaseReleaseInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, LeaseReleaseSignalName, req)
 }
@@ -2601,12 +2599,12 @@ func (s *SandboxAssignSignal) Select(sel workflow.Selector, fn func(*SandboxAssi
 	})
 }
 
-// SandboxAssign answers a holder's Request: the sandbox to lease.
+// SandboxAssignExternal sends a(n) sandbox.v1.Sandboxes.SandboxAssign signal to an existing workflow
 func SandboxAssignExternal(ctx workflow.Context, workflowID string, runID string, req *SandboxAssignInput) error {
 	return SandboxAssignExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
-// SandboxAssign answers a holder's Request: the sandbox to lease.
+// SandboxAssignExternalAsync sends a(n) sandbox.v1.Sandboxes.SandboxAssign signal to an existing workflow
 func SandboxAssignExternalAsync(ctx workflow.Context, workflowID string, runID string, req *SandboxAssignInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, SandboxAssignSignalName, req)
 }
@@ -2659,14 +2657,12 @@ func (s *SandboxLeaseDenySignal) Select(sel workflow.Selector, fn func(*SandboxL
 	})
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
-// live holder of a cancelled sandbox that its lease is lost.
+// SandboxLeaseDenyExternal sends a(n) sandbox.v1.Sandboxes.SandboxLeaseDeny signal to an existing workflow
 func SandboxLeaseDenyExternal(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseDenyInput) error {
 	return SandboxLeaseDenyExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
-// live holder of a cancelled sandbox that its lease is lost.
+// SandboxLeaseDenyExternalAsync sends a(n) sandbox.v1.Sandboxes.SandboxLeaseDeny signal to an existing workflow
 func SandboxLeaseDenyExternalAsync(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseDenyInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, SandboxLeaseDenySignalName, req)
 }
@@ -2719,12 +2715,12 @@ func (s *SandboxLeaseGrantSignal) Select(sel workflow.Selector, fn func(*Sandbox
 	})
 }
 
-// SandboxLeaseGrant grants a holder's LeaseRequest.
+// SandboxLeaseGrantExternal sends a(n) sandbox.v1.Sandboxes.SandboxLeaseGrant signal to an existing workflow
 func SandboxLeaseGrantExternal(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseGrantInput) error {
 	return SandboxLeaseGrantExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
-// SandboxLeaseGrant grants a holder's LeaseRequest.
+// SandboxLeaseGrantExternalAsync sends a(n) sandbox.v1.Sandboxes.SandboxLeaseGrant signal to an existing workflow
 func SandboxLeaseGrantExternalAsync(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseGrantInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, SandboxLeaseGrantSignalName, req)
 }

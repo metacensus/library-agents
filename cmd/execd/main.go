@@ -104,11 +104,22 @@ func parents() map[int]int {
 		if err != nil {
 			continue
 		}
-		// pid (comm) state ppid ...
-		f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
-		ppids[pid], _ = strconv.Atoi(f[1])
+		if ppid, ok := parent(stat); ok {
+			ppids[pid] = ppid
+		}
 	}
 	return ppids
+}
+
+// parent reads the ppid from a /proc/<pid>/stat, "pid (comm) state ppid ...".
+// A process exiting mid-read can leave it short.
+func parent(stat []byte) (int, bool) {
+	f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	if len(f) < 2 {
+		return 0, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	return ppid, err == nil
 }
 
 // descendants spares what kubectl exec started: its parents lead outside the container.

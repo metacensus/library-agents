@@ -43,6 +43,17 @@ func TestSandbox_IsolatesWorkspaces(t *testing.T) {
 	}
 }
 
+func TestSandbox_OfflineLeavesOnlyTemporal(t *testing.T) {
+	s := harness.New(t)
+	s.Offline()
+	// The policy reaches the network plugin a moment after it is applied.
+	const probe = "for i in 1 2 3 4 5; do curl -sS -m 3 -o /dev/null http://1.1.1.1 || exit 1; sleep 2; done"
+	printed, status := harness.Cut(s.Agent(harness.Sh(probe).With("wait", 60), harness.Done()).ToolOutputs()[0])
+	if strings.HasPrefix(status, "[exited 0 ") {
+		t.Errorf("curl still reached 1.1.1.1 from an offline sandbox after five tries: %q then %q", printed, status)
+	}
+}
+
 func TestSandbox_WritesOnlyItsVolumes(t *testing.T) {
 	t.Parallel()
 	const command = `id -u; echo "$HOME"; for d in "$HOME" /tmp /workspace; do touch "$d/probe" && echo "wrote $d"; done; awk '$2 == "/" { o = $4 } END { split(o, a, ","); print "root " a[1] }' /proc/self/mounts`
