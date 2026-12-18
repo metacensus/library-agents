@@ -10,9 +10,9 @@ endif
 TOOL_PATH := PATH="$(CURDIR)/.bin:$$PATH"
 GO_SRC = $(shell git ls-files '*.go' | grep -v '^gen/')
 
-SANDBOX_IMAGE := $(shell scripts/sandbox-image.sh)
-ifeq ($(SANDBOX_IMAGE),)
-$(error could not read sandboxImage from lib/sandbox/v1/types.go)
+BASE_IMAGE := $(shell scripts/sandbox-image.sh)
+ifeq ($(BASE_IMAGE),)
+$(error could not read BaseImage from lib/sandbox/v1/types.go)
 endif
 
 GOLANGCI_LINT_VERSION := v2.14.0
@@ -86,7 +86,7 @@ test-race:
 
 ## sandbox-image — build the image sandboxes run commands in
 sandbox-image:
-	@docker build -t $(SANDBOX_IMAGE) - < lib/sandbox/v1/Dockerfile
+	@docker build -t $(BASE_IMAGE) - < lib/sandbox/v1/Dockerfile
 
 ## test-integration — tests that start their own dependencies in containers, against the images built here
 # Tagged per checkout, so worktrees testing at once never load each other's images.
@@ -96,7 +96,7 @@ test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
 test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) SANDBOX_IMAGE=$(SANDBOX_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
@@ -121,7 +121,7 @@ docker-build:
 
 ## image-check — build the images and check what each promises
 image-check: sandbox-image docker-build
-	@./scripts/image-check.sh sandbox-base $(SANDBOX_IMAGE)
+	@./scripts/image-check.sh sandbox-base $(BASE_IMAGE)
 	@for w in $(WORKERS); do ./scripts/image-check.sh worker-agents-$$w metacensus/worker-agents-$$w:local || exit 1; done
 
 ## tidy-check — go mod tidy leaves both modules unchanged

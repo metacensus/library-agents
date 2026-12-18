@@ -94,7 +94,7 @@ An Operant built before a deny's cause or `sandbox_id` cannot decode a deny that
 
 ## Using a release
 
-A semver tag is the module's release, and publishes the four images at that version. A tag with a prerelease suffix does not move `latest`. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+A semver tag is the module's release, and publishes the four images at that version. `latest` moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.

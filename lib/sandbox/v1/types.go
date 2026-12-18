@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	// sandboxImage runs the commands, tagged with Dockerfile's digest; execd
-	// comes from the sidecar's image.
-	sandboxImage = "docker.io/metacensus/sandbox-base:8c66a00f6d57"
+	// BaseImage is the image the built-in sandbox types run commands in,
+	// tagged with its Dockerfile's digest; execd comes from the sidecar's image.
+	BaseImage = "docker.io/metacensus/sandbox-base:5c33ab6775d6"
 	// pullPolicy keeps the kubelet from looking on Docker Hub for the images
 	// a test loads into the cluster node.
 	pullPolicy = "IfNotPresent"
@@ -73,8 +73,8 @@ var chartSpecs = map[string]map[string]any{
 }
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: sandboxImage},
-	"microvm":   {chart: "microvm", image: sandboxImage},
+	defaultType: {chart: defaultChart, image: BaseImage},
+	"microvm":   {chart: "microvm", image: BaseImage},
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {

@@ -49,7 +49,7 @@ func TestChartValues(t *testing.T) {
 	pods := Pods{Namespace: "ns-1", SidecarImage: "sidecar:1", TemporalAddress: "temporal-1:7233", TemporalNamespace: "tns-1"}
 	for chart := range chartSpecs {
 		t.Run(chart, func(t *testing.T) {
-			typ := sandboxType{chart: chart, image: sandboxImage}
+			typ := sandboxType{chart: chart, image: BaseImage}
 			resources := renderChart(t, typ, "sb-1", pods)
 			var manifests string
 			containers := map[string]corev1.Container{}
@@ -106,7 +106,7 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 	for chart := range chartSpecs {
 		t.Run(chart, func(t *testing.T) {
 			var dirs []string
-			for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, "sb-1", Pods{}) {
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, "sb-1", Pods{}) {
 				var pod corev1.Pod
 				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
 					t.Fatal(err)
@@ -131,7 +131,7 @@ func TestCharts_SandboxWritesOnlyItsVolumes(t *testing.T) {
 		t.Run(chart, func(t *testing.T) {
 			var readOnly bool
 			var writable []string
-			for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, "sb-1", Pods{}) {
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, "sb-1", Pods{}) {
 				var pod corev1.Pod
 				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
 					t.Fatal(err)
@@ -218,8 +218,8 @@ func TestImages_MatchDockerfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(raw)
-	if want := "docker.io/metacensus/sandbox-base:" + hex.EncodeToString(sum[:])[:12]; sandboxImage != want {
-		t.Errorf("sandboxImage is %q; Dockerfile's digest wants %q, so retag it in this PR", sandboxImage, want)
+	if want := "docker.io/metacensus/sandbox-base:" + hex.EncodeToString(sum[:])[:12]; BaseImage != want {
+		t.Errorf("BaseImage is %q; Dockerfile's digest wants %q, so retag it in this PR", BaseImage, want)
 	}
 }
 
@@ -260,7 +260,7 @@ func leaves(prefix string, values any, into map[string]any) {
 func TestChartValues_Defaults(t *testing.T) {
 	for chart := range chartSpecs {
 		t.Run(chart, func(t *testing.T) {
-			typ := sandboxType{chart: chart, image: sandboxImage}
+			typ := sandboxType{chart: chart, image: BaseImage}
 			raw, err := fs.ReadFile(charts.FS, typ.chart+"/values.yaml")
 			if err != nil {
 				t.Fatal(err)
@@ -353,7 +353,7 @@ func renderPodPair(t *testing.T, chart, id string) podPair {
 		"pod-sandbox-" + id + "-sidecar": &p.sidecar,
 		"service-sandbox-" + id:          &p.service,
 	}
-	for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, id, Pods{}) {
+	for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, id, Pods{}) {
 		p.order = append(p.order, r.GetId())
 		if name, ok := strings.CutPrefix(r.GetId(), "networkpolicy-"); ok {
 			var policy networkingv1.NetworkPolicy

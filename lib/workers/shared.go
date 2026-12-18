@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"time"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -22,6 +23,11 @@ var Module = fx.Options(
 )
 
 var dial = client.Dial
+
+const (
+	healthReadHeaderTimeout = 5 * time.Second
+	healthIdleTimeout       = time.Minute
+)
 
 // newClient closes the client on stop, after every hook that uses it.
 func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
@@ -45,8 +51,12 @@ func fatal(s fx.Shutdowner) func(error) {
 	}
 }
 
+func newHealthServer(c client.Client) *http.Server {
+	return &http.Server{Handler: healthcheck.Handler(c), ReadHeaderTimeout: healthReadHeaderTimeout, IdleTimeout: healthIdleTimeout}
+}
+
 func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner) {
-	server := &http.Server{Handler: healthcheck.Handler(c)}
+	server := newHealthServer(c)
 	lc.Append(fx.Hook{
 		OnStart: func(context.Context) error {
 			l, err := net.Listen("tcp", cfg.HealthAddress)

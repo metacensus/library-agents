@@ -101,3 +101,10 @@ func TestRun(t *testing.T) {
 		})
 	}
 }
+
+func TestNewHealthServer(t *testing.T) {
+	server := newHealthServer(&mocks.Client{})
+	if server.ReadHeaderTimeout <= 0 || server.IdleTimeout <= 0 {
+		t.Errorf("ReadHeaderTimeout %v and IdleTimeout %v, want each set", server.ReadHeaderTimeout, server.IdleTimeout)
+	}
+}

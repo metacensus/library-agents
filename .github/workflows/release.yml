@@ -11,9 +11,9 @@ on:
 permissions:
   contents: read
 
-# A newer tag replaces one still pending, so push one tag at a time.
+# One run per tag.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 # A Go module publishes by tag alone, so this runs after the tag is public: it
@@ -23,6 +23,21 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/build.yml
+
+  base-tag:
+    name: Read BaseImage's tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        run: |
+          ref=$(scripts/sandbox-image.sh)
+          echo "tag=${ref##*:}" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish ${{ matrix.image }}
@@ -62,40 +77,37 @@ jobs:
           DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
         with:
           username: metacensus
-      # Every image takes the git tag, and `latest` on a release. sandbox-base
-      # also takes sandboxImage's tag, which the built-in sandbox types pull, but
-      # only once, so the image under that tag never changes.
+      # Every image takes the git tag, once, so a re-run reads back and attests
+      # the digest already there; `latest` goes only to the highest release.
       - id: tags
         env:
           IMAGE: ${{ matrix.image }}
-          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+          TAG: ${{ github.ref_name }}
         run: |
-          content=
-          if [ "$IMAGE" = sandbox-base ]; then
-            ref=$(scripts/sandbox-image.sh)
-            content=${ref##*:}
-            if out=$(docker buildx imagetools inspect "docker.io/metacensus/sandbox-base:$content" 2>&1); then
-              content=
-            elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
-              echo "$out" >&2
-              exit 1
-            fi
+          if out=$(docker buildx imagetools inspect "docker.io/metacensus/$IMAGE:$TAG" --format '{{json .Manifest}}' 2>&1); then
+            echo "existing=$(jq -r .digest <<<"$out")" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
+            echo "$out" >&2
+            exit 1
           fi
+          git fetch -q --tags origin
+          highest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           {
-            echo "content=$content"
             echo 'list<<EOF'
             echo 'type=ref,event=tag'
-            [ "$PRERELEASE" = true ] || echo 'type=raw,value=latest'
-            [ -z "$content" ] || echo "type=raw,value=$content"
+            [ "$TAG" != "$highest" ] || echo 'type=raw,value=latest'
             echo EOF
           } >> "$GITHUB_OUTPUT"
       - id: meta
+        if: steps.tags.outputs.existing == ''
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: docker.io/metacensus/${{ matrix.image }}
           flavor: latest=false
           tags: ${{ steps.tags.outputs.list }}
       - id: build
+        if: steps.tags.outputs.existing == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
@@ -109,24 +121,70 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: docker.io/metacensus/${{ matrix.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
           push-to-registry: false
       - name: Summarize
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
-          CONTENT_TAG: ${{ steps.tags.outputs.content }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          echo "docker.io/metacensus/$IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
-          [ -z "$CONTENT_TAG" ] || echo "docker.io/metacensus/$IMAGE:$CONTENT_TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          DIGEST: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
+        run: echo "docker.io/metacensus/$IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Read the push back
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ github.ref_name }}
-          CONTENT_TAG: ${{ steps.tags.outputs.content }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: scripts/image-readback.sh "$IMAGE" "$DIGEST" "$TAG" $CONTENT_TAG
+          DIGEST: ${{ steps.tags.outputs.existing || steps.build.outputs.digest }}
+        run: scripts/image-readback.sh "$IMAGE" "$DIGEST" "$TAG"
+
+  # sandbox-base also takes BaseImage's tag, which the built-in sandbox types
+  # pull, but only once, so the image under that tag never changes. It needs
+  # only sandbox-base's leg, so it runs when another leg fails.
+  base:
+    name: Tag sandbox-base ${{ needs.base-tag.outputs.tag }}
+    needs: [base-tag, publish]
+    if: ${{ !cancelled() && needs.base-tag.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-sandbox-base-${{ needs.base-tag.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+      CONTENT_TAG: ${{ needs.base-tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
+        with:
+          username: metacensus
+      - id: push
+        run: |
+          base=docker.io/metacensus/sandbox-base
+          if out=$(docker buildx imagetools inspect "$base:$CONTENT_TAG" 2>&1); then
+            echo "$base:$CONTENT_TAG exists, so it stays" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
+            echo "$out" >&2
+            exit 1
+          fi
+          manifest=$(docker buildx imagetools inspect "$base:$TAG" --format '{{json .Manifest}}') \
+            || { echo "$base:$TAG is not pushed, so its content tag waits for a re-run" >&2; exit 1; }
+          digest=$(jq -r .digest <<<"$manifest")
+          docker buildx imagetools create --tag "$base:$CONTENT_TAG" "$base@$digest"
+          echo "$base:$CONTENT_TAG@$digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Read the push back
+        if: steps.push.outputs.digest != ''
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: scripts/image-readback.sh sandbox-base "$DIGEST" "$CONTENT_TAG"
 
   module:
     name: Module
@@ -144,7 +202,6 @@ jobs:
       - name: Build the command from the public proxy
         env:
           TAG: ${{ github.ref_name }}
-          GOFLAGS: -mod=mod
           GOPROXY: https://proxy.golang.org
         run: |
           # A fresh GOPATH and caches, so nothing but the proxy can answer.
@@ -153,4 +210,3 @@ jobs:
           GOCACHE=$(mktemp -d)
           export GOPATH GOMODCACHE GOCACHE
           go install "github.com/metacensus/library-agents/cmd/operant@$TAG"
-          curl -fsS "https://sum.golang.org/lookup/github.com/metacensus/library-agents@$TAG"
