@@ -202,8 +202,6 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	return pod{input: input, typ: typ, requests: requests, releases: releases, pods: pods}, nil
 }
 
-// run creates the pod, serves it, and tears it down; serve returns the
-// holders it left waiting.
 func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identity) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
@@ -220,24 +218,23 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identi
 			cause = pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED
 		}
 	}
-	// A cancelled run still denies and tears down, and closes as cancelled.
-	// A run that tore down before cancelChange did so on its own context.
+	// A cancelled run denies and tears down on a disconnected context, and closes as cancelled.
+	cancelled := func() error { return nil }
 	if workflow.GetVersion(ctx, cancelChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
-		if err == nil {
-			err = ctx.Err()
-		}
+		cancelled = ctx.Err
 		ctx, _ = workflow.NewDisconnectedContext(ctx)
 	}
 	if len(resources) == 0 {
 		p.denyQueued(ctx, cause, reason)
-		return err
+		return cmp.Or(err, cancelled())
 	}
 
-	// Nothing is in flight by now: any lease has been expired for the whole
-	// grace period. Its pods' termination grace period covers the sidecar.
-	// The pods go first, and the rest, its policies among them, only once
-	// they are gone, so a sealed sandbox stays sealed while it stops. A run
-	// that deleted before teardownChange deletes all at once.
+	// Unless the run was cancelled, nothing is in flight by now: any lease has
+	// been expired for the whole grace period. Its pods' termination grace
+	// period covers the sidecar. The pods go first, and the rest, its policies
+	// among them, only once they are gone, so a sealed sandbox stays sealed
+	// while it stops. A run that deleted before teardownChange deletes all at
+	// once.
 	first, rest := splitPods(resources)
 	if len(first) == 0 || len(rest) == 0 || workflow.GetVersion(ctx, teardownChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		first, rest = resources, nil
@@ -261,7 +258,7 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identi
 		workflow.GetLogger(ctx).Error("policies and Service kept while a pod may still run", "sandbox", p.input.GetSandboxId(), "kept", kept, "error", deleteErr)
 	}
 	p.denyQueued(ctx, cause, reason)
-	if err == nil {
+	if err = cmp.Or(err, cancelled()); err == nil {
 		return deleteErr
 	}
 	if deleteErr != nil {
@@ -398,7 +395,8 @@ func owns(lease *pb.Lease, requester *pb.Identity) bool {
 
 type sandbox struct {
 	pod
-	lease *pb.Lease
+	lease   *pb.Lease
+	waiting []*pb.Identity // only a cancelled run's
 }
 
 func (s *sandbox) Execute(ctx workflow.Context) error {
@@ -431,10 +429,14 @@ func (s *sandbox) serve(ctx workflow.Context) []*pb.Identity {
 		sel.Select(ctx)
 		cancelTimer()
 	}
-	return nil
+	return s.waiting
 }
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
+	if ctx.Err() != nil {
+		s.waiting = append(s.waiting, requester)
+		return
+	}
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
 		deny(ctx, requester, pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
 		return
@@ -504,7 +506,7 @@ func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
 
 func (r *readWriteSandbox) request(ctx workflow.Context, req *pb.LeaseRequestInput) {
 	held := slices.IndexFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
-	if held < 0 {
+	if held < 0 || ctx.Err() != nil {
 		req.Mode = cmp.Or(req.GetMode(), pb.Mode_MODE_WRITE)
 		r.waiting = append(r.waiting, req)
 		return
