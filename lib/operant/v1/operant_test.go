@@ -38,15 +38,32 @@ func (r *registry) RegisterDynamicWorkflow(any, workflow.DynamicRegisterOptions)
 	panic("registered dynamically")
 }
 
+// stateOperant's Charter, State, has nested, repeated and map fields.
+func stateOperant(charter string) func(worker.WorkflowRegistry) {
+	return func(r worker.WorkflowRegistry) {
+		def := definition().Agent
+		def.Prompt.Charter = charter
+		Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
+			Name: "Test", Agent: def,
+			Gates: []Gate[*agentv1.State]{Command[*agentv1.State]("tool", "echo {{(index .Tools.Tools 0).Name}}")},
+		})
+	}
+}
+
 func TestRegister(t *testing.T) {
 	tests := []struct {
 		name           string
 		edit           func(*testOperant)
+		register       func(worker.WorkflowRegistry)
 		modelProviders string
 		wantPanic      string
 	}{
 		{name: "success - registered under its name"},
 		{name: "success - a provider MODEL_PROVIDERS lists", modelProviders: "anthropic, test"},
+		{
+			name:     "success - a Charter's templates reach nested, repeated and map fields",
+			register: stateOperant("{{range .Context.Messages}}{{.Role}}{{end}}{{range $process, $at := .Cursors}}{{$process}}{{$at}}{{end}}"),
+		},
 		{
 			name:           "error - a provider MODEL_PROVIDERS leaves out",
 			modelProviders: "anthropic,other",
@@ -65,6 +82,11 @@ func TestRegister(t *testing.T) {
 			wantPanic: "charter template",
 		},
 		{
+			name:      "error - a field the map's value lacks, inside a range over the map",
+			register:  stateOperant("{{range .Cursors}}{{.Offset}}{{end}}"),
+			wantPanic: "charter template: ",
+		},
+		{
 			name: "error - a gate naming a field the Charter lacks",
 			edit: func(op *testOperant) {
 				op.Gates = append(op.Gates, Command[*agentv1.Task]("vet", "go vet {{.Package}}"))
@@ -75,9 +97,13 @@ func TestRegister(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
-			op := definition()
-			if tt.edit != nil {
-				tt.edit(&op)
+			register := tt.register
+			if register == nil {
+				op := definition()
+				if tt.edit != nil {
+					tt.edit(&op)
+				}
+				register = func(r worker.WorkflowRegistry) { Register(r, op) }
 			}
 			r := &registry{}
 			defer func() {
@@ -89,7 +115,7 @@ func TestRegister(t *testing.T) {
 					t.Errorf("panicked %s, want %q", got, tt.wantPanic)
 				}
 			}()
-			Register(r, op)
+			register(r)
 		})
 	}
 }
@@ -111,46 +137,6 @@ func TestRegister_Replayer(t *testing.T) {
 				}
 			}()
 			Register(worker.NewWorkflowReplayer(), definition())
-		})
-	}
-}
-
-// A Charter is any message: its templates reach nested, repeated and map fields.
-func TestRegister_NestedCharter(t *testing.T) {
-	tests := []struct {
-		name      string
-		charter   string
-		wantPanic string
-	}{
-		{
-			name:    "success - templates reach nested, repeated and map fields",
-			charter: "{{range .Context.Messages}}{{.Role}}{{end}}{{range $process, $at := .Cursors}}{{$process}}{{$at}}{{end}}",
-		},
-		{
-			name:      "error - a field the map's value lacks, inside a range over the map",
-			charter:   "{{range .Cursors}}{{.Offset}}{{end}}",
-			wantPanic: "charter template: ",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MODEL_PROVIDERS", "")
-			def := definition().Agent
-			def.Prompt.Charter = tt.charter
-			r := &registry{}
-			defer func() {
-				got := fmt.Sprint(recover())
-				if tt.wantPanic == "" && (got != "<nil>" || len(r.names) != 1 || r.names[0] != "Test") {
-					t.Errorf("panicked %s; registered %v, want [Test]", got, r.names)
-				}
-				if tt.wantPanic != "" && !strings.Contains(got, tt.wantPanic) {
-					t.Errorf("panicked %s, want %q", got, tt.wantPanic)
-				}
-			}()
-			Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
-				Name: "Test", Agent: def,
-				Gates: []Gate[*agentv1.State]{Command[*agentv1.State]("tool", "echo {{(index .Tools.Tools 0).Name}}")},
-			})
 		})
 	}
 }

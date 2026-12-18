@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -126,7 +125,10 @@ func TestOperant_Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI})
+	// Every identity reads replay, as the recorded histories do.
+	const replay = "replay"
+	options := worker.Options{Identity: replay}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestOperant_Record(t *testing.T) {
 		return *n.(*int)
 	}
 	running := &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}
-	tools := worker.New(c, queue, worker.Options{})
+	tools := worker.New(c, queue, options)
 	sandboxv1.RegisterRunActivity(tools, func(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 		scenario, command := activity.GetInfo(ctx).WorkflowExecution.ID, in.GetArgs().GetCommand()
 		first := count(scenario+"/"+command) == 1
@@ -187,7 +189,7 @@ func TestOperant_Record(t *testing.T) {
 				t.Skipf("%s is recorded", file)
 			}
 
-			operants := worker.New(c, "operant", worker.Options{})
+			operants := worker.New(c, "operant", options)
 			Register(operants, recorded())
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
@@ -271,13 +273,12 @@ func TestOperant_Record(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The recording host's name, in identities and sticky queues, reads replay.
+			// The recording host's name, in sticky queues, reads replay.
 			host, err := os.Hostname()
 			if err != nil {
 				t.Fatal(err)
 			}
-			data = regexp.MustCompile(`"\d+@`+regexp.QuoteMeta(host)+`@"`).ReplaceAll(data, []byte(`"replay"`))
-			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}
