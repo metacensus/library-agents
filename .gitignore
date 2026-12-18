@@ -1,6 +1,5 @@
 .claude/settings.local.json
 
-# Build output and pinned tools.
 /bin/
 .bin/
 *.local.env

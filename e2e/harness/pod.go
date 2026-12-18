@@ -48,6 +48,11 @@ spec:
 EOF`)
 	s.t.Cleanup(func() {
 		s.onNode("kubectl", "delete", "networkpolicy", "-n", sandboxNamespace, "offline")
+		// The deletion reaches the network plugin later; a pod the policy would
+		// select reaches the kube API again once it has.
+		s.onNode("sh", "-c", `until kubectl run offline-probe -n `+sandboxNamespace+` --rm -i --quiet --restart=Never \
+  --image=`+os.Getenv("SANDBOX_IMAGE")+` --image-pull-policy=IfNotPresent -l app.kubernetes.io/name=sandbox \
+  --command -- curl -sk -m 3 -o /dev/null https://kubernetes.default.svc; do sleep 1; done`)
 	})
 }
 

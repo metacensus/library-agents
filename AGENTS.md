@@ -4,7 +4,7 @@ What holds on every pass through the repository. The [README](README.md) maps it
 
 ## The design leads the code
 
-A change to anything a `.twf` declares starts in `twf/`, and `twf check` gates it through `make check`.
+A change to anything a `.twf` declares starts in `twf/`.
 
 ## The repository is public
 

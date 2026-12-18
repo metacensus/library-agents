@@ -121,6 +121,42 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 	}
 }
 
+const sandboxHome = "/home/sandbox"
+
+func TestCharts_SandboxWritesOnlyItsVolumes(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
+			var readOnly bool
+			var writable []string
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: sandboxImage}, "sb-1", Pods{}) {
+				var pod corev1.Pod
+				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range pod.Spec.Containers {
+					if c.Name != "sandbox" {
+						continue
+					}
+					readOnly = c.SecurityContext != nil && c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
+					for _, m := range c.VolumeMounts {
+						if slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == m.Name && v.EmptyDir != nil }) && !m.ReadOnly {
+							writable = append(writable, m.MountPath)
+						}
+					}
+				}
+			}
+			if !readOnly {
+				t.Error("the sandbox's root is not read-only")
+			}
+			for _, p := range []string{sandboxHome, "/tmp", "/workspace"} {
+				if !slices.Contains(writable, p) {
+					t.Errorf("%s is not an emptyDir the sandbox writes; it writes %q", p, writable)
+				}
+			}
+		})
+	}
+}
+
 // An operator's policy selects one type's pods by agents.metacensus.org/sandbox-type.
 func TestCharts_TypeLabel(t *testing.T) {
 	tests := []struct {
@@ -204,6 +240,7 @@ func TestDockerfiles_HoldWhatTheChartAssumes(t *testing.T) {
 		holds      func(raw, want string) bool
 	}{
 		{"success - the sandbox image adds sandboxUID, which runs the commands", "Dockerfile", "-u " + strconv.Itoa(sandboxUID) + " ", strings.Contains},
+		{"success - the sandbox image's HOME is the volume the charts mount there", "Dockerfile", "\nENV HOME=" + sandboxHome + "\n", strings.Contains},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
