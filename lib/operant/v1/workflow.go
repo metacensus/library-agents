@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,10 +19,6 @@ import (
 	"github.com/metacensus/library-agents/lib/operant/v1/internal/loop"
 )
 
-// asleepPerRun bounds a sleeper's history, which grows by its renewals. It is
-// a variable so the recorder can cut it short.
-var asleepPerRun = 24 * time.Hour
-
 const (
 	// orchestratorID is the SandboxOrchestrator's fixed workflow id (sandbox.proto).
 	orchestratorID = "sandboxes"
@@ -29,7 +26,9 @@ const (
 	leaseWait = 15 * time.Minute
 	// turnsPerRun bounds history before continue_as_new.
 	turnsPerRun = 50
-	reminder    = "Stop by calling finish or quit."
+	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
+	asleepPerRun = 24 * time.Hour
+	reminder     = "Stop by calling finish or quit."
 	// maxRelets, each reletBackoff later than the last.
 	maxRelets    = 3
 	reletBackoff = time.Minute
@@ -162,7 +161,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 				r.giveUp(ctx)
 				return nil
 			}
-			wait := asleepPerRun
+			wait := cmp.Or(r.op.asleep, asleepPerRun)
 			if retry {
 				wait = reletBackoff * time.Duration(r.relets)
 			}

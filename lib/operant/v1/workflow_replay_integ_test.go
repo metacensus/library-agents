@@ -33,18 +33,18 @@ import (
 )
 
 // TestOperant_Record records the histories the replay directory lacks, on the
-// SDK's dev server over the temporal CLI on PATH. gate-timing-out
-// alone takes about 31 minutes. REPLAY_DIR names the directory, testdata/replay
-// by default, so a set recorded under another SDK sits beside it:
+// SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
+// about 31 minutes. REPLAY_DIR names the directory, testdata/replay-1.53 by
+// default, and must match the replay test's testdata/replay-* glob; a set
+// recorded under another SDK version has a directory of its own:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
-//	REPLAY_RECORD=1 REPLAY_DIR=testdata/replay-1.53 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
 func TestOperant_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
 	const sandboxID, queue = "sb-1", "sandbox-sb-1"
-	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay")
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
 	lease := func(sandboxID string, expiry time.Duration) *sandboxv1.Lease {
 		return &sandboxv1.Lease{
 			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: sandboxv1.Mode_MODE_WRITE,
@@ -155,7 +155,6 @@ func TestOperant_Record(t *testing.T) {
 			want:         func(r *operantv1.Result) bool { return r.GetQuit() == fmt.Sprintf(gaveUp, sandboxID, maxRelets) },
 		},
 		{
-			// The sleep is cut to seconds, as the dev server skips no time.
 			name:   "asleep-continued-as-new",
 			asleep: true,
 			turns:  []*agentv1.CallModelOutput{quit("blocked")},
@@ -238,11 +237,10 @@ func TestOperant_Record(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.asleep {
-				defer func(d time.Duration) { asleepPerRun = d }(asleepPerRun)
-				asleepPerRun = 5 * time.Second
-			}
 			op := recorded(tt.oneShot)
+			if tt.asleep {
+				op.asleep = 5 * time.Second // the dev server skips no time
+			}
 			file := filepath.Join(dir, op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
@@ -422,7 +420,6 @@ func cancelled(t *testing.T, c client.Client, run client.WorkflowRun) {
 	}
 }
 
-// continuedAsNew waits until the run's history ends in continue-as-new.
 func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
 	t.Helper()
 	for {

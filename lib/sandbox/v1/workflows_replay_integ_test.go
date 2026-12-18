@@ -33,21 +33,21 @@ import (
 // replay is every identity and sticky queue host the recorded histories name.
 const replay = "replay"
 
-// TestSandboxes_Record records the histories testdata/replay lacks, on the
+// TestSandboxes_Record records the histories the replay directory lacks, on the
 // SDK's dev server over the temporal CLI on PATH, helm and kube stubbed and
 // each holder a workflow on a queue no worker polls:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
-// REPLAY_DIR names the directory, testdata/replay by default, so a set
-// recorded under another SDK sits beside it:
-//
-//	REPLAY_RECORD=1 REPLAY_DIR=testdata/replay-1.53 go test -tags=integration -run Record ./lib/sandbox/v1/
+// REPLAY_DIR names the directory, testdata/replay-1.53 by default, and must
+// match the replay test's testdata/replay-* glob; a set recorded under another
+// SDK version has a directory of its own.
 //
 // configured-type's holder leases a type the replayer does not serve,
 // sealed's a type on chart sealed, its probe answered blocked by a Run worker
 // on the new sandbox's queue, and cancelled-holder's holds its lease while the
-// Sandbox is cancelled, recording the Sandbox alone.
+// Sandbox is cancelled, recording the Sandbox alone. replay-1.34/Sandbox/sealed.json
+// predates sealChange.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
@@ -61,7 +61,7 @@ func TestSandboxes_Record(t *testing.T) {
 }
 
 func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
-	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay")
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
 	orchestratorFile := filepath.Join(dir, "SandboxOrchestrator", name+".json")
 	sandboxFile := filepath.Join(dir, "Sandbox", name+".json")
 	for _, file := range []string{orchestratorFile, sandboxFile} {
@@ -132,7 +132,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 		// The seal probe runs on the new sandbox's queue before it assigns.
 		probed := worker.New(c, TaskQueue(sandboxStarted(t, c, orchestrator.ID())), options)
 		pb.RegisterRunActivity(probed, func(context.Context, *pb.RunInput) (*pb.RunResult, error) {
-			return &pb.RunResult{Output: "cluster dns: blocked\nkube api: blocked\npublic address: blocked\n", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
+			return &pb.RunResult{Output: "dns kubernetes.default.svc.cluster.local: blocked\ntcp 1.1.1.1:443: blocked\n", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
 		})
 		if err := probed.Start(); err != nil {
 			t.Fatal(err)
@@ -168,7 +168,6 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 	record(t, c, sandbox, pb.LeaseReleaseSignalName, sandboxFile)
 }
 
-// sandboxStarted waits for the orchestrator to start a Sandbox, and returns its id.
 func sandboxStarted(t *testing.T, c client.Client, orchestratorID string) string {
 	t.Helper()
 	for {

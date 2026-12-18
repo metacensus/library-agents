@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -45,6 +46,10 @@ type Operant[C, O proto.Message] struct {
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result (spec/operant/v1/operant.md).
 	OneShot bool
+
+	// asleep, where set, is how long a sleeping run waits before it continues
+	// as new, in place of asleepPerRun.
+	asleep time.Duration
 }
 
 type Result[O proto.Message] struct {
