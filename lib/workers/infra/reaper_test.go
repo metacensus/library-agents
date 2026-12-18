@@ -93,20 +93,29 @@ func sealedNames(id string) []string {
 	return []string{"sandbox-" + id, "sandbox-" + id + "-sidecar", "sandbox-" + id}
 }
 
-func pod(id string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "sandbox-" + id, Namespace: ns, Labels: map[string]string{idLabel: id}}}
+func pod(name, id string) *corev1.Pod {
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("uid-" + name), Labels: map[string]string{idLabel: id}}}
+}
+
+// sealedPods are chart sealed's sandbox pod and sidecar pod.
+func sealedPods(id string) []runtime.Object {
+	return []runtime.Object{pod("sandbox-"+id, id), pod("sandbox-"+id+"-sidecar", id)}
+}
+
+func sealedPodNames(id string) []string {
+	return []string{"pod/sandbox-" + id, "pod/sandbox-" + id + "-sidecar"}
 }
 
 func TestReaper_ReapAll(t *testing.T) {
 	ended, recent := closedAgo(closeGrace+time.Minute), closedAgo(closeGrace-time.Minute)
 	tests := []struct {
-		name       string
-		objects    []runtime.Object
-		workflows  workflowsAt
-		failList   string
-		wantKept   []string
-		podsUnread bool
-		wantErr    error
+		name      string
+		objects   []runtime.Object
+		workflows workflowsAt
+		failList  string
+		passes    int
+		wantKept  []string
+		wantErr   error
 	}{
 		{
 			name:      "success - a run closed past the grace has its kept policies and Service go once its pods are gone",
@@ -130,26 +139,45 @@ func TestReaper_ReapAll(t *testing.T) {
 			wantKept:  sealedNames(sandboxA),
 		},
 		{
-			name:       "success - a live sandbox's run is read first, and its pods never",
-			objects:    append(sealed(sandboxA), pod(sandboxA)),
-			workflows:  workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING},
-			wantKept:   sealedNames(sandboxA),
-			podsUnread: true,
+			name:      "success - a live sandbox keeps its pods",
+			objects:   slices.Concat(sealed(sandboxA), sealedPods(sandboxA)),
+			workflows: workflowsAt{"sandbox/" + sandboxA: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING},
+			passes:    2,
+			wantKept:  slices.Concat(sealedNames(sandboxA), sealedPodNames(sandboxA)),
 		},
 		{
-			name:      "success - an ended run whose pod outlasts it stays sealed",
-			objects:   append(sealed(sandboxA), pod(sandboxA)),
+			name:      "success - a run closed within the grace keeps its pods",
+			objects:   slices.Concat(sealed(sandboxA), sealedPods(sandboxA)),
+			workflows: workflowsAt{"sandbox/" + sandboxA: recent},
+			passes:    2,
+			wantKept:  slices.Concat(sealedNames(sandboxA), sealedPodNames(sandboxA)),
+		},
+		{
+			name:      "success - an ended run's pods go first, and it stays sealed while they stop",
+			objects:   slices.Concat(sealed(sandboxA), sealedPods(sandboxA)),
 			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
 			wantKept:  sealedNames(sandboxA),
 		},
 		{
+			name:      "success - an ended run's policies and Service go on the pass after its pods",
+			objects:   slices.Concat(sealed(sandboxA), sealedPods(sandboxA)),
+			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
+			passes:    2,
+		},
+		{
+			name:      "success - an ended run with pods and no policies has its pods go",
+			objects:   sealedPods(sandboxA),
+			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
+		},
+		{
 			name:    "success - only the ended sandbox's objects go",
-			objects: append(sealed(sandboxA), append(sealed(sandboxB), pod(sandboxB))...),
+			objects: slices.Concat(sealed(sandboxA), sealed(sandboxB), sealedPods(sandboxB)),
 			workflows: workflowsAt{
 				"sandbox/" + sandboxA: ended,
 				"sandbox/" + sandboxB: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
 			},
-			wantKept: sealedNames(sandboxB),
+			passes:   2,
+			wantKept: slices.Concat(sealedNames(sandboxB), sealedPodNames(sandboxB)),
 		},
 		{
 			name: "success - objects no sandbox rendered are left",
@@ -157,8 +185,17 @@ func TestReaper_ReapAll(t *testing.T) {
 				service("app", ""),
 				policy("default-deny", ""),
 				policy("other-"+sandboxA, sandboxA),
+				pod("other-"+sandboxA, sandboxA),
 			},
-			wantKept: []string{"app", "default-deny", "other-" + sandboxA},
+			wantKept: []string{"app", "default-deny", "other-" + sandboxA, "pod/other-" + sandboxA},
+		},
+		{
+			name:      "error - a failed pod list leaves every sandbox sealed",
+			objects:   slices.Concat(sealed(sandboxA), sealedPods(sandboxA)),
+			workflows: workflowsAt{"sandbox/" + sandboxA: ended},
+			failList:  "pods",
+			wantKept:  slices.Concat(sealedNames(sandboxA), sealedPodNames(sandboxA)),
+			wantErr:   errKubeUnavailable,
 		},
 		{
 			name:     "error - a failed policy list still reaps the Services",
@@ -195,7 +232,10 @@ func TestReaper_ReapAll(t *testing.T) {
 			}
 			r := &reaper{kube: kube, workflows: tt.workflows, namespace: ns, now: func() time.Time { return now }}
 
-			err := r.reapAll(t.Context())
+			var err error
+			for range max(tt.passes, 1) {
+				err = r.reapAll(t.Context())
+			}
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("reapAll() error = %v, want %v", err, tt.wantErr)
@@ -204,9 +244,6 @@ func TestReaper_ReapAll(t *testing.T) {
 				t.Errorf("kept %v, want %v", got, tt.wantKept)
 			}
 			for _, a := range kube.Actions() {
-				if tt.podsUnread && a.Matches("list", "pods") {
-					t.Errorf("pods listed for a live sandbox")
-				}
 				if d, ok := a.(k8stesting.DeleteAction); ok {
 					uid := d.GetDeleteOptions().Preconditions.UID
 					if uid == nil || *uid != types.UID("uid-"+d.GetName()) {
@@ -274,6 +311,13 @@ func remaining(t *testing.T, kube *fake.Clientset) []string {
 	}
 	for _, s := range services.(*corev1.ServiceList).Items {
 		names = append(names, s.Name)
+	}
+	pods, err := kube.Tracker().List(corev1.SchemeGroupVersion.WithResource("pods"), corev1.SchemeGroupVersion.WithKind("Pod"), ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pods.(*corev1.PodList).Items {
+		names = append(names, "pod/"+p.Name)
 	}
 	slices.Sort(names)
 	return names
