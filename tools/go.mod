@@ -1,5 +1,6 @@
 // Generators, pinned here so consumers of the library never inherit them.
 // `make install-tools-gen` installs them into .bin.
+// Temporal API stays on 1.62: from 1.63 its nexus-proto-annotations registers extension 8233, which protoc-gen-go-temporal also registers, and buf generate panics.
 module github.com/metacensus/library-agents/tools
 
 go 1.27.5

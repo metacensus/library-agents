@@ -166,12 +166,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 }
 
-// sleep waits up to d for wake. Its timer starts first, and a wake already
-// true returns without yielding, so the keep's renewal timer follows the
-// next activity, as every history records. workflow.AwaitWithTimeout yields
-// first from SDK 1.40 on, which reorders those commands.
+// sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
 func sleep(ctx workflow.Context, d time.Duration, wake func() bool) (bool, error) {
-	timer := workflow.NewTimer(ctx, d)
+	timer := workflow.NewTimerWithOptions(ctx, d, workflow.TimerOptions{Summary: "AwaitWithTimeout"})
 	if err := workflow.Await(ctx, func() bool { return wake() || timer.IsReady() }); err != nil {
 		return false, err
 	}
