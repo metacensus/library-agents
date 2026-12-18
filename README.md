@@ -35,7 +35,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 A Def names its provider and model; the operant worker calls them.
 
-- `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required, and the worker refuses to start on an Operant whose provider it leaves out.
+- `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
 - `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
 - `anthropic` is built in. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
 

@@ -97,8 +97,7 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	return &providers{served: serving}, nil
 }
 
-// ModelProviders is what MODEL_PROVIDERS lists, in order, each name trimmed
-// and empty ones dropped.
+// ModelProviders is what MODEL_PROVIDERS lists.
 func ModelProviders() []string {
 	var names []string
 	for _, name := range strings.Split(os.Getenv("MODEL_PROVIDERS"), ",") {

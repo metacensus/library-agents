@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/mocks"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -39,17 +40,17 @@ func (r *registry) RegisterDynamicWorkflow(any, workflow.DynamicRegisterOptions)
 
 func TestRegister(t *testing.T) {
 	tests := []struct {
-		name      string
-		edit      func(*testOperant)
-		providers string // MODEL_PROVIDERS
-		wantPanic string
+		name           string
+		edit           func(*testOperant)
+		modelProviders string
+		wantPanic      string
 	}{
 		{name: "success - registered under its name"},
-		{name: "success - a provider MODEL_PROVIDERS lists", providers: "anthropic, test"},
+		{name: "success - a provider MODEL_PROVIDERS lists", modelProviders: "anthropic, test"},
 		{
-			name:      "error - a provider MODEL_PROVIDERS leaves out",
-			providers: "anthropic",
-			wantPanic: `operant "Test": provider "test" is not in MODEL_PROVIDERS`,
+			name:           "error - a provider MODEL_PROVIDERS leaves out",
+			modelProviders: "anthropic,other",
+			wantPanic:      `operant "Test": provider "test" is not in MODEL_PROVIDERS (anthropic,other)`,
 		},
 		{name: "error - no name", edit: func(op *testOperant) { op.Name = "" }, wantPanic: "no name"},
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
@@ -73,7 +74,7 @@ func TestRegister(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MODEL_PROVIDERS", tt.providers)
+			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
 			op := definition()
 			if tt.edit != nil {
 				tt.edit(&op)
@@ -89,6 +90,27 @@ func TestRegister(t *testing.T) {
 				}
 			}()
 			Register(r, op)
+		})
+	}
+}
+
+// A replayer serves no provider, so MODEL_PROVIDERS does not bind it.
+func TestRegister_Replayer(t *testing.T) {
+	tests := []struct {
+		name           string
+		modelProviders string
+	}{
+		{name: "success - a provider MODEL_PROVIDERS leaves out", modelProviders: "anthropic"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
+			defer func() {
+				if got := recover(); got != nil {
+					t.Errorf("panicked %v, want none", got)
+				}
+			}()
+			Register(worker.NewWorkflowReplayer(), definition())
 		})
 	}
 }
@@ -112,6 +134,7 @@ func TestRegister_NestedCharter(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MODEL_PROVIDERS", "")
 			def := definition().Agent
 			def.Prompt.Charter = tt.charter
 			r := &registry{}
