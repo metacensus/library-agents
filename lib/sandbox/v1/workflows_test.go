@@ -221,9 +221,11 @@ func TestNewPod(t *testing.T) {
 	}
 }
 
-// leaseEvent is a signal the test delivers at a workflow-time offset.
+// leaseEvent is a signal, or the run's cancellation, the test delivers at a
+// workflow-time offset.
 type leaseEvent struct {
 	at        time.Duration
+	cancel    bool
 	release   bool
 	requester string
 	mode      pb.Mode
@@ -232,6 +234,10 @@ type leaseEvent struct {
 func deliver(env *testsuite.TestWorkflowEnvironment, events []leaseEvent) {
 	for _, ev := range events {
 		env.RegisterDelayedCallback(func() {
+			if ev.cancel {
+				env.CancelWorkflow()
+				return
+			}
 			if ev.release {
 				env.SignalWorkflow(pb.LeaseReleaseSignalName, &pb.LeaseReleaseInput{Requester: identity(ev.requester)})
 				return
@@ -377,6 +383,18 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantDenied:          []string{late},
 			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			wantDuration:        grace,
+		},
+		{
+			name: "error - cancelled while serving, a request queued during teardown is denied as closed and the pod torn down",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, cancel: true},
+			},
+			requestDuringDelete: true,
+			wantOwners:          []string{requester},
+			wantDenied:          []string{late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantErr:             true,
 		},
 		{
 			name:       "error - render fails, nothing to delete",
@@ -671,7 +689,9 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 		queryAt      time.Duration
 		wantLeases   []string
 		wantGrants   []grant
+		wantDenied   []string // each denied as closed
 		wantDuration time.Duration
+		wantErr      bool
 	}{
 		{
 			name:         "success - no request, pod deleted after grace",
@@ -801,6 +821,18 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantGrants:   []grant{{0, "agent-1", write}, {3 * time.Minute, "agent-2", read}},
 			wantDuration: 3*time.Minute + leaseDuration + grace,
 		},
+		{
+			name: "error - cancelled while a read waits, the waiter is denied as closed and the pod torn down",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: write},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			wantGrants:   []grant{{0, "agent-1", write}},
+			wantDenied:   []string{"agent-2"},
+			wantDuration: 2 * time.Minute,
+			wantErr:      true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -840,9 +872,13 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 					grants = append(grants, grant{env.Now().Sub(start), lease.GetOwner().GetWorkflowId(), lease.GetMode()})
 					return nil
 				})
+			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
-				Return(func(_, workflowID, _, _ string, _ any) error {
-					t.Errorf("%s denied", workflowID)
+				Return(func(_, workflowID, _, _ string, arg any) error {
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED {
+						t.Errorf("denied %v, want it closed", in)
+					}
+					denied = append(denied, workflowID)
 					return nil
 				})
 
@@ -864,17 +900,20 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 				}, tt.queryAt)
 			}
 
-			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1", Spec: tt.spec}); err != nil {
-				t.Fatalf("unexpected error: %v", err)
+			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1", Spec: tt.spec}); (err != nil) != tt.wantErr {
+				t.Fatalf("failed with %v, want an error %v", err, tt.wantErr)
 			}
 			if !slices.Equal(grants, tt.wantGrants) {
 				t.Errorf("granted %v, want %v", grants, tt.wantGrants)
+			}
+			if !slices.Equal(denied, tt.wantDenied) {
+				t.Errorf("denied %v, want %v", denied, tt.wantDenied)
 			}
 			if !slices.Equal(leases, tt.wantLeases) {
 				t.Errorf("GetLeases listed %v at %v, want %v", leases, tt.queryAt, tt.wantLeases)
 			}
 			for _, ev := range tt.events {
-				if !ev.release && ev.requester != gone && !slices.ContainsFunc(grants, func(g grant) bool { return g.owner == ev.requester }) {
+				if !ev.release && !ev.cancel && ev.requester != gone && !slices.Contains(denied, ev.requester) && !slices.ContainsFunc(grants, func(g grant) bool { return g.owner == ev.requester }) {
 					t.Errorf("%s never answered", ev.requester)
 				}
 			}

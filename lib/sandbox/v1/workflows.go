@@ -39,6 +39,7 @@ const (
 	answersChange  = "holder-signals"
 	teardownChange = "pods-gone-first"
 	sealChange     = "seal-probe"
+	cancelChange   = "teardown-disconnected"
 	// sealProbe tries cluster DNS, the kube API and a public address from the
 	// sandbox, printing "<attempt>: out", "<attempt>: blocked" or "<attempt>: error <err>".
 	sealProbe        = sealedExecd + " -seal-probe"
@@ -201,11 +202,14 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	return pod{input: input, typ: typ, requests: requests, releases: releases, pods: pods}, nil
 }
 
-func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
+// run creates the pod, serves it, and tears it down; serve returns the
+// holders it left waiting.
+func (p pod) run(ctx workflow.Context, serve func(workflow.Context) []*pb.Identity) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
+	var waiting []*pb.Identity
 	if err == nil {
-		serve(ctx)
+		waiting = serve(ctx)
 	} else {
 		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
 		var app *temporal.ApplicationError
@@ -215,6 +219,14 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 		case temporal.IsCanceledError(err):
 			cause = pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED
 		}
+	}
+	// A cancelled run still denies and tears down, and closes as cancelled.
+	// A run that tore down before cancelChange did so on its own context.
+	if workflow.GetVersion(ctx, cancelChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		if err == nil {
+			err = ctx.Err()
+		}
+		ctx, _ = workflow.NewDisconnectedContext(ctx)
 	}
 	if len(resources) == 0 {
 		p.denyQueued(ctx, cause, reason)
@@ -233,6 +245,9 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 	// Started first so denying queued requests cannot delay it.
 	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: first},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
+	for _, w := range waiting {
+		deny(ctx, w, cause, reason)
+	}
 	p.denyQueued(ctx, cause, reason)
 	_, deleteErr := deleted.Get(ctx)
 	if deleteErr == nil && len(rest) > 0 {
@@ -394,9 +409,9 @@ func (s *sandbox) GetLease() (*pb.GetLeaseOutput, error) {
 	return &pb.GetLeaseOutput{Lease: s.lease}, nil
 }
 
-func (s *sandbox) serve(ctx workflow.Context) {
+func (s *sandbox) serve(ctx workflow.Context) []*pb.Identity {
 	deadline := workflow.Now(ctx).Add(grace)
-	for {
+	for ctx.Err() == nil {
 		if s.lease != nil {
 			deadline = s.lease.GetExpiry().AsTime().Add(grace)
 		}
@@ -416,6 +431,7 @@ func (s *sandbox) serve(ctx workflow.Context) {
 		sel.Select(ctx)
 		cancelTimer()
 	}
+	return nil
 }
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
@@ -442,9 +458,9 @@ func (r *readWriteSandbox) GetLeases() (*pb.GetLeasesOutput, error) {
 	return &pb.GetLeasesOutput{Leases: r.leases}, nil
 }
 
-func (r *readWriteSandbox) serve(ctx workflow.Context) {
+func (r *readWriteSandbox) serve(ctx workflow.Context) []*pb.Identity {
 	deadline := workflow.Now(ctx).Add(grace)
-	for {
+	for ctx.Err() == nil {
 		r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return !workflow.Now(ctx).Before(l.GetExpiry().AsTime()) })
 		r.grantWaiting(ctx)
 		wake := deadline
@@ -468,6 +484,12 @@ func (r *readWriteSandbox) serve(ctx workflow.Context) {
 		sel.Select(ctx)
 		cancelTimer()
 	}
+	// Only a cancelled run leaves holders waiting.
+	var waiting []*pb.Identity
+	for _, w := range r.waiting {
+		waiting = append(waiting, w.GetRequester())
+	}
+	return waiting
 }
 
 func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
