@@ -82,6 +82,7 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
+	# pseudo-twf: a cancellation ends the main loop, and a request it reaches waits to be denied.
 	for:
 		if (lease != null):
 			deadline = lease.expiry + grace
@@ -102,7 +103,10 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 			timer(deadline - workflow.now()):
 				continue
 
-	# Nothing is in flight by now: any lease has been expired for the whole grace period.
+	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
+	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
+	# and closes cancelled.
+	# Unless the run was cancelled, nothing is in flight by now: any lease has been expired for the whole grace period.
 	# Its pods' termination grace period covers the sidecar's own shutdown.
 	# The pods go first, and the rest, its policies among them, only once they are gone,
 	# so a sealed sandbox stays sealed while it stops.
@@ -174,6 +178,7 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
+	# pseudo-twf: a cancellation ends the main loop, and a request it reaches waits to be denied.
 	for:
 		leases = leases.liveAt(workflow.now())
 		for (waiting != [] and (leases == [] or (waiting.head.mode == Read and leases.head.mode == Read))):
@@ -201,6 +206,9 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 			timer(min(deadline, leases.earliestExpiry) - workflow.now()):
 				continue
 
+	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
+	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
+	# and closes cancelled.
 	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
 		activity kube.Delete(ids.pods)
 			options:
