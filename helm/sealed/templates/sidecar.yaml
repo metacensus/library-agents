@@ -20,7 +20,7 @@ spec:
     # The sidecar's own, which outlasts its restart.
     - name: data
       emptyDir:
-        sizeLimit: {{ .Values.workspaceSizeLimit }}
+        sizeLimit: {{ .Values.dataSizeLimit }}
   containers:
     - name: sidecar
       image: {{ .Values.images.sidecar }}

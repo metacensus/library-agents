@@ -33,6 +33,8 @@ const (
 	// home and tmp, and in chart sandbox the sidecar's data.
 	sandboxStorageLimit = "8Gi"
 	workspaceSizeLimit  = "4Gi"
+	// dataSizeLimit bounds the sidecar's data volume, in charts sandbox and sealed.
+	dataSizeLimit = "1Gi"
 
 	// containerExecdAddress is on the volume a container's sandbox and sidecar share.
 	containerExecdAddress = "unix:/execd/execd.sock"
@@ -42,8 +44,6 @@ const (
 	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
 	podExecdPort = 7070
 
-	// defaultType is the type an unset name asks for, and defaultChart the
-	// chart a configured type renders unless it names one.
 	defaultType  = "container"
 	defaultChart = "sandbox"
 	sealedChart  = "sealed"
@@ -67,9 +67,9 @@ func typeOf(spec *pb.TypeSpec) sandboxType {
 }
 
 var chartSpecs = map[string]map[string]any{
-	defaultChart: {"execdAddress": containerExecdAddress},
+	defaultChart: {"execdAddress": containerExecdAddress, "dataSizeLimit": dataSizeLimit},
 	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": podExecdPort},
-	sealedChart:  {"execdPort": podExecdPort},
+	sealedChart:  {"execdPort": podExecdPort, "dataSizeLimit": dataSizeLimit},
 }
 
 var builtinTypes = map[string]sandboxType{
