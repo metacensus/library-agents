@@ -43,7 +43,6 @@ spec:
       securityContext:
         runAsUser: {{ .Values.uids.sandbox }}
         allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
       resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
       volumeMounts:
         - name: workspace
