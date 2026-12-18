@@ -6,6 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sandbox
     agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+    agents.metacensus.org/sandbox-type: {{ .Values.typeName | quote }}
 spec:
   restartPolicy: Never
   # The sandbox runs model-chosen commands; it gets no cluster identity.

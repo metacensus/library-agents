@@ -77,9 +77,10 @@ var builtinTypes = map[string]sandboxType{
 	"microvm":   {chart: "microvm", image: sandboxImage},
 }
 
-func chartValues(id string, pods Pods, typ sandboxType) (string, error) {
+func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
 	values := map[string]any{
 		"sandboxId":                     id,
+		"typeName":                      typeName,
 		"taskQueue":                     TaskQueue(id),
 		"namespace":                     pods.Namespace,
 		"images":                        map[string]any{"sandbox": typ.image, "sidecar": cmp.Or(typ.sidecarImage, pods.SidecarImage), "pullPolicy": pullPolicy},

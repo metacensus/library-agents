@@ -176,6 +176,7 @@ func (o *orchestrator) serves(ctx workflow.Context, typ string) (bool, *pb.TypeS
 
 type pod struct {
 	input    *pb.SandboxInput
+	typeName string
 	typ      sandboxType
 	requests *pb.LeaseRequestSignal
 	releases *pb.LeaseReleaseSignal
@@ -198,7 +199,7 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	if !ok {
 		return pod{}, fmt.Errorf("sandbox type %q is not served", name)
 	}
-	return pod{input: input, typ: typ, requests: requests, releases: releases, pods: pods}, nil
+	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: pods}, nil
 }
 
 func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
@@ -285,7 +286,7 @@ func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, erro
 	id := p.input.GetSandboxId()
 
 	// Chart: sandbox container + sidecar worker polling the sandbox's queue.
-	values, err := chartValues(id, p.pods, p.typ)
+	values, err := chartValues(id, p.typeName, p.pods, p.typ)
 	if err != nil {
 		return nil, err
 	}

@@ -27,7 +27,12 @@ import (
 
 func renderChart(t *testing.T, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
 	t.Helper()
-	values, err := chartValues(id, pods, typ)
+	return renderType(t, defaultType, typ, id, pods)
+}
+
+func renderType(t *testing.T, name string, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
+	t.Helper()
+	values, err := chartValues(id, name, pods, typ)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +116,38 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 			}
 			if !slices.Equal(dirs, []string{"/workspace"}) {
 				t.Errorf("sandbox workingDirs are %q, want [/workspace]", dirs)
+			}
+		})
+	}
+}
+
+// An operator's policy selects one type's pods by agents.metacensus.org/sandbox-type.
+func TestCharts_TypeLabel(t *testing.T) {
+	tests := []struct {
+		name     string
+		typeName string
+		typ      sandboxType
+	}{
+		{"success - built-in container, on chart sandbox", "container", builtinTypes["container"]},
+		{"success - built-in microvm, on chart microvm", "microvm", builtinTypes["microvm"]},
+		{"success - a configured type on chart sandbox", "app", sandboxType{chart: defaultChart, image: "app:1"}},
+		{"success - a configured type on chart microvm", "vm", sandboxType{chart: "microvm", image: "vm:1"}},
+		{"success - a configured type on chart sealed", "my.sealed_1", sandboxType{chart: sealedChart, image: "sealed:1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			labels := map[string]string{}
+			for _, r := range renderType(t, tt.typeName, tt.typ, "sb-1", Pods{}) {
+				var pod corev1.Pod
+				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				if pod.Kind == "Pod" {
+					labels[pod.Name] = pod.Labels["agents.metacensus.org/sandbox-type"]
+				}
+			}
+			if len(labels) == 0 || slices.ContainsFunc(slices.Collect(maps.Values(labels)), func(v string) bool { return v != tt.typeName }) {
+				t.Errorf("pods' sandbox-type labels are %v, want %q on each", labels, tt.typeName)
 			}
 		})
 	}
@@ -200,7 +237,7 @@ func TestChartValues_Defaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			set, err := chartValues("sb-1", Pods{}, typ)
+			set, err := chartValues("sb-1", defaultType, Pods{}, typ)
 			if err != nil {
 				t.Fatal(err)
 			}

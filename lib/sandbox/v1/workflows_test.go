@@ -507,12 +507,12 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				env.OnGetVersion(sealChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 
-			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
+			input, name, typ := &pb.SandboxInput{SandboxId: "sb-1"}, defaultType, builtinTypes["container"]
 			if tt.spec != nil {
-				input.TypeName, input.Spec, typ = "app", tt.spec, typeOf(tt.spec)
+				input.TypeName, input.Spec, typ, name = "app", tt.spec, typeOf(tt.spec), "app"
 			}
 			render.EXPECT().RenderChart(mock.Anything, mock.MatchedBy(func(req *helmv1.RenderChartInput) bool {
-				return req.GetChart() == typ.chart && req.GetReleaseName() == "sandbox-sb-1" && strings.Contains(req.GetValuesYaml(), TaskQueue("sb-1")) && strings.Contains(req.GetValuesYaml(), typ.image)
+				return req.GetChart() == typ.chart && req.GetReleaseName() == "sandbox-sb-1" && strings.Contains(req.GetValuesYaml(), TaskQueue("sb-1")) && strings.Contains(req.GetValuesYaml(), typ.image) && strings.Contains(req.GetValuesYaml(), "typeName: "+name+"\n")
 			})).Return(&helmv1.RenderChartOutput{Resources: rendered}, tt.renderErr).Once()
 
 			// A failed creation must delete and deny at once: neither may wait on the other.

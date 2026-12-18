@@ -23,6 +23,26 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: "SANDBOX_SIDECAR_IMAGE",
 		},
 		{
+			name:    "error - a type's name with a character no label value takes",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "team/app"},
+			wantErr: `"team/app" is not a label value`,
+		},
+		{
+			name:    "error - a type's name that does not end alphanumeric",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "app-"},
+			wantErr: `"app-" is not a label value`,
+		},
+		{
+			name:    "error - an empty type's name",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "container,"},
+			wantErr: `"" is not a label value`,
+		},
+		{
+			name:    "error - a type's name longer than 63 characters",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": strings.Repeat("a", 64)},
+			wantErr: "is not a label value",
+		},
+		{
 			name:    "error - a type neither built in nor given an image",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "vm"},
 			wantErr: "SANDBOX_TYPE_VM_IMAGE",
