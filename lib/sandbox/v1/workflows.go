@@ -267,10 +267,10 @@ func splitPods(resources []*kubev1.ResourceIdentifier) (pods, rest []*kubev1.Res
 }
 
 func deleteOnceGone(ctx workflow.Context, deleted, rest []*kubev1.ResourceIdentifier) error {
-	// Gone fails until each is gone; the retry policy is the wait.
+	// Gone fails until each is gone; the retry policy is the wait, uncapped,
+	// so the rest goes once the pods do, however long they last.
 	_, err := kubev1.Gone(ctx, &kubev1.GoneInput{Resources: deleted},
 		kubev1.NewGoneActivityOptions().WithTaskQueue(infraQueue).
-			WithScheduleToCloseTimeout(podTimeout).
 			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
 	if err != nil {
 		return err

@@ -32,6 +32,11 @@ var errCluster = temporal.NewNonRetryableApplicationError("cluster unavailable",
 
 var errRequesterGone = &temporal.UnknownExternalWorkflowExecutionError{}
 
+// errPodExists is how Gone fails while a pod is present: retryable, so the
+// retry policy is the wait. Its delay spans more than podTimeout within the
+// ten attempts the test environment allows.
+var errPodExists = temporal.NewApplicationErrorWithOptions("still present", "Kube.Exists", temporal.ApplicationErrorOptions{NextRetryDelay: 2 * time.Minute})
+
 func identity(workflowID string) *pb.Identity {
 	return &pb.Identity{WorkflowId: workflowID}
 }
@@ -266,6 +271,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		readyErr            error
 		deleteErr           error
 		goneErr             error
+		podOutlasts         time.Duration // the first wait for the pod, before it is gone
 		beforeTeardown      bool
 		probe               string
 		probeExit           int32
@@ -478,9 +484,14 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:    "error - the pod is never gone, so its policy is kept",
+			name:    "error - waiting on the pod fails, so its policy is kept",
 			goneErr: errCluster,
 			wantErr: true,
+		},
+		{
+			name:         "success - a pod that outlasts any wait still takes its policy with it",
+			podOutlasts:  2 * podTimeout,
+			wantDuration: grace + 2*podTimeout,
 		},
 		{
 			name:           "success - a run before teardownChange deletes all at once",
@@ -531,6 +542,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 
 			var ready bool
+			var waitFrom time.Time
 			var teardown, wantTeardown []string
 			if tt.renderErr == nil {
 				kube.EXPECT().Create(mock.Anything, mock.MatchedBy(func(req *kubev1.CreateInput) bool {
@@ -574,7 +586,16 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				if tt.deleteErr == nil && !tt.beforeTeardown {
 					kube.EXPECT().Gone(mock.Anything, mock.MatchedBy(func(req *kubev1.GoneInput) bool {
 						return proto.Equal(req, &kubev1.GoneInput{Resources: pods})
-					})).Run(func(context.Context, *kubev1.GoneInput) { teardown = append(teardown, "wait for the pod") }).Return(&kubev1.GoneOutput{}, tt.goneErr).Once()
+					})).RunAndReturn(func(context.Context, *kubev1.GoneInput) (*kubev1.GoneOutput, error) {
+						if waitFrom.IsZero() {
+							waitFrom = env.Now()
+						}
+						if env.Now().Before(waitFrom.Add(tt.podOutlasts)) {
+							return nil, errPodExists
+						}
+						teardown = append(teardown, "wait for the pod")
+						return &kubev1.GoneOutput{}, tt.goneErr
+					})
 					wantTeardown = append(wantTeardown, "wait for the pod")
 					if tt.goneErr == nil {
 						kube.EXPECT().Delete(mock.Anything, mock.MatchedBy(func(req *kubev1.DeleteInput) bool {
