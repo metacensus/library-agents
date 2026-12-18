@@ -259,11 +259,11 @@ func Asleep[O proto.Message](r Run) *operant.Result[O] {
 func await[O proto.Message](r Run, what string, held func(res *operant.Result[O], describe func() *workflowservice.DescribeWorkflowExecutionResponse) bool) *operant.Result[O] {
 	r.t.Helper()
 	describe := func() *workflowservice.DescribeWorkflowExecutionResponse {
-		run, err := server.DescribeWorkflowExecution(r.t.Context(), r.id, "")
+		run, err := server.DescribeWorkflow(r.t.Context(), r.id, "")
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		return run
+		return run.RawResponse
 	}
 	for deadline := time.Now().Add(WaitLimit); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
 		// A query fails until the run's first workflow task completes.
@@ -345,11 +345,11 @@ func (r Run) Results(into ...proto.Message) []int32 {
 func (r Run) Heartbeat() {
 	r.t.Helper()
 	for deadline := time.Now().Add(WaitLimit); time.Now().Before(deadline); time.Sleep(time.Second) {
-		run, err := server.DescribeWorkflowExecution(r.t.Context(), r.id, "")
+		run, err := server.DescribeWorkflow(r.t.Context(), r.id, "")
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		for _, a := range run.GetPendingActivities() {
+		for _, a := range run.RawResponse.GetPendingActivities() {
 			if a.GetHeartbeatDetails() != nil {
 				return
 			}

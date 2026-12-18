@@ -152,6 +152,10 @@ type EditActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -167,6 +171,18 @@ func (o *EditActivityOptions) Build(ctx workflow.Context) (workflow.Context, err
 		opts.HeartbeatTimeout = *v
 	} else if opts.HeartbeatTimeout == 0 {
 		opts.HeartbeatTimeout = 30000000000 // 30 seconds
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -236,6 +252,30 @@ func (o *EditActivityOptions) WithScheduleToStartTimeout(d time.Duration) *EditA
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *EditActivityOptions) WithStartToCloseTimeout(d time.Duration) *EditActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *EditActivityOptions) WithPriority(p temporal.Priority) *EditActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *EditActivityOptions) WithPriorityKey(priorityKey int) *EditActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *EditActivityOptions) WithFairnessKey(fairnessKey string) *EditActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *EditActivityOptions) WithFairnessWeight(fairnessWeight float32) *EditActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -420,6 +460,10 @@ type ListActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -433,6 +477,18 @@ func (o *ListActivityOptions) Build(ctx workflow.Context) (workflow.Context, err
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -502,6 +558,30 @@ func (o *ListActivityOptions) WithScheduleToStartTimeout(d time.Duration) *ListA
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *ListActivityOptions) WithStartToCloseTimeout(d time.Duration) *ListActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *ListActivityOptions) WithPriority(p temporal.Priority) *ListActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ListActivityOptions) WithPriorityKey(priorityKey int) *ListActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ListActivityOptions) WithFairnessKey(fairnessKey string) *ListActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *ListActivityOptions) WithFairnessWeight(fairnessWeight float32) *ListActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -686,6 +766,10 @@ type ReadActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -699,6 +783,18 @@ func (o *ReadActivityOptions) Build(ctx workflow.Context) (workflow.Context, err
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -768,6 +864,30 @@ func (o *ReadActivityOptions) WithScheduleToStartTimeout(d time.Duration) *ReadA
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *ReadActivityOptions) WithStartToCloseTimeout(d time.Duration) *ReadActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *ReadActivityOptions) WithPriority(p temporal.Priority) *ReadActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadActivityOptions) WithPriorityKey(priorityKey int) *ReadActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadActivityOptions) WithFairnessKey(fairnessKey string) *ReadActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadActivityOptions) WithFairnessWeight(fairnessWeight float32) *ReadActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -952,6 +1072,10 @@ type SearchActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -965,6 +1089,18 @@ func (o *SearchActivityOptions) Build(ctx workflow.Context) (workflow.Context, e
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -1034,6 +1170,30 @@ func (o *SearchActivityOptions) WithScheduleToStartTimeout(d time.Duration) *Sea
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *SearchActivityOptions) WithStartToCloseTimeout(d time.Duration) *SearchActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *SearchActivityOptions) WithPriority(p temporal.Priority) *SearchActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SearchActivityOptions) WithPriorityKey(priorityKey int) *SearchActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SearchActivityOptions) WithFairnessKey(fairnessKey string) *SearchActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *SearchActivityOptions) WithFairnessWeight(fairnessWeight float32) *SearchActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -1218,6 +1378,10 @@ type WriteActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -1231,6 +1395,18 @@ func (o *WriteActivityOptions) Build(ctx workflow.Context) (workflow.Context, er
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -1300,6 +1476,30 @@ func (o *WriteActivityOptions) WithScheduleToStartTimeout(d time.Duration) *Writ
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *WriteActivityOptions) WithStartToCloseTimeout(d time.Duration) *WriteActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *WriteActivityOptions) WithPriority(p temporal.Priority) *WriteActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *WriteActivityOptions) WithPriorityKey(priorityKey int) *WriteActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *WriteActivityOptions) WithFairnessKey(fairnessKey string) *WriteActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *WriteActivityOptions) WithFairnessWeight(fairnessWeight float32) *WriteActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -1505,6 +1705,10 @@ type GetFileActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -1518,6 +1722,18 @@ func (o *GetFileActivityOptions) Build(ctx workflow.Context) (workflow.Context, 
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -1587,6 +1803,30 @@ func (o *GetFileActivityOptions) WithScheduleToStartTimeout(d time.Duration) *Ge
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *GetFileActivityOptions) WithStartToCloseTimeout(d time.Duration) *GetFileActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *GetFileActivityOptions) WithPriority(p temporal.Priority) *GetFileActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *GetFileActivityOptions) WithPriorityKey(priorityKey int) *GetFileActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *GetFileActivityOptions) WithFairnessKey(fairnessKey string) *GetFileActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *GetFileActivityOptions) WithFairnessWeight(fairnessWeight float32) *GetFileActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -1771,6 +2011,10 @@ type PutFileActivityOptions struct {
 	heartbeatTimeout       *time.Duration
 	scheduleToStartTimeout *time.Duration
 	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
 	waitForCancellation    *bool
 }
 
@@ -1784,6 +2028,18 @@ func (o *PutFileActivityOptions) Build(ctx workflow.Context) (workflow.Context, 
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.retryPolicy; v != nil {
 		opts.RetryPolicy = v
@@ -1853,6 +2109,30 @@ func (o *PutFileActivityOptions) WithScheduleToStartTimeout(d time.Duration) *Pu
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *PutFileActivityOptions) WithStartToCloseTimeout(d time.Duration) *PutFileActivityOptions {
 	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *PutFileActivityOptions) WithPriority(p temporal.Priority) *PutFileActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *PutFileActivityOptions) WithPriorityKey(priorityKey int) *PutFileActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *PutFileActivityOptions) WithFairnessKey(fairnessKey string) *PutFileActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *PutFileActivityOptions) WithFairnessWeight(fairnessWeight float32) *PutFileActivityOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
