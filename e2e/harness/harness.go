@@ -180,7 +180,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		}
 	}
 	for queue, module := range map[string]fx.Option{
-		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
+		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(types), app.Operants)),
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {

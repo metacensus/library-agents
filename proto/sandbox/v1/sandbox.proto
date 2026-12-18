@@ -16,7 +16,6 @@ option go_package = "github.com/metacensus/library-agents/gen/sandbox/v1;sandbox
 service Sandboxes {
   option (temporal.v1.service) = {task_queue: "sandboxes"};
 
-  // SandboxOrchestrator is the singleton that creates sandboxes.
   rpc SandboxOrchestrator(google.protobuf.Empty) returns (google.protobuf.Empty) {
     option (temporal.v1.workflow) = {
       name: "sandbox.v1.SandboxOrchestrator"
@@ -67,22 +66,18 @@ service Sandboxes {
     option (temporal.v1.signal) = {};
   }
 
-  // LeaseRelease ends the requester's lease, if it holds one.
   rpc LeaseRelease(LeaseReleaseInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }
 
-  // SandboxAssign answers a holder's Request: the sandbox to lease.
   rpc SandboxAssign(SandboxAssignInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }
 
-  // SandboxLeaseGrant grants a holder's LeaseRequest.
   rpc SandboxLeaseGrant(SandboxLeaseGrantInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }
 
-  // SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
   rpc SandboxLeaseDeny(SandboxLeaseDenyInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }

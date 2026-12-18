@@ -52,7 +52,6 @@ message State {
   string provider = 6;
 }
 
-// Context is the agent's whole conversation so far.
 message Context {
   repeated Message messages = 1;
 }

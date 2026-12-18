@@ -311,7 +311,6 @@ func (x *State) GetProvider() string {
 	return ""
 }
 
-// Context is the agent's whole conversation so far.
 type Context struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Messages      []*Message             `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`

@@ -5,27 +5,10 @@ set -euo pipefail
 image=${1:?usage: image-check.sh <image> <ref>}
 ref=${2:?usage: image-check.sh <image> <ref>}
 
-# A ref that cannot be fetched is not a failed promise.
-if ! docker image inspect "$ref" >/dev/null 2>&1 && ! docker pull -q "$ref" >/dev/null; then
-  echo "could not fetch $ref" >&2
-  exit 2
-fi
-if ! docker run --rm --entrypoint sh "$ref" -c true >/dev/null; then
-  echo "could not run $ref" >&2
-  exit 2
-fi
-
-failed=0
-# The sidecar and the workers set an entrypoint, so --entrypoint sh replaces it.
+# Each promise is its name, then an sh script that exits 0 while it holds.
+promises=()
 expect() {
-  local what=$1 script=$2 err
-  if err=$(docker run --rm --entrypoint sh "$ref" -c "$script" 2>&1 >/dev/null); then
-    echo "ok   $image: $what"
-  else
-    echo "FAIL $image: $what" >&2
-    [ -z "$err" ] || sed 's/^/     /' <<<"$err" >&2
-    failed=1
-  fi
+  promises+=("$1" "$2")
 }
 
 # git-http-backend lives in git's exec path, off PATH. Each one found is printed.
@@ -52,5 +35,28 @@ case $image in
     exit 2
     ;;
 esac
+
+# A ref that cannot be fetched is not a failed promise.
+if ! docker image inspect "$ref" >/dev/null 2>&1 && ! docker pull -q "$ref" >/dev/null; then
+  echo "could not fetch $ref" >&2
+  exit 2
+fi
+if ! docker run --rm --entrypoint sh "$ref" -c true >/dev/null; then
+  echo "could not run $ref" >&2
+  exit 2
+fi
+
+failed=0
+for ((i = 0; i < ${#promises[@]}; i += 2)); do
+  what=${promises[i]}
+  # The sidecar and the workers set an entrypoint, so --entrypoint sh replaces it.
+  if err=$(docker run --rm --entrypoint sh "$ref" -c "${promises[i + 1]}" 2>&1 >/dev/null); then
+    echo "ok   $image: $what"
+  else
+    echo "FAIL $image: $what" >&2
+    [ -z "$err" ] || sed 's/^/     /' <<<"$err" >&2
+    failed=1
+  fi
+done
 
 exit "$failed"
