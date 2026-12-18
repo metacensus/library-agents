@@ -42,14 +42,10 @@ func definition(typ string) operant.Operant[*agentv1.Task, *agentv1.Instructions
 	}
 }
 
-func registerOperants(types []Type) func(worker.Worker) {
+func registerOperants(types []string) func(worker.Worker) {
 	return func(w worker.Worker) {
-		names := []string{"container", "microvm"}
 		for _, typ := range types {
-			names = append(names, typ.Name)
-		}
-		for _, name := range names {
-			operant.Register(w, definition(name))
+			operant.Register(w, definition(typ))
 		}
 	}
 }

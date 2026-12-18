@@ -36,3 +36,26 @@ func TestDescendants(t *testing.T) {
 		})
 	}
 }
+
+func TestParent(t *testing.T) {
+	tests := []struct {
+		name   string
+		stat   string
+		want   int
+		wantOK bool
+	}{
+		{name: "success - the ppid follows the state", stat: "42 (sh) S 7 42 42 0", want: 7, wantOK: true},
+		{name: "success - a comm holding spaces and parentheses", stat: "42 (a) b (c) S 7 42", want: 7, wantOK: true},
+		{name: "error - a read cut short after the state", stat: "42 (sh) S"},
+		{name: "error - an empty read", stat: ""},
+		{name: "error - a ppid that is not a number", stat: "42 (sh) S x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := parent([]byte(tt.stat))
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("got %d, %t, want %d, %t", got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}

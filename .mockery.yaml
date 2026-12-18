@@ -1,5 +1,3 @@
-# Mocks for the generated activity interfaces; workflow tests mock these and
-# nothing else.
 with-expecter: true
 mockname: "Mock{{.InterfaceName}}"
 outpkg: "{{.PackageName}}"

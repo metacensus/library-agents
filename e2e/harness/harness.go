@@ -85,6 +85,9 @@ func Main(m *testing.M, app App) {
 }
 
 func runTests(m *testing.M, app App) (code int, err error) {
+	if app.Operants == nil {
+		return 1, errors.New("App.Operants is required")
+	}
 	sidecarImage, sandboxImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("SANDBOX_IMAGE"), os.Getenv("NODE_IMAGE")
 	if sidecarImage == "" || sandboxImage == "" || nodeImage == "" {
 		return 1, errors.New("SIDECAR_IMAGE, SANDBOX_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
@@ -177,7 +180,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		}
 	}
 	for queue, module := range map[string]fx.Option{
-		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(appTypes), app.Operants)),
+		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(types), app.Operants)),
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {

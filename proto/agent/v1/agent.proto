@@ -52,7 +52,6 @@ message State {
   string provider = 6;
 }
 
-// Context is the agent's whole conversation so far.
 message Context {
   repeated Message messages = 1;
 }
@@ -75,6 +74,7 @@ message ToolCall {
 message ToolOutput {
   string tool_call_id = 1;
   string output = 2;
+  reserved 3;
   // error marks output that is the call's refusal, not its result.
   bool error = 4;
 }

@@ -11,7 +11,6 @@ option go_package = "github.com/metacensus/library-agents/gen/operant/v1;operant
 // Messages only: each Operant's workflow is registered under its own name,
 // over its own Charter (spec/operant/v1/operant.md).
 
-// MessageInput is the Message signal's: input for the Agent, which wakes it.
 message MessageInput {
   string from = 1;
   string text = 2;

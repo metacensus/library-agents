@@ -6,9 +6,7 @@ import "github.com/metacensus/library-agents/twf/sandbox/v1"
 import "github.com/metacensus/library-temporal-kube/twf/helm/v1"
 import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 
-# Operants never share a worker with sandbox orchestration. Their only
-# interface to sandboxes is the sandbox package's signals and queue. An
-# application builds this worker on the module, registering its own Operants.
+# An application builds this worker on the module, registering its own Operants.
 # It serves the providers MODEL_PROVIDERS lists, anthropic built in and others
 # the application's Go adds, each keyed by MODEL_PROVIDER_<NAME>_KEY_FILE.
 worker operant:

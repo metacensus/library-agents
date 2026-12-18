@@ -268,10 +268,6 @@ go_name: Reply</pre></td>
 <a name="agent-v1-context"></a>
 ### agent.v1.Context
 
-<pre>
-Context is the agent's whole conversation so far.
-</pre>
-
 <table>
 <tr>
 <th>Attribute</th>
@@ -1495,10 +1491,6 @@ go_name: TypeName</pre></td>
 <a name="sandbox-v1-sandboxorchestrator-workflow"></a>
 ### sandbox.v1.SandboxOrchestrator
 
-<pre>
-SandboxOrchestrator is the singleton that creates sandboxes.
-</pre>
-
 **Defaults:**
 
 <table>
@@ -1571,9 +1563,7 @@ go_name: Leases</pre></td>
 <a name="sandbox-v1-sandboxes-leaserelease-signal"></a>
 ### sandbox.v1.Sandboxes.LeaseRelease
 
-<pre>
-LeaseRelease ends the requester's lease, if it holds one.
-</pre>
+
 
 **Input:** [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
 
@@ -1667,9 +1657,7 @@ go_name: TypeName</pre></td>
 <a name="sandbox-v1-sandboxes-sandboxassign-signal"></a>
 ### sandbox.v1.Sandboxes.SandboxAssign
 
-<pre>
-SandboxAssign answers a holder's Request: the sandbox to lease.
-</pre>
+
 
 **Input:** [sandbox.v1.SandboxAssignInput](#sandbox-v1-sandboxassigninput)
 
@@ -1692,9 +1680,7 @@ go_name: SandboxId</pre></td>
 <a name="sandbox-v1-sandboxes-sandboxleasedeny-signal"></a>
 ### sandbox.v1.Sandboxes.SandboxLeaseDeny
 
-<pre>
-SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
-</pre>
+
 
 **Input:** [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)
 
@@ -1732,9 +1718,7 @@ go_name: SandboxId</pre></td>
 <a name="sandbox-v1-sandboxes-sandboxleasegrant-signal"></a>
 ### sandbox.v1.Sandboxes.SandboxLeaseGrant
 
-<pre>
-SandboxLeaseGrant grants a holder's LeaseRequest.
-</pre>
+
 
 **Input:** [sandbox.v1.SandboxLeaseGrantInput](#sandbox-v1-sandboxleasegrantinput)
 
