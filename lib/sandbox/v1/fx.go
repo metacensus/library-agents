@@ -23,7 +23,7 @@ var Module = fx.Module("sandbox",
 // worker does, which holds wherever the two share a network.
 func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	pods := Pods{
-		Namespace:         cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default"),
+		Namespace:         PodNamespace(),
 		SidecarImage:      os.Getenv("SANDBOX_SIDECAR_IMAGE"),
 		TemporalAddress:   cmp.Or(os.Getenv("SANDBOX_TEMPORAL_ADDRESS"), cfg.TemporalAddress),
 		TemporalNamespace: cfg.TemporalNamespace,
@@ -36,6 +36,12 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 		return Workflows{}, err
 	}
 	return Workflows{pods: pods, types: types}, nil
+}
+
+// PodNamespace is where sandbox pods run, read by the sandboxes worker that
+// puts them there and the infra worker that reaps what they leave.
+func PodNamespace() string {
+	return cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default")
 }
 
 // typeLabel is what a type's name matches: a label value, which every pod of

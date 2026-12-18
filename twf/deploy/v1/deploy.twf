@@ -23,6 +23,9 @@ worker sandboxes:
 	activity helm.RenderChart
 
 # Holds the cluster credentials.
+# Every 10m, and once at start, it reaps what a sandbox's teardown kept: in SANDBOX_NAMESPACE,
+# the NetworkPolicies and Services selecting a sandbox's pods, once its workflow is not running
+# and no pod of it is left. A live sandbox's workflow is running, so its objects are never reaped.
 worker infra:
 	activity kube.Create
 	activity kube.Ready
