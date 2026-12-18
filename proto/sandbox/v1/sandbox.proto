@@ -82,7 +82,8 @@ service Sandboxes {
     option (temporal.v1.signal) = {};
   }
 
-  // SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+  // SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+  // live holder of a cancelled sandbox that its lease is lost.
   rpc SandboxLeaseDeny(SandboxLeaseDenyInput) returns (google.protobuf.Empty) {
     option (temporal.v1.signal) = {};
   }

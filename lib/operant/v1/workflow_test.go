@@ -161,6 +161,7 @@ func TestOperant_Workflow(t *testing.T) {
 		// oldVersion runs as a run past its first lease before release-on-finish.
 		oldVersion  bool
 		beforeRelet bool
+		beforeLoss  bool
 		leaseFor    time.Duration                    // each grant's term; 25h, past a day asleep, when unset
 		assign      string                           // the orchestrator's answer: "none", or the sandbox
 		deny        *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
@@ -182,7 +183,10 @@ func TestOperant_Workflow(t *testing.T) {
 		after       time.Duration      // a message sent once asleep
 		again       time.Duration      // a second message, "again", sent once asleep
 		cancelAfter time.Duration
-		grantAfter  map[int]time.Duration // delays the answer to a lease request, counted from 1
+		// closedAt sends, while the lease is live, closed's deny of its lease as SandboxClosed.
+		closedAt   time.Duration
+		closed     string
+		grantAfter map[int]time.Duration // delays the answer to a lease request, counted from 1
 		// wantSaid holds what the i-th model call reads.
 		wantSaid   map[int][]string
 		wantResult *operantv1.Result
@@ -736,6 +740,31 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType:  "SandboxLeaseTimeout",
 		},
 		{
+			name:        "error - a deny naming the leased sandbox mid-run fails the Operant as SandboxClosed, which releases",
+			edit:        preparesFor(2 * time.Hour),
+			closedAt:    time.Hour,
+			closed:      "sb-1",
+			wantErrType: LeaseDeniedType,
+			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED},
+		},
+		{
+			name:       "success - a deny naming another sandbox mid-run answers nothing",
+			edit:       preparesFor(2 * time.Hour),
+			closedAt:   time.Hour,
+			closed:     "sb-9",
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult: &operantv1.Result{Quit: "blocked"},
+		},
+		{
+			name:       "success - a run before hear-lease-lost reads no deny between renewals",
+			edit:       preparesFor(2 * time.Hour),
+			beforeLoss: true,
+			closedAt:   time.Hour,
+			closed:     "sb-1",
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
+			wantResult: &operantv1.Result{Quit: "blocked"},
+		},
+		{
 			name: "error - After's other error fails the Operant, which releases",
 			edit: func(op *testOperant) {
 				op.After = func(workflow.Context, *agentv1.Task, *Result[*agentv1.Instructions], *sandboxv1.Handle) error {
@@ -796,6 +825,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.beforeRelet {
 				env.OnGetVersion(reletChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforeLoss {
+				env.OnGetVersion(lostChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 
 			var heard []*agentv1.CallModelInput
@@ -905,6 +937,13 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.cancelAfter > 0 {
 				env.RegisterDelayedCallback(env.CancelWorkflow, tt.cancelAfter)
+			}
+			if tt.closedAt > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+						SandboxId: tt.closed, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+					})
+				}, tt.closedAt)
 			}
 
 			raw := charter(charterJSON)
@@ -1021,6 +1060,15 @@ func TestOperant_Workflow(t *testing.T) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
 			}
 		})
+	}
+}
+
+// preparesFor holds the lease through a Prepare that lasts d.
+func preparesFor(d time.Duration) func(*testOperant) {
+	return func(op *testOperant) {
+		op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error {
+			return workflow.Sleep(ctx, d)
+		}
 	}
 }
 

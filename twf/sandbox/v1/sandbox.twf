@@ -107,6 +107,8 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
 	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
 	# and closes cancelled.
+	# pseudo-twf: workflow.GetVersion("tell-holders"), read only where a cancelled run has a live lease;
+	# at 1, each live holder is denied "sandbox closed" (SandboxClosed) before any pod is deleted.
 	# Unless the run was cancelled, nothing is in flight by now: any lease has been expired for the whole grace period.
 	# Its pods' termination grace period covers the sidecar's own shutdown.
 	# The pods go first, and the rest, its policies among them, only once they are gone,
@@ -212,6 +214,8 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
 	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
 	# and closes cancelled.
+	# pseudo-twf: workflow.GetVersion("tell-holders"), read only where a cancelled run has a live lease;
+	# at 1, each live holder is denied "sandbox closed" (SandboxClosed) before any pod is deleted.
 	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
 		activity kube.Delete(ids.pods)
 			options:

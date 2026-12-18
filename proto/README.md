@@ -1693,7 +1693,8 @@ go_name: SandboxId</pre></td>
 ### sandbox.v1.Sandboxes.SandboxLeaseDeny
 
 <pre>
-SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+live holder of a cancelled sandbox that its lease is lost.
 </pre>
 
 **Input:** [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)

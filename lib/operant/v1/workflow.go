@@ -31,6 +31,7 @@ const (
 	// releaseChange gates After and the release on a stop (spec Conventions).
 	releaseChange = "release-on-finish"
 	reletChange   = "relet-sleeps-on-failure"
+	lostChange    = "hear-lease-lost"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 )
@@ -50,6 +51,8 @@ type run[C Charter, O proto.Message] struct {
 	lease       *sandboxv1.Lease
 	releases    bool
 	reletSleeps bool
+	// hearsLoss reads a deny between renewals.
+	hearsLoss bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep  workflow.CancelFunc
 	lost    error
@@ -104,6 +107,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
+	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
@@ -466,7 +470,7 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 func (r *run[C, O]) renew(ctx workflow.Context) error {
 	for {
 		renewBefore := r.lease.GetRenewBefore().AsDuration()
-		if err := workflow.Sleep(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore).Sub(workflow.Now(ctx))); err != nil {
+		if err := r.untilRenewal(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore)); err != nil {
 			return err
 		}
 		if err := r.requestLease(ctx, r.lease.GetSandboxId(), r.lease.GetMode()); err != nil {
@@ -479,6 +483,27 @@ func (r *run[C, O]) renew(ctx workflow.Context) error {
 			}
 		}
 	}
+}
+
+// untilRenewal waits for renewAt, failing on a deny naming the leased sandbox:
+// a cancelled Sandbox tells its live holders their lease is lost. A run
+// before lostChange waits on the timer alone.
+func (r *run[C, O]) untilRenewal(ctx workflow.Context, renewAt time.Time) error {
+	if !r.hearsLoss {
+		return workflow.Sleep(ctx, renewAt.Sub(workflow.Now(ctx)))
+	}
+	for workflow.Now(ctx).Before(renewAt) {
+		woke, err := sleep(ctx, renewAt.Sub(workflow.Now(ctx)), func() bool { return r.deny.Len() > 0 })
+		if err != nil || !woke {
+			return err
+		}
+		var in *sandboxv1.SandboxLeaseDenyInput
+		r.deny.ReceiveAsync(&in)
+		if in.GetSandboxId() == r.sandboxID {
+			return leaseDenied(in)
+		}
+	}
+	return nil
 }
 
 func (r *run[C, O]) requestLease(ctx workflow.Context, sandboxID string, mode sandboxv1.Mode) error {
@@ -499,7 +524,7 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
 			return
 		}
-		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
+		err = leaseDenied(in)
 	})
 	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
 		// A cancelled run's timer answers its cancellation.
@@ -509,6 +534,10 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 	})
 	sel.Select(ctx)
 	return err
+}
+
+func leaseDenied(in *sandboxv1.SandboxLeaseDenyInput) error {
+	return temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
 }
 
 func (r *run[C, O]) granted(c workflow.ReceiveChannel) {

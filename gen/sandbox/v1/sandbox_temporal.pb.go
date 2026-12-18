@@ -122,7 +122,8 @@ type SandboxesClient interface {
 	// SandboxAssign answers a holder's Request: the sandbox to lease.
 	SandboxAssign(ctx context.Context, workflowID string, runID string, signal *SandboxAssignInput) error
 
-	// SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+	// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+	// live holder of a cancelled sandbox that its lease is lost.
 	SandboxLeaseDeny(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseDenyInput) error
 
 	// SandboxLeaseGrant grants a holder's LeaseRequest.
@@ -389,7 +390,8 @@ func (c *sandboxesClient) SandboxAssign(ctx context.Context, workflowID string, 
 	return c.client.SignalWorkflow(ctx, workflowID, runID, SandboxAssignSignalName, signal)
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+// live holder of a cancelled sandbox that its lease is lost.
 func (c *sandboxesClient) SandboxLeaseDeny(ctx context.Context, workflowID string, runID string, signal *SandboxLeaseDenyInput) error {
 	return c.client.SignalWorkflow(ctx, workflowID, runID, SandboxLeaseDenySignalName, signal)
 }
@@ -2657,12 +2659,14 @@ func (s *SandboxLeaseDenySignal) Select(sel workflow.Selector, fn func(*SandboxL
 	})
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+// live holder of a cancelled sandbox that its lease is lost.
 func SandboxLeaseDenyExternal(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseDenyInput) error {
 	return SandboxLeaseDenyExternalAsync(ctx, workflowID, runID, req).Get(ctx, nil)
 }
 
-// SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+// SandboxLeaseDeny refuses a holder's Request or LeaseRequest, or tells a
+// live holder of a cancelled sandbox that its lease is lost.
 func SandboxLeaseDenyExternalAsync(ctx workflow.Context, workflowID string, runID string, req *SandboxLeaseDenyInput) workflow.Future {
 	return workflow.SignalExternalWorkflow(ctx, workflowID, runID, SandboxLeaseDenySignalName, req)
 }
