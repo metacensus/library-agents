@@ -183,7 +183,7 @@ func TestOperant_Workflow(t *testing.T) {
 		after       time.Duration      // a message sent once asleep
 		again       time.Duration      // a second message, "again", sent once asleep
 		cancelAfter time.Duration
-		// closedAt sends, while the lease is live, closed's deny of its lease as SandboxClosed.
+		// closedAt sends closed's deny as SandboxClosed.
 		closedAt   time.Duration
 		closed     string
 		grantAfter map[int]time.Duration // delays the answer to a lease request, counted from 1
@@ -195,7 +195,9 @@ func TestOperant_Workflow(t *testing.T) {
 		// wantRelets counts the sandboxes leased after a release.
 		wantRelets int
 		// wantKept is a run continued as new with its lease held.
-		wantKept    bool
+		wantKept bool
+		// wantLost is a sandbox leased then closed, never released.
+		wantLost    bool
 		wantSteps   []string
 		wantResume  func(*testing.T, *operantv1.Resume)
 		wantErrType string
@@ -740,12 +742,53 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType:  "SandboxLeaseTimeout",
 		},
 		{
-			name:        "error - a deny naming the leased sandbox mid-run fails the Operant as SandboxClosed, which releases",
-			edit:        preparesFor(2 * time.Hour),
-			closedAt:    time.Hour,
-			closed:      "sb-1",
-			wantErrType: LeaseDeniedType,
-			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED},
+			name:       "success - a lease lost during Prepare cancels it, and the run sleeps on the deny until a Message relets",
+			edit:       preparesFor(2 * time.Hour),
+			closedAt:   time.Hour,
+			closed:     "sb-1",
+			after:      3 * time.Hour,
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
+			wantSaid:   map[int][]string{0: {"This is a new sandbox", slept("sandbox lease denied: sandbox closed"), "Message from alice:\nonce more"}},
+			wantRelets: 1,
+			wantLost:   true,
+			wantResult: &operantv1.Result{Quit: "second"},
+		},
+		{
+			name: "success - a lease lost during a tool call answers the calls left as interrupted, and the next Message relets",
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`), call("c2", "run", `{"command": "make test"}`)),
+				reply("", call("q", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(env *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "make build"}})).
+					Run(func(context.Context, *sandboxv1.RunInput) {
+						env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+							SandboxId: "sb-1", Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+						})
+					}).
+					Return(&sandboxv1.RunResult{Process: "p1"}, nil).Once()
+			},
+			after:      time.Hour,
+			wantSaid:   map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", slept("sandbox lease denied: sandbox closed"), "Message from alice:\nonce more"}},
+			wantRelets: 1,
+			wantLost:   true,
+			wantResult: &operantv1.Result{Quit: "second"},
+		},
+		{
+			name: "success - a lease lost by a holder resumed asleep is dropped, and the next Message relets",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Lease:  &sandboxv1.Lease{SandboxId: "sb-0", TaskQueue: "sandbox-sb-0", Expiry: timestamppb.New(start.Add(25 * time.Hour)), RenewBefore: durationpb.New(5 * time.Minute)},
+				Result: &operantv1.Result{Quit: "first"},
+			},
+			closedAt:   time.Hour,
+			closed:     "sb-0",
+			after:      2 * time.Hour,
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
+			wantSaid:   map[int][]string{0: {"This is a new sandbox", "Message from alice:\nonce more"}},
+			wantRelets: 1,
+			wantResult: &operantv1.Result{Quit: "second"},
 		},
 		{
 			name:       "success - a deny naming another sandbox mid-run answers nothing",
@@ -977,6 +1020,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantKept {
 				wantReleases--
 			}
+			if tt.wantLost {
+				wantReleases--
+			}
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
@@ -1063,7 +1109,6 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 }
 
-// preparesFor holds the lease through a Prepare that lasts d.
 func preparesFor(d time.Duration) func(*testOperant) {
 	return func(op *testOperant) {
 		op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error {

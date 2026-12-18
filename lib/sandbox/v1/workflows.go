@@ -205,8 +205,7 @@ func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *p
 	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: pods}, nil
 }
 
-// serve returns the holders still waiting, and those whose lease is live:
-// only a cancelled run leaves any.
+// Only a cancelled run leaves any waiting or live holders.
 func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, holders []*pb.Identity)) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
@@ -234,11 +233,15 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, ho
 		return cmp.Or(err, cancelled())
 	}
 
-	// A cancelled run's live holders learn their lease is lost before its pods go.
-	// A run torn down before holdersChange tells none.
 	if len(holders) > 0 && cancelled() != nil && workflow.GetVersion(ctx, holdersChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
-		for _, h := range holders {
-			deny(ctx, h, p.input.GetSandboxId(), cause, reason)
+		told := make([]workflow.Future, len(holders))
+		for i, h := range holders {
+			told[i] = answerAsync(ctx, h.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: p.input.GetSandboxId(), Reason: reason, Cause: cause})
+		}
+		for i, f := range told {
+			if err := f.Get(ctx, nil); err != nil {
+				workflow.GetLogger(ctx).Warn("holder not told", "holder", holders[i].GetWorkflowId(), "error", err)
+			}
 		}
 	}
 
@@ -394,10 +397,14 @@ func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause 
 // answer signals a holder. A run that answered before the holder's signals
 // moved to sandbox.v1 answers on agent.v1's, as its history holds.
 func answer(ctx workflow.Context, holder, signal string, in proto.Message) error {
+	return answerAsync(ctx, holder, signal, in).Get(ctx, nil)
+}
+
+func answerAsync(ctx workflow.Context, holder, signal string, in proto.Message) workflow.Future {
 	if workflow.GetVersion(ctx, answersChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		signal = strings.Replace(signal, "sandbox.v1.Sandboxes.", "agent.v1.Agents.", 1)
 	}
-	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in).Get(ctx, nil)
+	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in)
 }
 
 func (p pod) grant(ctx workflow.Context, to *pb.Identity, mode pb.Mode) *pb.Lease {

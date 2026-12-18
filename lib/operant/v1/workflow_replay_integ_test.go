@@ -58,7 +58,8 @@ func TestOperant_Record(t *testing.T) {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
 		turns   []*agentv1.CallModelOutput
-		message string // sent once the first Result stands
+		message string // sent once the first Result stands, or the run sleeps on a lost lease
+		lost    bool   // sb-1 is closed while the first run command runs
 		relet   bool   // the message leases sb-2, its lease released
 		bounded string // sent while the turn bound's last model call runs
 		want    func(*operantv1.Result) bool
@@ -115,6 +116,14 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
 		},
 		{
+			name:    "lease-lost",
+			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`)), quit("again")},
+			message: "once more",
+			lost:    true,
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
 			name:    "resumed",
 			resumed: true,
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},
@@ -154,6 +163,12 @@ func TestOperant_Record(t *testing.T) {
 		case scenario == "gate-timing-out" && command == "make test" && first:
 			hold(ctx, 30*time.Second) // Run's default wait
 			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
+		case scenario == "lease-lost" && command == "make build":
+			closed := &sandboxv1.SandboxLeaseDenyInput{SandboxId: sandboxID, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"}
+			if err := c.SignalWorkflow(ctx, scenario, "", sandboxv1.SandboxLeaseDenySignalName, closed); err != nil {
+				return nil, err
+			}
+			hold(ctx, 10*time.Second)
 		case scenario == "gate-failing-then-passing" && command == "make test" && first:
 			return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
 		}
@@ -250,7 +265,11 @@ func TestOperant_Record(t *testing.T) {
 			}
 			grant(1, sandboxID)
 			if tt.message != "" {
-				resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
+				if tt.lost {
+					cancelled(t, c, run)
+				} else {
+					resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
+				}
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
 					t.Fatal(err)
 				}
@@ -308,6 +327,23 @@ func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string,
 			case sent > 0 && e.GetExternalWorkflowExecutionSignaledEventAttributes().GetInitiatedEventId() == sent:
 				delivered = e.GetEventId()
 			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// cancelled waits until the run has cancelled an activity and gone back to waiting.
+func cancelled(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		requested := false
+		for _, e := range history(t, c, run).GetEvents() {
+			switch {
+			case e.GetEventType() == enumspb.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED:
+				requested = true
+			case requested && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
 				return
 			}
 		}

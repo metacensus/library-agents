@@ -814,15 +814,16 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 	const read, write = pb.Mode_MODE_READ, pb.Mode_MODE_WRITE
 	const gone = "agent-gone"
 	tests := []struct {
-		name         string
-		spec         *pb.TypeSpec
-		events       []leaseEvent
-		queryAt      time.Duration
-		wantLeases   []string
-		wantGrants   []grant
-		wantDenied   []string // each denied as closed
-		wantDuration time.Duration
-		wantCanceled bool
+		name          string
+		spec          *pb.TypeSpec
+		events        []leaseEvent
+		beforeHolders bool
+		queryAt       time.Duration
+		wantLeases    []string
+		wantGrants    []grant
+		wantDenied    []string // each denied as closed, in sorted order
+		wantDuration  time.Duration
+		wantCanceled  bool
 	}{
 		{
 			name:         "success - no request, pod deleted after grace",
@@ -953,7 +954,7 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration: 3*time.Minute + leaseDuration + grace,
 		},
 		{
-			name: "error - cancelled while a read waits, the holder then the waiter are denied as closed and the pod torn down",
+			name: "error - cancelled while a read waits, the holder and the waiter are denied as closed and the pod torn down",
 			events: []leaseEvent{
 				{requester: "agent-1", mode: write},
 				{at: time.Minute, requester: "agent-2", mode: read},
@@ -963,6 +964,31 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantDenied:   []string{"agent-1", "agent-2"},
 			wantDuration: 2 * time.Minute,
 			wantCanceled: true,
+		},
+		{
+			name: "error - cancelled while reads share the pod, every live reader is denied as closed",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			wantGrants:   []grant{{0, "agent-1", read}, {time.Minute, "agent-2", read}},
+			wantDenied:   []string{"agent-1", "agent-2"},
+			wantDuration: 2 * time.Minute,
+			wantCanceled: true,
+		},
+		{
+			name: "error - a run cancelled before holdersChange denies only its waiter",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: write},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			beforeHolders: true,
+			wantGrants:    []grant{{0, "agent-1", write}},
+			wantDenied:    []string{"agent-2"},
+			wantDuration:  2 * time.Minute,
+			wantCanceled:  true,
 		},
 	}
 	for _, tt := range tests {
@@ -979,6 +1005,9 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			kubev1.RegisterKubernetesActivities(env, kube)
 			pb.RegisterCommandsActivities(env, commands)
 			client := pb.NewTestSandboxesClient(env, Workflows{}, nil)
+			if tt.beforeHolders {
+				env.OnGetVersion(holdersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			render.EXPECT().RenderChart(mock.Anything, mock.Anything).Return(&helmv1.RenderChartOutput{}, nil).Once()
 			kube.EXPECT().Create(mock.Anything, mock.Anything).Return(&kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil).Once()
 			kube.EXPECT().Ready(mock.Anything, mock.Anything).Return(&kubev1.ReadyOutput{}, nil).Once()
@@ -1003,13 +1032,17 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 					grants = append(grants, grant{env.Now().Sub(start), lease.GetOwner().GetWorkflowId(), lease.GetMode()})
 					return nil
 				})
+			// Holders are denied at once, each on its own goroutine.
+			var deniedMu sync.Mutex
 			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
 					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED || in.GetSandboxId() != "sb-1" {
 						t.Errorf("denied %v, want sb-1 closed", in)
 					}
+					deniedMu.Lock()
 					denied = append(denied, workflowID)
+					deniedMu.Unlock()
 					return nil
 				})
 
@@ -1037,7 +1070,7 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			if !slices.Equal(grants, tt.wantGrants) {
 				t.Errorf("granted %v, want %v", grants, tt.wantGrants)
 			}
-			if !slices.Equal(denied, tt.wantDenied) {
+			if slices.Sort(denied); !slices.Equal(denied, tt.wantDenied) {
 				t.Errorf("denied %v, want %v", denied, tt.wantDenied)
 			}
 			if !slices.Equal(leases, tt.wantLeases) {

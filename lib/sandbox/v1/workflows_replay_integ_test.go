@@ -3,10 +3,12 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 
@@ -31,24 +34,28 @@ import (
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
 //
-// configured-type's holder leases a type the replayer does not serve, and
-// sealed's a type on chart sealed. Sandbox/sealed.json was recorded at v0.2.1,
+// configured-type's holder leases a type the replayer does not serve,
+// sealed's a type on chart sealed, and cancelled-holder's holds its lease
+// while the Sandbox is cancelled, recording the Sandbox alone. Sandbox/sealed.json was recorded at v0.2.1,
 // before sealChange: the recorder serves no Commands worker for the probe.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	for name, typeName := range map[string]string{"holder-signals": "", "configured-type": "app", "sealed": "sealed"} {
-		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, typeName) })
+	for name, tt := range map[string]struct {
+		typeName string
+		cancel   bool
+	}{"holder-signals": {}, "configured-type": {typeName: "app"}, "sealed": {typeName: "sealed"}, "cancelled-holder": {cancel: true}} {
+		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, tt.typeName, tt.cancel) })
 	}
 }
 
-func recordSandboxes(t *testing.T, name, typeName string) {
+func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
 	orchestratorFile := filepath.Join("testdata/replay/SandboxOrchestrator", name+".json")
 	sandboxFile := filepath.Join("testdata/replay/Sandbox", name+".json")
 	_, orchestratorErr := os.Stat(orchestratorFile)
 	_, sandboxErr := os.Stat(sandboxFile)
-	if orchestratorErr == nil && sandboxErr == nil {
+	if (cancel || orchestratorErr == nil) && sandboxErr == nil {
 		t.Skipf("%s and %s are recorded", orchestratorFile, sandboxFile)
 	}
 
@@ -109,13 +116,26 @@ func recordSandboxes(t *testing.T, name, typeName string) {
 		t.Fatal(err)
 	}
 	received(t, c, other.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
-	record(t, c, orchestrator.ID(), pb.SandboxLeaseDenySignalName, orchestratorFile)
+	if !cancel {
+		record(t, c, orchestrator.ID(), pb.SandboxLeaseDenySignalName, orchestratorFile)
+	}
 
 	sandbox := "sandbox/" + assign.GetSandboxId()
 	signal(sandbox, pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: holder})
 	received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseGrantSignalName)
 	signal(sandbox, pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: other})
 	received(t, c, other.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
+	if cancel {
+		if err := c.CancelWorkflow(ctx, sandbox, ""); err != nil {
+			t.Fatal(err)
+		}
+		received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
+		if err := c.GetWorkflow(ctx, sandbox, "").Get(ctx, nil); !temporal.IsCanceledError(err) {
+			t.Fatalf("want cancelled, got %v", err)
+		}
+		record(t, c, sandbox, pb.SandboxLeaseDenySignalName, sandboxFile)
+		return
+	}
 	signal(sandbox, pb.LeaseReleaseSignalName, &pb.LeaseReleaseInput{Requester: holder})
 	record(t, c, sandbox, pb.LeaseReleaseSignalName, sandboxFile)
 }
@@ -154,6 +174,13 @@ func record(t *testing.T, c client.Client, workflowID, signal, file string) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The recording host's name, in identities and sticky queues, reads replay.
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = regexp.MustCompile(`"\d+@`+regexp.QuoteMeta(host)+`@"`).ReplaceAll(data, []byte(`"replay"`))
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}

@@ -51,16 +51,19 @@ type run[C Charter, O proto.Message] struct {
 	lease       *sandboxv1.Lease
 	releases    bool
 	reletSleeps bool
-	// hearsLoss reads a deny between renewals.
-	hearsLoss bool
+	hearsLoss   bool
 	// unkeep stops the renewals of the lease, where releases holds.
-	unkeep  workflow.CancelFunc
-	lost    error
-	agent   *loop.Agent
-	inbox   []string
-	result  *operantv1.Result
-	running bool
-	held    bool
+	unkeep workflow.CancelFunc
+	lost   error
+	// unwork cancels the step in flight on the lease, and lostWork is the
+	// deny that cancelled it.
+	unwork   workflow.CancelFunc
+	lostWork error
+	agent    *loop.Agent
+	inbox    []string
+	result   *operantv1.Result
+	running  bool
+	held     bool
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
@@ -96,6 +99,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("charter: %v", err), "BadCharter", nil)
 	}
 	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
+	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -107,7 +111,6 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
-	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
@@ -116,7 +119,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	if resume == nil {
-		if err := r.prepare(ctx); err != nil {
+		if err := r.prepare(ctx); !r.lostDuring(ctx) && err != nil {
 			return err
 		}
 	}
@@ -136,6 +139,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			// Read first, so a Message the relet outlasts is told from the one that woke it.
 			r.read()
 			err := r.relet(ctx, cancel)
+			if r.lostDuring(ctx) {
+				continue
+			}
 			if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
 				return err
 			}
@@ -146,7 +152,10 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			r.held = false
 		}
 		r.running = true
-		stop, err := r.work(ctx, raw)
+		stop, err := r.work(r.working(ctx), raw)
+		if r.lostDuring(ctx) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -156,7 +165,10 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if stop.quit != "" {
 			r.result = &operantv1.Result{Quit: stop.quit}
 		} else {
-			set, err := r.finish(ctx, stop)
+			set, err := r.finish(r.working(ctx), stop)
+			if r.lostDuring(ctx) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -222,7 +234,40 @@ func (r *run[C, O]) prepare(ctx workflow.Context) error {
 	if r.op.Prepare == nil {
 		return nil
 	}
-	return r.op.Prepare(ctx, r.charter, r.handle())
+	return r.op.Prepare(r.working(ctx), r.charter, r.handle())
+}
+
+// working is ctx for a step on the lease, cancelled if the lease is lost.
+func (r *run[C, O]) working(ctx workflow.Context) workflow.Context {
+	if !r.hearsLoss {
+		return ctx
+	}
+	ctx, r.unwork = workflow.WithCancel(ctx)
+	return ctx
+}
+
+// drop lets a lost lease go, cancelling the step in flight on it.
+func (r *run[C, O]) drop(denied error) {
+	r.lease, r.sandboxID = nil, ""
+	if r.unwork != nil {
+		r.lostWork = denied
+		r.unwork()
+	}
+}
+
+// lostDuring ends a step on the lease. Where the lease was lost during it,
+// the Agent's calls left unanswered are answered as interrupted, and the run
+// sleeps on the deny as on a relet denied.
+func (r *run[C, O]) lostDuring(ctx workflow.Context) bool {
+	r.unwork = nil
+	denied := r.lostWork
+	if denied == nil || ctx.Err() != nil {
+		return false
+	}
+	r.lostWork, r.running = nil, false
+	r.agent.Interrupt("not run: the sandbox closed")
+	r.sleepOn(ctx, denied)
+	return true
 }
 
 func (r *run[C, O]) release(ctx workflow.Context) {
@@ -460,7 +505,13 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 		ctx, r.unkeep = workflow.WithCancel(ctx)
 	}
 	workflow.Go(ctx, func(ctx workflow.Context) {
-		if err := r.renew(ctx); ctx.Err() == nil {
+		err := r.renew(ctx)
+		var app *temporal.ApplicationError
+		switch {
+		case ctx.Err() != nil:
+		case r.hearsLoss && errors.As(err, &app) && app.Type() == LeaseDeniedType:
+			r.drop(err)
+		default:
 			r.lost = err
 			cancel()
 		}
@@ -485,15 +536,15 @@ func (r *run[C, O]) renew(ctx workflow.Context) error {
 	}
 }
 
-// untilRenewal waits for renewAt, failing on a deny naming the leased sandbox:
-// a cancelled Sandbox tells its live holders their lease is lost. A run
-// before lostChange waits on the timer alone.
+// untilRenewal waits for renewAt, returning a deny naming the leased sandbox.
 func (r *run[C, O]) untilRenewal(ctx workflow.Context, renewAt time.Time) error {
 	if !r.hearsLoss {
 		return workflow.Sleep(ctx, renewAt.Sub(workflow.Now(ctx)))
 	}
 	for workflow.Now(ctx).Before(renewAt) {
-		woke, err := sleep(ctx, renewAt.Sub(workflow.Now(ctx)), func() bool { return r.deny.Len() > 0 })
+		waitCtx, stopWait := workflow.WithCancel(ctx)
+		woke, err := sleep(waitCtx, renewAt.Sub(workflow.Now(ctx)), func() bool { return r.deny.Len() > 0 })
+		stopWait()
 		if err != nil || !woke {
 			return err
 		}

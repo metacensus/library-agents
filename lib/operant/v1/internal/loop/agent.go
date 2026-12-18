@@ -82,6 +82,26 @@ func (a *Agent) Answer(out *pb.ToolOutput) {
 	a.add(&pb.Message{Role: "tool", ToolOutputs: []*pb.ToolOutput{out}})
 }
 
+// Interrupt answers each call of the last reply still unanswered with output.
+func (a *Agent) Interrupt(output string) {
+	messages := a.state.GetContext().GetMessages()
+	answered := map[string]bool{}
+	for i := len(messages) - 1; i >= 0 && messages[i].GetRole() == "tool"; i-- {
+		for _, out := range messages[i].GetToolOutputs() {
+			answered[out.GetToolCallId()] = true
+		}
+		messages = messages[:i]
+	}
+	if len(messages) == 0 {
+		return
+	}
+	for _, call := range messages[len(messages)-1].GetToolCalls() {
+		if !answered[call.GetId()] {
+			a.Answer(refusal(call, output))
+		}
+	}
+}
+
 func (a *Agent) State() *pb.State {
 	return a.state
 }
