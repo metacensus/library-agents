@@ -20,6 +20,11 @@ spec:
     - name: workspace
       emptyDir:
         sizeLimit: {{ .Values.workspaceSizeLimit }}
+    # The sandbox's root is read-only; these and /workspace are all it writes.
+    - name: home
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
     - name: execd
       emptyDir: {}
   initContainers:
@@ -37,10 +42,16 @@ spec:
       imagePullPolicy: {{ .Values.images.pullPolicy }}
       command: ["/execd/execd", "-address", "tcp::{{ .Values.execdPort }}", "-client-uid", {{ .Values.uids.sidecar | quote }}]
       workingDir: /workspace
-      securityContext: {{- include "sealed.restricted" .Values.uids.sandbox | nindent 8 }}
+      securityContext:
+        {{- include "sealed.restricted" .Values.uids.sandbox | nindent 8 }}
+        readOnlyRootFilesystem: true
       resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
       volumeMounts:
         - name: workspace
           mountPath: /workspace
+        - name: home
+          mountPath: /home/sandbox
+        - name: tmp
+          mountPath: /tmp
         - name: execd
           mountPath: /execd

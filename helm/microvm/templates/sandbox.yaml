@@ -20,6 +20,11 @@ spec:
     - name: workspace
       emptyDir:
         sizeLimit: {{ .Values.workspaceSizeLimit }}
+    # The sandbox's root is read-only; these and /workspace are all it writes.
+    - name: home
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
     - name: execd
       emptyDir: {}
   initContainers:
@@ -39,9 +44,14 @@ spec:
       securityContext:
         runAsUser: {{ .Values.uids.sandbox }}
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
       resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
       volumeMounts:
         - name: workspace
           mountPath: /workspace
+        - name: home
+          mountPath: /home/sandbox
+        - name: tmp
+          mountPath: /tmp
         - name: execd
           mountPath: /execd

@@ -12,7 +12,7 @@ import (
 const (
 	// sandboxImage runs the commands, tagged with Dockerfile's digest; execd
 	// comes from the sidecar's image.
-	sandboxImage = "docker.io/metacensus/sandbox-base:2f10bc8c75c7"
+	sandboxImage = "docker.io/metacensus/sandbox-base:a3fe32de47f2"
 	// pullPolicy keeps the kubelet from looking on Docker Hub for the images
 	// a test loads into the cluster node.
 	pullPolicy = "IfNotPresent"
@@ -30,7 +30,7 @@ const (
 	sandboxMemoryLimit    = "4Gi"
 	sandboxStorageRequest = "1Gi"
 	// sandboxStorageLimit counts the workspace; what workspaceSizeLimit leaves
-	// holds $HOME's caches.
+	// holds what a command writes to $HOME and /tmp.
 	sandboxStorageLimit = "8Gi"
 	workspaceSizeLimit  = "4Gi"
 
