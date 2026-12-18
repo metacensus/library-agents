@@ -87,7 +87,7 @@ func TestChartValues(t *testing.T) {
 				})},
 				{"success - the sidecar's data volume, where its chart has one, has sizeLimit dataSizeLimit", slices.ContainsFunc(podOf["sidecar"].Volumes, func(v corev1.Volume) bool {
 					return v.Name == "data" && v.EmptyDir.SizeLimit.String() == dataSizeLimit
-				}) == (chartSpecs[chart]["dataSizeLimit"] != nil)},
+				}) == (chart == defaultChart || chart == sealedChart)},
 			}
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {

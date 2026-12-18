@@ -2,7 +2,10 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net"
+	"net/http"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -18,29 +21,51 @@ var Module = fx.Options(
 	fx.Invoke(startHealthcheck, run),
 )
 
-func newClient(cfg *config.Config) (client.Client, error) {
-	return client.Dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
-}
+var dial = client.Dial
 
-func newWorker(c client.Client, cfg *config.Config) worker.Worker {
-	return worker.New(c, cfg.TaskQueue, worker.Options{})
-}
-
-func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config) {
-	lc.Append(fx.Hook{OnStart: func(context.Context) error {
-		go func() {
-			if err := healthcheck.Serve(cfg.HealthAddress, c); err != nil {
-				log.Fatalln("healthcheck:", err)
-			}
-		}()
-		return nil
-	}})
-}
-
-// run starts the worker after every fx.Invoke has registered on it, and
-// closes the client once the worker has stopped or failed to start.
-func run(lc fx.Lifecycle, c client.Client, w worker.Worker, cfg *config.Config) {
+// newClient closes the client on stop, after every hook that uses it.
+func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
+	c, err := dial(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+	if err != nil {
+		return nil, err
+	}
 	lc.Append(fx.StopHook(c.Close))
+	return c, nil
+}
+
+func newWorker(c client.Client, cfg *config.Config, s fx.Shutdowner) worker.Worker {
+	return worker.New(c, cfg.TaskQueue, worker.Options{OnFatalError: fatal(s)})
+}
+
+// fatal ends the process with exit code 1 through fx, so the stop hooks run.
+func fatal(s fx.Shutdowner) func(error) {
+	return func(err error) {
+		log.Println("fatal:", err)
+		_ = s.Shutdown(fx.ExitCode(1))
+	}
+}
+
+func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner) {
+	server := &http.Server{Handler: healthcheck.Handler(c)}
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			l, err := net.Listen("tcp", cfg.HealthAddress)
+			if err != nil {
+				return err
+			}
+			go func() {
+				if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+					fatal(s)(err)
+				}
+			}()
+			return nil
+		},
+		OnStop: server.Shutdown,
+	})
+}
+
+// run starts the worker after every fx.Invoke has registered on it.
+func run(lc fx.Lifecycle, w worker.Worker, cfg *config.Config) {
 	lc.Append(fx.Hook{
 		OnStart: func(context.Context) error {
 			log.Println("polling task queue", cfg.TaskQueue)

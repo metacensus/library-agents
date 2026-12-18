@@ -66,7 +66,7 @@ func TestHandler(t *testing.T) {
 				defer cancel()
 			}
 			rec := httptest.NewRecorder()
-			handler(c)(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
+			Handler(c).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
 			if rec.Code != tt.want {
 				t.Errorf("the probe answers %d, want %d", rec.Code, tt.want)
 			}

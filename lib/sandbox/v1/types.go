@@ -67,9 +67,9 @@ func typeOf(spec *pb.TypeSpec) sandboxType {
 }
 
 var chartSpecs = map[string]map[string]any{
-	defaultChart: {"execdAddress": containerExecdAddress, "dataSizeLimit": dataSizeLimit},
+	defaultChart: {"execdAddress": containerExecdAddress},
 	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": podExecdPort},
-	sealedChart:  {"execdPort": podExecdPort, "dataSizeLimit": dataSizeLimit},
+	sealedChart:  {"execdPort": podExecdPort},
 }
 
 var builtinTypes = map[string]sandboxType{
@@ -87,6 +87,7 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
+		"dataSizeLimit":                 dataSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
 		"resources": map[string]any{"sandbox": map[string]any{
 			"requests": map[string]any{"cpu": sandboxCPURequest, "memory": sandboxMemoryRequest, "ephemeral-storage": sandboxStorageRequest},
