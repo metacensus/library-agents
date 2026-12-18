@@ -94,6 +94,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# Recorded once, at the first run's start, so a later definition never reaches a run in flight or retained.
 	if (resume == null):
 		# pseudo-twf: workflow.GetVersion, read at the first run's start.
+		# pseudo-twf: workflow.MutableSideEffect, whose marker a worker without the change skips.
 		oneShot = workflow.getVersion("one-shot-completes") == 1 and workflow.sideEffect(definition.oneShot)
 	else:
 		oneShot = resume.oneShot
@@ -120,8 +121,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held, oneShot})
 				# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 				# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
-				# sandbox lost. After runs on that Result with no sandbox, and however it fails, the
-				# workflow completes.
+				# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
+				# the workflow completes.
 				if (not running and oneShot and lease == null):
 					if (relets == 3):
 						# pseudo-twf: lostSandbox is the sandbox the last loss named.

@@ -776,6 +776,17 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name:     "success - a one-shot run continues as new at the turn bound, carrying OneShot",
+			edit:     oneShot,
+			replies:  bound,
+			wantKept: true,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if !r.GetOneShot() {
+					t.Error("resume drops OneShot")
+				}
+			},
+		},
+		{
 			name:        "error - a Charter that does not decode fails before any sandbox",
 			charter:     `{"scope": "fix #7", "nope": 1}`,
 			wantErrType: "BadCharter",
@@ -964,15 +975,27 @@ func TestOperant_Workflow(t *testing.T) {
 			wantComplete: true,
 		},
 		{
-			name:         "success - a one-shot Operant whose relets run out quits naming the lost sandbox, runs After with no sandbox, and completes",
-			edit:         afterQuit,
-			replies:      []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
-			toolsMock:    closesOnBuild(1),
+			name: "success - a one-shot Operant whose relets run out quits naming the lost sandbox, and completes though After fails with no sandbox",
+			edit: func(op *testOperant) {
+				op.OneShot = true
+				op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
+					_, err := handle.Get(ctx, sandbox, "/work/notes.md")
+					steps = append(steps, fmt.Sprintf("after %q at %v: %v", result.Quit, workflow.Now(ctx).Sub(start), err != nil))
+					return err
+				}
+			},
+			replies: []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
+			toolsMock: func(env *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				closesOnBuild(1)(env, commands)
+				sandboxv1.RegisterGetFileActivity(env, func(ctx context.Context, _ *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+					return nil, temporal.NewNonRetryableApplicationError("no sandbox serves "+activity.GetInfo(ctx).TaskQueue, "NoSandbox", nil)
+				})
+			},
 			deniedFrom:   2,
 			wantRelets:   3,
 			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: fmt.Sprintf(gaveUp, "sb-1", maxRelets)},
-			wantSteps:    []string{"release sb-2", "release sb-3", "release sb-4", fmt.Sprintf("after %q on  at 3m0s", fmt.Sprintf(gaveUp, "sb-1", maxRelets))},
+			wantSteps:    []string{"release sb-2", "release sb-3", "release sb-4", fmt.Sprintf("after %q at 3m0s: true", fmt.Sprintf(gaveUp, "sb-1", maxRelets))},
 			wantComplete: true,
 		},
 		{

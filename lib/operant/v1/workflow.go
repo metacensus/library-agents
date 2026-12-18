@@ -81,8 +81,9 @@ type run[C, O proto.Message] struct {
 	messages            workflow.ReceiveChannel
 }
 
-// workflow takes the Charter raw, as a person's file sends it: a run that
-// cannot decode it fails, where a typed input would fail each workflow task.
+// workflow takes the Charter raw, as a person's file sends it, so a run that
+// cannot decode it fails as BadCharter. Resume is typed, and a worker that
+// cannot decode it, one older than a field it carries among them, fails the run.
 func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
 	r := &run[C, O]{
 		op:       op,
@@ -128,7 +129,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
 	// Recorded once, so a later definition never reaches a run in flight or retained.
 	if resume == nil && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1 {
-		if err := workflow.SideEffect(ctx, func(workflow.Context) any { return r.op.OneShot }).Get(&r.oneShot); err != nil {
+		// A MutableSideEffect, whose marker a worker without this change skips on replay.
+		same := func(a, b any) bool { return a == b }
+		if err := workflow.MutableSideEffect(ctx, oneShotChange, func(workflow.Context) any { return r.op.OneShot }, same).Get(&r.oneShot); err != nil {
 			return err
 		}
 	}
@@ -231,7 +234,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 }
 
 // giveUp ends a one-shot run whose relets ran out as if its Agent had quit.
-// After runs with no sandbox, and however it fails, the run ends.
+// After runs with no sandbox, and whatever error it returns, the run ends.
 func (r *run[C, O]) giveUp(ctx workflow.Context) {
 	r.result = &operantv1.Result{Quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}
 	if r.op.After == nil {
