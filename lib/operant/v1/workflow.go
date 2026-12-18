@@ -28,8 +28,7 @@ const (
 	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
 	asleepPerRun = 24 * time.Hour
 	reminder     = "Stop by calling finish or quit."
-	// maxRelets bounds a one-shot Operant's relets in a run, each reletBackoff
-	// later than the last.
+	// maxRelets, each reletBackoff later than the last.
 	maxRelets    = 3
 	reletBackoff = time.Minute
 	gaveUp       = "The sandbox %s was lost, and %d relets found none to replace it."
@@ -41,9 +40,8 @@ const (
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	cutShort         = "Your sandbox closed and cut short what was running in it: "
-	// stopLost and stopRefused take the stop tool's name.
-	stopLost    = "Your sandbox closed during your %[1]s, so the %[1]s was not taken; make it again: "
-	stopRefused = "Your %s was refused:\n"
+	// stopLost takes the stop tool's name.
+	stopLost = "Your sandbox closed during your %[1]s, so the %[1]s was not taken; make it again: "
 )
 
 // sleepCauses are the denies a later relet may not meet.
@@ -76,8 +74,6 @@ type run[C, O proto.Message] struct {
 	running  bool
 	held     bool
 
-	// relets counts a one-shot run's relets, and lostSandbox names the
-	// sandbox it lost last.
 	relets      int
 	lostSandbox string
 
@@ -87,7 +83,7 @@ type run[C, O proto.Message] struct {
 
 // workflow takes the Charter raw, as a person's file sends it: a run that
 // cannot decode it fails, where a typed input would fail each workflow task.
-func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) error {
+func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
 	r := &run[C, O]{
 		op:       op,
 		me:       &sandboxv1.Identity{WorkflowId: workflow.GetInfo(ctx).WorkflowExecution.ID},
@@ -97,7 +93,7 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
 	}
 	if err := workflow.SetQueryHandler(ctx, GetResultQueryName, func() (*operantv1.Result, error) { return r.result, nil }); err != nil {
-		return err
+		return nil, err
 	}
 
 	err := r.run(ctx, charter, resume)
@@ -107,7 +103,10 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 	if r.sandboxID != "" && !workflow.IsContinueAsNewError(err) {
 		r.sendRelease(ctx)
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return r.result, nil
 }
 
 func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *operantv1.Resume) error {
@@ -121,14 +120,18 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 	} else {
-		r.lease, r.inbox, r.held, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning()
+		r.lease, r.inbox, r.held, r.result, r.running, r.oneShot = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning(), resume.GetOneShot()
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.lease.GetTaskQueue())
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
-	// Read only where it holds, so an Operant not one-shot records no marker.
-	r.oneShot = r.op.OneShot && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1
+	// Recorded once, so a later definition never reaches a run in flight or retained.
+	if resume == nil && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1 {
+		if err := workflow.SideEffect(ctx, func(workflow.Context) any { return r.op.OneShot }).Get(&r.oneShot); err != nil {
+			return err
+		}
+	}
 
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
@@ -143,12 +146,16 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 
 	for {
+		retry := r.oneShot && r.lease == nil
+		if retry && r.result != nil {
+			return nil
+		}
 		// Asleep until input is unread, or a one-shot Operant without a lease
 		// until its next relet is due: only a one-shot Operant completes.
 		if !r.running {
-			retry := r.oneShot && r.lease == nil
 			if retry && r.relets >= maxRelets {
-				return r.giveUp(ctx)
+				r.giveUp(ctx)
+				return nil
 			}
 			wait := asleepPerRun
 			if retry {
@@ -202,6 +209,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 				note = fmt.Sprintf(stopLost, stop.name())
 			}
 			if r.lostDuring(ctx, note) {
+				if set && r.oneShot {
+					return nil
+				}
 				continue
 			}
 			if err != nil {
@@ -221,14 +231,15 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 }
 
 // giveUp ends a one-shot run whose relets ran out as if its Agent had quit.
-// After runs with no sandbox, its refusal moot, as no Agent can act on it.
-func (r *run[C, O]) giveUp(ctx workflow.Context) error {
-	stop := &stop[O]{quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}
-	if _, err := r.finish(ctx, stop); err != nil {
-		return err
+// After runs with no sandbox, and however it fails, the run ends.
+func (r *run[C, O]) giveUp(ctx workflow.Context) {
+	r.result = &operantv1.Result{Quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}
+	if r.op.After == nil {
+		return
 	}
-	r.result = &operantv1.Result{Quit: stop.quit}
-	return nil
+	if err := r.op.After(ctx, r.charter, &Result[O]{Quit: r.result.GetQuit()}, r.handle()); err != nil {
+		workflow.GetLogger(ctx).Error("After failed on a quit with no sandbox", "error", err)
+	}
 }
 
 // sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
@@ -270,12 +281,14 @@ func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (set bool, err e
 	}
 	if r.releases && r.op.After != nil {
 		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Quit: stop.quit, Artifacts: result.GetArtifacts()}, r.handle())
+		// A quit stands even when refused: the Agent could only quit again.
 		var app *temporal.ApplicationError
-		if errors.As(err, &app) && app.NonRetryable() {
-			r.inbox = append(r.inbox, fmt.Sprintf(stopRefused, stop.name())+app.Message())
+		refused := errors.As(err, &app) && app.NonRetryable()
+		if refused && stop.quit == "" {
+			r.inbox = append(r.inbox, "Your finish was refused:\n"+app.Message())
 			return false, nil
 		}
-		if err != nil {
+		if err != nil && !refused {
 			return false, err
 		}
 	}
@@ -493,6 +506,8 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		if err != nil {
 			return nil, err
 		}
+		// A turn taken on a sandbox ends a run of failed relets.
+		r.relets = 0
 		input = nil
 		if len(reply.GetToolCalls()) == 0 {
 			input = []string{reminder}
@@ -555,7 +570,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	r.read()
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
-		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running, Held: r.held,
+		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running, Held: r.held, OneShot: r.oneShot,
 	})
 	if err != nil {
 		return err
