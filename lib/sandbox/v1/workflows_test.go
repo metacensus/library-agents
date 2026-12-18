@@ -238,9 +238,11 @@ func TestNewPod(t *testing.T) {
 	}
 }
 
-// leaseEvent is a signal the test delivers at a workflow-time offset.
+// leaseEvent is a signal, or the run's cancellation, the test delivers at a
+// workflow-time offset.
 type leaseEvent struct {
 	at        time.Duration
+	cancel    bool
 	release   bool
 	requester string
 	mode      pb.Mode
@@ -249,6 +251,10 @@ type leaseEvent struct {
 func deliver(env *testsuite.TestWorkflowEnvironment, events []leaseEvent) {
 	for _, ev := range events {
 		env.RegisterDelayedCallback(func() {
+			if ev.cancel {
+				env.CancelWorkflow()
+				return
+			}
 			if ev.release {
 				env.SignalWorkflow(pb.LeaseReleaseSignalName, &pb.LeaseReleaseInput{Requester: identity(ev.requester)})
 				return
@@ -278,6 +284,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		spec                *pb.TypeSpec
 		events              []leaseEvent
 		requestDuringDelete bool
+		cancelDuringDelete  bool
 		renderErr           error
 		createErr           error
 		readyErr            error
@@ -286,6 +293,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		podOutlasts         time.Duration // the first wait for the pod, before it is gone
 		beforeStuckWarn     bool
 		beforeTeardown      bool
+		beforeCancel        bool
 		probe               string
 		probeExit           int32
 		probeErr            error
@@ -296,6 +304,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		wantDuration        time.Duration
 		wantStuckWarn       bool
 		wantErr             bool
+		wantCanceled        bool
 		wantErrType         string
 		wantErrText         string
 	}{
@@ -399,6 +408,37 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration:        grace,
 		},
 		{
+			name: "error - cancelled while serving, requests at the cancel and during teardown are denied as closed and the pod torn down",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, cancel: true},
+				{at: 5 * time.Minute, requester: "agent-2"},
+			},
+			requestDuringDelete: true,
+			wantOwners:          []string{requester},
+			wantDenied:          []string{"agent-2", late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantErr:             true,
+			wantCanceled:        true,
+		},
+		{
+			name:               "error - cancelled during teardown, the teardown finishes and the run closes cancelled",
+			cancelDuringDelete: true,
+			wantErr:            true,
+			wantCanceled:       true,
+		},
+		{
+			name: "error - a run cancelled before cancelChange tears down on its cancelled context, deleting nothing",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, cancel: true},
+			},
+			beforeCancel: true,
+			wantOwners:   []string{requester},
+			wantErr:      true,
+			wantCanceled: true,
+		},
+		{
 			name:       "error - render fails, nothing to delete",
 			events:     []leaseEvent{{requester: requester}},
 			renderErr:  errCluster,
@@ -423,12 +463,13 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name:       "error - cancelled while starting, the queue is denied as closed",
-			events:     []leaseEvent{{requester: requester}},
-			readyErr:   temporal.NewCanceledError(),
-			wantDenied: []string{requester},
-			wantCause:  pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
-			wantErr:    true,
+			name:         "error - cancelled while starting, the queue is denied as closed",
+			events:       []leaseEvent{{requester: requester}},
+			readyErr:     temporal.NewCanceledError(),
+			wantDenied:   []string{requester},
+			wantCause:    pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantErr:      true,
+			wantCanceled: true,
 		},
 		{
 			name:       "error - delete fails after the pod never became ready",
@@ -544,6 +585,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			if tt.beforeStuckWarn {
 				env.OnGetVersion(stuckChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeCancel {
+				env.OnGetVersion(cancelChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			input, typ := &pb.SandboxInput{SandboxId: "sb-1"}, builtinTypes["container"]
 			if tt.spec != nil {
@@ -576,10 +620,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 					return proto.Equal(req, &kubev1.CreateInput{Resources: rendered})
 				})).Return(&kubev1.CreateOutput{Resources: created}, tt.createErr).Once()
 
-				ids := created
-				if tt.createErr != nil {
-					ids = named
-				} else {
+				if tt.createErr == nil {
 					kube.EXPECT().Ready(mock.Anything, mock.MatchedBy(func(req *kubev1.ReadyInput) bool {
 						return proto.Equal(req, &kubev1.ReadyInput{Resources: created})
 					})).Run(func(context.Context, *kubev1.ReadyInput) { ready = tt.readyErr == nil && !probed }).Return(&kubev1.ReadyOutput{}, tt.readyErr).Once()
@@ -594,6 +635,12 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 						ready = !tt.wantErr
 					}).Return(&pb.RunResult{Process: "p1", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.probeExit}, Output: tt.probe}, tt.probeErr).Once()
 				}
+			}
+			if tt.renderErr == nil && !tt.beforeCancel {
+				ids := created
+				if tt.createErr != nil {
+					ids = named
+				}
 				pods, policies := ids[1:], ids[:1]
 				first, deleteFirst := pods, "delete pod"
 				if tt.beforeTeardown {
@@ -607,6 +654,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 					meet(deleteStarted, deniedSent)
 					if tt.requestDuringDelete {
 						env.SignalWorkflow(pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: identity(late)})
+					}
+					if tt.cancelDuringDelete {
+						env.CancelWorkflow()
 					}
 				}).Return(&kubev1.DeleteOutput{}, tt.deleteErr).Once()
 				wantTeardown = []string{deleteFirst}
@@ -676,6 +726,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+			if temporal.IsCanceledError(err) != tt.wantCanceled {
+				t.Errorf("failed with %v, want it cancelled %v", err, tt.wantCanceled)
+			}
 			var app *temporal.ApplicationError
 			if tt.wantErrType != "" && (!errors.As(err, &app) || app.Type() != tt.wantErrType || !app.NonRetryable()) {
 				t.Errorf("failed with %v, want a non-retryable %s", err, tt.wantErrType)
@@ -726,7 +779,9 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 		queryAt      time.Duration
 		wantLeases   []string
 		wantGrants   []grant
+		wantDenied   []string // each denied as closed
 		wantDuration time.Duration
+		wantCanceled bool
 	}{
 		{
 			name:         "success - no request, pod deleted after grace",
@@ -856,6 +911,18 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantGrants:   []grant{{0, "agent-1", write}, {3 * time.Minute, "agent-2", read}},
 			wantDuration: 3*time.Minute + leaseDuration + grace,
 		},
+		{
+			name: "error - cancelled while a read waits, the waiter is denied as closed and the pod torn down",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: write},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, cancel: true},
+			},
+			wantGrants:   []grant{{0, "agent-1", write}},
+			wantDenied:   []string{"agent-2"},
+			wantDuration: 2 * time.Minute,
+			wantCanceled: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -895,9 +962,13 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 					grants = append(grants, grant{env.Now().Sub(start), lease.GetOwner().GetWorkflowId(), lease.GetMode()})
 					return nil
 				})
+			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
-				Return(func(_, workflowID, _, _ string, _ any) error {
-					t.Errorf("%s denied", workflowID)
+				Return(func(_, workflowID, _, _ string, arg any) error {
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED {
+						t.Errorf("denied %v, want it closed", in)
+					}
+					denied = append(denied, workflowID)
 					return nil
 				})
 
@@ -919,17 +990,20 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 				}, tt.queryAt)
 			}
 
-			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1", Spec: tt.spec}); err != nil {
-				t.Fatalf("unexpected error: %v", err)
+			if err := client.ReadWriteSandbox(context.Background(), &pb.SandboxInput{SandboxId: "sb-1", Spec: tt.spec}); temporal.IsCanceledError(err) != tt.wantCanceled || err != nil && !tt.wantCanceled {
+				t.Fatalf("failed with %v, want it cancelled %v", err, tt.wantCanceled)
 			}
 			if !slices.Equal(grants, tt.wantGrants) {
 				t.Errorf("granted %v, want %v", grants, tt.wantGrants)
+			}
+			if !slices.Equal(denied, tt.wantDenied) {
+				t.Errorf("denied %v, want %v", denied, tt.wantDenied)
 			}
 			if !slices.Equal(leases, tt.wantLeases) {
 				t.Errorf("GetLeases listed %v at %v, want %v", leases, tt.queryAt, tt.wantLeases)
 			}
 			for _, ev := range tt.events {
-				if !ev.release && ev.requester != gone && !slices.ContainsFunc(grants, func(g grant) bool { return g.owner == ev.requester }) {
+				if !ev.release && !ev.cancel && ev.requester != gone && !slices.Contains(denied, ev.requester) && !slices.ContainsFunc(grants, func(g grant) bool { return g.owner == ev.requester }) {
 					t.Errorf("%s never answered", ev.requester)
 				}
 			}
