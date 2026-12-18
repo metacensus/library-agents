@@ -11,7 +11,9 @@ import (
 
 const (
 	// sandboxImage runs the commands, tagged with Dockerfile's digest; execd
-	// comes from the sidecar's image.
+	// comes from the sidecar's image. A change to Dockerfile, a Dependabot bump
+	// of its base included, retags it by hand in the same PR, to the tag
+	// TestImages_MatchDockerfiles names.
 	sandboxImage = "docker.io/metacensus/sandbox-base:8c66a00f6d57"
 	// pullPolicy keeps the kubelet from looking on Docker Hub for the images
 	// a test loads into the cluster node.

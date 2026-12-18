@@ -226,7 +226,7 @@ func TestImages_MatchDockerfiles(t *testing.T) {
 			}
 			sum := sha256.Sum256(raw)
 			if want := tt.repository + ":" + hex.EncodeToString(sum[:])[:12]; tt.image != want {
-				t.Errorf("the image is %q; %s's digest wants %q", tt.image, tt.dockerfile, want)
+				t.Errorf("the image is %q; %s's digest wants %q, so retag it in this PR", tt.image, tt.dockerfile, want)
 			}
 		})
 	}

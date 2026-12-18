@@ -3,14 +3,11 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
-	"github.com/testcontainers/testcontainers-go/exec"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/converter"
 	corev1 "k8s.io/api/core/v1"
@@ -34,16 +31,16 @@ timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; echo "outside $?"
 
 func TestSealed(t *testing.T) {
 	t.Parallel()
-	onNode(t, "sh", "-c", "kubectl create namespace "+restricted+" && kubectl label namespace "+restricted+" pod-security.kubernetes.io/enforce=restricted")
-	t.Cleanup(func() { onNode(t, "kubectl", "delete", "namespace", restricted, "--wait=false") })
+	env.OnNode(t, "sh", "-c", "kubectl create namespace "+restricted+" && kubectl label namespace "+restricted+" pod-security.kubernetes.io/enforce=restricted")
+	t.Cleanup(func() { env.OnNode(t, "kubectl", "delete", "namespace", restricted, "--wait=false") })
 
 	s := harness.New(t)
 	sealed := s.Sandbox("sealed", harness.Sh("echo reached"), harness.Done())
 	got, status := harness.Cut(sealed.ToolOutputs()[0])
 	id := sealed.SandboxID()
-	temporal := onNode(t, "kubectl", "get", "pod", "-n", env.Namespace, "sandbox-"+id+"-sidecar",
+	temporal := env.OnNode(t, "kubectl", "get", "pod", "-n", env.Namespace, "sandbox-"+id+"-sidecar",
 		"-o", `jsonpath={.spec.containers[0].env[?(@.name=="TEMPORAL_ADDRESS")].value}`)
-	node := onNode(t, "kubectl", "get", "node", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`) + ":6443"
+	node := env.OnNode(t, "kubectl", "get", "node", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`) + ":6443"
 	reached := s.Exec(id, "sandbox", probes(temporal, node))
 	containerID := s.Agent(harness.Sh("echo reached"), harness.Done()).SandboxID()
 	control := s.Exec(containerID, "sandbox", probes(temporal, node))
@@ -103,8 +100,8 @@ func refusals(t *testing.T, pods ...string) map[string]string {
 	refused := map[string]string{}
 	for _, name := range pods {
 		var live corev1.Pod
-		// Exec puts any stderr after stdout, past the one JSON value Decode reads.
-		if err := json.NewDecoder(strings.NewReader(onNode(t, "kubectl", "get", "pod", "-n", env.Namespace, name, "-o", "json"))).Decode(&live); err != nil {
+		// OnNode puts any stderr after stdout, past the one JSON value Decode reads.
+		if err := json.NewDecoder(strings.NewReader(env.OnNode(t, "kubectl", "get", "pod", "-n", env.Namespace, name, "-o", "json"))).Decode(&live); err != nil {
 			t.Fatal(err)
 		}
 		pod := corev1.Pod{
@@ -116,34 +113,10 @@ func refusals(t *testing.T, pods ...string) map[string]string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if code, out := run(t, "sh", "-c", "kubectl create --dry-run=server -f - <<'EOF'\n"+string(manifest)+"\nEOF"); code != 0 {
+		printed := env.OnNode(t, "sh", "-c", "kubectl create --dry-run=server -f - 2>&1 <<'EOF' || echo refused\n"+string(manifest)+"\nEOF")
+		if out, ok := strings.CutSuffix(printed, "refused\n"); ok {
 			refused[name] = out
 		}
 	}
 	return refused
-}
-
-func onNode(t *testing.T, argv ...string) string {
-	t.Helper()
-	code, out := run(t, argv...)
-	if code != 0 {
-		t.Fatalf("%q exited %d:\n%s", argv, code, out)
-	}
-	return out
-}
-
-func run(t *testing.T, argv ...string) (int, string) {
-	t.Helper()
-	// Not the test's context, which a Cleanup finds cancelled.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), harness.WaitLimit)
-	defer cancel()
-	code, reader, err := env.Cluster.Exec(ctx, argv, exec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return code, string(out)
 }

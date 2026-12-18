@@ -21,7 +21,7 @@
 ```go
 package operant // lib/operant/v1
 
-type Operant[C Charter, O proto.Message] struct {
+type Operant[C proto.Message, O proto.Message] struct {
 	Name  string
 	Agent agent.Def
 	// Prepare runs on each new sandbox, after its lease is granted, under its
@@ -35,8 +35,6 @@ type Operant[C Charter, O proto.Message] struct {
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 }
 
-type Charter = proto.Message
-
 // Quit set, Output and Artifacts are unset.
 type Result[O proto.Message] struct {
 	Output    O
@@ -45,13 +43,13 @@ type Result[O proto.Message] struct {
 	Artifacts []string // absolute sandbox paths, readable in After
 }
 
-type Gate[C Charter] struct{ /* unexported */ }
+type Gate[C proto.Message] struct{ /* unexported */ }
 
 // command is a text/template over C, rendered per attempt. It runs from the
 // sandbox's default directory, and cds where it needs.
-func Command[C Charter](name, command string) Gate[C]
+func Command[C proto.Message](name, command string) Gate[C]
 
-func Register[C Charter, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
+func Register[C proto.Message, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 
 // GetResult reads an Operant's last Result; nil until its Agent first stops.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)

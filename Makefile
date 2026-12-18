@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check lint check release
+.PHONY: help install-tools-gen install-tools-lint install-tools-helm proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check versions-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -18,6 +18,10 @@ endif
 GOLANGCI_LINT_VERSION := v2.14.0
 TWF_VERSION := 0.16.0
 KATA_VERSION := 4.3.1
+KATA_SHA256 := 66b35b06f6b41b56f8606ddf3ed3e5660b0971d1e309d903457c4056a0b9eff0
+KATA_TARBALL := .bin/kata-go-static-$(KATA_VERSION)-amd64.tar.zst
+# The helm the charts render with, read only where a target needs it.
+HELM_VERSION = $(shell go list -m -f '{{.Version}}' helm.sh/helm/v3)
 
 WORKERS := sandboxes infra sidecar
 
@@ -34,6 +38,11 @@ install-tools-gen:
 install-tools-lint:
 	@$(CURDIR)/.bin/golangci-lint version 2>/dev/null | grep -qF "version $(GOLANGCI_LINT_VERSION:v%=%) built with $(GOTOOLCHAIN) " || \
 		GOBIN=$(CURDIR)/.bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+## install-tools-helm — install helm, at the version go.mod renders the charts with, into .bin
+install-tools-helm:
+	@go version -m $(CURDIR)/.bin/helm 2>/dev/null | tr -s '\n\t' '  ' | grep -qF ": $(GOTOOLCHAIN) path helm.sh/helm/v3/cmd/helm mod helm.sh/helm/v3 $(HELM_VERSION) " || \
+		GOBIN=$(CURDIR)/.bin go install helm.sh/helm/v3/cmd/helm@$(HELM_VERSION)
 
 ## proto — regenerate protobuf code
 proto: install-tools-gen
@@ -100,8 +109,9 @@ kata-fc:
 		sudo truncate -s 10G /var/lib/kata-pool/data && sudo truncate -s 1G /var/lib/kata-pool/meta && \
 		data=$$(sudo losetup --find --show /var/lib/kata-pool/data) && meta=$$(sudo losetup --find --show /var/lib/kata-pool/meta) && \
 		sudo dmsetup create kata-pool --table "0 $$(sudo blockdev --getsz $$data) thin-pool $$meta $$data 128 32768 1 skip_block_zeroing"
-	@curl -fsSL https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-go-static-$(KATA_VERSION)-amd64.tar.zst \
-		| zstd -dc | sudo tar -x -C /
+	@mkdir -p .bin && curl -fsSL -o $(KATA_TARBALL) https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-go-static-$(KATA_VERSION)-amd64.tar.zst
+	@echo "$(KATA_SHA256)  $(KATA_TARBALL)" | sha256sum -c --quiet
+	@zstd -dc $(KATA_TARBALL) | sudo tar -x -C /
 	@sudo install -D -m 644 e2e/harness/kata.toml /opt/kata/share/defaults/kata-containers/config.d/50-user-overrides.toml
 
 ## docker-build — build the worker images for this machine
@@ -119,17 +129,24 @@ tidy-check:
 	@cd tools && GOWORK=off go mod tidy
 	@git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum || (echo 'go.mod dirty; run go mod tidy' && exit 1)
 
+## versions-check — go.mod and tools/go.mod agree on protoc-gen-go-temporal and protobuf, so generated code matches its runtime
+versions-check:
+	@for m in github.com/cludden/protoc-gen-go-temporal google.golang.org/protobuf; do \
+		lib=$$(go list -m -f '{{.Version}}' $$m) && gen=$$(cd tools && GOWORK=off go list -m -f '{{.Version}}' $$m) || exit 1; \
+		[ "$$lib" = "$$gen" ] || { echo "$$m is $$lib in go.mod but $$gen in tools/go.mod"; exit 1; }; \
+	done
+
 ## lint — proto lint, fmt check, vet, golangci-lint
 lint: lint-proto-check install-tools-lint vet
 	@test -z "$$(gofmt -l $(GO_SRC) | tee /dev/stderr)"
 	@$(TOOL_PATH) golangci-lint run ./...
 
-## check — proto and mock freshness, twf, helm lint, tidy, lint, unit tests
-check: gen lint tidy-check
+## check — proto and mock freshness, twf, helm lint, tidy, versions, lint, unit tests
+check: gen lint tidy-check versions-check install-tools-helm
 	@git diff --exit-code -- gen proto mocks || (echo 'generated code dirty; run make gen' && exit 1)
 	@test -z "$$(git ls-files --others --exclude-standard -- gen proto mocks | tee /dev/stderr)" || (echo 'untracked files under gen, proto or mocks; git add them' && exit 1)
 	@npx -y @temporal-architect/twf@$(TWF_VERSION) check twf
-	@helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
+	@$(TOOL_PATH) helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
 	@go test ./...
 
 ## release — tag and push VERSION=x.y.z or the next TYPE=major|minor|patch; prompts unless YES=1
@@ -148,6 +165,11 @@ release:
 	fi; \
 	if ! git merge-base --is-ancestor HEAD origin/main; then \
 		echo "Error: HEAD is not on origin/main; refusing to tag"; \
+		exit 1; \
+	fi; \
+	MAIN=$$(gh run list -w Main -c "$$(git rev-parse HEAD)" -L 1 --json conclusion --jq '.[0].conclusion // ""'); \
+	if [ "$$MAIN" != success ]; then \
+		echo "Error: Main has not passed at HEAD, its latest run there reading '$$MAIN'; refusing to tag"; \
 		exit 1; \
 	fi; \
 	echo "About to tag and push $$TAG, which consumers pin in go.mod."; \
