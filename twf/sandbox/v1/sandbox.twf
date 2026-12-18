@@ -1,5 +1,5 @@
 # Sandbox: entity workflows, each the sole authority over one sandbox's pods.
-# Sandbox types: names in the worker's configuration; container and microvm are built in.
+# Sandbox types: names in the worker's configuration, each a label value; container and microvm are built in.
 # specs, each chart's own values: sandbox, execd's unix address; microvm, its runtime class
 # and execd's port; sealed, execd's port.
 package sandbox
@@ -55,14 +55,15 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	lease = null
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	# Chart: the sandbox and a sidecar worker polling "sandbox-{sandboxId}".
+	# Chart: the sandbox and a sidecar worker polling "sandbox-{sandboxId}",
+	# every pod labelled agents.metacensus.org/sandbox-type: {typeName}.
 	type = spec
 	if (type == null):
 		type = types[typeName]
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
-	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, typeName, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
 	activity kube.Create(resources) -> ids
 		options:
 			task_queue: "infra"
@@ -161,7 +162,7 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
-	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, typeName, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
 	activity kube.Create(resources) -> ids
 		options:
 			task_queue: "infra"

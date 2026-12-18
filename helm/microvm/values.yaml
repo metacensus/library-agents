@@ -1,5 +1,6 @@
 # lib/sandbox/v1/types.go sets every value.
 sandboxId: ""
+typeName: ""
 taskQueue: ""
 namespace: ""
 images:
