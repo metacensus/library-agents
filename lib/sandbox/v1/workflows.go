@@ -39,6 +39,7 @@ const (
 	answersChange  = "holder-signals"
 	teardownChange = "pods-gone-first"
 	sealChange     = "seal-probe"
+	stuckChange    = "stuck-pod-warn"
 	// sealProbe tries cluster DNS, the kube API and a public address from the
 	// sandbox, printing "<attempt>: out", "<attempt>: blocked" or "<attempt>: error <err>".
 	sealProbe        = sealedExecd + " -seal-probe"
@@ -267,15 +268,31 @@ func splitPods(resources []*kubev1.ResourceIdentifier) (pods, rest []*kubev1.Res
 }
 
 func deleteOnceGone(ctx workflow.Context, deleted, rest []*kubev1.ResourceIdentifier) error {
+	// A run that waited before stuckChange waits unwarned.
+	warn := workflow.GetVersion(ctx, stuckChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion
 	// Gone fails until each is gone; the retry policy is the wait, uncapped,
 	// so the rest goes once the pods do, however long they last.
-	_, err := kubev1.Gone(ctx, &kubev1.GoneInput{Resources: deleted},
+	gone := kubev1.GoneAsync(ctx, &kubev1.GoneInput{Resources: deleted},
 		kubev1.NewGoneActivityOptions().WithTaskQueue(infraQueue).
 			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
-	if err != nil {
+	if warn {
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
+		sel := workflow.NewSelector(ctx)
+		gone.Select(sel, func(*kubev1.GoneFuture) {})
+		sel.AddFuture(workflow.NewTimer(timerCtx, podTimeout), func(workflow.Future) {
+			var pods []string
+			for _, d := range deleted {
+				pods = append(pods, d.GetName())
+			}
+			workflow.GetLogger(ctx).Warn("pod still present after podTimeout; policies and Service wait for it", "pods", pods, "podTimeout", podTimeout)
+		})
+		sel.Select(ctx)
+		cancelTimer()
+	}
+	if _, err := gone.Get(ctx); err != nil {
 		return err
 	}
-	_, err = kubev1.Delete(ctx, &kubev1.DeleteInput{Resources: rest},
+	_, err := kubev1.Delete(ctx, &kubev1.DeleteInput{Resources: rest},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
 	return err
 }
