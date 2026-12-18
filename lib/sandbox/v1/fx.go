@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"go.temporal.io/sdk/worker"
@@ -37,6 +38,10 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	return Workflows{pods: pods, types: types}, nil
 }
 
+// typeLabel is what a type's name matches: a label value, which every pod of
+// the type carries as agents.metacensus.org/sandbox-type.
+var typeLabel = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
+
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
 // SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default. <NAME>
@@ -49,6 +54,9 @@ func parseTypes(list string) (map[string]sandboxType, error) {
 	names := map[string]string{}
 	for _, name := range strings.Split(list, ",") {
 		name = strings.TrimSpace(name)
+		if !typeLabel.MatchString(name) {
+			return nil, fmt.Errorf("SANDBOX_TYPES: %q is not a label value: at most 63 characters of [A-Za-z0-9._-], alphanumeric at each end", name)
+		}
 		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 		if other, ok := names[key]; ok && other != name {
 			return nil, fmt.Errorf("SANDBOX_TYPES: %q and %q both read %s_*", other, name, key)
