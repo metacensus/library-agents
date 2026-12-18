@@ -405,11 +405,18 @@ type ReadWriteSandboxOptions struct {
 	executionTimeout         *time.Duration
 	id                       *string
 	idReusePolicy            enumsv1.WorkflowIdReusePolicy
+	priority                 *temporal.Priority
+	priorityKey              *int
+	fairnessKey              *string
+	fairnessWeight           *float32
 	retryPolicy              *temporal.RetryPolicy
 	runTimeout               *time.Duration
 	searchAttributes         map[string]any
 	taskQueue                *string
 	taskTimeout              *time.Duration
+	typedSearchAttributes    *temporal.SearchAttributes
+	enableEagerStart         *bool
+	versioningOverride       client.VersioningOverride
 	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
 }
 
@@ -447,6 +454,27 @@ func (o *ReadWriteSandboxOptions) Build(req protoreflect.Message) (client.StartW
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
 	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.enableEagerStart; v != nil {
+		opts.EnableEagerStart = *v
+	}
+	if v := o.versioningOverride; v != nil {
+		opts.VersioningOverride = v
+	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
 	}
@@ -465,6 +493,12 @@ func (o *ReadWriteSandboxOptions) WithStartWorkflowOptions(options client.StartW
 	return o
 }
 
+// WithEnableEagerStart sets the EnableEagerStart value
+func (o *ReadWriteSandboxOptions) WithEnableEagerStart(enable bool) *ReadWriteSandboxOptions {
+	o.enableEagerStart = &enable
+	return o
+}
+
 // WithExecutionTimeout sets the WorkflowExecutionTimeout value
 func (o *ReadWriteSandboxOptions) WithExecutionTimeout(d time.Duration) *ReadWriteSandboxOptions {
 	o.executionTimeout = &d
@@ -480,6 +514,30 @@ func (o *ReadWriteSandboxOptions) WithID(id string) *ReadWriteSandboxOptions {
 // WithIDReusePolicy sets the WorkflowIDReusePolicy value
 func (o *ReadWriteSandboxOptions) WithIDReusePolicy(policy enumsv1.WorkflowIdReusePolicy) *ReadWriteSandboxOptions {
 	o.idReusePolicy = policy
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *ReadWriteSandboxOptions) WithPriority(priority temporal.Priority) *ReadWriteSandboxOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxOptions) WithPriorityKey(priorityKey int) *ReadWriteSandboxOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxOptions) WithFairnessKey(fairnessKey string) *ReadWriteSandboxOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxOptions) WithFairnessWeight(fairnessWeight float32) *ReadWriteSandboxOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -510,6 +568,18 @@ func (o *ReadWriteSandboxOptions) WithTaskTimeout(d time.Duration) *ReadWriteSan
 // WithTaskQueue sets the TaskQueue value
 func (o *ReadWriteSandboxOptions) WithTaskQueue(tq string) *ReadWriteSandboxOptions {
 	o.taskQueue = &tq
+	return o
+}
+
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *ReadWriteSandboxOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *ReadWriteSandboxOptions {
+	o.typedSearchAttributes = &tsa
+	return o
+}
+
+// WithVersioningOverride sets the VersioningOverride value
+func (o *ReadWriteSandboxOptions) WithVersioningOverride(versioningOverride client.VersioningOverride) *ReadWriteSandboxOptions {
+	o.versioningOverride = versioningOverride
 	return o
 }
 
@@ -606,11 +676,18 @@ type SandboxOptions struct {
 	executionTimeout         *time.Duration
 	id                       *string
 	idReusePolicy            enumsv1.WorkflowIdReusePolicy
+	priority                 *temporal.Priority
+	priorityKey              *int
+	fairnessKey              *string
+	fairnessWeight           *float32
 	retryPolicy              *temporal.RetryPolicy
 	runTimeout               *time.Duration
 	searchAttributes         map[string]any
 	taskQueue                *string
 	taskTimeout              *time.Duration
+	typedSearchAttributes    *temporal.SearchAttributes
+	enableEagerStart         *bool
+	versioningOverride       client.VersioningOverride
 	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
 }
 
@@ -648,6 +725,27 @@ func (o *SandboxOptions) Build(req protoreflect.Message) (client.StartWorkflowOp
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
 	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.enableEagerStart; v != nil {
+		opts.EnableEagerStart = *v
+	}
+	if v := o.versioningOverride; v != nil {
+		opts.VersioningOverride = v
+	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
 	}
@@ -666,6 +764,12 @@ func (o *SandboxOptions) WithStartWorkflowOptions(options client.StartWorkflowOp
 	return o
 }
 
+// WithEnableEagerStart sets the EnableEagerStart value
+func (o *SandboxOptions) WithEnableEagerStart(enable bool) *SandboxOptions {
+	o.enableEagerStart = &enable
+	return o
+}
+
 // WithExecutionTimeout sets the WorkflowExecutionTimeout value
 func (o *SandboxOptions) WithExecutionTimeout(d time.Duration) *SandboxOptions {
 	o.executionTimeout = &d
@@ -681,6 +785,30 @@ func (o *SandboxOptions) WithID(id string) *SandboxOptions {
 // WithIDReusePolicy sets the WorkflowIDReusePolicy value
 func (o *SandboxOptions) WithIDReusePolicy(policy enumsv1.WorkflowIdReusePolicy) *SandboxOptions {
 	o.idReusePolicy = policy
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *SandboxOptions) WithPriority(priority temporal.Priority) *SandboxOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOptions) WithPriorityKey(priorityKey int) *SandboxOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOptions) WithFairnessKey(fairnessKey string) *SandboxOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOptions) WithFairnessWeight(fairnessWeight float32) *SandboxOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -711,6 +839,18 @@ func (o *SandboxOptions) WithTaskTimeout(d time.Duration) *SandboxOptions {
 // WithTaskQueue sets the TaskQueue value
 func (o *SandboxOptions) WithTaskQueue(tq string) *SandboxOptions {
 	o.taskQueue = &tq
+	return o
+}
+
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *SandboxOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *SandboxOptions {
+	o.typedSearchAttributes = &tsa
+	return o
+}
+
+// WithVersioningOverride sets the VersioningOverride value
+func (o *SandboxOptions) WithVersioningOverride(versioningOverride client.VersioningOverride) *SandboxOptions {
+	o.versioningOverride = versioningOverride
 	return o
 }
 
@@ -807,11 +947,18 @@ type SandboxOrchestratorOptions struct {
 	executionTimeout         *time.Duration
 	id                       *string
 	idReusePolicy            enumsv1.WorkflowIdReusePolicy
+	priority                 *temporal.Priority
+	priorityKey              *int
+	fairnessKey              *string
+	fairnessWeight           *float32
 	retryPolicy              *temporal.RetryPolicy
 	runTimeout               *time.Duration
 	searchAttributes         map[string]any
 	taskQueue                *string
 	taskTimeout              *time.Duration
+	typedSearchAttributes    *temporal.SearchAttributes
+	enableEagerStart         *bool
+	versioningOverride       client.VersioningOverride
 	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
 }
 
@@ -851,6 +998,27 @@ func (o *SandboxOrchestratorOptions) Build(req protoreflect.Message) (client.Sta
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
 	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.enableEagerStart; v != nil {
+		opts.EnableEagerStart = *v
+	}
+	if v := o.versioningOverride; v != nil {
+		opts.VersioningOverride = v
+	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
 	}
@@ -869,6 +1037,12 @@ func (o *SandboxOrchestratorOptions) WithStartWorkflowOptions(options client.Sta
 	return o
 }
 
+// WithEnableEagerStart sets the EnableEagerStart value
+func (o *SandboxOrchestratorOptions) WithEnableEagerStart(enable bool) *SandboxOrchestratorOptions {
+	o.enableEagerStart = &enable
+	return o
+}
+
 // WithExecutionTimeout sets the WorkflowExecutionTimeout value
 func (o *SandboxOrchestratorOptions) WithExecutionTimeout(d time.Duration) *SandboxOrchestratorOptions {
 	o.executionTimeout = &d
@@ -884,6 +1058,30 @@ func (o *SandboxOrchestratorOptions) WithID(id string) *SandboxOrchestratorOptio
 // WithIDReusePolicy sets the WorkflowIDReusePolicy value
 func (o *SandboxOrchestratorOptions) WithIDReusePolicy(policy enumsv1.WorkflowIdReusePolicy) *SandboxOrchestratorOptions {
 	o.idReusePolicy = policy
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *SandboxOrchestratorOptions) WithPriority(priority temporal.Priority) *SandboxOrchestratorOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorOptions) WithPriorityKey(priorityKey int) *SandboxOrchestratorOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorOptions) WithFairnessKey(fairnessKey string) *SandboxOrchestratorOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorOptions) WithFairnessWeight(fairnessWeight float32) *SandboxOrchestratorOptions {
+	o.fairnessWeight = &fairnessWeight
 	return o
 }
 
@@ -914,6 +1112,18 @@ func (o *SandboxOrchestratorOptions) WithTaskTimeout(d time.Duration) *SandboxOr
 // WithTaskQueue sets the TaskQueue value
 func (o *SandboxOrchestratorOptions) WithTaskQueue(tq string) *SandboxOrchestratorOptions {
 	o.taskQueue = &tq
+	return o
+}
+
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *SandboxOrchestratorOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *SandboxOrchestratorOptions {
+	o.typedSearchAttributes = &tsa
+	return o
+}
+
+// WithVersioningOverride sets the VersioningOverride value
+func (o *SandboxOrchestratorOptions) WithVersioningOverride(versioningOverride client.VersioningOverride) *SandboxOrchestratorOptions {
+	o.versioningOverride = versioningOverride
 	return o
 }
 
@@ -1139,6 +1349,18 @@ type ReadWriteSandboxWorkflowInput struct {
 	LeaseRelease *LeaseReleaseSignal
 }
 
+// ContinueAsNew returns an appropriately configured ContinueAsNewError
+func (i *ReadWriteSandboxWorkflowInput) ContinueAsNew(ctx workflow.Context, input *SandboxInput, options ...workflow.ContinueAsNewErrorOptions) error {
+	next := i.Req
+	if input != nil {
+		next = input
+	}
+	if len(options) > 0 {
+		return workflow.NewContinueAsNewErrorWithOptions(ctx, options[0], ReadWriteSandboxWorkflowName, next)
+	}
+	return workflow.NewContinueAsNewError(ctx, ReadWriteSandboxWorkflowName, next)
+}
+
 // ReadWriteSandbox is a Sandbox whose reads share the sandbox. Requests are
 // granted first in first out: a read beside live reads, a write when no
 // lease is live. A holder's request renews its lease in the mode it holds,
@@ -1189,19 +1411,23 @@ func ReadWriteSandboxChildAsync(ctx workflow.Context, req *SandboxInput, options
 
 // ReadWriteSandboxChildOptions provides configuration for a child sandbox.v1.ReadWriteSandbox workflow operation
 type ReadWriteSandboxChildOptions struct {
-	options                  workflow.ChildWorkflowOptions
-	executionTimeout         *time.Duration
-	id                       *string
-	idReusePolicy            enumsv1.WorkflowIdReusePolicy
-	retryPolicy              *temporal.RetryPolicy
-	runTimeout               *time.Duration
-	searchAttributes         map[string]any
-	taskQueue                *string
-	taskTimeout              *time.Duration
-	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
-	dc                       converter.DataConverter
-	parentClosePolicy        enumsv1.ParentClosePolicy
-	waitForCancellation      *bool
+	options               workflow.ChildWorkflowOptions
+	executionTimeout      *time.Duration
+	id                    *string
+	idReusePolicy         enumsv1.WorkflowIdReusePolicy
+	priority              *temporal.Priority
+	priorityKey           *int
+	fairnessKey           *string
+	fairnessWeight        *float32
+	retryPolicy           *temporal.RetryPolicy
+	runTimeout            *time.Duration
+	searchAttributes      map[string]any
+	taskQueue             *string
+	taskTimeout           *time.Duration
+	typedSearchAttributes *temporal.SearchAttributes
+	dc                    converter.DataConverter
+	parentClosePolicy     enumsv1.ParentClosePolicy
+	waitForCancellation   *bool
 }
 
 // NewReadWriteSandboxChildOptions initializes a new ReadWriteSandboxChildOptions value
@@ -1250,6 +1476,21 @@ func (o *ReadWriteSandboxChildOptions) Build(ctx workflow.Context, req protorefl
 	}
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
+	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
@@ -1305,6 +1546,30 @@ func (o *ReadWriteSandboxChildOptions) WithParentClosePolicy(policy enumsv1.Pare
 	return o
 }
 
+// WithPriority sets the Priority value
+func (o *ReadWriteSandboxChildOptions) WithPriority(priority temporal.Priority) *ReadWriteSandboxChildOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxChildOptions) WithPriorityKey(priorityKey int) *ReadWriteSandboxChildOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxChildOptions) WithFairnessKey(fairnessKey string) *ReadWriteSandboxChildOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *ReadWriteSandboxChildOptions) WithFairnessWeight(fairnessWeight float32) *ReadWriteSandboxChildOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
 // WithRetryPolicy sets the RetryPolicy value
 func (o *ReadWriteSandboxChildOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *ReadWriteSandboxChildOptions {
 	o.retryPolicy = policy
@@ -1335,15 +1600,15 @@ func (o *ReadWriteSandboxChildOptions) WithTaskQueue(tq string) *ReadWriteSandbo
 	return o
 }
 
-// WithWaitForCancellation sets the WaitForCancellation value
-func (o *ReadWriteSandboxChildOptions) WithWaitForCancellation(wait bool) *ReadWriteSandboxChildOptions {
-	o.waitForCancellation = &wait
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *ReadWriteSandboxChildOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *ReadWriteSandboxChildOptions {
+	o.typedSearchAttributes = &tsa
 	return o
 }
 
-// WithWorkflowIdConflictPolicy sets the WorkflowIdConflictPolicy value
-func (o *ReadWriteSandboxChildOptions) WithWorkflowIdConflictPolicy(policy enumsv1.WorkflowIdConflictPolicy) *ReadWriteSandboxChildOptions {
-	o.workflowIdConflictPolicy = policy
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *ReadWriteSandboxChildOptions) WithWaitForCancellation(wait bool) *ReadWriteSandboxChildOptions {
+	o.waitForCancellation = &wait
 	return o
 }
 
@@ -1450,6 +1715,18 @@ type SandboxWorkflowInput struct {
 	LeaseRelease *LeaseReleaseSignal
 }
 
+// ContinueAsNew returns an appropriately configured ContinueAsNewError
+func (i *SandboxWorkflowInput) ContinueAsNew(ctx workflow.Context, input *SandboxInput, options ...workflow.ContinueAsNewErrorOptions) error {
+	next := i.Req
+	if input != nil {
+		next = input
+	}
+	if len(options) > 0 {
+		return workflow.NewContinueAsNewErrorWithOptions(ctx, options[0], SandboxWorkflowName, next)
+	}
+	return workflow.NewContinueAsNewError(ctx, SandboxWorkflowName, next)
+}
+
 // Sandbox is the sole authority over one sandbox's pods. They are created
 // immediately, ownerless, and live until grace past the latest lease, or
 // grace past ready if no lease ever arrives. If creation fails it deletes
@@ -1506,19 +1783,23 @@ func SandboxChildAsync(ctx workflow.Context, req *SandboxInput, options ...*Sand
 
 // SandboxChildOptions provides configuration for a child sandbox.v1.Sandbox workflow operation
 type SandboxChildOptions struct {
-	options                  workflow.ChildWorkflowOptions
-	executionTimeout         *time.Duration
-	id                       *string
-	idReusePolicy            enumsv1.WorkflowIdReusePolicy
-	retryPolicy              *temporal.RetryPolicy
-	runTimeout               *time.Duration
-	searchAttributes         map[string]any
-	taskQueue                *string
-	taskTimeout              *time.Duration
-	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
-	dc                       converter.DataConverter
-	parentClosePolicy        enumsv1.ParentClosePolicy
-	waitForCancellation      *bool
+	options               workflow.ChildWorkflowOptions
+	executionTimeout      *time.Duration
+	id                    *string
+	idReusePolicy         enumsv1.WorkflowIdReusePolicy
+	priority              *temporal.Priority
+	priorityKey           *int
+	fairnessKey           *string
+	fairnessWeight        *float32
+	retryPolicy           *temporal.RetryPolicy
+	runTimeout            *time.Duration
+	searchAttributes      map[string]any
+	taskQueue             *string
+	taskTimeout           *time.Duration
+	typedSearchAttributes *temporal.SearchAttributes
+	dc                    converter.DataConverter
+	parentClosePolicy     enumsv1.ParentClosePolicy
+	waitForCancellation   *bool
 }
 
 // NewSandboxChildOptions initializes a new SandboxChildOptions value
@@ -1567,6 +1848,21 @@ func (o *SandboxChildOptions) Build(ctx workflow.Context, req protoreflect.Messa
 	}
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
+	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
@@ -1622,6 +1918,30 @@ func (o *SandboxChildOptions) WithParentClosePolicy(policy enumsv1.ParentClosePo
 	return o
 }
 
+// WithPriority sets the Priority value
+func (o *SandboxChildOptions) WithPriority(priority temporal.Priority) *SandboxChildOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxChildOptions) WithPriorityKey(priorityKey int) *SandboxChildOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxChildOptions) WithFairnessKey(fairnessKey string) *SandboxChildOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxChildOptions) WithFairnessWeight(fairnessWeight float32) *SandboxChildOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
 // WithRetryPolicy sets the RetryPolicy value
 func (o *SandboxChildOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *SandboxChildOptions {
 	o.retryPolicy = policy
@@ -1652,15 +1972,15 @@ func (o *SandboxChildOptions) WithTaskQueue(tq string) *SandboxChildOptions {
 	return o
 }
 
-// WithWaitForCancellation sets the WaitForCancellation value
-func (o *SandboxChildOptions) WithWaitForCancellation(wait bool) *SandboxChildOptions {
-	o.waitForCancellation = &wait
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *SandboxChildOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *SandboxChildOptions {
+	o.typedSearchAttributes = &tsa
 	return o
 }
 
-// WithWorkflowIdConflictPolicy sets the WorkflowIdConflictPolicy value
-func (o *SandboxChildOptions) WithWorkflowIdConflictPolicy(policy enumsv1.WorkflowIdConflictPolicy) *SandboxChildOptions {
-	o.workflowIdConflictPolicy = policy
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *SandboxChildOptions) WithWaitForCancellation(wait bool) *SandboxChildOptions {
+	o.waitForCancellation = &wait
 	return o
 }
 
@@ -1758,6 +2078,14 @@ type SandboxOrchestratorWorkflowInput struct {
 	Request *RequestSignal
 }
 
+// ContinueAsNew returns an appropriately configured ContinueAsNewError
+func (i *SandboxOrchestratorWorkflowInput) ContinueAsNew(ctx workflow.Context, options ...workflow.ContinueAsNewErrorOptions) error {
+	if len(options) > 0 {
+		return workflow.NewContinueAsNewErrorWithOptions(ctx, options[0], SandboxOrchestratorWorkflowName)
+	}
+	return workflow.NewContinueAsNewError(ctx, SandboxOrchestratorWorkflowName)
+}
+
 // SandboxOrchestrator is the singleton that creates sandboxes.
 //
 // workflow details: (name: "sandbox.v1.SandboxOrchestrator", id: "sandboxes")
@@ -1796,19 +2124,23 @@ func SandboxOrchestratorChildAsync(ctx workflow.Context, options ...*SandboxOrch
 
 // SandboxOrchestratorChildOptions provides configuration for a child sandbox.v1.SandboxOrchestrator workflow operation
 type SandboxOrchestratorChildOptions struct {
-	options                  workflow.ChildWorkflowOptions
-	executionTimeout         *time.Duration
-	id                       *string
-	idReusePolicy            enumsv1.WorkflowIdReusePolicy
-	retryPolicy              *temporal.RetryPolicy
-	runTimeout               *time.Duration
-	searchAttributes         map[string]any
-	taskQueue                *string
-	taskTimeout              *time.Duration
-	workflowIdConflictPolicy enumsv1.WorkflowIdConflictPolicy
-	dc                       converter.DataConverter
-	parentClosePolicy        enumsv1.ParentClosePolicy
-	waitForCancellation      *bool
+	options               workflow.ChildWorkflowOptions
+	executionTimeout      *time.Duration
+	id                    *string
+	idReusePolicy         enumsv1.WorkflowIdReusePolicy
+	priority              *temporal.Priority
+	priorityKey           *int
+	fairnessKey           *string
+	fairnessWeight        *float32
+	retryPolicy           *temporal.RetryPolicy
+	runTimeout            *time.Duration
+	searchAttributes      map[string]any
+	taskQueue             *string
+	taskTimeout           *time.Duration
+	typedSearchAttributes *temporal.SearchAttributes
+	dc                    converter.DataConverter
+	parentClosePolicy     enumsv1.ParentClosePolicy
+	waitForCancellation   *bool
 }
 
 // NewSandboxOrchestratorChildOptions initializes a new SandboxOrchestratorChildOptions value
@@ -1857,6 +2189,21 @@ func (o *SandboxOrchestratorChildOptions) Build(ctx workflow.Context, req protor
 	}
 	if v := o.searchAttributes; v != nil {
 		opts.SearchAttributes = o.searchAttributes
+	}
+	if v := o.typedSearchAttributes; v != nil {
+		opts.TypedSearchAttributes = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
 	}
 	if v := o.executionTimeout; v != nil {
 		opts.WorkflowExecutionTimeout = *v
@@ -1912,6 +2259,30 @@ func (o *SandboxOrchestratorChildOptions) WithParentClosePolicy(policy enumsv1.P
 	return o
 }
 
+// WithPriority sets the Priority value
+func (o *SandboxOrchestratorChildOptions) WithPriority(priority temporal.Priority) *SandboxOrchestratorChildOptions {
+	o.priority = &priority
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorChildOptions) WithPriorityKey(priorityKey int) *SandboxOrchestratorChildOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorChildOptions) WithFairnessKey(fairnessKey string) *SandboxOrchestratorChildOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *SandboxOrchestratorChildOptions) WithFairnessWeight(fairnessWeight float32) *SandboxOrchestratorChildOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
 // WithRetryPolicy sets the RetryPolicy value
 func (o *SandboxOrchestratorChildOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *SandboxOrchestratorChildOptions {
 	o.retryPolicy = policy
@@ -1942,15 +2313,15 @@ func (o *SandboxOrchestratorChildOptions) WithTaskQueue(tq string) *SandboxOrche
 	return o
 }
 
-// WithWaitForCancellation sets the WaitForCancellation value
-func (o *SandboxOrchestratorChildOptions) WithWaitForCancellation(wait bool) *SandboxOrchestratorChildOptions {
-	o.waitForCancellation = &wait
+// WithTypedSearchAttributes sets the TypedSearchAttributes value
+func (o *SandboxOrchestratorChildOptions) WithTypedSearchAttributes(tsa temporal.SearchAttributes) *SandboxOrchestratorChildOptions {
+	o.typedSearchAttributes = &tsa
 	return o
 }
 
-// WithWorkflowIdConflictPolicy sets the WorkflowIdConflictPolicy value
-func (o *SandboxOrchestratorChildOptions) WithWorkflowIdConflictPolicy(policy enumsv1.WorkflowIdConflictPolicy) *SandboxOrchestratorChildOptions {
-	o.workflowIdConflictPolicy = policy
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *SandboxOrchestratorChildOptions) WithWaitForCancellation(wait bool) *SandboxOrchestratorChildOptions {
+	o.waitForCancellation = &wait
 	return o
 }
 

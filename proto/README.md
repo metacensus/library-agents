@@ -16,39 +16,39 @@
     - [agent.v1.Tools](#agent-v1-tools)
 - [sandbox.v1](#sandbox-v1)
   - Services
+    - [sandbox.v1.Commands](#sandbox-v1-commands)
+      - [Activities](#sandbox-v1-commands-activities)
+        - [sandbox.v1.Output](#sandbox-v1-output-activity)
+        - [sandbox.v1.Processes](#sandbox-v1-processes-activity)
+        - [sandbox.v1.Run](#sandbox-v1-run-activity)
+        - [sandbox.v1.Send](#sandbox-v1-send-activity)
+        - [sandbox.v1.Stop](#sandbox-v1-stop-activity)
+    - [sandbox.v1.FileTransfers](#sandbox-v1-filetransfers)
+      - [Activities](#sandbox-v1-filetransfers-activities)
+        - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
+        - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
+    - [sandbox.v1.Files](#sandbox-v1-files)
+      - [Activities](#sandbox-v1-files-activities)
+        - [sandbox.v1.Edit](#sandbox-v1-edit-activity)
+        - [sandbox.v1.List](#sandbox-v1-list-activity)
+        - [sandbox.v1.Read](#sandbox-v1-read-activity)
+        - [sandbox.v1.Search](#sandbox-v1-search-activity)
+        - [sandbox.v1.Write](#sandbox-v1-write-activity)
     - [sandbox.v1.Sandboxes](#sandbox-v1-sandboxes)
       - [Workflows](#sandbox-v1-sandboxes-workflows)
-        - [sandbox.v1.SandboxOrchestrator](#sandbox-v1-sandboxorchestrator-workflow)
-        - [sandbox.v1.Sandbox](#sandbox-v1-sandbox-workflow)
         - [sandbox.v1.ReadWriteSandbox](#sandbox-v1-readwritesandbox-workflow)
+        - [sandbox.v1.Sandbox](#sandbox-v1-sandbox-workflow)
+        - [sandbox.v1.SandboxOrchestrator](#sandbox-v1-sandboxorchestrator-workflow)
       - [Queries](#sandbox-v1-sandboxes-queries)
         - [sandbox.v1.Sandboxes.GetLease](#sandbox-v1-sandboxes-getlease-query)
         - [sandbox.v1.Sandboxes.GetLeases](#sandbox-v1-sandboxes-getleases-query)
       - [Signals](#sandbox-v1-sandboxes-signals)
-        - [sandbox.v1.Sandboxes.Request](#sandbox-v1-sandboxes-request-signal)
-        - [sandbox.v1.Sandboxes.LeaseRequest](#sandbox-v1-sandboxes-leaserequest-signal)
         - [sandbox.v1.Sandboxes.LeaseRelease](#sandbox-v1-sandboxes-leaserelease-signal)
+        - [sandbox.v1.Sandboxes.LeaseRequest](#sandbox-v1-sandboxes-leaserequest-signal)
+        - [sandbox.v1.Sandboxes.Request](#sandbox-v1-sandboxes-request-signal)
         - [sandbox.v1.Sandboxes.SandboxAssign](#sandbox-v1-sandboxes-sandboxassign-signal)
-        - [sandbox.v1.Sandboxes.SandboxLeaseGrant](#sandbox-v1-sandboxes-sandboxleasegrant-signal)
         - [sandbox.v1.Sandboxes.SandboxLeaseDeny](#sandbox-v1-sandboxes-sandboxleasedeny-signal)
-    - [sandbox.v1.Commands](#sandbox-v1-commands)
-      - [Activities](#sandbox-v1-commands-activities)
-        - [sandbox.v1.Run](#sandbox-v1-run-activity)
-        - [sandbox.v1.Output](#sandbox-v1-output-activity)
-        - [sandbox.v1.Send](#sandbox-v1-send-activity)
-        - [sandbox.v1.Stop](#sandbox-v1-stop-activity)
-        - [sandbox.v1.Processes](#sandbox-v1-processes-activity)
-    - [sandbox.v1.Files](#sandbox-v1-files)
-      - [Activities](#sandbox-v1-files-activities)
-        - [sandbox.v1.Read](#sandbox-v1-read-activity)
-        - [sandbox.v1.List](#sandbox-v1-list-activity)
-        - [sandbox.v1.Search](#sandbox-v1-search-activity)
-        - [sandbox.v1.Write](#sandbox-v1-write-activity)
-        - [sandbox.v1.Edit](#sandbox-v1-edit-activity)
-    - [sandbox.v1.FileTransfers](#sandbox-v1-filetransfers)
-      - [Activities](#sandbox-v1-filetransfers-activities)
-        - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
-        - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
+        - [sandbox.v1.Sandboxes.SandboxLeaseGrant](#sandbox-v1-sandboxes-sandboxleasegrant-signal)
   - Messages
     - [sandbox.v1.DenyCause](#sandbox-v1-denycause)
     - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
@@ -119,7 +119,14 @@
 
 <pre>
 Agents serves an Operant's Agent: the model it calls.
-</pre>   
+</pre>
+
+**Options:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>task_queue</td><td>operant</td></tr>
+</table>
 
 <a name="agent-v1-agents-activities"></a>
 ### Activities
@@ -184,7 +191,14 @@ go_name: Tools</pre></td>
 json_name: reply
 go_name: Reply</pre></td>
 </tr>
-</table>   
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>schedule_to_close_timeout</td><td>10 minutes</td></tr>
+</table>
 
 <a name="agent-v1-messages"></a>
 ## Messages
@@ -443,424 +457,138 @@ go_name: Tools</pre></td>
 <a name="sandbox-v1-services"></a>
 ## Services
 
-<a name="sandbox-v1-sandboxes"></a>
-## sandbox.v1.Sandboxes
-
-<pre>
-Sandboxes is the provider boundary. Holders reach it only through the
-Request, LeaseRequest and LeaseRelease signals and their tool calls on the
-sandbox's own queue; it answers with SandboxAssign, SandboxLeaseGrant and
-SandboxLeaseDeny, which each holder handles.
-</pre>
-
-<a name="sandbox-v1-sandboxes-workflows"></a>
-### Workflows
-
----
-<a name="sandbox-v1-sandboxorchestrator-workflow"></a>
-### sandbox.v1.SandboxOrchestrator
-
-<pre>
-SandboxOrchestrator is the singleton that creates sandboxes.
-</pre>
-
-**Defaults:**
-
-<table>
-<tr><th>Name</th><th>Value</th></tr>
-<tr><td>id</td><td><pre><code>sandboxes</code></pre></td></tr>
-<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
-</table>
-
-**Signals:**
-
-<table>
-<tr><th>Signal</th><th>Start</th></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-request-signal">sandbox.v1.Sandboxes.Request</a></td><td>false</td></tr>
-</table>
-
----
-<a name="sandbox-v1-sandbox-workflow"></a>
-### sandbox.v1.Sandbox
-
-<pre>
-Sandbox is the sole authority over one sandbox's pods. They are created
-immediately, ownerless, and live until grace past the latest lease, or
-grace past ready if no lease ever arrives. If creation fails it deletes
-whatever it made and fails. Its lease is exclusive: once its pods are
-ready, a request is granted write when no live lease exists or the
-requester owns it, and denied otherwise.
-</pre>
-
-**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>sandbox_id</td>
-<td>string</td>
-<td><pre>
-json_name: sandboxId
-go_name: SandboxId</pre></td>
-</tr><tr>
-<td>spec</td>
-<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
-<td><pre>
-spec is type_name as the orchestrator resolved it. A sandbox started
-without one resolves type_name from its worker's types.<br>
-
-json_name: spec
-go_name: Spec</pre></td>
-</tr><tr>
-<td>type_name</td>
-<td>string</td>
-<td><pre>
-json_name: typeName
-go_name: TypeName</pre></td>
-</tr>
-</table>
-
-**Defaults:**
-
-<table>
-<tr><th>Name</th><th>Value</th></tr>
-<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
-<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
-</table>
-
-**Queries:**
-
-<table>
-<tr><th>Query</th></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-getlease-query">sandbox.v1.Sandboxes.GetLease</a></td></tr>
-</table>
-
-**Signals:**
-
-<table>
-<tr><th>Signal</th><th>Start</th></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
-</table>
-
----
-<a name="sandbox-v1-readwritesandbox-workflow"></a>
-### sandbox.v1.ReadWriteSandbox
-
-<pre>
-ReadWriteSandbox is a Sandbox whose reads share the sandbox. Requests are
-granted first in first out: a read beside live reads, a write when no
-lease is live. A holder's request renews its lease in the mode it holds,
-even while a write waits.
-</pre>
-
-**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>sandbox_id</td>
-<td>string</td>
-<td><pre>
-json_name: sandboxId
-go_name: SandboxId</pre></td>
-</tr><tr>
-<td>spec</td>
-<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
-<td><pre>
-spec is type_name as the orchestrator resolved it. A sandbox started
-without one resolves type_name from its worker's types.<br>
-
-json_name: spec
-go_name: Spec</pre></td>
-</tr><tr>
-<td>type_name</td>
-<td>string</td>
-<td><pre>
-json_name: typeName
-go_name: TypeName</pre></td>
-</tr>
-</table>
-
-**Defaults:**
-
-<table>
-<tr><th>Name</th><th>Value</th></tr>
-<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
-<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
-</table>
-
-**Queries:**
-
-<table>
-<tr><th>Query</th></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-getleases-query">sandbox.v1.Sandboxes.GetLeases</a></td></tr>
-</table>
-
-**Signals:**
-
-<table>
-<tr><th>Signal</th><th>Start</th></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
-<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
-</table>  
-
-<a name="sandbox-v1-sandboxes-queries"></a>
-### Queries
-
----
-<a name="sandbox-v1-sandboxes-getlease-query"></a>
-### sandbox.v1.Sandboxes.GetLease
-
-
-
-**Output:** [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>lease</td>
-<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
-<td><pre>
-json_name: lease
-go_name: Lease</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-getleases-query"></a>
-### sandbox.v1.Sandboxes.GetLeases
-
-
-
-**Output:** [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>leases</td>
-<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
-<td><pre>
-json_name: leases
-go_name: Leases</pre></td>
-</tr>
-</table>  
-
-<a name="sandbox-v1-sandboxes-signals"></a>
-### Signals
-
----
-<a name="sandbox-v1-sandboxes-request-signal"></a>
-### sandbox.v1.Sandboxes.Request
-
-<pre>
-Request asks for a new sandbox, denied when the worker does not list its
-type.
-</pre>
-
-**Input:** [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>kind</td>
-<td><a href="#sandbox-v1-kind">sandbox.v1.Kind</a></td>
-<td><pre>
-json_name: kind
-go_name: Kind</pre></td>
-</tr><tr>
-<td>requester</td>
-<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
-<td><pre>
-json_name: requester
-go_name: Requester</pre></td>
-</tr><tr>
-<td>type_name</td>
-<td>string</td>
-<td><pre>
-type_name is a type the sandboxes worker serves; unset is container.<br>
-
-json_name: typeName
-go_name: TypeName</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-leaserequest-signal"></a>
-### sandbox.v1.Sandboxes.LeaseRequest
-
-<pre>
-LeaseRequest serves acquire and extend alike.
-</pre>
-
-**Input:** [sandbox.v1.LeaseRequestInput](#sandbox-v1-leaserequestinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>mode</td>
-<td><a href="#sandbox-v1-mode">sandbox.v1.Mode</a></td>
-<td><pre>
-json_name: mode
-go_name: Mode</pre></td>
-</tr><tr>
-<td>requester</td>
-<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
-<td><pre>
-json_name: requester
-go_name: Requester</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-leaserelease-signal"></a>
-### sandbox.v1.Sandboxes.LeaseRelease
-
-<pre>
-LeaseRelease ends the requester's lease, if it holds one.
-</pre>
-
-**Input:** [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>requester</td>
-<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
-<td><pre>
-json_name: requester
-go_name: Requester</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-sandboxassign-signal"></a>
-### sandbox.v1.Sandboxes.SandboxAssign
-
-<pre>
-SandboxAssign answers a holder's Request: the sandbox to lease.
-</pre>
-
-**Input:** [sandbox.v1.SandboxAssignInput](#sandbox-v1-sandboxassigninput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>sandbox_id</td>
-<td>string</td>
-<td><pre>
-json_name: sandboxId
-go_name: SandboxId</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-sandboxleasegrant-signal"></a>
-### sandbox.v1.Sandboxes.SandboxLeaseGrant
-
-<pre>
-SandboxLeaseGrant grants a holder's LeaseRequest.
-</pre>
-
-**Input:** [sandbox.v1.SandboxLeaseGrantInput](#sandbox-v1-sandboxleasegrantinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>lease</td>
-<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
-<td><pre>
-json_name: lease
-go_name: Lease</pre></td>
-</tr>
-</table>
-
----
-<a name="sandbox-v1-sandboxes-sandboxleasedeny-signal"></a>
-### sandbox.v1.Sandboxes.SandboxLeaseDeny
-
-<pre>
-SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
-</pre>
-
-**Input:** [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>cause</td>
-<td><a href="#sandbox-v1-denycause">sandbox.v1.DenyCause</a></td>
-<td><pre>
-json_name: cause
-go_name: Cause</pre></td>
-</tr><tr>
-<td>reason</td>
-<td>string</td>
-<td><pre>
-json_name: reason
-go_name: Reason</pre></td>
-</tr><tr>
-<td>sandbox_id</td>
-<td>string</td>
-<td><pre>
-sandbox_id is the sandbox denied, unset from the orchestrator, which
-assigned none.<br>
-
-json_name: sandboxId
-go_name: SandboxId</pre></td>
-</tr>
-</table>   
-
 <a name="sandbox-v1-commands"></a>
 ## sandbox.v1.Commands
 
 <pre>
 Commands is the Command toolset, run by the sandbox's sidecar worker.
 Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
-</pre>   
+</pre>
 
 <a name="sandbox-v1-commands-activities"></a>
 ### Activities
+
+---
+<a name="sandbox-v1-output-activity"></a>
+### sandbox.v1.Output
+
+
+
+**Input:** [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-outputargs">sandbox.v1.OutputArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>since</td>
+<td>int64</td>
+<td><pre>
+since is the agent's cursor.<br>
+
+json_name: since
+go_name: Since</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cursor</td>
+<td>int64</td>
+<td><pre>
+cursor follows the last byte read.<br>
+
+json_name: cursor
+go_name: Cursor</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output ends in a status line.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>state</td>
+<td><a href="#execd-v1-state">execd.v1.State</a></td>
+<td><pre>
+json_name: state
+go_name: State</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-processes-activity"></a>
+### sandbox.v1.Processes
+
+
+
+**Output:** [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+output is a line per process.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>processes</td>
+<td><a href="#execd-v1-process">execd.v1.Process</a></td>
+<td><pre>
+processes are the calling agent's, sorted by start time.<br>
+
+json_name: processes
+go_name: Processes</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
+</table>
 
 ---
 <a name="sandbox-v1-run-activity"></a>
@@ -953,91 +681,9 @@ go_name: Truncated</pre></td>
 <tr><th>Name</th><th>Value</th></tr>
 <tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
-</table> 
-
----
-<a name="sandbox-v1-output-activity"></a>
-### sandbox.v1.Output
-
-
-
-**Input:** [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>args</td>
-<td><a href="#sandbox-v1-outputargs">sandbox.v1.OutputArgs</a></td>
-<td><pre>
-json_name: args
-go_name: Args</pre></td>
-</tr><tr>
-<td>since</td>
-<td>int64</td>
-<td><pre>
-since is the agent's cursor.<br>
-
-json_name: since
-go_name: Since</pre></td>
-</tr>
 </table>
-
-**Output:** [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>cursor</td>
-<td>int64</td>
-<td><pre>
-cursor follows the last byte read.<br>
-
-json_name: cursor
-go_name: Cursor</pre></td>
-</tr><tr>
-<td>output</td>
-<td>string</td>
-<td><pre>
-output ends in a status line.<br>
-
-json_name: output
-go_name: Output</pre></td>
-</tr><tr>
-<td>state</td>
-<td><a href="#execd-v1-state">execd.v1.State</a></td>
-<td><pre>
-json_name: state
-go_name: State</pre></td>
-</tr><tr>
-<td>truncated</td>
-<td>bool</td>
-<td><pre>
-json_name: truncated
-go_name: Truncated</pre></td>
-</tr>
-</table>
-
-**Defaults:**
-
-<table>
-<tr><th>Name</th><th>Value</th></tr>
-<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
-<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
-<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
-<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
-</table> 
 
 ---
 <a name="sandbox-v1-send-activity"></a>
@@ -1115,10 +761,9 @@ go_name: Truncated</pre></td>
 <tr><th>Name</th><th>Value</th></tr>
 <tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
-</table> 
+</table>
 
 ---
 <a name="sandbox-v1-stop-activity"></a>
@@ -1184,15 +829,29 @@ go_name: State</pre></td>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
+</table>
+
+<a name="sandbox-v1-filetransfers"></a>
+## sandbox.v1.FileTransfers
+
+<pre>
+FileTransfers moves whole files for workflow code, which reaches a sandbox
+through a Handle; no tool wraps them. A relative path is under /workspace,
+and a file over 1 MiB is refused, never cut.
+</pre>
+
+<a name="sandbox-v1-filetransfers-activities"></a>
+### Activities
 
 ---
-<a name="sandbox-v1-processes-activity"></a>
-### sandbox.v1.Processes
+<a name="sandbox-v1-getfile-activity"></a>
+### sandbox.v1.GetFile
 
+<pre>
+GetFile reads path whole.
+</pre>
 
-
-**Output:** [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
+**Input:** [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
 
 <table>
 <tr>
@@ -1201,21 +860,34 @@ go_name: State</pre></td>
 <th>Description</th>
 </tr>
 <tr>
-<td>output</td>
+<td>path</td>
 <td>string</td>
 <td><pre>
-output is a line per process.<br>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
 
-json_name: output
-go_name: Output</pre></td>
-</tr><tr>
-<td>processes</td>
-<td><a href="#execd-v1-process">execd.v1.Process</a></td>
+**Output:** [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
 <td><pre>
-processes are the calling agent's, sorted by start time.<br>
-
-json_name: processes
-go_name: Processes</pre></td>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
 </tr>
 </table>
 
@@ -1225,8 +897,65 @@ go_name: Processes</pre></td>
 <tr><th>Name</th><th>Value</th></tr>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
-<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
-</table>   
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-putfile-activity"></a>
+### sandbox.v1.PutFile
+
+<pre>
+PutFile writes data over path, making its parents.
+</pre>
+
+**Input:** [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>
 
 <a name="sandbox-v1-files"></a>
 ## sandbox.v1.Files
@@ -1237,18 +966,18 @@ Callers route each call to the sandbox's own queue, "sandbox-{sandboxId}".
 Each input carries the persisted cwd, empty at the workspace root, against
 which a path resolves; an empty path is the cwd. Each result's output ends
 in a status line, and its path is absolute.
-</pre>   
+</pre>
 
 <a name="sandbox-v1-files-activities"></a>
 ### Activities
 
 ---
-<a name="sandbox-v1-read-activity"></a>
-### sandbox.v1.Read
+<a name="sandbox-v1-edit-activity"></a>
+### sandbox.v1.Edit
 
 
 
-**Input:** [sandbox.v1.ReadInput](#sandbox-v1-readinput)
+**Input:** [sandbox.v1.EditInput](#sandbox-v1-editinput)
 
 <table>
 <tr>
@@ -1258,7 +987,7 @@ in a status line, and its path is absolute.
 </tr>
 <tr>
 <td>args</td>
-<td><a href="#sandbox-v1-readargs">sandbox.v1.ReadArgs</a></td>
+<td><a href="#sandbox-v1-editargs">sandbox.v1.EditArgs</a></td>
 <td><pre>
 json_name: args
 go_name: Args</pre></td>
@@ -1271,7 +1000,7 @@ go_name: Cwd</pre></td>
 </tr>
 </table>
 
-**Output:** [sandbox.v1.ReadResult](#sandbox-v1-readresult)
+**Output:** [sandbox.v1.EditResult](#sandbox-v1-editresult)
 
 <table>
 <tr>
@@ -1280,15 +1009,11 @@ go_name: Cwd</pre></td>
 <th>Description</th>
 </tr>
 <tr>
-<td>lines</td>
-<td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
-<td><pre>
-json_name: lines
-go_name: Lines</pre></td>
-</tr><tr>
 <td>output</td>
 <td>string</td>
 <td><pre>
+output is a unified diff of the change.<br>
+
 json_name: output
 go_name: Output</pre></td>
 </tr><tr>
@@ -1298,11 +1023,11 @@ go_name: Output</pre></td>
 json_name: path
 go_name: Path</pre></td>
 </tr><tr>
-<td>truncated</td>
-<td>bool</td>
+<td>replaced</td>
+<td>uint32</td>
 <td><pre>
-json_name: truncated
-go_name: Truncated</pre></td>
+json_name: replaced
+go_name: Replaced</pre></td>
 </tr>
 </table>
 
@@ -1310,10 +1035,11 @@ go_name: Truncated</pre></td>
 
 <table>
 <tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
+</table>
 
 ---
 <a name="sandbox-v1-list-activity"></a>
@@ -1388,7 +1114,80 @@ go_name: Truncated</pre></td>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
+</table>
+
+---
+<a name="sandbox-v1-read-activity"></a>
+### sandbox.v1.Read
+
+
+
+**Input:** [sandbox.v1.ReadInput](#sandbox-v1-readinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>args</td>
+<td><a href="#sandbox-v1-readargs">sandbox.v1.ReadArgs</a></td>
+<td><pre>
+json_name: args
+go_name: Args</pre></td>
+</tr><tr>
+<td>cwd</td>
+<td>string</td>
+<td><pre>
+json_name: cwd
+go_name: Cwd</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.ReadResult](#sandbox-v1-readresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lines</td>
+<td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
+<td><pre>
+json_name: lines
+go_name: Lines</pre></td>
+</tr><tr>
+<td>output</td>
+<td>string</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>truncated</td>
+<td>bool</td>
+<td><pre>
+json_name: truncated
+go_name: Truncated</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>
 
 ---
 <a name="sandbox-v1-search-activity"></a>
@@ -1463,7 +1262,7 @@ go_name: Truncated</pre></td>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
+</table>
 
 ---
 <a name="sandbox-v1-write-activity"></a>
@@ -1536,157 +1335,40 @@ go_name: Path</pre></td>
 <tr><td>retry_policy.max_attempts</td><td>3</td></tr>
 <tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
-
----
-<a name="sandbox-v1-edit-activity"></a>
-### sandbox.v1.Edit
-
-
-
-**Input:** [sandbox.v1.EditInput](#sandbox-v1-editinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>args</td>
-<td><a href="#sandbox-v1-editargs">sandbox.v1.EditArgs</a></td>
-<td><pre>
-json_name: args
-go_name: Args</pre></td>
-</tr><tr>
-<td>cwd</td>
-<td>string</td>
-<td><pre>
-json_name: cwd
-go_name: Cwd</pre></td>
-</tr>
 </table>
 
-**Output:** [sandbox.v1.EditResult](#sandbox-v1-editresult)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>output</td>
-<td>string</td>
-<td><pre>
-output is a unified diff of the change.<br>
-
-json_name: output
-go_name: Output</pre></td>
-</tr><tr>
-<td>path</td>
-<td>string</td>
-<td><pre>
-json_name: path
-go_name: Path</pre></td>
-</tr><tr>
-<td>replaced</td>
-<td>uint32</td>
-<td><pre>
-json_name: replaced
-go_name: Replaced</pre></td>
-</tr>
-</table>
-
-**Defaults:**
-
-<table>
-<tr><th>Name</th><th>Value</th></tr>
-<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
-<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_close_timeout</td><td>30 seconds</td></tr>
-<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
-<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table>   
-
-<a name="sandbox-v1-filetransfers"></a>
-## sandbox.v1.FileTransfers
+<a name="sandbox-v1-sandboxes"></a>
+## sandbox.v1.Sandboxes
 
 <pre>
-FileTransfers moves whole files for workflow code, which reaches a sandbox
-through a Handle; no tool wraps them. A relative path is under /workspace,
-and a file over 1 MiB is refused, never cut.
-</pre>   
-
-<a name="sandbox-v1-filetransfers-activities"></a>
-### Activities
-
----
-<a name="sandbox-v1-putfile-activity"></a>
-### sandbox.v1.PutFile
-
-<pre>
-PutFile writes data over path, making its parents.
+Sandboxes is the provider boundary. Holders reach it only through the
+Request, LeaseRequest and LeaseRelease signals and their tool calls on the
+sandbox's own queue; it answers with SandboxAssign, SandboxLeaseGrant and
+SandboxLeaseDeny, which each holder handles.
 </pre>
 
-**Input:** [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>data</td>
-<td>bytes</td>
-<td><pre>
-json_name: data
-go_name: Data</pre></td>
-</tr><tr>
-<td>path</td>
-<td>string</td>
-<td><pre>
-json_name: path
-go_name: Path</pre></td>
-</tr>
-</table>
-
-**Output:** [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>path</td>
-<td>string</td>
-<td><pre>
-json_name: path
-go_name: Path</pre></td>
-</tr>
-</table>
-
-**Defaults:**
+**Options:**
 
 <table>
 <tr><th>Name</th><th>Value</th></tr>
-<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
-<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table> 
+<tr><td>task_queue</td><td>sandboxes</td></tr>
+</table>
+
+<a name="sandbox-v1-sandboxes-workflows"></a>
+### Workflows
 
 ---
-<a name="sandbox-v1-getfile-activity"></a>
-### sandbox.v1.GetFile
+<a name="sandbox-v1-readwritesandbox-workflow"></a>
+### sandbox.v1.ReadWriteSandbox
 
 <pre>
-GetFile reads path whole.
+ReadWriteSandbox is a Sandbox whose reads share the sandbox. Requests are
+granted first in first out: a read beside live reads, a write when no
+lease is live. A holder's request renews its lease in the mode it holds,
+even while a write waits.
 </pre>
 
-**Input:** [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
+**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
 
 <table>
 <tr>
@@ -1695,34 +1377,26 @@ GetFile reads path whole.
 <th>Description</th>
 </tr>
 <tr>
-<td>path</td>
+<td>sandbox_id</td>
 <td>string</td>
 <td><pre>
-json_name: path
-go_name: Path</pre></td>
-</tr>
-</table>
-
-**Output:** [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
-
-<table>
-<tr>
-<th>Attribute</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-<tr>
-<td>data</td>
-<td>bytes</td>
-<td><pre>
-json_name: data
-go_name: Data</pre></td>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
 </tr><tr>
-<td>path</td>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
+<td>type_name</td>
 <td>string</td>
 <td><pre>
-json_name: path
-go_name: Path</pre></td>
+json_name: typeName
+go_name: TypeName</pre></td>
 </tr>
 </table>
 
@@ -1730,10 +1404,354 @@ go_name: Path</pre></td>
 
 <table>
 <tr><th>Name</th><th>Value</th></tr>
-<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
-<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
-<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
-</table>   
+<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+</table>
+
+**Queries:**
+
+<table>
+<tr><th>Query</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-getleases-query">sandbox.v1.Sandboxes.GetLeases</a></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-sandbox-workflow"></a>
+### sandbox.v1.Sandbox
+
+<pre>
+Sandbox is the sole authority over one sandbox's pods. They are created
+immediately, ownerless, and live until grace past the latest lease, or
+grace past ready if no lease ever arrives. If creation fails it deletes
+whatever it made and fails. Its lease is exclusive: once its pods are
+ready, a request is granted write when no live lease exists or the
+requester owns it, and denied otherwise.
+</pre>
+
+**Input:** [sandbox.v1.SandboxInput](#sandbox-v1-sandboxinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr><tr>
+<td>spec</td>
+<td><a href="#sandbox-v1-typespec">sandbox.v1.TypeSpec</a></td>
+<td><pre>
+spec is type_name as the orchestrator resolved it. A sandbox started
+without one resolves type_name from its worker's types.<br>
+
+json_name: spec
+go_name: Spec</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>id</td><td><pre><code>sandbox/${! sandboxId }</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+</table>
+
+**Queries:**
+
+<table>
+<tr><th>Query</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-getlease-query">sandbox.v1.Sandboxes.GetLease</a></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserelease-signal">sandbox.v1.Sandboxes.LeaseRelease</a></td><td>false</td></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-leaserequest-signal">sandbox.v1.Sandboxes.LeaseRequest</a></td><td>false</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxorchestrator-workflow"></a>
+### sandbox.v1.SandboxOrchestrator
+
+<pre>
+SandboxOrchestrator is the singleton that creates sandboxes.
+</pre>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>id</td><td><pre><code>sandboxes</code></pre></td></tr>
+<tr><td>id_reuse_policy</td><td><pre><code>WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED</code></pre></td></tr>
+<tr><td>workflow_id_conflict_policy</td><td><code>WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING</code></td></tr>
+</table>
+
+**Signals:**
+
+<table>
+<tr><th>Signal</th><th>Start</th></tr>
+<tr><td><a href="#sandbox-v1-sandboxes-request-signal">sandbox.v1.Sandboxes.Request</a></td><td>false</td></tr>
+</table>
+
+<a name="sandbox-v1-sandboxes-queries"></a>
+### Queries
+
+---
+<a name="sandbox-v1-sandboxes-getlease-query"></a>
+### sandbox.v1.Sandboxes.GetLease
+
+
+
+**Output:** [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-getleases-query"></a>
+### sandbox.v1.Sandboxes.GetLeases
+
+
+
+**Output:** [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>leases</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: leases
+go_name: Leases</pre></td>
+</tr>
+</table>
+
+<a name="sandbox-v1-sandboxes-signals"></a>
+### Signals
+
+---
+<a name="sandbox-v1-sandboxes-leaserelease-signal"></a>
+### sandbox.v1.Sandboxes.LeaseRelease
+
+<pre>
+LeaseRelease ends the requester's lease, if it holds one.
+</pre>
+
+**Input:** [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-leaserequest-signal"></a>
+### sandbox.v1.Sandboxes.LeaseRequest
+
+<pre>
+LeaseRequest serves acquire and extend alike.
+</pre>
+
+**Input:** [sandbox.v1.LeaseRequestInput](#sandbox-v1-leaserequestinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>mode</td>
+<td><a href="#sandbox-v1-mode">sandbox.v1.Mode</a></td>
+<td><pre>
+json_name: mode
+go_name: Mode</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-request-signal"></a>
+### sandbox.v1.Sandboxes.Request
+
+<pre>
+Request asks for a new sandbox, denied when the worker does not list its
+type.
+</pre>
+
+**Input:** [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>kind</td>
+<td><a href="#sandbox-v1-kind">sandbox.v1.Kind</a></td>
+<td><pre>
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
+<td>requester</td>
+<td><a href="#sandbox-v1-identity">sandbox.v1.Identity</a></td>
+<td><pre>
+json_name: requester
+go_name: Requester</pre></td>
+</tr><tr>
+<td>type_name</td>
+<td>string</td>
+<td><pre>
+type_name is a type the sandboxes worker serves; unset is container.<br>
+
+json_name: typeName
+go_name: TypeName</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxassign-signal"></a>
+### sandbox.v1.Sandboxes.SandboxAssign
+
+<pre>
+SandboxAssign answers a holder's Request: the sandbox to lease.
+</pre>
+
+**Input:** [sandbox.v1.SandboxAssignInput](#sandbox-v1-sandboxassigninput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxleasedeny-signal"></a>
+### sandbox.v1.Sandboxes.SandboxLeaseDeny
+
+<pre>
+SandboxLeaseDeny refuses a holder's Request or LeaseRequest.
+</pre>
+
+**Input:** [sandbox.v1.SandboxLeaseDenyInput](#sandbox-v1-sandboxleasedenyinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cause</td>
+<td><a href="#sandbox-v1-denycause">sandbox.v1.DenyCause</a></td>
+<td><pre>
+json_name: cause
+go_name: Cause</pre></td>
+</tr><tr>
+<td>reason</td>
+<td>string</td>
+<td><pre>
+json_name: reason
+go_name: Reason</pre></td>
+</tr><tr>
+<td>sandbox_id</td>
+<td>string</td>
+<td><pre>
+sandbox_id is the sandbox denied, unset from the orchestrator, which
+assigned none.<br>
+
+json_name: sandboxId
+go_name: SandboxId</pre></td>
+</tr>
+</table>
+
+---
+<a name="sandbox-v1-sandboxes-sandboxleasegrant-signal"></a>
+### sandbox.v1.Sandboxes.SandboxLeaseGrant
+
+<pre>
+SandboxLeaseGrant grants a holder's LeaseRequest.
+</pre>
+
+**Input:** [sandbox.v1.SandboxLeaseGrantInput](#sandbox-v1-sandboxleasegrantinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+json_name: lease
+go_name: Lease</pre></td>
+</tr>
+</table>
 
 <a name="sandbox-v1-messages"></a>
 ## Messages
