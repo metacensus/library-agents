@@ -187,6 +187,9 @@ message SandboxLeaseGrantInput {
 message SandboxLeaseDenyInput {
   string reason = 1;
   DenyCause cause = 2;
+  // sandbox_id is the sandbox denied, unset from the orchestrator, which
+  // assigned none.
+  string sandbox_id = 3;
 }
 
 message GetLeaseOutput {

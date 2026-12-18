@@ -30,7 +30,15 @@ const (
 	reminder     = "Stop by calling finish or quit."
 	// releaseChange gates After and the release on a stop (spec Conventions).
 	releaseChange = "release-on-finish"
+	reletChange   = "relet-sleeps-on-failure"
+	// leaseTimeoutType fails a lease with no answer in time.
+	leaseTimeoutType = "SandboxLeaseTimeout"
 )
+
+// sleepCauses are the denies a later relet may not meet.
+var sleepCauses = []sandboxv1.DenyCause{
+	sandboxv1.DenyCause_DENY_CAUSE_LEASED, sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, sandboxv1.DenyCause_DENY_CAUSE_START_FAILED,
+}
 
 type run[C Charter, O proto.Message] struct {
 	op      Operant[C, O]
@@ -39,8 +47,9 @@ type run[C Charter, O proto.Message] struct {
 	// sandboxID is set once assigned, so an end before the grant releases too.
 	sandboxID string
 	// lease is nil while asleep after a release.
-	lease    *sandboxv1.Lease
-	releases bool
+	lease       *sandboxv1.Lease
+	releases    bool
+	reletSleeps bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep  workflow.CancelFunc
 	lost    error
@@ -48,6 +57,7 @@ type run[C Charter, O proto.Message] struct {
 	inbox   []string
 	result  *operantv1.Result
 	running bool
+	held    bool
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
@@ -82,12 +92,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &r.charter); err != nil {
 		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("charter: %v", err), "BadCharter", nil)
 	}
+	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
 		}
 	} else {
-		r.lease, r.inbox, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetResult(), resume.GetRunning()
+		r.lease, r.inbox, r.held, r.result, r.running = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning()
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.lease.GetTaskQueue())
 	}
@@ -109,7 +120,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	for {
 		// Asleep until input is unread: no Operant completes in V0.
 		if !r.running {
-			woke, err := workflow.AwaitWithTimeout(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 || r.messages.Len() > 0 })
+			woke, err := workflow.AwaitWithTimeout(ctx, asleepPerRun, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
 			if err != nil {
 				return err
 			}
@@ -118,9 +129,17 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		if r.lease == nil {
-			if err := r.relet(ctx, cancel); err != nil {
+			// Read first, so a Message the relet outlasts is told from the one that woke it.
+			r.read()
+			err := r.relet(ctx, cancel)
+			if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
 				return err
 			}
+			if err != nil {
+				r.sleepOn(ctx, err)
+				continue
+			}
+			r.held = false
 		}
 		r.running = true
 		stop, err := r.work(ctx, raw)
@@ -205,6 +224,37 @@ func (r *run[C, O]) sendRelease(ctx workflow.Context) {
 	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
 }
 
+// sleepsThrough holds for a relet failing where the next may not: Prepare,
+// once granted; no grant in time, once assigned; or a deny of a sleepCause.
+func (r *run[C, O]) sleepsThrough(err error) bool {
+	if r.lease != nil {
+		return true
+	}
+	var app *temporal.ApplicationError
+	if r.sandboxID == "" || !errors.As(err, &app) {
+		return false
+	}
+	var denied LeaseDenied
+	return app.Type() == leaseTimeoutType ||
+		app.Type() == LeaseDeniedType && app.Details(&denied) == nil && slices.Contains(sleepCauses, denied.Cause)
+}
+
+// sleepOn leaves a failed relet's failure for the next Message, which retries;
+// one that arrived during the relet retries at once.
+func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
+	if r.sandboxID != "" {
+		r.release(ctx)
+	}
+	text := failure.Error()
+	if app := (*temporal.ApplicationError)(nil); errors.As(failure, &app) {
+		text = app.Message()
+	}
+	read := len(r.inbox)
+	r.read()
+	r.held = len(r.inbox) == read
+	r.inbox = append(r.inbox, "No new sandbox was ready for the input above, so it waited for your next Message: "+text)
+}
+
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	if err := r.leaseSandbox(ctx); err != nil {
 		return err
@@ -267,8 +317,14 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 }
 
 func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
-	// A deny pending from a released sandbox is not this lease's answer.
+	// An answer pending to an earlier request is not this one's.
 	for r.deny.ReceiveAsync(nil) {
+	}
+	if r.reletSleeps {
+		for r.assign.ReceiveAsync(nil) {
+		}
+		for r.grant.ReceiveAsync(nil) {
+		}
 	}
 	deadline := workflow.Now(ctx).Add(leaseWait)
 	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", &sandboxv1.RequestInput{
@@ -277,13 +333,15 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
-		var in *sandboxv1.SandboxAssignInput
-		c.ReceiveAsync(&in)
-		r.sandboxID = in.GetSandboxId()
-	})
-	if err != nil {
-		return err
+	for r.sandboxID == "" {
+		err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
+			var in *sandboxv1.SandboxAssignInput
+			c.ReceiveAsync(&in)
+			r.sandboxID = in.GetSandboxId()
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if err := r.requestLease(ctx, r.sandboxID, sandboxv1.Mode_MODE_UNSPECIFIED); err != nil {
 		return err
@@ -372,7 +430,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	r.read()
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
-		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running,
+		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running, Held: r.held,
 	})
 	if err != nil {
 		return err
@@ -426,12 +484,15 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 	sel.AddReceive(r.deny, func(c workflow.ReceiveChannel, _ bool) {
 		var in *sandboxv1.SandboxLeaseDenyInput
 		c.ReceiveAsync(&in)
+		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
+			return
+		}
 		err = temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
 	})
 	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
 		// A cancelled run's timer answers its cancellation.
 		if err = f.Get(ctx, nil); err == nil {
-			err = temporal.NewNonRetryableApplicationError("sandbox lease timed out: "+waited, "SandboxLeaseTimeout", nil)
+			err = temporal.NewNonRetryableApplicationError("sandbox lease timed out: "+waited, leaseTimeoutType, nil)
 		}
 	})
 	sel.Select(ctx)

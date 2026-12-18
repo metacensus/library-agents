@@ -683,9 +683,12 @@ func (x *SandboxLeaseGrantInput) GetLease() *Lease {
 }
 
 type SandboxLeaseDenyInput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
-	Cause         DenyCause              `protobuf:"varint,2,opt,name=cause,proto3,enum=sandbox.v1.DenyCause" json:"cause,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Reason string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	Cause  DenyCause              `protobuf:"varint,2,opt,name=cause,proto3,enum=sandbox.v1.DenyCause" json:"cause,omitempty"`
+	// sandbox_id is the sandbox denied, unset from the orchestrator, which
+	// assigned none.
+	SandboxId     string `protobuf:"bytes,3,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -732,6 +735,13 @@ func (x *SandboxLeaseDenyInput) GetCause() DenyCause {
 		return x.Cause
 	}
 	return DenyCause_DENY_CAUSE_UNSPECIFIED
+}
+
+func (x *SandboxLeaseDenyInput) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
 }
 
 type GetLeaseOutput struct {
@@ -862,10 +872,12 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\"A\n" +
 	"\x16SandboxLeaseGrantInput\x12'\n" +
-	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"\\\n" +
+	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"{\n" +
 	"\x15SandboxLeaseDenyInput\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12+\n" +
-	"\x05cause\x18\x02 \x01(\x0e2\x15.sandbox.v1.DenyCauseR\x05cause\"9\n" +
+	"\x05cause\x18\x02 \x01(\x0e2\x15.sandbox.v1.DenyCauseR\x05cause\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"9\n" +
 	"\x0eGetLeaseOutput\x12'\n" +
 	"\x05lease\x18\x01 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\"<\n" +
 	"\x0fGetLeasesOutput\x12)\n" +
