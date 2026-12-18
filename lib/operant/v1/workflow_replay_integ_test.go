@@ -4,6 +4,7 @@ package operant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -31,9 +32,11 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// TestOperant_Record records the histories testdata/replay lacks, on the
+// TestOperant_Record records the histories the replay directory lacks, on the
 // SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
-// about 31 minutes:
+// about 31 minutes. REPLAY_DIR names the directory, testdata/replay-1.53 by
+// default, and must match the replay test's testdata/replay-* glob; a set
+// recorded under another SDK version has a directory of its own:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
 func TestOperant_Record(t *testing.T) {
@@ -41,6 +44,7 @@ func TestOperant_Record(t *testing.T) {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
 	const sandboxID, queue = "sb-1", "sandbox-sb-1"
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
 	lease := func(sandboxID string, expiry time.Duration) *sandboxv1.Lease {
 		return &sandboxv1.Lease{
 			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: sandboxv1.Mode_MODE_WRITE,
@@ -63,6 +67,7 @@ func TestOperant_Record(t *testing.T) {
 		lost    bool   // sb-1 is closed while the first run command runs
 		relet   bool   // the message leases sb-2, its lease released
 		bounded string // sent while the turn bound's last model call runs
+		asleep  bool   // the sleep timer fires, and the run continues as new
 		want    func(*operantv1.Result) bool
 
 		// deniedRelets is how many relets, sb-2 onward, have their lease
@@ -98,6 +103,7 @@ func TestOperant_Record(t *testing.T) {
 			name:    "woken-by-message",
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
 			message: "once more",
+			relet:   true,
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
 		},
 		{
@@ -147,6 +153,12 @@ func TestOperant_Record(t *testing.T) {
 			lost:         true,
 			deniedRelets: maxRelets,
 			want:         func(r *operantv1.Result) bool { return r.GetQuit() == fmt.Sprintf(gaveUp, sandboxID, maxRelets) },
+		},
+		{
+			name:   "asleep-continued-as-new",
+			asleep: true,
+			turns:  []*agentv1.CallModelOutput{quit("blocked")},
+			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
 			name:    "resumed",
@@ -226,9 +238,15 @@ func TestOperant_Record(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			op := recorded(tt.oneShot)
-			file := filepath.Join("testdata/replay", op.Name, tt.name+".json")
+			if tt.asleep {
+				op.asleep = 5 * time.Second // the dev server skips no time
+			}
+			file := filepath.Join(dir, op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
+			}
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
 			}
 
 			operants := worker.New(c, "operant", options)
@@ -327,6 +345,9 @@ func TestOperant_Record(t *testing.T) {
 				resulted(t, c, run, tt.want)
 			} else {
 				resulted(t, c, run, tt.want)
+				if tt.asleep {
+					continuedAsNew(t, c, started)
+				}
 				if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
 					t.Fatal(err)
 				}
@@ -392,6 +413,18 @@ func cancelled(t *testing.T, c client.Client, run client.WorkflowRun) {
 			case e.GetEventType() == enumspb.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED:
 				requested = true
 			case requested && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		for _, e := range history(t, c, run).GetEvents() {
+			if e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW {
 				return
 			}
 		}

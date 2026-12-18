@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -160,7 +161,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 				r.giveUp(ctx)
 				return nil
 			}
-			wait := asleepPerRun
+			wait := cmp.Or(r.op.asleep, asleepPerRun)
 			if retry {
 				wait = reletBackoff * time.Duration(r.relets)
 			}
