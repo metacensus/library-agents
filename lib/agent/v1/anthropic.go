@@ -162,10 +162,20 @@ func toTools(t *pb.Tools) ([]anthropic.ToolUnionParam, error) {
 		if err := json.Unmarshal([]byte(tool.GetInputSchema()), &schema); err != nil {
 			return nil, fmt.Errorf("tool %s: %w", tool.GetName(), err)
 		}
+		// Every other top-level keyword ($defs, additionalProperties,
+		// description, ...) travels as it was written. The SDK sets type itself.
+		var rest map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(tool.GetInputSchema()), &rest) // Unmarshal checked it
+		extra := map[string]any{}
+		for k, v := range rest {
+			if k != "type" && k != "properties" && k != "required" {
+				extra[k] = v
+			}
+		}
 		param := anthropic.ToolParam{
 			Name:        tool.GetName(),
 			Description: anthropic.String(tool.GetDescription()),
-			InputSchema: anthropic.ToolInputSchemaParam{Properties: schema.Properties, Required: schema.Required},
+			InputSchema: anthropic.ToolInputSchemaParam{Properties: schema.Properties, Required: schema.Required, ExtraFields: extra},
 		}
 		tools = append(tools, anthropic.ToolUnionParam{OfTool: &param})
 	}

@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/proto"
@@ -67,6 +69,84 @@ const everyRoleRequest = `{
 		"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]
 	}}]
 }`
+
+func TestToTools(t *testing.T) {
+	tests := []struct {
+		name    string
+		schema  string
+		want    string
+		wantErr bool
+	}{
+		{name: "error - a schema that is not JSON", schema: "{", wantErr: true},
+		{
+			name:   "success - properties and required alone",
+			schema: `{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}`,
+			want:   `{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}`,
+		},
+		{
+			name:   "success - $defs, $ref and additionalProperties arrive whole",
+			schema: `{"type":"object","properties":{"file":{"$ref":"#/$defs/file"}},"required":["file"],"additionalProperties":false,"$defs":{"file":{"type":"string"}}}`,
+			want:   `{"type":"object","properties":{"file":{"$ref":"#/$defs/file"}},"required":["file"],"additionalProperties":false,"$defs":{"file":{"type":"string"}}}`,
+		},
+		{
+			name:   "success - a top-level description arrives",
+			schema: `{"type":"object","description":"Where <a> & <b> go","properties":{"n":{"type":"integer"}}}`,
+			want:   `{"type":"object","description":"Where <a> & <b> go","properties":{"n":{"type":"integer"}}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := toTools(&pb.Tools{Tools: []*pb.Tool{{Name: "t", InputSchema: tt.schema}}})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("got error %v, want error %t", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			sent, err := json.Marshal(got[0].OfTool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotJSON, wantJSON any
+			if err := json.Unmarshal(sent, &gotJSON); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(tt.want), &wantJSON); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotJSON, wantJSON) {
+				t.Errorf("sent %s, want %s", sent, tt.want)
+			}
+		})
+	}
+}
+
+// What the library's own tools send does not change: properties, required,
+// then type, as the SDK wrote them before other keywords passed through.
+func TestToTools_ownToolsetsUnchanged(t *testing.T) {
+	offered := Def{Tools: []Toolset{Command, Filesystem}}.Offered()
+	got, err := toTools(offered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(offered.GetTools()) || len(got) == 0 {
+		t.Fatalf("got %d tools for %d offered", len(got), len(offered.GetTools()))
+	}
+	for i, tool := range offered.GetTools() {
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal([]byte(tool.GetInputSchema()), &schema); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := json.Marshal(anthropic.ToolInputSchemaParam{Properties: schema.Properties, Required: schema.Required})
+		sent, _ := json.Marshal(got[i].OfTool.InputSchema)
+		if !slices.Equal(sent, want) {
+			t.Errorf("%s: sent %s, want %s", tool.GetName(), sent, want)
+		}
+	}
+}
 
 // The SDK keeps its request config internal, so the client's options are
 // applied to one through reflection, as each request applies them.
