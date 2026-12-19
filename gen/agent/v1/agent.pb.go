@@ -798,9 +798,9 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x1a\n" +
 	"\bprovider\x18\x04 \x01(\tR\bprovider\"F\n" +
 	"\x0fCallModelOutput\x12'\n" +
-	"\x05reply\x18\x01 \x01(\v2\x11.agent.v1.MessageR\x05replyJ\x04\b\x02\x10\x03R\x04done2x\n" +
-	"\x06Agents\x12_\n" +
-	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"\x1d\x92\xc4\x03\x19\x12\x03\b\xd8\x04:\x12agent.v1.CallModel\x1a\r\x8a\xc4\x03\t\n" +
+	"\x05reply\x18\x01 \x01(\v2\x11.agent.v1.MessageR\x05replyJ\x04\b\x02\x10\x03R\x04done2|\n" +
+	"\x06Agents\x12c\n" +
+	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"!\x92\xc4\x03\x1d\x12\x03\b\xd8\x04*\x02\b\x1e:\x12agent.v1.CallModel\x1a\r\x8a\xc4\x03\t\n" +
 	"\aoperantB\x96\x01\n" +
 	"\fcom.agent.v1B\n" +
 	"AgentProtoP\x01Z9github.com/metacensus/library-agents/gen/agent/v1;agentv1\xa2\x02\x03AXX\xaa\x02\bAgent.V1\xca\x02\bAgent\\V1\xe2\x02\x14Agent\\V1\\GPBMetadata\xea\x02\tAgent::V1b\x06proto3"
