@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/anypb"
+
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
@@ -45,4 +47,30 @@ func ExampleDef() {
 	// Task: fix #7
 	// Done when: the tests pass <nil>
 	// run output send stop processes skill
+}
+
+// A rule that keeps writes under the Charter's working directory, tried
+// without an Operant.
+func ExampleGuard() {
+	rule := agent.Guard("write", func(s agent.Scope, a *agentv1.WorkingDirectory) error {
+		var cwd agentv1.WorkingDirectory
+		if !s.Load(agent.CwdKey, &cwd) {
+			return agent.Refuse("no working directory recorded")
+		}
+		if !strings.HasPrefix(a.GetPath(), cwd.GetPath()+"/") {
+			return agent.Refuse("write only under %s", cwd.GetPath())
+		}
+		return nil
+	})
+	held, _ := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	scope := agent.NewScope("author", "wf-1", nil, nil, agent.NewSession(nil, map[string]*anypb.Any{agent.CwdKey: held}))
+	for _, path := range []string{"/work/main.go", "/etc/passwd"} {
+		fmt.Println(agent.Check([]agent.Rule{rule}, scope, "write", &agentv1.WorkingDirectory{Path: path}) == nil)
+	}
+	err := agent.Check([]agent.Rule{rule}, scope, "write", &agentv1.WorkingDirectory{Path: "/etc/passwd"})
+	fmt.Println(strings.SplitN(err.Error(), " (", 2)[0])
+	// Output:
+	// true
+	// false
+	// write only under /work
 }
