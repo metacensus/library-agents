@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 // listEntries counts the entries under $p to depth $2 whose name matches $4,
@@ -44,7 +45,7 @@ func newList(args *pb.ListArgs) list {
 }
 
 func (l list) args() []string {
-	args := []string{strconv.FormatUint(uint64(l.depth), 10), strconv.Itoa(textCeiling + 1), cmp.Or(l.glob, "*")}
+	args := []string{strconv.FormatUint(uint64(l.depth), 10), strconv.Itoa(bound.TextCeiling + 1), cmp.Or(l.glob, "*")}
 	for i, dir := range pruned {
 		if i > 0 {
 			args = append(args, "-o")
@@ -61,12 +62,12 @@ func (l list) result(abs string, out []byte) (*pb.ListResult, error) {
 	if err != nil {
 		return nil, internal("list counted %q entries", count)
 	}
-	kept, cut := wholeLines(text)
+	kept, cut := bound.WholeLines(text)
 	status := []string{plural(total, "entry", "entries")}
 	if cut {
 		status = []string{
 			fmt.Sprintf("%d of %d entries", bytes.Count(kept, []byte("\n")), total),
-			fmt.Sprintf("cut at %d KiB", textCeiling>>10),
+			fmt.Sprintf("cut at %d KiB", bound.TextCeiling>>10),
 			l.narrower(abs),
 		}
 	}
@@ -74,7 +75,7 @@ func (l list) result(abs string, out []byte) (*pb.ListResult, error) {
 		status = append(status, "not entered: "+strings.Join(pruned, ", "))
 	}
 	return &pb.ListResult{
-		Output:    withStatus(strings.ToValidUTF8(string(kept), ""), status...),
+		Output:    bound.WithStatus(strings.ToValidUTF8(string(kept), ""), status...),
 		Path:      abs,
 		Entries:   uint32(total),
 		Truncated: cut,

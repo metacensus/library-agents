@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,6 +83,12 @@ func TestOperant_Record(t *testing.T) {
 		},
 		{
 			name:  "gate-failing-then-passing",
+			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			// make test fails over two pages, past the text ceiling.
+			name:  "gate-failing-paged",
 			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
 			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
@@ -209,12 +216,19 @@ func TestOperant_Record(t *testing.T) {
 				return nil, err
 			}
 			hold(ctx, 10*time.Second)
+		case scenario == "gate-failing-paged" && command == "make test" && first:
+			page := strings.Repeat("a", 8<<10) + "\n[5000 bytes elided]\n" + strings.Repeat("b", 100) + "\n" + `[running for 30s; next: output(process: "p1")]`
+			return &sandboxv1.RunResult{Process: "p1", Output: page, Cursor: 13292, Truncated: true, State: running}, nil
 		case scenario == "gate-failing-then-passing" && command == "make test" && first:
 			return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
 		}
 		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
 	})
 	sandboxv1.RegisterOutputActivity(tools, func(ctx context.Context, in *sandboxv1.OutputInput) (*sandboxv1.OutputResult, error) {
+		if activity.GetInfo(ctx).WorkflowExecution.ID == "gate-failing-paged" {
+			page := strings.Repeat("c", 30000) + "\n[exited 1 after 1m]"
+			return &sandboxv1.OutputResult{Output: page, Cursor: 43293, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
+		}
 		// Cut short of the activity's deadline, as the sidecar cuts it.
 		wait := min(time.Duration(in.GetArgs().GetWait())*time.Second, time.Until(activity.GetInfo(ctx).Deadline)-5*time.Second)
 		if count(activity.GetInfo(ctx).WorkflowExecution.ID+"/output") == 3 {

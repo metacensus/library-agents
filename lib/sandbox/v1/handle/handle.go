@@ -26,8 +26,13 @@ const TimeoutType = "Timeout"
 const outputWait = 600
 
 type Exit struct {
-	State  *execdv1.State
+	State *execdv1.State
+	// Output is every page, a line apart.
 	Output string
+	// Pages are each result's output, and Span the bytes of the process's
+	// output they were read over.
+	Pages []string
+	Span  int64
 }
 
 // Run runs command until it ends. Past timeout, counted once the Run activity
@@ -42,7 +47,7 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 	}
 	// Counted from Run's return, as recorded gates' Output and Stop were.
 	deadline := workflow.Now(ctx).Add(timeout)
-	exit, cursor := &Exit{State: r.GetState(), Output: r.GetOutput()}, r.GetCursor()
+	exit := &Exit{State: r.GetState(), Output: r.GetOutput(), Pages: []string{r.GetOutput()}, Span: r.GetCursor()}
 	for exit.State.GetStatus() == execdv1.Status_STATUS_RUNNING {
 		left := deadline.Sub(workflow.Now(ctx))
 		if left <= 0 {
@@ -55,12 +60,12 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("ran past its %v timeout, and was stopped", timeout), TimeoutType, nil)
 		}
 		wait := max(1, min(outputWait, uint32(left.Seconds())))
-		o, err := sandboxv1.Output(ctx, &sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: r.GetProcess(), Wait: wait}, Since: cursor},
+		o, err := sandboxv1.Output(ctx, &sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: r.GetProcess(), Wait: wait}, Since: exit.Span},
 			sandboxv1.NewOutputActivityOptions().WithTaskQueue(queue))
 		if err != nil {
 			return nil, err
 		}
-		exit.State, exit.Output, cursor = o.GetState(), exit.Output+"\n"+o.GetOutput(), o.GetCursor()
+		exit.State, exit.Output, exit.Pages, exit.Span = o.GetState(), exit.Output+"\n"+o.GetOutput(), append(exit.Pages, o.GetOutput()), o.GetCursor()
 	}
 	return exit, nil
 }

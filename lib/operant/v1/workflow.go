@@ -38,6 +38,7 @@ const (
 	reletChange   = "relet-sleeps-on-failure"
 	lostChange    = "hear-lease-lost"
 	oneShotChange = "one-shot-completes"
+	boundChange   = "gate-feedback-bounded"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	cutShort         = "Your sandbox closed and cut short what was running in it: "
@@ -62,6 +63,7 @@ type run[C, O proto.Message] struct {
 	oneShot     bool
 	reletSleeps bool
 	hearsLoss   bool
+	bounds      bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep workflow.CancelFunc
 	lost   error
@@ -117,6 +119,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
 	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
+	r.bounds = workflow.GetVersion(ctx, boundChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -543,7 +546,7 @@ func (r *run[C, O]) gates(ctx workflow.Context) ([]string, error) {
 		workflow.Go(ctx, func(ctx workflow.Context) {
 			defer wg.Done()
 			var err error
-			if feedback[i], err = g.run(ctx, r.charter, r.handle()); err != nil && failed == nil {
+			if feedback[i], err = g.run(ctx, r.charter, r.handle(), r.bounds); err != nil && failed == nil {
 				failed = err
 			}
 		})

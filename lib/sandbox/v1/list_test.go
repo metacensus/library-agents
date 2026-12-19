@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 func TestList_Args(t *testing.T) {
@@ -37,7 +38,7 @@ func TestList_Result(t *testing.T) {
 		name string
 		args *pb.ListArgs
 		// printed is what listEntries printed after the path; head cuts its
-		// text to textCeiling+1 bytes.
+		// text to bound.TextCeiling+1 bytes.
 		printed     string
 		want        *pb.ListResult
 		wantErrType string
@@ -77,13 +78,13 @@ func TestList_Result(t *testing.T) {
 		{
 			name:    "success - one level past the ceiling is cut whole, the total kept, and narrowed with glob",
 			args:    &pb.ListArgs{},
-			printed: "1000\x00" + strings.Repeat(entry, 1000)[:textCeiling+1],
+			printed: "1000\x00" + strings.Repeat(entry, 1000)[:bound.TextCeiling+1],
 			want:    listResult(strings.Repeat(entry, 819)+"[819 of 1000 entries; cut at 32 KiB; narrow with glob]", 1000, true),
 		},
 		{
 			name:    "success - levels past the ceiling name the call a level shallower, with the glob",
 			args:    &pb.ListArgs{Depth: 3, Glob: "*.go"},
-			printed: "1000\x00" + strings.Repeat(entry, 1000)[:textCeiling+1],
+			printed: "1000\x00" + strings.Repeat(entry, 1000)[:bound.TextCeiling+1],
 			want: listResult(strings.Repeat(entry, 819)+`[819 of 1000 entries; cut at 32 KiB; narrower: list(path: "/w/d", depth: 2, glob: "*.go"); `+
 				"not entered: .git, node_modules, .venv, __pycache__]", 1000, true),
 		},

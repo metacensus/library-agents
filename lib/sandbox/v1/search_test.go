@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 func TestSearch_Args(t *testing.T) {
@@ -40,7 +41,7 @@ func TestSearch_Result(t *testing.T) {
 		name string
 		args *pb.SearchArgs
 		// printed is what searchFiles printed after the path; head cuts the
-		// counts and the lines each to textCeiling+1 bytes.
+		// counts and the lines each to bound.TextCeiling+1 bytes.
 		printed     string
 		want        *pb.SearchResult
 		wantErrType string
@@ -74,15 +75,15 @@ func TestSearch_Result(t *testing.T) {
 		{
 			name:    "success - lines past the ceiling give counts per file, naming a search of the first",
 			args:    &pb.SearchArgs{Pattern: "x", Glob: "*.go", Literal: true, IgnoreCase: true, Context: 2},
-			printed: "1000\x002\x00999 /w/d/a.go\n1 /w/d/b.go\n\x00" + strings.Repeat(match, 1000)[:textCeiling+1],
+			printed: "1000\x002\x00999 /w/d/a.go\n1 /w/d/b.go\n\x00" + strings.Repeat(match, 1000)[:bound.TextCeiling+1],
 			want: searchResult("999 /w/d/a.go\n1 /w/d/b.go\n"+`[1000 matches in 2 files under /w/d; counts per file in place of lines past 32 KiB; `+
 				`narrower: search(pattern: "x", path: "/w/d/a.go", literal: true, ignore_case: true, context: 2)]`, 1000, 2, true),
 		},
 		{
 			name: "success - counts past the ceiling are cut whole too",
 			args: &pb.SearchArgs{Pattern: "x"},
-			printed: "2000\x002000\x00" + strings.Repeat("1 /w/d/"+strings.Repeat("f", 32)+"\n", 2000)[:textCeiling+1] + "\x00" +
-				strings.Repeat(match, 2000)[:textCeiling+1],
+			printed: "2000\x002000\x00" + strings.Repeat("1 /w/d/"+strings.Repeat("f", 32)+"\n", 2000)[:bound.TextCeiling+1] + "\x00" +
+				strings.Repeat(match, 2000)[:bound.TextCeiling+1],
 			want: searchResult(strings.Repeat("1 /w/d/"+strings.Repeat("f", 32)+"\n", 819)+`[2000 matches in 2000 files under /w/d; `+
 				`counts per file in place of lines past 32 KiB; cut at 32 KiB; narrower: search(pattern: "x", path: "/w/d/`+strings.Repeat("f", 32)+`")]`,
 				2000, 2000, true),
@@ -90,7 +91,7 @@ func TestSearch_Result(t *testing.T) {
 		{
 			name:    "success - one file's lines past the ceiling ask for a narrower pattern",
 			args:    &pb.SearchArgs{Pattern: "x"},
-			printed: "1000\x001\x001000 /w/d/a.go\n\x00" + strings.Repeat(match, 1000)[:textCeiling+1],
+			printed: "1000\x001\x001000 /w/d/a.go\n\x00" + strings.Repeat(match, 1000)[:bound.TextCeiling+1],
 			want:    searchResult("1000 /w/d/a.go\n[1000 matches in 1 file under /w/d; counts per file in place of lines past 32 KiB; narrow the pattern]", 1000, 1, true),
 		},
 	}

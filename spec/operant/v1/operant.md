@@ -125,11 +125,12 @@ quit(reason: string) -> {}
 ## Skill tool
 
 ```
-skill(name: string, file?: Path) -> {output: string}
+skill(name: string, file?: Path, offset?: int) -> {output: string}
 ```
 
 - Its description lists each skill's name and description; `name` is an enum of them
 - `file`: relative to the skill's `SKILL.md`, which is the default; a path leaving the skill is refused
+- `offset`: the first line, from 1. A file within 32 KiB, read from its first line, comes back as it is; otherwise the output is its whole lines from `offset` within 32 KiB, under a status line as `read`'s
 - A link to a skill the definition lacks, such as `../sdlc/SKILL.md`, answers "not among your skills"
 
 ## Conventions
@@ -142,6 +143,7 @@ skill(name: string, file?: Path) -> {output: string}
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
 - The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than it, so a consumer deploys this library first, and sets `OneShot` only in a later deploy
+- Each run reads the `gate-feedback-bounded` version once, at its start: from it, a failed gate's feedback keeps the head and tail of its output across every page, elided as a command's result is; a run started before it deployed feeds back every page whole
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions

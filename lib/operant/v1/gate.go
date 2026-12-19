@@ -13,6 +13,7 @@ import (
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -40,7 +41,7 @@ func (g Gate[C]) render(charter C) (string, error) {
 
 // run runs the gate until its command ends, and answers its failure as
 // feedback for the Agent: "" when it passes.
-func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) (string, error) {
+func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle, bounded bool) (string, error) {
 	command, err := g.render(charter)
 	if err != nil {
 		return feedback(g.name, err.Error()), nil
@@ -55,6 +56,9 @@ func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle)
 	}
 	if exit.State.GetStatus() == execdv1.Status_STATUS_EXITED && exit.State.GetExit() == 0 {
 		return "", nil
+	}
+	if bounded {
+		return feedback(g.name, bound.Elide(exit.Pages, exit.Span)), nil
 	}
 	return feedback(g.name, exit.Output), nil
 }

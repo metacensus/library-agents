@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/activity"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 const (
@@ -152,15 +153,15 @@ func (e edit) apply(abs string, text []byte) (*pb.EditResult, []byte, error) {
 	}
 	after := bytes.ReplaceAll(text, e.old, e.new)
 	full := e.diff(abs, text, after, at)
-	diff, cut := wholeLines(full)
+	diff, cut := bound.WholeLines(full)
 	status := []string{fmt.Sprintf("%d replaced", len(at))}
 	if cut {
-		status = append(status, fmt.Sprintf("diff cut at %d KiB", textCeiling>>10))
+		status = append(status, fmt.Sprintf("diff cut at %d KiB", bound.TextCeiling>>10))
 		if line := hiddenLine(full, len(diff)); line > 0 {
 			status = append(status, read{}.next(abs, uint64(line)))
 		}
 	}
-	return &pb.EditResult{Output: withStatus(string(diff), status...), Path: abs, Replaced: uint32(len(at))}, after, nil
+	return &pb.EditResult{Output: bound.WithStatus(string(diff), status...), Path: abs, Replaced: uint32(len(at))}, after, nil
 }
 
 // occurrences are the offsets of old in text, each found past the last.
@@ -221,8 +222,8 @@ func lineList(text []byte, at []int) string {
 		return "line " + lines[0]
 	}
 	list := strings.Join(lines, ", ")
-	if len(list) > textCeiling {
-		list = list[:strings.LastIndex(list[:textCeiling], ", ")] + ", …"
+	if len(list) > bound.TextCeiling {
+		list = list[:strings.LastIndex(list[:bound.TextCeiling], ", ")] + ", …"
 	}
 	return "lines " + list
 }
