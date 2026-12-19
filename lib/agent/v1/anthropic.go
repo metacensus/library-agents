@@ -13,6 +13,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"go.temporal.io/sdk/temporal"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -155,29 +156,21 @@ func toMessages(c *pb.Context) ([]anthropic.TextBlockParam, []anthropic.MessageP
 func toTools(t *pb.Tools) ([]anthropic.ToolUnionParam, error) {
 	var tools []anthropic.ToolUnionParam
 	for _, tool := range t.GetTools() {
-		var schema struct {
-			Properties map[string]any `json:"properties"`
-			Required   []string       `json:"required"`
-		}
+		var schema map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(tool.GetInputSchema()), &schema); err != nil {
 			return nil, fmt.Errorf("tool %s: %w", tool.GetName(), err)
 		}
-		// Every other top-level keyword ($defs, additionalProperties,
-		// description, ...) travels as it was written. The SDK sets type itself.
-		var rest map[string]json.RawMessage
-		_ = json.Unmarshal([]byte(tool.GetInputSchema()), &rest) // Unmarshal checked it
-		extra := map[string]any{}
-		for k, v := range rest {
-			if k != "type" && k != "properties" && k != "required" {
-				extra[k] = v
+		for _, keyword := range []string{"oneOf", "anyOf", "allOf"} {
+			if _, ok := schema[keyword]; ok {
+				return nil, fmt.Errorf("tool %s: the API refuses a top-level %s", tool.GetName(), keyword)
 			}
 		}
-		param := anthropic.ToolParam{
+		schema["type"] = json.RawMessage(`"object"`)
+		tools = append(tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
 			Name:        tool.GetName(),
 			Description: anthropic.String(tool.GetDescription()),
-			InputSchema: anthropic.ToolInputSchemaParam{Properties: schema.Properties, Required: schema.Required, ExtraFields: extra},
-		}
-		tools = append(tools, anthropic.ToolUnionParam{OfTool: &param})
+			InputSchema: param.Override[anthropic.ToolInputSchemaParam](schema),
+		}})
 	}
 	return tools, nil
 }
