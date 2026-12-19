@@ -16,6 +16,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/operant/v1/internal/loop"
 )
 
@@ -39,6 +40,8 @@ const (
 	lostChange    = "hear-lease-lost"
 	oneShotChange = "one-shot-completes"
 	boundChange   = "gate-feedback-bounded"
+	// toolsetsChange names the version and the marker each Request's toolsets share.
+	toolsetsChange = "toolsets"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	cutShort         = "Your sandbox closed and cut short what was running in it: "
@@ -64,6 +67,8 @@ type run[C, O proto.Message] struct {
 	reletSleeps bool
 	hearsLoss   bool
 	bounds      bool
+	// namesToolsets sends the Def's toolset names with each Request.
+	namesToolsets bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep workflow.CancelFunc
 	lost   error
@@ -120,6 +125,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
 	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 	r.bounds = workflow.GetVersion(ctx, boundChange, workflow.DefaultVersion, 1) == 1
+	r.namesToolsets = workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -472,9 +478,15 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 		}
 	}
 	deadline := workflow.Now(ctx).Add(leaseWait)
-	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", &sandboxv1.RequestInput{
-		Requester: r.me, TypeName: r.op.Agent.Sandbox,
-	})
+	request := &sandboxv1.RequestInput{Requester: r.me, TypeName: r.op.Agent.Sandbox}
+	if r.namesToolsets {
+		// An older worker cannot replay this marker (spec Conventions).
+		same := func(a, b any) bool { return slices.Equal(a.([]string), b.([]string)) }
+		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return toolsetNames(r.op.Agent) }, same).Get(&request.Toolsets); err != nil {
+			return err
+		}
+	}
+	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", request)
 	if err != nil {
 		return err
 	}
@@ -497,6 +509,14 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 		}
 	}
 	return nil
+}
+
+func toolsetNames(def agent.Def) []string {
+	names := make([]string, len(def.Tools))
+	for i, set := range def.Tools {
+		names[i] = set.Name
+	}
+	return names
 }
 
 // work runs the Agent's turns until it stops, or continues as new past the

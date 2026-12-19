@@ -23,7 +23,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART`, `_SIDECAR_IMAGE` and `_TOOLSETS` among them; a dashed type name reads its keys with `-` as `_`.
   - A type's name must be a valid label value: at most 63 characters of `[A-Za-z0-9._-]`, alphanumeric at each end. A worker refuses any other name at startup.
   - The sandboxes worker rolls forward only.
     - A sandbox carries `agents.metacensus.org/sandbox-type` only if it started after every sandboxes worker runs a version that sets it.
@@ -66,7 +66,7 @@ An Operant's definition takes the handle at two points:
 - `Prepare` runs on each new sandbox, before the Agent's first turn on it.
 - `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
 
-The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A [`OneShot`](spec/operant/v1/operant.md#conventions) Operant instead completes once its Result is set, and always ends. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's Session clears, its working directory and process cursors with it, and its next input says the sandbox is new. A new sandbox denied as leased, closed or failing to start, granted no lease in time, or failing `Prepare` is released, and the Operant sleeps with its Result until the next Message, which reads the Agent the failure and tries again; one assigned too late, or denied as not sealed or a type not served, fails the Operant. A Sandbox cancelled while leased tells its holders before its pods go. A lease lost that way, or to a renewal unanswered or undeliverable, never fails the Operant: it cancels what it was running there, answers the Agent's interrupted calls, and sleeps with its Result until the next Message leases a new sandbox and tells the Agent what was cut short. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A [`OneShot`](spec/operant/v1/operant.md#conventions) Operant instead completes once its Result is set, and always ends. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's Session clears, its working directory and process cursors with it, and its next input says the sandbox is new. A new sandbox denied as leased, closed or failing to start, granted no lease in time, or failing `Prepare` is released, and the Operant sleeps with its Result until the next Message, which reads the Agent the failure and tries again; one assigned too late, or denied as not sealed, a type not served or a toolset not served, fails the Operant. A Sandbox cancelled while leased tells its holders before its pods go. A lease lost that way, or to a renewal unanswered or undeliverable, never fails the Operant: it cancels what it was running there, answers the Agent's interrupted calls, and sleeps with its Result until the next Message leases a new sandbox and tells the Agent what was cut short. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
 
 An Operant denied a sandbox in a way it does not sleep through fails with a non-retryable `ApplicationError` of type `operant.LeaseDeniedType`, its message the sandbox's reason and its details an `operant.LeaseDenied`, whose `Cause` is a [`sandboxv1.DenyCause`](proto/README.md#sandbox-v1-denycause). A worker reads it from the Operant's failure, falling back to the message when the sandbox sent no cause:
 
@@ -80,10 +80,6 @@ if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr
 	}
 }
 ```
-
-An Operant built before a deny's cause or `sandbox_id` cannot decode a deny that carries them, and fails denied with an empty reason. So such a release deploys in order: consumers bump the library keeping any match on the message, then the sandboxes worker deploys, then consumers match on the cause. A worker rolls back no further than the release that added `sandbox_id`: an older one decodes no deny carrying it, and no `Resume` holding `held`.
-
-Once an operant worker at v0.2.6 or later has run, it rolls back no further than v0.2.6: an older one cannot replay a first run that got its first lease there, one-shot or not. The release that added `agent.Session` raises that floor to itself, since an older worker decodes no `Resume` holding `session`. It in turn decodes no `Resume` holding `cwd` or `cursors`, which an older worker records, so every running Operant finishes, or is closed, before the operant worker upgrades to it.
 
 ## Writing a Toolset
 
@@ -116,7 +112,9 @@ A Def offers it beside the library's: `Tools: []agent.Toolset{agent.Command, age
 fx.New(workers.Module, sidecar.Module, fx.Invoke(count.RegisterActivities)).Run()
 ```
 
-A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names the image built from that worker.
+A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names the image built from that worker, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,count`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
+
+An Operant names its Def's toolsets each time it asks for a sandbox. One its type does not list is denied with cause `DENY_CAUSE_TOOLSET_NOT_SERVED` and the message `toolset not served: <name>`. The list is trusted: a toolset listed but missing from the image fails at its first call.
 
 ## What an image promises
 
@@ -136,6 +134,26 @@ A semver tag is the module's release, and publishes the four images at that vers
 - Each image's provenance is signed by the run that pushed it: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
 - A HIGH or CRITICAL finding with a fix on the content tag is fixed by editing `lib/sandbox/v1/Dockerfile`, which mints a new content tag. One on the `sandbox-base` of the newest release, or of a newer prerelease, is fixed by the daily rebuild, which pushes that tag's Dockerfile, built cold and scanned clean, as `<tag>-<YYYYMMDD>` and opens an issue here naming its digest; a cold build still dirty opens an issue instead, to edit the Dockerfile and cut a release.
 - The rebuild covers a newer prerelease as well as the newest release because consumers pin either one.
+
+## Upgrading
+
+A worker decodes no message that holds a field it lacks, and replays no marker it does not know, so some releases set a deploy order and a rollback floor.
+
+**Deploy order**
+
+1. From before v0.2.4, through one of v0.2.4 to v0.2.10: consumers bump the library keeping any match on a deny's message, then the sandboxes worker deploys, then consumers match on the cause. An Operant built before a deny's `cause` or `sandbox_id` cannot decode a deny that carries them, and fails denied with an empty reason.
+2. To the release that adds `SANDBOX_TYPE_<NAME>_TOOLSETS` and `agent.Session`: the sandboxes worker first, on every replica; then the operant worker, once every running Operant has finished or been closed.
+   - An older sandboxes worker drops a Request that names toolsets: its Operant fails with `SandboxLeaseTimeout`, and the orchestrator sticks on `TMPRL1100` once that worker does upgrade.
+   - The new operant worker decodes no `Resume` holding `cwd` or `cursors`, which an older one records.
+   - The new deny cause answers only an Operant that names toolsets, so no consumer upgrades ahead of it.
+
+**Rollback**
+
+- The sandboxes worker does not roll back below the release that adds toolsets: it records every type's, so an older one sticks the orchestrator on `TMPRL1100` and fails the sandboxes it started, whether or not any Request named toolsets.
+- The operant worker, once one at the release named here or later has run, rolls back no further than:
+  - v0.2.4, below which it decodes no deny carrying `sandbox_id`, and no `Resume` holding `held`.
+  - v0.2.6, below which it cannot replay a first run that got its first lease there, one-shot or not.
+  - the release that adds `agent.Session` and toolsets, below which it decodes no `Resume` holding `session`, and cannot replay a run that named its toolsets.
 
 ## Threat model
 

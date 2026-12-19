@@ -56,14 +56,15 @@ type sandboxType struct {
 	chart        string
 	image        string
 	sidecarImage string
+	toolsets     []string
 }
 
 func (t sandboxType) spec() *pb.TypeSpec {
-	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage}
+	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage, Toolsets: t.toolsets}
 }
 
 func typeOf(spec *pb.TypeSpec) sandboxType {
-	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage()}
+	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage(), toolsets: spec.GetToolsets()}
 }
 
 var chartSpecs = map[string]map[string]any{
@@ -72,9 +73,12 @@ var chartSpecs = map[string]map[string]any{
 	sealedChart:  {"execdPort": podExecdPort},
 }
 
+// defaultToolsets are what the library's sidecar serves.
+var defaultToolsets = []string{"command", "filesystem"}
+
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: BaseImage},
-	"microvm":   {chart: "microvm", image: BaseImage},
+	defaultType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
+	"microvm":   {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {

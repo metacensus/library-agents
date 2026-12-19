@@ -1,10 +1,11 @@
 package sandbox
 
 import (
-	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
@@ -53,6 +54,16 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `"other"`,
 		},
 		{
+			name:    "error - an empty toolset name",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "my-type", "SANDBOX_TYPE_MY_TYPE_IMAGE": "app:1", "SANDBOX_TYPE_MY_TYPE_TOOLSETS": "command,"},
+			wantErr: "SANDBOX_TYPE_MY_TYPE_TOOLSETS: a toolset has no name",
+		},
+		{
+			name:    "error - a toolset name no Def offers",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "app", "SANDBOX_TYPE_APP_IMAGE": "app:1", "SANDBOX_TYPE_APP_TOOLSETS": "Count_2"},
+			wantErr: `SANDBOX_TYPE_APP_TOOLSETS: toolset "Count_2" is not named`,
+		},
+		{
 			name:    "error - two names on one key",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TYPES": "my-type,my_type", "SANDBOX_TYPE_MY_TYPE_IMAGE": "app:1"},
 			wantErr: `"my-type" and "my_type" both read SANDBOX_TYPE_MY_TYPE_*`,
@@ -89,9 +100,24 @@ func TestNewWorkflows(t *testing.T) {
 			wantTypes: map[string]sandboxType{
 				"container": builtinTypes["container"],
 				"microvm":   builtinTypes["microvm"],
-				"app":       {chart: "sandbox", image: "app:1", sidecarImage: "app-sidecar:1"},
-				"vm":        {chart: "microvm", image: "vm:1"},
-				"my-sealed": {chart: "sealed", image: "sealed:1"},
+				"app":       {chart: "sandbox", image: "app:1", sidecarImage: "app-sidecar:1", toolsets: defaultToolsets},
+				"vm":        {chart: "microvm", image: "vm:1", toolsets: defaultToolsets},
+				"my-sealed": {chart: "sealed", image: "sealed:1", toolsets: defaultToolsets},
+			},
+		},
+		{
+			name: "success - SANDBOX_TYPE_<NAME>_TOOLSETS lists a configured type's toolsets, and a built-in's stay the default",
+			env: map[string]string{
+				"SANDBOX_SIDECAR_IMAGE":           "sidecar:1",
+				"SANDBOX_TYPES":                   "container,my-app",
+				"SANDBOX_TYPE_CONTAINER_TOOLSETS": "count",
+				"SANDBOX_TYPE_MY_APP_IMAGE":       "app:1",
+				"SANDBOX_TYPE_MY_APP_TOOLSETS":    "command, count",
+			},
+			wantPods: Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns"},
+			wantTypes: map[string]sandboxType{
+				"container": {chart: "sandbox", image: BaseImage, toolsets: []string{agent.Command.Name, agent.Filesystem.Name}},
+				"my-app":    {chart: "sandbox", image: "app:1", toolsets: []string{"command", "count"}},
 			},
 		},
 	}
@@ -113,7 +139,7 @@ func TestNewWorkflows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.pods != tt.wantPods || !maps.Equal(got.types, tt.wantTypes) {
+			if got.pods != tt.wantPods || !reflect.DeepEqual(got.types, tt.wantTypes) {
 				t.Errorf("got %+v serving %v, want %+v serving %v", got.pods, got.types, tt.wantPods, tt.wantTypes)
 			}
 		})

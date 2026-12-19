@@ -1619,7 +1619,7 @@ go_name: Requester</pre></td>
 
 <pre>
 Request asks for a new sandbox, denied when the worker does not list its
-type.
+type, or the type does not serve a toolset it names.
 </pre>
 
 **Input:** [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
@@ -1642,6 +1642,14 @@ go_name: Kind</pre></td>
 <td><pre>
 json_name: requester
 go_name: Requester</pre></td>
+</tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+toolsets names those the requester offers; empty is unchecked.<br>
+
+json_name: toolsets
+go_name: Toolsets</pre></td>
 </tr><tr>
 <td>type_name</td>
 <td>string</td>
@@ -1773,6 +1781,11 @@ The sandboxes worker serves no such type.
 </tr><tr>
 <td>DENY_CAUSE_LEASED</td>
 <td></td>
+</tr><tr>
+<td>DENY_CAUSE_TOOLSET_NOT_SERVED</td>
+<td><pre>
+The type lacks a toolset the Request names.
+</pre></td>
 </tr>
 </table>
 
@@ -2588,6 +2601,14 @@ go_name: Kind</pre></td>
 json_name: requester
 go_name: Requester</pre></td>
 </tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+toolsets names those the requester offers; empty is unchecked.<br>
+
+json_name: toolsets
+go_name: Toolsets</pre></td>
+</tr><tr>
 <td>type_name</td>
 <td>string</td>
 <td><pre>
@@ -3169,7 +3190,8 @@ go_name: State</pre></td>
 ### sandbox.v1.TypeSpec
 
 <pre>
-TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's.
+TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's;
+toolsets names those the sidecar serves.
 </pre>
 
 <table>
@@ -3196,6 +3218,12 @@ go_name: Image</pre></td>
 <td><pre>
 json_name: sidecarImage
 go_name: SidecarImage</pre></td>
+</tr><tr>
+<td>toolsets</td>
+<td>string</td>
+<td><pre>
+json_name: toolsets
+go_name: Toolsets</pre></td>
 </tr>
 </table>
 

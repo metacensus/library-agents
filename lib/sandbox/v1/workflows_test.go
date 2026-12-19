@@ -66,9 +66,12 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 		ungated      bool
 		specless     bool
 		unmoved      bool
+		unchecked    bool
 		gone         string
+		toolsets     []string
 		wantStarted  string
 		wantAssigned int
+		wantDenied   string // type not served when empty
 	}{
 		{name: "success - an untyped request starts a container and assigns it", types: containers, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a read/write request starts a read/write sandbox", kind: pb.Kind_KIND_READ_WRITE, types: containers, wantStarted: pb.ReadWriteSandboxWorkflowName, wantAssigned: requestsPerRun},
@@ -79,6 +82,11 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 		{name: "success - a run that served before the spec starts a sandbox by name alone", specless: true, typ: "app", types: apps, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a run that served before the spec denies an unlisted type", specless: true, typ: "app", types: containers},
 		{name: "success - an untyped request is denied where containers are unlisted", types: microVMs},
+		{name: "success - a request whose toolsets its type serves starts a sandbox", types: containers, toolsets: []string{"filesystem", "command"}, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
+		{name: "success - a request naming a toolset its type lacks is denied by that name, and starts nothing", types: containers, toolsets: []string{"command", "count"}, wantDenied: "toolset not served: count"},
+		{name: "success - an unlisted type is denied before its toolsets", typ: "microvm", types: containers, toolsets: []string{"count"}},
+		{name: "success - a run that served before the spec checks no toolsets", specless: true, types: containers, toolsets: []string{"count"}, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
+		{name: "success - a run that answered a naming request before toolsets checks none", unchecked: true, types: containers, toolsets: []string{"count"}, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a run that served before the gate starts a container, listed or not", ungated: true, types: microVMs, wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun},
 		{name: "success - a run that served before the gate denies a microVM, listed or not", ungated: true, typ: "microvm", types: microVMs},
 		{name: "success - a requester gone leaves the orchestrator serving", types: containers, gone: "agent-0", wantStarted: pb.SandboxWorkflowName, wantAssigned: requestsPerRun - 1},
@@ -93,6 +101,15 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			}
 			if tt.specless {
 				env.OnGetVersion(specChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.toolsets == nil {
+				env.OnGetVersion(toolsetsChange, workflow.DefaultVersion, 1).Return(func(string, workflow.Version, workflow.Version) workflow.Version {
+					t.Error("a Request naming no toolsets read the version, leaving a run begun before it unchecked")
+					return 1
+				}).Maybe()
+			}
+			if tt.unchecked {
+				env.OnGetVersion(toolsetsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			assign, denial := pb.SandboxAssignSignalName, pb.SandboxLeaseDenySignalName
 			if tt.unmoved {
@@ -129,10 +146,14 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 					return nil
 				}).Maybe()
 			denied := 0
+			wantDeny := &pb.SandboxLeaseDenyInput{Cause: pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Reason: "type not served"}
+			if tt.wantDenied != "" {
+				wantDeny = &pb.SandboxLeaseDenyInput{Cause: pb.DenyCause_DENY_CAUSE_TOOLSET_NOT_SERVED, Reason: tt.wantDenied}
+			}
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", denial, mock.Anything).
 				Return(func(_, _, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED || in.GetSandboxId() != "" {
-						t.Errorf("denied %v, want it type not served, naming no sandbox", in)
+					if in := arg.(*pb.SandboxLeaseDenyInput); !proto.Equal(in, wantDeny) {
+						t.Errorf("denied %v, want %v", in, wantDeny)
 					}
 					denied++
 					return nil
@@ -142,7 +163,7 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 			// channel its own main loop drains.
 			var send func(i int)
 			send = func(i int) {
-				env.SignalWorkflow(pb.RequestSignalName, &pb.RequestInput{Requester: identity(fmt.Sprintf("agent-%d", i)), Kind: tt.kind, TypeName: tt.typ})
+				env.SignalWorkflow(pb.RequestSignalName, &pb.RequestInput{Requester: identity(fmt.Sprintf("agent-%d", i)), Kind: tt.kind, TypeName: tt.typ, Toolsets: tt.toolsets})
 				if i+1 < requestsPerRun {
 					env.RegisterDelayedCallback(func() { send(i + 1) }, time.Second)
 				}
@@ -169,6 +190,46 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A redeploy that adds a toolset to a type reaches the requests after it alone.
+func TestSandboxOrchestratorWorkflow_Execute_redeployChangesToolsets(t *testing.T) {
+	types := map[string]sandboxType{"app": {chart: defaultChart, image: "app:1", toolsets: defaultToolsets}}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	client := pb.NewTestSandboxesClient(env, Workflows{types: types}, nil)
+	started, denied := 0, 0
+	env.OnWorkflow(pb.SandboxWorkflowName, mock.Anything, mock.Anything).
+		Return(func(_ workflow.Context, in *pb.SandboxInput) error {
+			if got := in.GetSpec().GetToolsets(); !slices.Equal(got, []string{"count"}) {
+				t.Errorf("sandbox started serving %v, want count", got)
+			}
+			started++
+			return nil
+		})
+	env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", pb.SandboxAssignSignalName, mock.Anything).Return(nil)
+	env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", pb.SandboxLeaseDenySignalName, mock.Anything).
+		Return(func(_, _, _, _ string, _ any) error { denied++; return nil })
+
+	const redeploy = requestsPerRun / 2
+	var send func(i int)
+	send = func(i int) {
+		if i == redeploy {
+			types["app"] = sandboxType{chart: defaultChart, image: "app:1", toolsets: []string{"count"}}
+		}
+		env.SignalWorkflow(pb.RequestSignalName, &pb.RequestInput{Requester: identity(fmt.Sprintf("agent-%d", i)), TypeName: "app", Toolsets: []string{"count"}})
+		if i+1 < requestsPerRun {
+			env.RegisterDelayedCallback(func() { send(i + 1) }, time.Second)
+		}
+	}
+	env.RegisterDelayedCallback(func() { send(0) }, 0)
+
+	var can *workflow.ContinueAsNewError
+	if err := client.SandboxOrchestrator(context.Background()); !errors.As(err, &can) {
+		t.Fatalf("want continue-as-new, got %v", err)
+	}
+	if denied != redeploy || started != requestsPerRun-redeploy {
+		t.Errorf("denied %d and started %d, want %d and %d", denied, started, redeploy, requestsPerRun-redeploy)
 	}
 }
 

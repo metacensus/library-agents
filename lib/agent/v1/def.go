@@ -5,13 +5,13 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"text/template"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 )
 
 type Def struct {
@@ -44,8 +44,6 @@ func (p Prompt) Render(charter proto.Message) (string, error) {
 	return out.String(), nil
 }
 
-var toolsetName = regexp.MustCompile(`^[a-z0-9-]+$`)
-
 func (d Def) Validate() error {
 	if d.Provider == "" {
 		return errors.New("agent: no provider")
@@ -64,14 +62,10 @@ func (d Def) Validate() error {
 	}
 	sets, tools := map[string]bool{}, map[string]bool{}
 	for _, set := range d.Tools {
-		switch {
-		case set.Name == "":
-			return errors.New("agent: a toolset has no name")
-		case !toolsetName.MatchString(set.Name):
-			return fmt.Errorf("agent: toolset %q is not named in lower case, digits and -", set.Name)
-		case set.Name == CwdKey:
-			return fmt.Errorf("agent: toolset %s is named for the Session key every toolset shares", set.Name)
-		case sets[set.Name]:
+		if err := toolset.CheckName(set.Name); err != nil {
+			return fmt.Errorf("agent: %w", err)
+		}
+		if sets[set.Name] {
 			return fmt.Errorf("agent: toolset %s listed twice", set.Name)
 		}
 		sets[set.Name] = true
