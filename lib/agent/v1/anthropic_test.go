@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +70,107 @@ const everyRoleRequest = `{
 	}}]
 }`
 
+// sentSchema is what the API receives as a tool's input_schema.
+func sentSchema(t *testing.T, schema string) (map[string]json.RawMessage, []byte, error) {
+	t.Helper()
+	tools, err := toTools(&pb.Tools{Tools: []*pb.Tool{{Name: "t", InputSchema: schema}}})
+	if err != nil {
+		return nil, nil, err
+	}
+	sent, err := json.Marshal(tools[0].OfTool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(sent, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got, sent, nil
+}
+
+// assertSchemaSent holds that every top-level keyword of schema arrives as raw
+// JSON, with type "object" added where the schema had none.
+func assertSchemaSent(t *testing.T, schema string) {
+	t.Helper()
+	got, _, err := sentSchema(t, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(schema), &want); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := want["type"]; !ok {
+		want["type"] = json.RawMessage(`"object"`)
+	}
+	if len(got) != len(want) {
+		t.Errorf("sent %d keywords, want %d", len(got), len(want))
+	}
+	for k, w := range want {
+		var g, wc bytes.Buffer
+		if err := json.Compact(&g, got[k]); err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
+		_ = json.Compact(&wc, w)
+		if g.String() != wc.String() {
+			t.Errorf("%s: sent %s, want %s", k, g.String(), wc.String())
+		}
+	}
+}
+
+func TestToTools(t *testing.T) {
+	tests := []struct {
+		name    string
+		schema  string
+		wantErr string
+	}{
+		{name: "error - input that is not JSON", schema: "{", wantErr: "tool t"},
+		{name: "error - a top-level oneOf", schema: `{"type":"object","oneOf":[{"required":["a"]}]}`, wantErr: "top-level oneOf"},
+		{name: "error - a top-level anyOf", schema: `{"type":"object","anyOf":[{"required":["a"]}]}`, wantErr: "top-level anyOf"},
+		{name: "error - a top-level allOf", schema: `{"type":"object","allOf":[{"required":["a"]}]}`, wantErr: "top-level allOf"},
+		{name: "success - properties and required", schema: `{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}`},
+		{name: "success - $defs, $ref and additionalProperties", schema: `{"type":"object","properties":{"file":{"$ref":"#/$defs/file"}},"required":["file"],"additionalProperties":false,"$defs":{"file":{"type":"string"}}}`},
+		{name: "success - a top-level description", schema: `{"type":"object","description":"Where files go","properties":{"n":{"type":"integer"}}}`},
+		{name: "success - an integer above 2^53 in properties", schema: `{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}}}`},
+		{name: "success - a schema with no type", schema: `{"properties":{"a":{"type":"string"}}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.wantErr != "" {
+				_, _, err := sentSchema(t, tt.schema)
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("got error %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			assertSchemaSent(t, tt.schema)
+		})
+	}
+}
+
+func TestToTools_stableBytes(t *testing.T) {
+	schema := `{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false,"description":"d","$defs":{"x":{"type":"string"}},"title":"T"}`
+	_, first, err := sentSchema(t, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		if _, sent, _ := sentSchema(t, schema); !bytes.Equal(sent, first) {
+			t.Fatalf("sent %s, then %s", first, sent)
+		}
+	}
+}
+
+func TestToTools_ownToolsets(t *testing.T) {
+	offered := Def{Tools: []Toolset{Command, Filesystem}}.Offered().GetTools()
+	if len(offered) == 0 {
+		t.Fatal("no tools offered")
+	}
+	for _, tool := range offered {
+		t.Run(tool.GetName(), func(t *testing.T) { assertSchemaSent(t, tool.GetInputSchema()) })
+	}
+}
+
 // The SDK keeps its request config internal, so the client's options are
 // applied to one through reflection, as each request applies them.
 func TestNewAnthropic(t *testing.T) {
@@ -116,6 +219,11 @@ func TestAnthropic_CallModel(t *testing.T) {
 		{
 			name:    "error - a tool schema that is not JSON",
 			req:     &pb.CallModelInput{Tools: &pb.Tools{Tools: []*pb.Tool{{Name: "run", InputSchema: "{"}}}},
+			wantErr: "BadTools",
+		},
+		{
+			name:    "error - a tool schema with a top-level oneOf",
+			req:     &pb.CallModelInput{Tools: &pb.Tools{Tools: []*pb.Tool{{Name: "run", InputSchema: `{"oneOf":[]}`}}}},
 			wantErr: "BadTools",
 		},
 		{
