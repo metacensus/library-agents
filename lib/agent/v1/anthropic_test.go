@@ -122,7 +122,7 @@ func TestToTools(t *testing.T) {
 }
 
 // What the library's own tools send does not change: properties, required,
-// then type, as the SDK wrote them before other keywords passed through.
+// then type, in the SDK's order.
 func TestToTools_ownToolsetsUnchanged(t *testing.T) {
 	offered := Def{Tools: []Toolset{Command, Filesystem}}.Offered()
 	got, err := toTools(offered)
