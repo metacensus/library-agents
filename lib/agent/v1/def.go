@@ -1,10 +1,11 @@
 // Package agent is an Operant's Agent: its definition and the model it calls.
-// Def, Toolset and Skill are pinned by spec/operant/v1/operant.md.
+// Def, Tool, Toolset, Session and Skill are pinned by spec/operant/v1/operant.md.
 package agent
 
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -43,6 +44,8 @@ func (p Prompt) Render(charter proto.Message) (string, error) {
 	return out.String(), nil
 }
 
+var toolsetName = regexp.MustCompile(`^[a-z0-9-]+$`)
+
 func (d Def) Validate() error {
 	if d.Provider == "" {
 		return errors.New("agent: no provider")
@@ -59,13 +62,27 @@ func (d Def) Validate() error {
 	if _, err := d.Prompt.parse(); err != nil {
 		return fmt.Errorf("agent: charter template: %w", err)
 	}
-	tools := map[string]bool{}
+	sets, tools := map[string]bool{}, map[string]bool{}
 	for _, set := range d.Tools {
-		for _, tool := range set.tools {
-			if tools[tool.GetName()] {
-				return fmt.Errorf("agent: tool %s offered twice", tool.GetName())
+		switch {
+		case set.Name == "":
+			return errors.New("agent: a toolset has no name")
+		case !toolsetName.MatchString(set.Name):
+			return fmt.Errorf("agent: toolset %q is not named in lower case, digits and -", set.Name)
+		case set.Name == CwdKey:
+			return fmt.Errorf("agent: toolset %s is named for the Session key every toolset shares", set.Name)
+		case sets[set.Name]:
+			return fmt.Errorf("agent: toolset %s listed twice", set.Name)
+		}
+		sets[set.Name] = true
+		for _, tool := range set.Tools {
+			if err := tool.validate(); err != nil {
+				return fmt.Errorf("agent: toolset %s, tool %q: %w", set.Name, tool.Name, err)
 			}
-			tools[tool.GetName()] = true
+			if tools[tool.Name] {
+				return fmt.Errorf("agent: tool %s offered twice", tool.Name)
+			}
+			tools[tool.Name] = true
 		}
 	}
 	skills := map[string]bool{}
@@ -84,7 +101,9 @@ func (d Def) Validate() error {
 func (d Def) Offered() *agentv1.Tools {
 	offered := &agentv1.Tools{}
 	for _, set := range d.Tools {
-		offered.Tools = append(offered.Tools, set.tools...)
+		for _, tool := range set.Tools {
+			offered.Tools = append(offered.Tools, &agentv1.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema})
+		}
 	}
 	if len(d.Skills) > 0 {
 		offered.Tools = append(offered.Tools, d.skillTool())

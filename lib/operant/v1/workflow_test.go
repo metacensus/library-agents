@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -180,6 +181,16 @@ func TestOperant_Workflow(t *testing.T) {
 			Return(&sandboxv1.RunResult{Process: "p1", Cursor: 13292, Output: runPage, State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
 		commands.EXPECT().Output(mock.Anything, mock.Anything).
 			Return(&sandboxv1.OutputResult{Output: outputPage, Cursor: 43293, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil).Once()
+	}
+	left := session(&agentv1.WorkingDirectory{Path: "/workspace/src"}, &agentv1.Cursors{Cursors: map[string]int64{"p1": 3}})
+	// resumed is a run continued as new, its renewal due, offering tools.
+	resumed := func(tools ...agent.Toolset) *operantv1.Resume {
+		return &operantv1.Resume{
+			Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: agent.Def{Tools: tools}.Offered(), Session: left,
+				Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+			Inbox: []string{"Message from alice:\nresumed"},
+			Lease: &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(start.Add(time.Minute)), RenewBefore: durationpb.New(5 * time.Minute)},
+		}
 	}
 	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
 	type testCase struct {
@@ -354,6 +365,81 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			wantSaid:   map[int][]string{1: {"Read the diff first.", "README.md"}},
 			wantResult: &operantv1.Result{Quit: "done reading"},
+		},
+		{
+			name: "success - a refused run answers its error output, and the next runs in the working directory the last left",
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd lib"}`), call("c2", "run", `{"command": "rm -rf /"}`)),
+				reply("", call("q", "quit", `{"reason": "refused"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd lib"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cwd: "/work/lib"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "rm -rf /"}, Cwd: "/work/lib"})).
+					Return(nil, temporal.NewNonRetryableApplicationError("not here", "CODE_PERMISSION_DENIED", nil)).Once()
+			},
+			wantSaid:   map[int][]string{1: {"not here"}},
+			wantResult: &operantv1.Result{Quit: "refused"},
+		},
+		{
+			name:   "success - a run resumed on its lease reads the Session the last run left",
+			resume: resumed(agent.Command),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "pwd"}`), call("c2", "output", `{"process": "p1"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}, Cwd: "/workspace/src"})).
+					Return(&sandboxv1.RunResult{Process: "p2", Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1"}, Since: 3})).
+					Return(&sandboxv1.OutputResult{Cursor: 5}, nil).Once()
+			},
+			wantResult:        &operantv1.Result{Quit: "read"},
+			wantLeaseRequests: 1,
+		},
+		{
+			name: "success - a Tool's own error flag stands, under the id of its call",
+			edit: offers(func(_ workflow.Context, s *agent.Session, _ *emptypb.Empty) (*agentv1.ToolOutput, error) {
+				return &agentv1.ToolOutput{ToolCallId: "other", Output: "nothing counted on " + s.Sandbox.GetSandboxId(), Error: true}, nil
+			}),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "count", `{}`)),
+				reply("", call("q", "quit", `{"reason": "counted"}`)),
+			},
+			wantSaid:   map[int][]string{1: {"nothing counted on sb-1"}},
+			wantResult: &operantv1.Result{Quit: "counted"},
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				want := &agentv1.ToolOutput{ToolCallId: "c1", Output: "nothing counted on sb-1", Error: true}
+				for _, m := range r.GetAgent().GetContext().GetMessages() {
+					if slices.ContainsFunc(m.GetToolOutputs(), func(out *agentv1.ToolOutput) bool { return proto.Equal(out, want) }) {
+						return
+					}
+				}
+				t.Errorf("the context %v lacks %v", r.GetAgent().GetContext(), want)
+			},
+		},
+		{
+			name:   "success - a tool the running definition offers but the run never recorded is unknown",
+			edit:   func(op *testOperant) { op.Agent.Tools = append(op.Agent.Tools, agent.Filesystem) },
+			resume: resumed(agent.Command),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "a", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			wantSaid:          map[int][]string{1: {`unknown tool "write"`}},
+			wantResult:        &operantv1.Result{Quit: "read"},
+			wantLeaseRequests: 1,
+		},
+		{
+			name:   "success - a recorded tool the running definition no longer offers answers an error output",
+			resume: resumed(agent.Command, agent.Filesystem),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "a", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			wantSaid:          map[int][]string{1: {"tool write is no longer served"}},
+			wantResult:        &operantv1.Result{Quit: "read"},
+			wantLeaseRequests: 1,
 		},
 		{
 			name:       "success - a stop with a message unread is refused until the Agent reads it",
@@ -541,7 +627,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:     []string{"release sb-1"},
 		},
 		{
-			name: "success - a Message after the release leases a new sandbox, prepares it again, and resets the cwd and cursors",
+			name: "success - a Message after the release leases a new sandbox, prepares it again, and clears the Session",
 			edit: func(op *testOperant) {
 				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
 					steps = append(steps, "prepare "+sandbox.GetSandboxId())
@@ -571,8 +657,9 @@ func TestOperant_Workflow(t *testing.T) {
 			wantRelets: 1,
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				if _, ok := r.GetAgent().GetCursors()["p1"]; ok || r.GetAgent().GetCwd() != "" || r.GetLease() != nil {
-					t.Errorf("resume carries cwd %q, cursors %v and lease %v", r.GetAgent().GetCwd(), r.GetAgent().GetCursors(), r.GetLease())
+				want := session(&agentv1.WorkingDirectory{}, &agentv1.Cursors{Cursors: map[string]int64{"p2": 0}})
+				if got := r.GetAgent().GetSession(); !maps.EqualFunc(got, want, sameAny) || r.GetLease() != nil {
+					t.Errorf("resume carries session %v and lease %v", got, r.GetLease())
 				}
 			},
 		},
@@ -747,7 +834,7 @@ func TestOperant_Workflow(t *testing.T) {
 		{
 			name: "success - a run resumed asleep without a lease leases a new sandbox for its inbox",
 			resume: &operantv1.Resume{
-				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(), Cwd: "/workspace/src", Cursors: map[string]int64{"p1": 3},
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(), Session: left,
 					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
 				Inbox: []string{"Message from alice:\nresumed"},
 			},
@@ -756,8 +843,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Quit: "read"},
 			wantRelets: 1,
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				if len(r.GetAgent().GetCursors()) != 0 || r.GetAgent().GetCwd() != "" {
-					t.Errorf("resume carries cwd %q and cursors %v", r.GetAgent().GetCwd(), r.GetAgent().GetCursors())
+				if got := r.GetAgent().GetSession(); len(got) != 0 {
+					t.Errorf("resume carries session %v", got)
 				}
 			},
 		},
@@ -1067,6 +1154,14 @@ func TestOperant_Workflow(t *testing.T) {
 			closed:     "sb-1",
 			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "blocked"}`))},
 			wantResult: &operantv1.Result{Quit: "blocked"},
+		},
+		{
+			name: "error - a Call's other error fails the Operant, which releases",
+			edit: offers(func(workflow.Context, *agent.Session, *emptypb.Empty) (*agentv1.ToolOutput, error) {
+				return nil, temporal.NewApplicationError("broken", "Broken")
+			}),
+			replies:     []*agentv1.CallModelOutput{reply("", call("c1", "count", `{}`))},
+			wantErrType: "Broken",
 		},
 		{
 			name: "error - After's other error fails the Operant, which releases",
@@ -1389,6 +1484,21 @@ func TestOperant_Workflow(t *testing.T) {
 		})
 	}
 }
+
+// offers adds a toolset of one tool, count.
+func offers(count func(workflow.Context, *agent.Session, *emptypb.Empty) (*agentv1.ToolOutput, error)) func(*testOperant) {
+	return func(op *testOperant) {
+		op.Agent.Tools = append(op.Agent.Tools, agent.Toolset{Name: "count", Tools: []agent.Tool{agent.New("count", "Counts.", `{"type":"object"}`, count)}})
+	}
+}
+
+func session(cwd *agentv1.WorkingDirectory, cursors *agentv1.Cursors) map[string]*anypb.Any {
+	heldCwd, _ := anypb.New(cwd)
+	heldCursors, _ := anypb.New(cursors)
+	return map[string]*anypb.Any{agent.CwdKey: heldCwd, "command": heldCursors}
+}
+
+func sameAny(a, b *anypb.Any) bool { return proto.Equal(a, b) }
 
 func preparesFor(d time.Duration) func(*testOperant) {
 	return func(op *testOperant) {

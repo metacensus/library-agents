@@ -103,7 +103,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# Recorded once, at the first run's start, so a later definition never reaches a run in flight or retained.
 	if (resume == null):
 		# pseudo-twf: workflow.GetVersion, read at the first run's start.
-		# pseudo-twf: workflow.MutableSideEffect, whose marker a worker without the change skips.
+		# pseudo-twf: workflow.MutableSideEffect. A worker without the change cannot replay a run holding its marker,
+		# which the SDK leaves out of its count, so later commands' ids are off by one.
 		oneShot = workflow.getVersion("one-shot-completes") == 1 and workflow.sideEffect(definition.oneShot)
 	else:
 		oneShot = resume.oneShot
