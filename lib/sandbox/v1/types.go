@@ -73,7 +73,6 @@ var chartSpecs = map[string]map[string]any{
 	sealedChart:  {"execdPort": podExecdPort},
 }
 
-// defaultToolsets are what the library's sidecar serves.
 var defaultToolsets = []string{"command", "filesystem"}
 
 var builtinTypes = map[string]sandboxType{

@@ -7,7 +7,7 @@ import (
 	"regexp"
 )
 
-// CwdKey is agent.CwdKey.
+// CwdKey names Session state every toolset shares, so no toolset takes it.
 const CwdKey = "cwd"
 
 var name = regexp.MustCompile(`^[a-z0-9-]+$`)

@@ -128,7 +128,7 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 		deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
 	}
-	// Only a Request naming toolsets reads the version, so a run in flight when it deployed checks its next.
+	// The version is read only for a Request that names toolsets.
 	if spec != nil && len(req.GetToolsets()) > 0 && workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
 		for _, name := range req.GetToolsets() {
 			if !slices.Contains(spec.GetToolsets(), name) {

@@ -25,7 +25,7 @@ These stay as they are, so an application's configuration and workflow histories
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
 - Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART`, `_SIDECAR_IMAGE` and `_TOOLSETS` among them; a dashed type name reads its keys with `-` as `_`.
   - A type's name must be a valid label value: at most 63 characters of `[A-Za-z0-9._-]`, alphanumeric at each end. A worker refuses any other name at startup.
-  - The sandboxes worker rolls forward only.
+  - The sandboxes worker deploys and rolls back as [Upgrading](#upgrading) says.
     - A sandbox carries `agents.metacensus.org/sandbox-type` only if it started after every sandboxes worker runs a version that sets it.
   - A type leaves `SANDBOX_TYPES` only once the orchestrator has continued as new past the `sandbox-type-spec` change, and every sandbox it started before then has ended. `temporal workflow describe --workflow-id sandboxes` gives its current run's start time.
 - Charts `sandbox`, `microvm` and `sealed`.
@@ -137,23 +137,32 @@ A semver tag is the module's release, and publishes the four images at that vers
 
 ## Upgrading
 
-A worker decodes no message that holds a field it lacks, and replays no marker it does not know, so some releases set a deploy order and a rollback floor.
+The [Conventions](spec/operant/v1/operant.md#conventions) say why each rule here holds.
 
-**Deploy order**
+**Stopping everything** takes any version to any later one:
 
-1. From before v0.2.4, through one of v0.2.4 to v0.2.10: consumers bump the library keeping any match on a deny's message, then the sandboxes worker deploys, then consumers match on the cause. An Operant built before a deny's `cause` or `sandbox_id` cannot decode a deny that carries them, and fails denied with an empty reason.
-2. To the release that adds `SANDBOX_TYPE_<NAME>_TOOLSETS` and `agent.Session`: the sandboxes worker first, on every replica; then the operant worker, once every running Operant has finished or been closed.
-   - An older sandboxes worker drops a Request that names toolsets: its Operant fails with `SandboxLeaseTimeout`, and the orchestrator sticks on `TMPRL1100` once that worker does upgrade.
-   - The new operant worker decodes no `Resume` holding `cwd` or `cursors`, which an older one records.
-   - The new deny cause answers only an Operant that names toolsets, so no consumer upgrades ahead of it.
+1. Close every Operant.
+2. Stop every operant and sandboxes worker.
+3. `temporal workflow terminate --workflow-id sandboxes`
+4. Start the new release's workers, in any order, then Operants. A sandboxes worker starts the orchestrator anew.
 
-**Rollback**
+**Upgrading live**, for a deployment that cannot stop:
 
-- The sandboxes worker does not roll back below the release that adds toolsets: it records every type's, so an older one sticks the orchestrator on `TMPRL1100` and fails the sandboxes it started, whether or not any Request named toolsets.
-- The operant worker, once one at the release named here or later has run, rolls back no further than:
-  - v0.2.4, below which it decodes no deny carrying `sandbox_id`, and no `Resume` holding `held`.
-  - v0.2.6, below which it cannot replay a first run that got its first lease there, one-shot or not.
-  - the release that adds `agent.Session` and toolsets, below which it decodes no `Resume` holding `session`, and cannot replay a run that named its toolsets.
+1. From before v0.2.4, pass through one of v0.2.4 to v0.2.10: consumers bump the library keeping any match on a deny's message, then the sandboxes worker deploys, then consumers match on the cause.
+2. To v0.3.0, the sandboxes worker goes first. Stop every older one before the first new one starts, as a Deployment's `Recreate` strategy does: while both run, sandboxes and the orchestrator fail.
+3. Let every running Operant finish, or close it, then deploy the operant worker.
+
+A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6 or later.
+
+**Recovering the orchestrator**
+
+- Failed, after an older sandboxes worker ran beside or after one at v0.3.0: stop the older one and restart a sandboxes worker at v0.3.0 or later, which starts the orchestrator anew. Workers already running do not.
+- Stuck on `TMPRL1100`, with Operants failing on `SandboxLeaseTimeout`, after an operant worker at v0.3.0 ran before the sandboxes worker was: `temporal workflow terminate --workflow-id sandboxes`, then restart a sandboxes worker at v0.3.0 or later.
+
+**Rolling back**
+
+- The sandboxes worker, once one at v0.3.0 or later has run, rolls back no further than v0.3.0. An older one fails the orchestrator and the sandboxes the newer one started.
+- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached.
 
 ## Threat model
 

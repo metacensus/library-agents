@@ -105,10 +105,12 @@ func said(c *agentv1.Context) string {
 }
 
 // signalsSent waits out the mocks of the signals a workflow sends, which the
-// test env runs on goroutines it never joins.
+// test env runs on goroutines it never joins, and counts the toolsets markers
+// it records.
 type signalsSent struct {
 	interceptor.WorkerInterceptorBase
 	sync.WaitGroup
+	toolsetsMarkers int
 }
 
 func (s *signalsSent) on(env *testsuite.TestWorkflowEnvironment, target, name string, fn func(arg any) error) *testsuite.MockCallWrapper {
@@ -137,6 +139,15 @@ type signalsSentOutbound struct {
 func (o *signalsSentOutbound) SignalExternalWorkflow(ctx workflow.Context, workflowID, runID, signalName string, arg any) workflow.Future {
 	o.sent.Add(1)
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
+}
+
+func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
+	same := false
+	value := o.Next.MutableSideEffect(ctx, id, f, func(a, b any) bool { same = equals(a, b); return same })
+	if id == toolsetsChange && !same {
+		o.sent.toolsetsMarkers++
+	}
+	return value
 }
 
 func TestOperant_Workflow(t *testing.T) {
@@ -244,7 +255,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantLeaseRequests int
 		// wantRelets counts the sandboxes leased after a release.
 		wantRelets int
-		// wantToolsets, when set, is what each request names.
+		// wantToolsets, when set, is what each request names, its names
+		// recorded where they differ from the last request's.
 		wantToolsets [][]string
 		// wantKept is a run continued as new with its lease held.
 		wantKept bool
@@ -1418,6 +1430,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.wantToolsets != nil && !slices.EqualFunc(toolsets, tt.wantToolsets, slices.Equal) {
 				t.Errorf("requests named toolsets %q, want %q", toolsets, tt.wantToolsets)
+			}
+			if want := len(slices.CompactFunc(slices.Clone(tt.wantToolsets), slices.Equal)); tt.wantToolsets != nil && !tt.beforeToolsets && signals.toolsetsMarkers != want {
+				t.Errorf("recorded toolsets %d times, want %d", signals.toolsetsMarkers, want)
 			}
 			// Each sandbox asked for a lease is released once, unless kept.
 			wantReleases := len(leased)

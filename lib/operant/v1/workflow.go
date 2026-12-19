@@ -35,12 +35,11 @@ const (
 	reletBackoff = time.Minute
 	gaveUp       = "The sandbox %s was lost, and %d relets found none to replace it."
 	// releaseChange gates After and the release on a stop (spec Conventions).
-	releaseChange = "release-on-finish"
-	reletChange   = "relet-sleeps-on-failure"
-	lostChange    = "hear-lease-lost"
-	oneShotChange = "one-shot-completes"
-	boundChange   = "gate-feedback-bounded"
-	// toolsetsChange names the version and the marker each Request's toolsets share.
+	releaseChange  = "release-on-finish"
+	reletChange    = "relet-sleeps-on-failure"
+	lostChange     = "hear-lease-lost"
+	oneShotChange  = "one-shot-completes"
+	boundChange    = "gate-feedback-bounded"
 	toolsetsChange = "toolsets"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
@@ -61,13 +60,12 @@ type run[C, O proto.Message] struct {
 	// sandboxID is set once assigned, so an end before the grant releases too.
 	sandboxID string
 	// lease is nil while asleep after a release.
-	lease       *sandboxv1.Lease
-	releases    bool
-	oneShot     bool
-	reletSleeps bool
-	hearsLoss   bool
-	bounds      bool
-	// namesToolsets sends the Def's toolset names with each Request.
+	lease         *sandboxv1.Lease
+	releases      bool
+	oneShot       bool
+	reletSleeps   bool
+	hearsLoss     bool
+	bounds        bool
 	namesToolsets bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep workflow.CancelFunc
