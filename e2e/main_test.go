@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"errors"
+	"os"
 	"testing"
 
 	"go.temporal.io/sdk/worker"
@@ -20,7 +22,14 @@ func TestMain(m *testing.M) {
 		Operants: func(w worker.WorkflowRegistry) { operant.Register(w, afterOperant()) },
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started
-			return []harness.Type{{Name: "sealed", Chart: "sealed", Image: sandbox.BaseImage}}, nil
+			pluginImage := os.Getenv("PLUGIN_IMAGE")
+			if pluginImage == "" {
+				return nil, errors.New("PLUGIN_IMAGE is unset; make test-integration builds and sets it")
+			}
+			return []harness.Type{
+				{Name: "sealed", Chart: "sealed", Image: sandbox.BaseImage},
+				{Name: "plugin", Image: sandbox.BaseImage, SidecarImage: pluginImage, Toolsets: []string{"command", "filesystem", "count"}},
+			}, nil
 		},
 	})
 }

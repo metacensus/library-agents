@@ -5,6 +5,8 @@ package harness
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +78,31 @@ func (s *Scenario) SandboxesWorker() {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = running.Stop(context.Background()) })
+}
+
+// OperantWorker starts an application's operant worker, which serves its own
+// provider, on the queue it returns. The context ends once the worker exits.
+func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
+	s.t.Helper()
+	queue := s.t.Name()
+	cmd := exec.Command(binary)
+	cmd.Env = append(os.Environ(), "TEMPORAL_ADDRESS="+address, "TEMPORAL_NAMESPACE="+namespace, "TEMPORAL_TASK_QUEUE="+queue, "HEALTH_CHECK_ADDRESS=127.0.0.1:0")
+	cmd.Stdout, cmd.Stderr = s.t.Output(), s.t.Output()
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	running, exited := context.WithCancelCause(s.t.Context())
+	waited := make(chan struct{})
+	go func() {
+		defer close(waited)
+		_ = cmd.Wait()
+		exited(fmt.Errorf("the worker exited: %v", cmd.ProcessState))
+	}()
+	s.t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-waited
+	})
+	return running, queue
 }
 
 // Agent starts an Operant in a container sandbox, its model giving replies
