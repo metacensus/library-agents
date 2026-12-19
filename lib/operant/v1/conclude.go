@@ -3,6 +3,7 @@ package operant
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -23,7 +24,9 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 			return false, err
 		}
 		if len(failures) > 0 {
-			r.inbox.add(failures...)
+			for _, f := range failures {
+				r.inbox.add(feedbackEntry(f))
+			}
 			return false, nil
 		}
 		// [] names none; nil keeps the last Result's.
@@ -64,7 +67,7 @@ func (r *run[C, O]) setResult(_ workflow.Context, result *operantv1.Result) erro
 }
 
 // gates runs every gate at once, and answers each failure's feedback.
-func (r *run[C, O]) gates(ctx workflow.Context) ([]*operantv1.Entry, error) {
+func (r *run[C, O]) gates(ctx workflow.Context) ([]string, error) {
 	feedback := make([]string, len(r.op.Gates))
 	var failed error
 	wg := workflow.NewWaitGroup(ctx)
@@ -82,13 +85,7 @@ func (r *run[C, O]) gates(ctx workflow.Context) ([]*operantv1.Entry, error) {
 	if failed != nil {
 		return nil, failed
 	}
-	var failures []*operantv1.Entry
-	for _, f := range feedback {
-		if f != "" {
-			failures = append(failures, feedbackEntry(f))
-		}
-	}
-	return failures, nil
+	return slices.DeleteFunc(feedback, func(f string) bool { return f == "" }), nil
 }
 
 // giveUp ends a one-shot run whose relets ran out as if its Agent had quit.

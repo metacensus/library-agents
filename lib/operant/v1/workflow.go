@@ -129,8 +129,15 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 	} else {
+		// No run continues as new while Concluding, which holds its stop.
+		switch p := resume.GetPhase(); p {
+		case operantv1.Phase_PHASE_UNSPECIFIED, operantv1.Phase_PHASE_ASLEEP:
+		case operantv1.Phase_PHASE_WORKING:
+			r.phase = p
+		default:
+			return temporal.NewNonRetryableApplicationError(fmt.Sprintf("resume: phase %v", p), "BadResume", nil)
+		}
 		r.lease, r.inbox, r.result, r.oneShot = resume.GetLease(), resumeInbox(resume), resume.GetResult(), resume.GetOneShot()
-		r.phase = cmp.Or(resume.GetPhase(), r.phase)
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
@@ -157,12 +164,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 	}
 
-	return r.loop(ctx, cancel, raw)
-}
-
-// loop runs the phases until the run ends (spec Phases).
-func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw converter.RawValue) error {
 	var stopped *stop[O] // what Concluding judges
+	slept := false
 	for {
 		switch r.phase {
 		case operantv1.Phase_PHASE_ASLEEP:
@@ -186,7 +189,7 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
-			r.phase = operantv1.Phase_PHASE_WORKING
+			slept, r.phase = true, operantv1.Phase_PHASE_WORKING
 
 		case operantv1.Phase_PHASE_WORKING:
 			if r.lease == nil {
@@ -203,7 +206,11 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 					return err
 				}
 				if err != nil {
+					// A run resumed Working relets again at once until it first sleeps.
 					r.sleepOn(ctx, err)
+					if slept {
+						r.phase = operantv1.Phase_PHASE_ASLEEP
+					}
 					continue
 				}
 				r.inbox.held = false
@@ -242,8 +249,7 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 				return err
 			}
 			if !concluded {
-				// Its feedback, unread, wakes the Agent at once, through the timer
-				// its history records.
+				// Its feedback wakes the Agent at once, through the timer its history records.
 				r.phase = operantv1.Phase_PHASE_ASLEEP
 				continue
 			}
@@ -354,7 +360,6 @@ func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
 	if r.sandboxID != "" {
 		r.release(ctx)
 	}
-	r.phase = operantv1.Phase_PHASE_ASLEEP
 	r.leave("No new sandbox was ready for the input above, so it waited for your next Message: " + reason(failure))
 }
 
@@ -492,9 +497,10 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 	for turns := 1; ; turns++ {
 		r.read()
 		var input []string
-		for _, e := range r.inbox.take() {
+		for _, e := range r.inbox.entries {
 			input = append(input, render(e))
 		}
+		r.inbox.entries = nil
 		reply, call, err := r.agent.Turn(ctx, input, func(call *agentv1.ToolCall) (bool, error) {
 			s, err := decodeStop[O](call)
 			return s != nil, err

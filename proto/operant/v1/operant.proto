@@ -22,7 +22,6 @@ enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_BRIEF = 1;
   KIND_MESSAGE = 2;
-  // From the Operant itself: a gate's failure, After's refusal, a notice.
   KIND_FEEDBACK = 3;
   KIND_SUB_RESULT = 4;
   KIND_ESCALATION = 5;
@@ -74,6 +73,7 @@ message Resume {
   // entries is the inbox.
   repeated Entry entries = 12;
   // phase is Working or Asleep: no run continues as new while Concluding.
-  // Unset, as in recorded histories, it is Asleep.
+  // Unset, as in recorded histories, it is Asleep; any other fails the run
+  // as BadResume.
   Phase phase = 13;
 }

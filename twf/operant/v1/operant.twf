@@ -10,8 +10,6 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		condition unread
 		condition leased
 
-	# The inbox holds entries, each of a kind: Brief, Message, Feedback, which is the Operant's own notices
-	# too, or the kinds sub-Operants bring, SubResult, Escalation, Answer and Influence. spec Inbox says how each reads.
 	signal Message(message: Message):
 		inbox = inbox + Entry{Message, message.from, message.text}
 		set unread
@@ -98,7 +96,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		held = resume.held
 		if (inbox != [] and not held):
 			set unread
+		# Unset, as in recorded histories, it is Asleep. No run continues as new while Concluding, which holds its stop.
+		if (resume.phase not in [null, Asleep, Working]):
+			close fail(BadResume{resume.phase})
 		phase = resume.phase
+		if (phase == null):
+			phase = Asleep
 		result = resume.result
 		prepared = true
 	# pseudo-twf: workflow.GetVersion, read once per run.
@@ -112,6 +115,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		oneShot = resume.oneShot
 	# A one-shot run's relets since its Agent last finished a turn, each 1m later than the last.
 	relets = 0
+	slept = false
 
 	await one:
 		await all:
@@ -147,6 +151,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							await one:
 								unread:
 								timer(1m * relets):
+						slept = true
 						phase = Working
 
 					case Working:
@@ -161,10 +166,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or Prepare failing.
 							relet = newSandbox(definition.agent.sandbox, charter)
 							# Asleep with its Result: the failure waits for the next Message, which retries.
+							# A run resumed Working relets again at once until it first sleeps.
 							if (relet.sleeps):
 								inbox = inbox + Entry{Feedback, ReletFailed{relet.error}}
 								held = not unread
-								phase = Asleep
+								if (slept):
+									phase = Asleep
 								continue
 							if (relet.error != null):
 								close fail(relet.error)

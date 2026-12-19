@@ -155,7 +155,7 @@ func (d Def) LoadSkill(input string) (string, error)
 - Asleep → Working: an entry is unread and not held, or a `Message` arrives. A run starts Asleep, its brief unread; a one-shot Operant without a lease waits for neither
 - Working → Concluding: a `finish` with nothing unread, or a one-shot Operant's `quit`, which skips the gates. Any other `quit` sets the Result and goes to Asleep
 - Concluding → Asleep: the Result is set, or a gate's failure or After's refusal is unread, which wakes the Agent at once
-- Any → Asleep: the lease is lost, or a relet fails that the next may not
+- Any → Asleep: the lease is lost, or a relet fails that the next may not. A run resumed Working relets again at once until it first sleeps
 
 A relet's failure holds the inbox until the next `Message`.
 

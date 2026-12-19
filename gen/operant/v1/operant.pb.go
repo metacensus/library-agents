@@ -32,12 +32,11 @@ const (
 	Kind_KIND_UNSPECIFIED Kind = 0
 	Kind_KIND_BRIEF       Kind = 1
 	Kind_KIND_MESSAGE     Kind = 2
-	// From the Operant itself: a gate's failure, After's refusal, a notice.
-	Kind_KIND_FEEDBACK   Kind = 3
-	Kind_KIND_SUB_RESULT Kind = 4
-	Kind_KIND_ESCALATION Kind = 5
-	Kind_KIND_ANSWER     Kind = 6
-	Kind_KIND_INFLUENCE  Kind = 7
+	Kind_KIND_FEEDBACK    Kind = 3
+	Kind_KIND_SUB_RESULT  Kind = 4
+	Kind_KIND_ESCALATION  Kind = 5
+	Kind_KIND_ANSWER      Kind = 6
+	Kind_KIND_INFLUENCE   Kind = 7
 )
 
 // Enum value maps for Kind.
@@ -355,7 +354,8 @@ type Resume struct {
 	// entries is the inbox.
 	Entries []*Entry `protobuf:"bytes,12,rep,name=entries,proto3" json:"entries,omitempty"`
 	// phase is Working or Asleep: no run continues as new while Concluding.
-	// Unset, as in recorded histories, it is Asleep.
+	// Unset, as in recorded histories, it is Asleep; any other fails the run
+	// as BadResume.
 	Phase         Phase `protobuf:"varint,13,opt,name=phase,proto3,enum=operant.v1.Phase" json:"phase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

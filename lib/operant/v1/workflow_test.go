@@ -203,6 +203,15 @@ func TestOperant_Workflow(t *testing.T) {
 			Lease:   &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(start.Add(time.Minute)), RenewBefore: durationpb.New(5 * time.Minute)},
 		}
 	}
+	// working is a run continued as new mid-work, its lease lost in its last turn.
+	working := func(oneShot bool) *operantv1.Resume {
+		return &operantv1.Resume{
+			Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+				Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+			Phase:   operantv1.Phase_PHASE_WORKING,
+			OneShot: oneShot,
+		}
+	}
 	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
 	type testCase struct {
 		name    string
@@ -908,19 +917,34 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
-			name: "success - a run resumed working without a lease relets at once, and one denied sleeps",
-			resume: &operantv1.Resume{
-				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
-					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
-				Phase: operantv1.Phase_PHASE_WORKING,
-			},
+			name:       "success - a run resumed working without a lease relets again at once when denied, until it first sleeps",
+			resume:     working(false),
 			deniedAt:   1,
-			wantRelets: 1,
-			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				if !r.GetHeld() || r.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
-					t.Errorf("resume carries held %v and phase %v", r.GetHeld(), r.GetPhase())
-				}
-			},
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
+			wantSaid:   map[int][]string{0: {"This is a new sandbox", slept("sandbox lease denied: denied")}},
+			wantRelets: 2,
+			wantResult: &operantv1.Result{Quit: "read"},
+		},
+		{
+			name:         "success - a one-shot run resumed working without a lease relets again at once when denied, and completes",
+			edit:         afterQuit,
+			resume:       working(true),
+			deniedAt:     1,
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
+			wantRelets:   2,
+			wantResult:   &operantv1.Result{Quit: "read"},
+			wantSteps:    []string{"release sb-1", `after "read" on sb-2 at 0s`, "release sb-2"},
+			wantComplete: true,
+		},
+		{
+			name:        "error - a run resumed concluding fails, as none continues as new there",
+			resume:      &operantv1.Resume{Phase: operantv1.Phase_PHASE_CONCLUDING},
+			wantErrType: "BadResume",
+		},
+		{
+			name:        "error - a run resumed in an unknown phase fails",
+			resume:      &operantv1.Resume{Phase: 9},
+			wantErrType: "BadResume",
 		},
 		{
 			name: "success - a relet names the toolsets the definition offers by then",

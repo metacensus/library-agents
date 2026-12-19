@@ -30,13 +30,6 @@ func (b *inbox) unread() bool {
 	return len(b.entries) > 0 && !b.held
 }
 
-// take empties the inbox into the next turn.
-func (b *inbox) take() []*operantv1.Entry {
-	entries := b.entries
-	b.entries = nil
-	return entries
-}
-
 // render is the text the model reads (spec Inbox).
 func render(e *operantv1.Entry) string {
 	if e.GetKind() == operantv1.Kind_KIND_MESSAGE {
