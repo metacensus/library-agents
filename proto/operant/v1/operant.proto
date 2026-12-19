@@ -16,6 +16,34 @@ message MessageInput {
   string text = 2;
 }
 
+// Kind is what an inbox entry is, and so how it reads (spec/operant/v1/operant.md).
+enum Kind {
+  // The entry was a string of Resume.inbox.
+  KIND_UNSPECIFIED = 0;
+  KIND_BRIEF = 1;
+  KIND_MESSAGE = 2;
+  // From the Operant itself: a gate's failure, After's refusal, a notice.
+  KIND_FEEDBACK = 3;
+  KIND_SUB_RESULT = 4;
+  KIND_ESCALATION = 5;
+  KIND_ANSWER = 6;
+  KIND_INFLUENCE = 7;
+}
+
+message Entry {
+  Kind kind = 1;
+  string from = 2;
+  string text = 3;
+  google.protobuf.Any payload = 4;
+}
+
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_WORKING = 1;
+  PHASE_CONCLUDING = 2;
+  PHASE_ASLEEP = 3;
+}
+
 // Result is what the GetResult query answers. Quit set, output and artifacts
 // are unset.
 message Result {
@@ -29,15 +57,23 @@ message Result {
 
 // Resume is set only by continue_as_new.
 message Resume {
+  reserved 5;
+  reserved "running";
   agent.v1.State agent = 1;
-  repeated string inbox = 2;
+  // inbox is read as entries with no kind, and never written: recorded
+  // histories start from it.
+  repeated string inbox = 2 [deprecated = true];
   // lease is unset while asleep after a release.
   sandbox.v1.Lease lease = 3;
   // result is null until the Agent first stops.
   Result result = 4;
-  bool running = 5;
-  // held is set while a failed relet's inbox waits for the next Message.
+  // held is set while a failed relet's entries wait for the next Message.
   bool held = 6;
   // one_shot is the definition's OneShot, recorded at the first run's start.
   bool one_shot = 7;
+  // entries is the inbox.
+  repeated Entry entries = 12;
+  // phase is Working or Asleep: no run continues as new while Concluding.
+  // Unset, as in recorded histories, it is Asleep.
+  Phase phase = 13;
 }

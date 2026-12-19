@@ -11,7 +11,6 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -75,10 +74,9 @@ type run[C, O proto.Message] struct {
 	unwork   workflow.CancelFunc
 	lostWork error
 	agent    *loop.Agent
-	inbox    []string
+	phase    operantv1.Phase
+	inbox    inbox
 	result   *operantv1.Result
-	running  bool
-	held     bool
 
 	relets      int
 	lostSandbox string
@@ -92,7 +90,9 @@ type run[C, O proto.Message] struct {
 // cannot decode it, one older than a field it carries among them, fails the run.
 func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
 	r := &run[C, O]{
-		op:       op,
+		op: op,
+		// Its brief, unread, wakes a first run at once, through the timer its history records.
+		phase:    operantv1.Phase_PHASE_ASLEEP,
 		me:       &sandboxv1.Identity{WorkflowId: workflow.GetInfo(ctx).WorkflowExecution.ID},
 		assign:   workflow.GetSignalChannel(ctx, sandboxv1.SandboxAssignSignalName),
 		grant:    workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseGrantSignalName),
@@ -129,7 +129,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 	} else {
-		r.lease, r.inbox, r.held, r.result, r.running, r.oneShot = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning(), resume.GetOneShot()
+		r.lease, r.inbox, r.result, r.oneShot = resume.GetLease(), resumeInbox(resume), resume.GetResult(), resume.GetOneShot()
+		r.phase = cmp.Or(resume.GetPhase(), r.phase)
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
@@ -156,71 +157,83 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 	}
 
+	return r.loop(ctx, cancel, raw)
+}
+
+// loop runs the phases until the run ends (spec Phases).
+func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw converter.RawValue) error {
+	var stopped *stop[O] // what Concluding judges
 	for {
-		retry := r.oneShot && r.lease == nil
-		if retry && r.result != nil {
-			return nil
-		}
-		// Asleep until input is unread, or a one-shot Operant without a lease
-		// until its next relet is due: only a one-shot Operant completes.
-		if !r.running {
-			if retry && r.relets >= maxRelets {
-				r.giveUp(ctx)
+		switch r.phase {
+		case operantv1.Phase_PHASE_ASLEEP:
+			// A one-shot Operant without a lease waits for its next relet's
+			// time, not for input: only a one-shot Operant completes.
+			retry := r.oneShot && r.lease == nil
+			if retry && r.result != nil {
 				return nil
+			}
+			if retry && r.relets >= maxRelets {
+				return r.giveUp(ctx)
 			}
 			wait := cmp.Or(r.op.asleep, asleepPerRun)
 			if retry {
 				wait = reletBackoff * time.Duration(r.relets)
 			}
-			woke, err := sleep(ctx, wait, func() bool { return len(r.inbox) > 0 && !r.held || r.messages.Len() > 0 })
+			woke, err := sleep(ctx, wait, func() bool { return r.inbox.unread() || r.messages.Len() > 0 })
 			if err != nil {
 				return err
 			}
 			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
-		}
-		if r.lease == nil {
-			if r.oneShot {
-				r.relets++
+			r.phase = operantv1.Phase_PHASE_WORKING
+
+		case operantv1.Phase_PHASE_WORKING:
+			if r.lease == nil {
+				if r.oneShot {
+					r.relets++
+				}
+				// Read first, so a Message the relet outlasts is told from the one that woke it.
+				r.read()
+				err := r.relet(ctx, cancel)
+				if r.lostDuring(ctx, cutShort) {
+					continue
+				}
+				if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
+					return err
+				}
+				if err != nil {
+					r.sleepOn(ctx, err)
+					continue
+				}
+				r.inbox.held = false
 			}
-			// Read first, so a Message the relet outlasts is told from the one that woke it.
-			r.read()
-			err := r.relet(ctx, cancel)
-			if r.lostDuring(ctx, cutShort) {
+			stop, err := r.work(r.working(ctx), raw)
+			if !workflow.IsContinueAsNewError(err) && r.lostDuring(ctx, cutShort) {
 				continue
-			}
-			if err != nil && (!r.reletSleeps || ctx.Err() != nil || !r.sleepsThrough(err)) {
-				return err
 			}
 			if err != nil {
-				r.sleepOn(ctx, err)
+				return err
+			}
+			// Quit is a judgment returned to the delegator, and skips the gates, and
+			// After where the Operant is not one-shot.
+			if stop.quit != "" && !r.oneShot {
+				if err := r.setResult(ctx, &operantv1.Result{Quit: stop.quit}); err != nil {
+					return err
+				}
+				r.rest(ctx)
 				continue
 			}
-			r.held = false
-		}
-		r.running = true
-		stop, err := r.work(r.working(ctx), raw)
-		if !workflow.IsContinueAsNewError(err) && r.lostDuring(ctx, cutShort) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		r.running = false
+			stopped, r.phase = stop, operantv1.Phase_PHASE_CONCLUDING
 
-		// Quit is a judgment returned to the delegator, and skips the gates, and
-		// After where the Operant is not one-shot.
-		if stop.quit != "" && !r.oneShot {
-			r.result = &operantv1.Result{Quit: stop.quit}
-		} else {
-			set, err := r.finish(r.working(ctx), stop)
+		case operantv1.Phase_PHASE_CONCLUDING:
+			concluded, err := r.conclude(r.working(ctx), stopped)
 			note := ""
-			if !set {
-				note = fmt.Sprintf(stopLost, stop.name())
+			if !concluded {
+				note = fmt.Sprintf(stopLost, stopped.name())
 			}
 			if r.lostDuring(ctx, note) {
-				if set && r.oneShot {
+				if concluded && r.oneShot {
 					return nil
 				}
 				continue
@@ -228,29 +241,26 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			if err != nil {
 				return err
 			}
-			if !set {
+			if !concluded {
+				// Its feedback, unread, wakes the Agent at once, through the timer
+				// its history records.
+				r.phase = operantv1.Phase_PHASE_ASLEEP
 				continue
 			}
-		}
-		if r.releases {
-			r.release(ctx)
-		}
-		if r.oneShot {
-			return nil
+			r.rest(ctx)
+			if r.oneShot {
+				return nil
+			}
 		}
 	}
 }
 
-// giveUp ends a one-shot run whose relets ran out as if its Agent had quit.
-// After runs with no sandbox, and whatever error it returns, the run ends.
-func (r *run[C, O]) giveUp(ctx workflow.Context) {
-	r.result = &operantv1.Result{Quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}
-	if r.op.After == nil {
-		return
+// rest ends the work a Result was set for: the lease is released, and the run sleeps.
+func (r *run[C, O]) rest(ctx workflow.Context) {
+	if r.releases {
+		r.release(ctx)
 	}
-	if err := r.op.After(ctx, r.charter, &Result[O]{Quit: r.result.GetQuit()}, r.handle()); err != nil {
-		workflow.GetLogger(ctx).Error("After failed on a quit with no sandbox", "error", err)
-	}
+	r.phase = operantv1.Phase_PHASE_ASLEEP
 }
 
 // sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
@@ -263,48 +273,6 @@ func sleep(ctx workflow.Context, d time.Duration, wake func() bool) (bool, error
 		return true, nil
 	}
 	return false, ctx.Err()
-}
-
-// finish sets the Result once a finish's gates pass and, where it runs,
-// After returns nil; otherwise their feedback waits in the inbox.
-func (r *run[C, O]) finish(ctx workflow.Context, stop *stop[O]) (set bool, err error) {
-	result := &operantv1.Result{Quit: stop.quit}
-	if stop.quit == "" {
-		failures, err := r.gates(ctx)
-		if err != nil {
-			return false, err
-		}
-		if len(failures) > 0 {
-			r.inbox = append(r.inbox, failures...)
-			return false, nil
-		}
-		// [] names none; nil keeps the last Result's.
-		artifacts := stop.artifacts
-		if artifacts == nil {
-			artifacts = r.result.GetArtifacts()
-		}
-		output := &anypb.Any{}
-		if err := anypb.MarshalFrom(output, stop.output, proto.MarshalOptions{Deterministic: true}); err != nil {
-			return false, err
-		}
-		// LeftOut is the judge's, so empty until one runs.
-		result = &operantv1.Result{Output: output, Artifacts: artifacts}
-	}
-	if r.releases && r.op.After != nil {
-		err := r.op.After(ctx, r.charter, &Result[O]{Output: stop.output, Quit: stop.quit, Artifacts: result.GetArtifacts()}, r.handle())
-		// A quit stands even when refused: the Agent could only quit again.
-		var app *temporal.ApplicationError
-		refused := errors.As(err, &app) && app.NonRetryable()
-		if refused && stop.quit == "" {
-			r.inbox = append(r.inbox, "Your finish was refused:\n"+app.Message())
-			return false, nil
-		}
-		if err != nil && !refused {
-			return false, err
-		}
-	}
-	r.result = result
-	return true, nil
 }
 
 func (r *run[C, O]) prepare(ctx workflow.Context) error {
@@ -342,7 +310,7 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 	if lost == nil || ctx.Err() != nil {
 		return false
 	}
-	r.lostWork, r.running = nil, false
+	r.lostWork, r.phase = nil, operantv1.Phase_PHASE_ASLEEP
 	r.agent.Interrupt("not run: the sandbox closed")
 	if note != "" {
 		r.leave(note + reason(lost))
@@ -386,15 +354,16 @@ func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
 	if r.sandboxID != "" {
 		r.release(ctx)
 	}
+	r.phase = operantv1.Phase_PHASE_ASLEEP
 	r.leave("No new sandbox was ready for the input above, so it waited for your next Message: " + reason(failure))
 }
 
 // leave puts note in the inbox, held for the next Message unless one arrived.
 func (r *run[C, O]) leave(note string) {
-	read := len(r.inbox)
+	read := len(r.inbox.entries)
 	r.read()
-	r.held = len(r.inbox) == read
-	r.inbox = append(r.inbox, note)
+	r.inbox.held = len(r.inbox.entries) == read
+	r.inbox.add(feedbackEntry(note))
 }
 
 func reason(err error) string {
@@ -419,7 +388,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	if r.op.Prepare != nil {
 		note += " Its preparation has run again."
 	}
-	r.inbox = append([]string{note}, r.inbox...)
+	r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(note)}, r.inbox.entries...)
 	return nil
 }
 
@@ -461,7 +430,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return err
 	}
 	r.agent = loop.NewAgent(def, state, r.handle())
-	r.inbox = []string{brief.Text}
+	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
 	return nil
 }
 
@@ -520,10 +489,12 @@ func toolsetNames(def agent.Def) []string {
 // work runs the Agent's turns until it stops, or continues as new past the
 // turn bound.
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
-	var input []string
 	for turns := 1; ; turns++ {
 		r.read()
-		input, r.inbox = append(input, r.inbox...), nil
+		var input []string
+		for _, e := range r.inbox.take() {
+			input = append(input, render(e))
+		}
 		reply, call, err := r.agent.Turn(ctx, input, func(call *agentv1.ToolCall) (bool, error) {
 			s, err := decodeStop[O](call)
 			return s != nil, err
@@ -533,47 +504,38 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		}
 		// A turn taken on a sandbox ends a run of failed relets.
 		r.relets = 0
-		input = nil
 		if len(reply.GetToolCalls()) == 0 {
-			input = []string{reminder}
+			r.inbox.add(feedbackEntry(reminder))
 		}
 		if call != nil {
-			r.read()
-			if len(r.inbox) == 0 {
+			ok, why := r.done()
+			if ok {
 				r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
 				return decodeStop[O](call)
 			}
-			r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "input arrived: read it, then stop again", Error: true})
+			r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: why, Error: true})
 		}
 		if turns >= turnsPerRun {
 			// Compaction of context happens here, later. Pending input waits
 			// in the inbox, so the next run's first call ends on it.
-			r.inbox = append(input, r.inbox...)
 			return nil, r.continueAsNew(ctx, raw)
 		}
 	}
 }
 
-// gates runs every gate at once, and answers each failure's feedback.
-func (r *run[C, O]) gates(ctx workflow.Context) ([]string, error) {
-	feedback := make([]string, len(r.op.Gates))
-	var failed error
-	wg := workflow.NewWaitGroup(ctx)
-	for i, g := range r.op.Gates {
-		wg.Add(1)
-		workflow.Go(ctx, func(ctx workflow.Context) {
-			defer wg.Done()
-			var err error
-			if feedback[i], err = g.run(ctx, r.charter, r.handle(), r.bounds); err != nil && failed == nil {
-				failed = err
-			}
-		})
+// done reports whether a stop may leave Working, and if not, why.
+func (r *run[C, O]) done() (ok bool, why string) {
+	r.read()
+	if r.inbox.unread() {
+		return false, "input arrived: read it, then stop again"
 	}
-	wg.Wait(ctx)
-	if failed != nil {
-		return nil, failed
-	}
-	return slices.DeleteFunc(feedback, func(f string) bool { return f == "" }), nil
+	return true, ""
+}
+
+// escalate sends text to the delegator. sent is false when there is none, as
+// for every Operant yet.
+func (r *run[C, O]) escalate(_ workflow.Context, _ string, _ proto.Message) (sent bool, err error) {
+	return false, nil
 }
 
 func (r *run[C, O]) handle() *sandboxv1.Handle {
@@ -585,7 +547,7 @@ func (r *run[C, O]) handle() *sandboxv1.Handle {
 func (r *run[C, O]) read() {
 	var in *operantv1.MessageInput
 	for r.messages.ReceiveAsync(&in) {
-		r.inbox = append(r.inbox, fmt.Sprintf("Message from %s:\n%s", in.GetFrom(), in.GetText()))
+		r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_MESSAGE, From: in.GetFrom(), Text: in.GetText()})
 	}
 }
 
@@ -595,7 +557,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	r.read()
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
-		Agent: r.agent.State(), Inbox: r.inbox, Lease: r.lease, Result: r.result, Running: r.running, Held: r.held, OneShot: r.oneShot,
+		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
 	})
 	if err != nil {
 		return err
