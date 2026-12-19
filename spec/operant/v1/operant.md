@@ -15,6 +15,8 @@
 - **Result:** what the Operant delivers, read through `GetResult`
 - **Gate:** a check the Operant must pass before its Result stands
 - **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; the Agent holds a lock under it
+- **Phase:** where a run is: Working, its Agent taking turns; Concluding, its gates and After judging a stop; or Asleep
+- **Inbox:** the entries the Agent's next turn reads, each of a [kind](#inbox)
 - **One-shot:** an Operant that completes its workflow once its Result is set, where any other sleeps until a Message; it always ends
 
 ## Type
@@ -148,6 +150,26 @@ func (d Def) LoadSkill(input string) (string, error)
 - `CwdKey` holds `agent.v1.WorkingDirectory`; Command's key `"command"` holds `agent.v1.Cursors`
 - A package that ships a Toolset also exports its activities' registration, which the application's sidecar worker adds with `fx.Invoke`; `sidecar.Module` registers Command's and Filesystem's
 
+## Phases
+
+- Asleep → Working: an entry is unread and not held, or a `Message` arrives. A run starts Asleep, its brief unread; a one-shot Operant without a lease waits for neither
+- Working → Concluding: a `finish` with nothing unread, or a one-shot Operant's `quit`, which skips the gates. Any other `quit` sets the Result and goes to Asleep
+- Concluding → Asleep: the Result is set, or a gate's failure or After's refusal is unread, which wakes the Agent at once
+- Any → Asleep: the lease is lost, or a relet fails that the next may not. A run resumed Working relets again at once until it first sleeps
+
+A relet's failure holds the inbox until the next `Message`.
+
+## Inbox
+
+A turn reads every entry, a blank line between two.
+
+| Kind | What it is | Read as |
+|---|---|---|
+| Brief | the Charter, rendered | its text |
+| Message | a `Message` signal | `Message from {from}:`, then its text on the next line |
+| Feedback | a gate's failure, After's refusal, or the Operant's own notice: a new sandbox, a lease lost, a relet failed, the reminder to stop | its text |
+| SubResult, Escalation, Answer, Influence | declared for sub-Operants; none is sent yet | |
+
 ## Stop tools
 
 Notation: as in the sandbox toolsets (`spec/sandbox/v1/filesystem-toolset.md`).
@@ -170,6 +192,44 @@ skill(name: string, file?: Path, offset?: int) -> {output: string}
 - `offset`: the first line, from 1. A file within 32 KiB, read from its first line, comes back as it is; otherwise the output is its whole lines from `offset` within 32 KiB, under a status line as `read`'s
 - A link to a skill the definition lacks, such as `../sdlc/SKILL.md`, answers "not among your skills"
 
+## Policy
+
+```go
+// Rule is one check on one tool's calls. Guard builds it.
+type Rule struct{ /* unexported */ }
+
+// Tool is the tool the rule names.
+func (r Rule) Tool() string
+
+// Guard is a Rule on tool. check sees each call's decoded arguments and its
+// Scope. Nil allows; any other error refuses, and its message is the reason.
+func Guard[A proto.Message](tool string, check func(Scope, A) error) Rule
+
+// Scope is what a guard may read: recorded state only.
+type Scope struct {
+	Operant    string           // the Operant's Name
+	WorkflowID string           // the Operant's own workflow
+	Charter    proto.Message    // a guard sees a copy
+	Lease      *sandboxv1.Lease // a guard sees a copy; Mode is the lock held
+	// unexported: the Session's keyed state, read-only
+}
+
+// Load fills into from the Session's key and reports whether it held one of into's type.
+func (s Scope) Load(key string, into proto.Message) bool
+
+// NewScope is for the Operant's loop and for a guard's own tests; session may be nil.
+func NewScope(operant, workflowID string, charter proto.Message, lease *sandboxv1.Lease, session *Session) Scope
+
+// Refuse is a non-retryable ApplicationError of type "Refused".
+func Refuse(format string, a ...any) error
+
+// Check runs every rule of policy that names tool, each over its own copy of args and of scope's messages.
+func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
+```
+
+- A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
+- A `Scope` has no setter, and a guard is never a security boundary: whatever must hold is enforced where the authority is, in the activity that holds the credential, the sandbox's user and mounts, and network policy
+
 ## Conventions
 
 The deploy order, recovery and rollback floors that follow from these are the README's [Upgrading](../../../README.md#upgrading).
@@ -186,7 +246,8 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded at that Request; a run started before it deployed names none, and is not checked. A worker older than v0.3.0 cannot replay the names' marker, as it is `OneShot`'s kind
 - A sandboxes worker older than v0.3.0 drops a Request that names toolsets, which stays in the orchestrator's history: a newer one decodes it on replay, and the orchestrator sticks on `TMPRL1100`
 - The TypeSpec recorded for any Request the orchestrator granted a type to holds that type's toolsets, as does the input of the Sandbox it started. A sandboxes worker older than v0.3.0 decodes neither, and fails both workflows on `unknown field "toolsets"`
-- An Operant built before a deny's `cause`, of v0.2.3, or its `sandbox_id`, of v0.2.4, decodes no deny carrying it, and fails denied with an empty reason. A worker older than v0.2.4 decodes no Resume holding `held`
+- An Operant built before a deny's `cause`, of v0.2.3, or its `sandbox_id`, of v0.2.4, decodes no deny carrying it, and fails denied with an empty reason. A worker older than v0.2.4 decodes no Resume holding `held`. One older than v0.3.0 decodes none holding `entries` or `phase`, which every Resume since carries
+- `Resume.inbox` is read for the recorded histories that start from it, and never written. A Resume holding `running`, as one a worker older than v0.3.0 recorded mid-work does, does not decode
 - `agent.v1.State` reserves `cwd` and `cursors`, so a Resume that a worker older than v0.3.0 recorded with either does not decode. Nor does such a worker decode a Resume holding `session`
 - The offering is recorded, but a Tool's Decode and Call are the running definition's, and are replayed: changing or dropping one sticks a run whose current history already called it. A change takes `workflow.GetVersion` in the Call, or running Operants finished or closed first; a drop, or a Decode refusing what it accepted, takes the latter. "No longer served" answers only calls made after the drop
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

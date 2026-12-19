@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"fmt"
+	"slices"
+
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -17,6 +20,28 @@ var Filesystem = load(filesystemName, map[string]binding{
 	"write":  bind(write, "path", "content"),
 	"edit":   bind(edit, "path", "new"),
 })
+
+// FilesystemRead is Filesystem's read, list and search, under Filesystem's
+// name: the sidecar that serves "filesystem" serves it. A Def offers one of
+// the two.
+var FilesystemRead = Toolset{
+	Name:     filesystemName,
+	ReadOnly: true,
+	Tools:    pick(Filesystem, "read", "list", "search"),
+}
+
+// pick is the named tools of set, in the order named; a name set lacks panics.
+func pick(set Toolset, names ...string) []Tool {
+	tools := make([]Tool, 0, len(names))
+	for _, name := range names {
+		i := slices.IndexFunc(set.Tools, func(t Tool) bool { return t.Name == name })
+		if i < 0 {
+			panic(fmt.Sprintf("toolset %s: no tool %s", set.Name, name))
+		}
+		tools = append(tools, set.Tools[i])
+	}
+	return tools
+}
 
 const filesystemName = "filesystem"
 

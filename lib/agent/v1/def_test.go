@@ -58,6 +58,7 @@ func TestDef_Validate(t *testing.T) {
 		{name: "error - two skills of one name", def: valid(func(d *Def) {
 			d.Skills = []Skill{NewSkill(skillFS("a", "d")), NewSkill(skillFS("a", "e"))}
 		}), wantErr: "skill a listed twice"},
+		{name: "error - Filesystem and FilesystemRead", def: valid(func(d *Def) { d.Tools = []Toolset{Filesystem, FilesystemRead} }), wantErr: "toolset filesystem listed twice"},
 		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "toolset command listed twice"},
 		{name: "success - the required parts", def: valid(nil)},
 		{
@@ -126,6 +127,7 @@ func TestDef_Offered(t *testing.T) {
 	}{
 		{name: "success - nothing", def: Def{}},
 		{name: "success - a toolset", def: Def{Tools: []Toolset{Filesystem}}, want: []string{"read", "list", "search", "write", "edit"}},
+		{name: "success - a read-only toolset", def: Def{Tools: []Toolset{FilesystemRead}}, want: []string{"read", "list", "search"}},
 		{name: "success - toolsets in order", def: Def{Tools: []Toolset{Filesystem, Command}}, want: []string{"read", "list", "search", "write", "edit", "run", "output", "send", "stop", "processes"}},
 		{name: "success - skills add skill last", def: Def{Tools: []Toolset{Command}, Skills: skills}, want: []string{"run", "output", "send", "stop", "processes", "skill"}},
 		{name: "success - skills alone", def: Def{Skills: skills}, want: []string{"skill"}},
@@ -186,4 +188,38 @@ func TestPrompt_Render(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFilesystemRead(t *testing.T) {
+	if !FilesystemRead.ReadOnly || Filesystem.ReadOnly || Command.ReadOnly {
+		t.Errorf("ReadOnly: FilesystemRead %t, Filesystem %t, Command %t", FilesystemRead.ReadOnly, Filesystem.ReadOnly, Command.ReadOnly)
+	}
+	if FilesystemRead.Name != Filesystem.Name {
+		t.Errorf("named %q, want %q", FilesystemRead.Name, Filesystem.Name)
+	}
+	var want []Tool
+	for _, name := range []string{"read", "list", "search"} {
+		i := slices.IndexFunc(Filesystem.Tools, func(tool Tool) bool { return tool.Name == name })
+		if i < 0 {
+			t.Fatalf("Filesystem has no tool %s", name)
+		}
+		want = append(want, Filesystem.Tools[i])
+	}
+	if len(FilesystemRead.Tools) != len(want) {
+		t.Fatalf("%d tools, want %d", len(FilesystemRead.Tools), len(want))
+	}
+	for i, tool := range FilesystemRead.Tools {
+		if tool.Name != want[i].Name || tool.Description != want[i].Description || tool.Schema != want[i].Schema {
+			t.Errorf("tool %s differs from Filesystem's", tool.Name)
+		}
+	}
+}
+
+func TestPick_missing(t *testing.T) {
+	defer func() {
+		if got := recover(); got != "toolset filesystem: no tool nope" {
+			t.Errorf("recovered %v", got)
+		}
+	}()
+	pick(Filesystem, "read", "nope")
 }
