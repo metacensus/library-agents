@@ -105,10 +105,12 @@ func said(c *agentv1.Context) string {
 }
 
 // signalsSent waits out the mocks of the signals a workflow sends, which the
-// test env runs on goroutines it never joins.
+// test env runs on goroutines it never joins, and counts the toolsets markers
+// it records.
 type signalsSent struct {
 	interceptor.WorkerInterceptorBase
 	sync.WaitGroup
+	toolsetsMarkers int
 }
 
 func (s *signalsSent) on(env *testsuite.TestWorkflowEnvironment, target, name string, fn func(arg any) error) *testsuite.MockCallWrapper {
@@ -137,6 +139,15 @@ type signalsSentOutbound struct {
 func (o *signalsSentOutbound) SignalExternalWorkflow(ctx workflow.Context, workflowID, runID, signalName string, arg any) workflow.Future {
 	o.sent.Add(1)
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
+}
+
+func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
+	same := false
+	value := o.Next.MutableSideEffect(ctx, id, f, func(a, b any) bool { same = equals(a, b); return same })
+	if id == toolsetsChange && !same {
+		o.sent.toolsetsMarkers++
+	}
+	return value
 }
 
 func TestOperant_Workflow(t *testing.T) {
@@ -205,11 +216,14 @@ func TestOperant_Workflow(t *testing.T) {
 		beforeBound bool
 		// beforeOneShot runs as a run started before one-shot-completes.
 		beforeOneShot bool
-		leaseFor      time.Duration                    // each grant's term; 25h, past a day asleep, when unset
-		assign        string                           // the orchestrator's answer: "none", or the sandbox
-		deny          *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
-		// typeDeniedAt is the request, counted from 1, the orchestrator denies as a type not served.
-		typeDeniedAt int
+		// beforeToolsets runs as a run started before toolsets.
+		beforeToolsets bool
+		leaseFor       time.Duration                    // each grant's term; 25h, past a day asleep, when unset
+		assign         string                           // the orchestrator's answer: "none", or the sandbox
+		deny           *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
+		// requestDeniedAt is the request, counted from 1, the orchestrator denies for requestDeniedCause.
+		requestDeniedAt    int
+		requestDeniedCause sandboxv1.DenyCause
 		// assignAfter delays the orchestrator's answer to a request, counted from 1.
 		assignAfter map[int]time.Duration
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
@@ -241,6 +255,9 @@ func TestOperant_Workflow(t *testing.T) {
 		wantLeaseRequests int
 		// wantRelets counts the sandboxes leased after a release.
 		wantRelets int
+		// wantToolsets, when set, is what each request names, its names
+		// recorded where they differ from the last request's.
+		wantToolsets [][]string
 		// wantKept is a run continued as new with its lease held.
 		wantKept bool
 		// wantLost counts the sandboxes leased then closed, never released.
@@ -651,11 +668,12 @@ func TestOperant_Workflow(t *testing.T) {
 					}).
 					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
 			},
-			after:      time.Hour,
-			wantSaid:   map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again.\n\nMessage from alice:\nonce more"}},
-			wantResult: &operantv1.Result{Quit: "second"},
-			wantRelets: 1,
-			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+			after:        time.Hour,
+			wantSaid:     map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again.\n\nMessage from alice:\nonce more"}},
+			wantResult:   &operantv1.Result{Quit: "second"},
+			wantRelets:   1,
+			wantToolsets: [][]string{{"command"}, {"command"}},
+			wantSteps:    []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				want := session(&agentv1.WorkingDirectory{}, &agentv1.Cursors{Cursors: map[string]int64{"p2": 0}})
 				if got := r.GetAgent().GetSession(); !maps.EqualFunc(got, want, sameAny) || r.GetLease() != nil {
@@ -838,15 +856,41 @@ func TestOperant_Workflow(t *testing.T) {
 					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
 				Inbox: []string{"Message from alice:\nresumed"},
 			},
-			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
-			wantSaid:   map[int][]string{0: {"This is a new sandbox", "Message from alice:\nresumed"}},
-			wantResult: &operantv1.Result{Quit: "read"},
-			wantRelets: 1,
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
+			wantSaid:     map[int][]string{0: {"This is a new sandbox", "Message from alice:\nresumed"}},
+			wantResult:   &operantv1.Result{Quit: "read"},
+			wantRelets:   1,
+			wantToolsets: [][]string{{"command"}},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				if got := r.GetAgent().GetSession(); len(got) != 0 {
 					t.Errorf("resume carries session %v", got)
 				}
 			},
+		},
+		{
+			name: "success - a relet names the toolsets the definition offers by then",
+			edit: func(op *testOperant) {
+				op.Agent.Tools = []agent.Toolset{agent.Command, agent.Filesystem}
+				tools := op.Agent.Tools
+				op.Prepare = func(workflow.Context, *agentv1.Task, *sandboxv1.Handle) error {
+					tools[1] = agent.Toolset{Name: "count"}
+					return nil
+				}
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", call("q1", "quit", `{"reason": "first"}`)), reply("", call("q2", "quit", `{"reason": "second"}`))},
+			after:        time.Hour,
+			wantRelets:   1,
+			wantToolsets: [][]string{{"command", "filesystem"}, {"command", "count"}},
+			wantResult:   &operantv1.Result{Quit: "second"},
+		},
+		{
+			name:           "success - a run started before toolsets names none, in a relet too",
+			beforeToolsets: true,
+			replies:        []*agentv1.CallModelOutput{reply("", call("q1", "quit", `{"reason": "first"}`)), reply("", call("q2", "quit", `{"reason": "second"}`))},
+			after:          time.Hour,
+			wantRelets:     1,
+			wantToolsets:   [][]string{nil, nil},
+			wantResult:     &operantv1.Result{Quit: "second"},
 		},
 		{
 			name: "success - Prepare runs once, after the grant, on the leased sandbox's handle",
@@ -936,15 +980,6 @@ func TestOperant_Workflow(t *testing.T) {
 			wantRelets:  1,
 			wantErrType: LeaseDeniedType,
 			wantDenied:  LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED},
-		},
-		{
-			name:         "error - a relet denied as a type not served ends the run with its cause",
-			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
-			after:        time.Hour,
-			typeDeniedAt: 2,
-			wantRelets:   1,
-			wantErrType:  LeaseDeniedType,
-			wantDenied:   LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED},
 		},
 		{
 			name:        "error - a run before relet-sleeps-on-failure fails on a deny naming its released sandbox",
@@ -1201,6 +1236,18 @@ func TestOperant_Workflow(t *testing.T) {
 			wantDenied:  LeaseDenied{Cause: cause},
 		})
 	}
+	for _, cause := range []sandboxv1.DenyCause{sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, sandboxv1.DenyCause_DENY_CAUSE_TOOLSET_NOT_SERVED} {
+		tests = append(tests, testCase{
+			name:               "error - a relet denied by the orchestrator as " + cause.String() + " ends the run with its cause",
+			replies:            []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "first"}`))},
+			after:              time.Hour,
+			requestDeniedAt:    2,
+			requestDeniedCause: cause,
+			wantRelets:         1,
+			wantErrType:        LeaseDeniedType,
+			wantDenied:         LeaseDenied{Cause: cause},
+		})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			steps = nil
@@ -1235,6 +1282,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.beforeOneShot {
 				env.OnGetVersion(oneShotChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeToolsets {
+				env.OnGetVersion(toolsetsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -1264,6 +1314,7 @@ func TestOperant_Workflow(t *testing.T) {
 
 			requests, leaseRequests, releases := 0, 0, 0
 			leased := map[string]bool{}
+			var toolsets [][]string
 			signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
 				requests++
 				current = fmt.Sprintf("sb-%d", requests)
@@ -1271,14 +1322,13 @@ func TestOperant_Workflow(t *testing.T) {
 				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != sandboxv1.Kind_KIND_UNSPECIFIED {
 					t.Errorf("requested %v", req)
 				}
+				toolsets = append(toolsets, req.GetToolsets())
 				assigned := current
 				switch {
 				case tt.deny != nil:
 					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, tt.deny)
-				case requests == tt.typeDeniedAt:
-					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
-						Cause: sandboxv1.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, Reason: "type not served",
-					})
+				case requests == tt.requestDeniedAt:
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{Cause: tt.requestDeniedCause, Reason: "denied"})
 				case tt.assignAfter[requests] > 0:
 					env.RegisterDelayedCallback(func() {
 						env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: assigned})
@@ -1377,6 +1427,12 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if requests != wantRequests {
 				t.Errorf("requested %d sandboxes, want %d", requests, wantRequests)
+			}
+			if tt.wantToolsets != nil && !slices.EqualFunc(toolsets, tt.wantToolsets, slices.Equal) {
+				t.Errorf("requests named toolsets %q, want %q", toolsets, tt.wantToolsets)
+			}
+			if want := len(slices.CompactFunc(slices.Clone(tt.wantToolsets), slices.Equal)); tt.wantToolsets != nil && !tt.beforeToolsets && signals.toolsetsMarkers != want {
+				t.Errorf("recorded toolsets %d times, want %d", signals.toolsetsMarkers, want)
 			}
 			// Each sandbox asked for a lease is released once, unless kept.
 			wantReleases := len(leased)

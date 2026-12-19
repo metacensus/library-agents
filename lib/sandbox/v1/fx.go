@@ -12,6 +12,7 @@ import (
 	"go.uber.org/fx"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
@@ -49,8 +50,10 @@ var typeLabel = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9]
 
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
-// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default. <NAME>
-// is the name upper-cased with "-" as "_", and no two names share one.
+// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default,
+// serving the toolsets SANDBOX_TYPE_<NAME>_TOOLSETS lists, defaultToolsets by
+// default. <NAME> is the name upper-cased with "-" as "_", and no two names
+// share one.
 //
 // A type is safe to drop only once the orchestrator has continued as new past
 // sandbox-type-spec, and every sandbox it started before then has ended.
@@ -75,6 +78,13 @@ func parseTypes(list string) (map[string]sandboxType, error) {
 			}
 			if _, ok := chartSpecs[typ.chart]; !ok {
 				return nil, fmt.Errorf("%s_CHART: %q is not a chart this worker renders", key, typ.chart)
+			}
+			for set := range strings.SplitSeq(cmp.Or(os.Getenv(key+"_TOOLSETS"), strings.Join(defaultToolsets, ",")), ",") {
+				set = strings.TrimSpace(set)
+				if err := toolset.CheckName(set); err != nil {
+					return nil, fmt.Errorf("%s_TOOLSETS: %w", key, err)
+				}
+				typ.toolsets = append(typ.toolsets, set)
 			}
 		}
 		types[name] = typ

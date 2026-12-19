@@ -36,6 +36,7 @@ const (
 	podTimeout     = 5 * time.Minute
 	typesChange    = "sandbox-types"
 	specChange     = "sandbox-type-spec"
+	toolsetsChange = "toolsets"
 	answersChange  = "holder-signals"
 	teardownChange = "pods-gone-first"
 	sealChange     = "seal-probe"
@@ -126,6 +127,15 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	if !served {
 		deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
+	}
+	// The version is read only for a Request that names toolsets.
+	if spec != nil && len(req.GetToolsets()) > 0 && workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		for _, name := range req.GetToolsets() {
+			if !slices.Contains(spec.GetToolsets(), name) {
+				deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TOOLSET_NOT_SERVED, "toolset not served: "+name)
+				return nil
+			}
+		}
 	}
 	var id string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {

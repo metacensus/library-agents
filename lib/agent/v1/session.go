@@ -5,10 +5,11 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 )
 
 // CwdKey is the working directory, shared by every toolset that wants it.
-const CwdKey = "cwd"
+const CwdKey = toolset.CwdKey
 
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
 // continue-as-new, and cleared on a new sandbox. A toolset keeps its own under

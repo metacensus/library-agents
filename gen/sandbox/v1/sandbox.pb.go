@@ -135,6 +135,8 @@ const (
 	DenyCause_DENY_CAUSE_SANDBOX_CLOSED  DenyCause = 3
 	DenyCause_DENY_CAUSE_START_FAILED    DenyCause = 4
 	DenyCause_DENY_CAUSE_LEASED          DenyCause = 5
+	// The type lacks a toolset the Request names.
+	DenyCause_DENY_CAUSE_TOOLSET_NOT_SERVED DenyCause = 6
 )
 
 // Enum value maps for DenyCause.
@@ -146,14 +148,16 @@ var (
 		3: "DENY_CAUSE_SANDBOX_CLOSED",
 		4: "DENY_CAUSE_START_FAILED",
 		5: "DENY_CAUSE_LEASED",
+		6: "DENY_CAUSE_TOOLSET_NOT_SERVED",
 	}
 	DenyCause_value = map[string]int32{
-		"DENY_CAUSE_UNSPECIFIED":     0,
-		"DENY_CAUSE_NOT_SEALED":      1,
-		"DENY_CAUSE_TYPE_NOT_SERVED": 2,
-		"DENY_CAUSE_SANDBOX_CLOSED":  3,
-		"DENY_CAUSE_START_FAILED":    4,
-		"DENY_CAUSE_LEASED":          5,
+		"DENY_CAUSE_UNSPECIFIED":        0,
+		"DENY_CAUSE_NOT_SEALED":         1,
+		"DENY_CAUSE_TYPE_NOT_SERVED":    2,
+		"DENY_CAUSE_SANDBOX_CLOSED":     3,
+		"DENY_CAUSE_START_FAILED":       4,
+		"DENY_CAUSE_LEASED":             5,
+		"DENY_CAUSE_TOOLSET_NOT_SERVED": 6,
 	}
 )
 
@@ -376,12 +380,14 @@ func (x *SandboxInput) GetSpec() *TypeSpec {
 	return nil
 }
 
-// TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's.
+// TypeSpec is a sandbox type. chart names a chart in helm/; an empty sidecar_image is the worker's;
+// toolsets names those the sidecar serves.
 type TypeSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chart         string                 `protobuf:"bytes,1,opt,name=chart,proto3" json:"chart,omitempty"`
 	Image         string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
 	SidecarImage  string                 `protobuf:"bytes,3,opt,name=sidecar_image,json=sidecarImage,proto3" json:"sidecar_image,omitempty"`
+	Toolsets      []string               `protobuf:"bytes,4,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -437,12 +443,21 @@ func (x *TypeSpec) GetSidecarImage() string {
 	return ""
 }
 
+func (x *TypeSpec) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
+}
+
 type RequestInput struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Requester *Identity              `protobuf:"bytes,1,opt,name=requester,proto3" json:"requester,omitempty"`
 	Kind      Kind                   `protobuf:"varint,3,opt,name=kind,proto3,enum=sandbox.v1.Kind" json:"kind,omitempty"`
 	// type_name is a type the sandboxes worker serves; unset is container.
-	TypeName      string `protobuf:"bytes,5,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	TypeName string `protobuf:"bytes,5,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	// toolsets names those the requester offers; empty is unchecked.
+	Toolsets      []string `protobuf:"bytes,6,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -496,6 +511,13 @@ func (x *RequestInput) GetTypeName() string {
 		return x.TypeName
 	}
 	return ""
+}
+
+func (x *RequestInput) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
 }
 
 type LeaseRequestInput struct {
@@ -854,15 +876,17 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1b\n" +
 	"\ttype_name\x18\x04 \x01(\tR\btypeName\x12(\n" +
-	"\x04spec\x18\x05 \x01(\v2\x14.sandbox.v1.TypeSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"[\n" +
+	"\x04spec\x18\x05 \x01(\v2\x14.sandbox.v1.TypeSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06assetsR\x04type\"w\n" +
 	"\bTypeSpec\x12\x14\n" +
 	"\x05chart\x18\x01 \x01(\tR\x05chart\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12#\n" +
-	"\rsidecar_image\x18\x03 \x01(\tR\fsidecarImage\"\x9f\x01\n" +
+	"\rsidecar_image\x18\x03 \x01(\tR\fsidecarImage\x12\x1a\n" +
+	"\btoolsets\x18\x04 \x03(\tR\btoolsets\"\xbb\x01\n" +
 	"\fRequestInput\x122\n" +
 	"\trequester\x18\x01 \x01(\v2\x14.sandbox.v1.IdentityR\trequester\x12$\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x10.sandbox.v1.KindR\x04kind\x12\x1b\n" +
-	"\ttype_name\x18\x05 \x01(\tR\btypeNameJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\x06assetsR\x04type\"m\n" +
+	"\ttype_name\x18\x05 \x01(\tR\btypeName\x12\x1a\n" +
+	"\btoolsets\x18\x06 \x03(\tR\btoolsetsJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\x06assetsR\x04type\"m\n" +
 	"\x11LeaseRequestInput\x122\n" +
 	"\trequester\x18\x01 \x01(\v2\x14.sandbox.v1.IdentityR\trequester\x12$\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x10.sandbox.v1.ModeR\x04mode\"G\n" +
@@ -889,14 +913,15 @@ const file_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tMODE_READ\x10\x01\x12\x0e\n" +
 	"\n" +
-	"MODE_WRITE\x10\x02*\xb5\x01\n" +
+	"MODE_WRITE\x10\x02*\xd8\x01\n" +
 	"\tDenyCause\x12\x1a\n" +
 	"\x16DENY_CAUSE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15DENY_CAUSE_NOT_SEALED\x10\x01\x12\x1e\n" +
 	"\x1aDENY_CAUSE_TYPE_NOT_SERVED\x10\x02\x12\x1d\n" +
 	"\x19DENY_CAUSE_SANDBOX_CLOSED\x10\x03\x12\x1b\n" +
 	"\x17DENY_CAUSE_START_FAILED\x10\x04\x12\x15\n" +
-	"\x11DENY_CAUSE_LEASED\x10\x052\xd6\b\n" +
+	"\x11DENY_CAUSE_LEASED\x10\x05\x12!\n" +
+	"\x1dDENY_CAUSE_TOOLSET_NOT_SERVED\x10\x062\xd6\b\n" +
 	"\tSandboxes\x12\x84\x01\n" +
 	"\x13SandboxOrchestrator\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"=\x8a\xc4\x039\x12\t\n" +
 	"\aRequest*\tsandboxesr\x1esandbox.v1.SandboxOrchestrator\xa0\x01\x02\x12\x9a\x01\n" +

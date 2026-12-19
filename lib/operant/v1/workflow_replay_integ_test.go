@@ -24,6 +24,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -31,6 +32,7 @@ import (
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 // TestOperant_Record records the histories the replay directory lacks, on the
@@ -62,6 +64,8 @@ func TestOperant_Record(t *testing.T) {
 	tests := []struct {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
+		asked   bool // a resumed run holding no lease, so it leases sb-1 anew
+		renamed bool // the definition's toolset changes after the first Request
 		oneShot bool // the definition is one-shot, and the run completes
 		turns   []*agentv1.CallModelOutput
 		message string // sent once the first Result stands, or the run sleeps on a lost lease
@@ -173,6 +177,28 @@ func TestOperant_Record(t *testing.T) {
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
 		},
+		{
+			name:    "toolsets-resumed-relet",
+			resumed: true,
+			asked:   true,
+			turns:   []*agentv1.CallModelOutput{quit("resumed")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
+		},
+		{
+			name:    "toolsets-relet",
+			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
+			message: "once more",
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
+		},
+		{
+			name:    "toolsets-renamed",
+			renamed: true,
+			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
+			message: "once more",
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
+		},
 	}
 
 	temporalCLI, err := exec.LookPath("temporal")
@@ -255,6 +281,13 @@ func TestOperant_Record(t *testing.T) {
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
+			if tt.renamed {
+				tools := op.Agent.Tools
+				op.Prepare = func(workflow.Context, *agentv1.Task, *sandboxv1.Handle) error {
+					tools[0] = agent.Filesystem
+					return nil
+				}
+			}
 			file := filepath.Join(dir, op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
@@ -290,13 +323,16 @@ func TestOperant_Record(t *testing.T) {
 
 			args := []any{charter(charterJSON)}
 			if tt.resumed {
-				resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
+				in := &operantv1.Resume{
 					Agent: &agentv1.State{Model: "claude-test", Tools: definition().Agent.Offered(), Context: &agentv1.Context{
 						Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}},
 					}},
 					Inbox: []string{"Message from alice:\nresumed"},
-					Lease: lease(sandboxID, -time.Minute),
-				})
+				}
+				if !tt.asked {
+					in.Lease = lease(sandboxID, -time.Minute)
+				}
+				resume, err := converter.GetDefaultDataConverter().ToPayload(in)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -321,7 +357,7 @@ func TestOperant_Record(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if !tt.resumed {
+			if !tt.resumed || tt.asked {
 				assign(1, sandboxID)
 			}
 			grant(1, sandboxID)
