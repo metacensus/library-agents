@@ -127,13 +127,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	} else {
 		r.lease, r.inbox, r.held, r.result, r.running, r.oneShot = resume.GetLease(), resume.GetInbox(), resume.GetHeld(), resume.GetResult(), resume.GetRunning(), resume.GetOneShot()
 		r.sandboxID = r.lease.GetSandboxId()
-		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.lease.GetTaskQueue())
+		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
 	// Recorded once, so a later definition never reaches a run in flight or retained.
 	if resume == nil && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1 {
-		// A MutableSideEffect, whose marker a worker without this change skips on replay.
+		// An older worker cannot replay this marker (spec Conventions).
 		same := func(a, b any) bool { return a == b }
 		if err := workflow.MutableSideEffect(ctx, oneShotChange, func(workflow.Context) any { return r.op.OneShot }, same).Get(&r.oneShot); err != nil {
 			return err
@@ -409,8 +409,8 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	state := r.agent.State()
-	state.Cwd, state.Cursors = "", nil
-	r.agent = loop.NewAgent(r.op.Agent, state, r.lease.GetTaskQueue())
+	state.Session = nil
+	r.agent = loop.NewAgent(r.op.Agent, state, r.handle())
 	note := "This is a new sandbox: the last was released, and what you left in it is gone."
 	if r.op.Prepare != nil {
 		note += " Its preparation has run again."
@@ -443,7 +443,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return err
 	}
 
-	// Recorded once, so a new definition never reaches a run in flight.
+	// Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
 	var state *agentv1.State
 	err = workflow.SideEffect(ctx, func(workflow.Context) any {
 		return &agentv1.State{
@@ -456,7 +456,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	r.agent = loop.NewAgent(def, state, r.lease.GetTaskQueue())
+	r.agent = loop.NewAgent(def, state, r.handle())
 	r.inbox = []string{brief.Text}
 	return nil
 }

@@ -62,7 +62,7 @@ func TestRegister(t *testing.T) {
 		{name: "success - a provider MODEL_PROVIDERS lists", modelProviders: "anthropic, test"},
 		{
 			name:     "success - a Charter's templates reach nested, repeated and map fields",
-			register: stateOperant("{{range .Context.Messages}}{{.Role}}{{end}}{{range $process, $at := .Cursors}}{{$process}}{{$at}}{{end}}"),
+			register: stateOperant("{{range .Context.Messages}}{{.Role}}{{end}}{{range $key, $held := .Session}}{{$key}}{{$held.TypeUrl}}{{end}}"),
 		},
 		{
 			name:           "error - a provider MODEL_PROVIDERS leaves out",
@@ -83,7 +83,7 @@ func TestRegister(t *testing.T) {
 		},
 		{
 			name:      "error - a field the map's value lacks, inside a range over the map",
-			register:  stateOperant("{{range .Cursors}}{{.Offset}}{{end}}"),
+			register:  stateOperant("{{range .Session}}{{.Offset}}{{end}}"),
 			wantPanic: "charter template: ",
 		},
 		{

@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
@@ -24,12 +27,23 @@ func valid(edit func(*Def)) Def {
 	return d
 }
 
+// counts is a toolset of one tool, changed by edit.
+func counts(edit func(*Tool)) Toolset {
+	tool := New("count", "Counts the lines, words and bytes of a file.", `{"type":"object"}`,
+		func(workflow.Context, *Session, *emptypb.Empty) (*agentv1.ToolOutput, error) { return nil, nil })
+	if edit != nil {
+		edit(&tool)
+	}
+	return Toolset{Name: "count-2", Tools: []Tool{tool}}
+}
+
 func TestDef_Validate(t *testing.T) {
-	tests := []struct {
+	type testCase struct {
 		name    string
 		def     Def
 		wantErr string
-	}{
+	}
+	tests := []testCase{
 		{name: "error - an empty provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "no provider"},
 		{name: "error - an empty model", def: valid(func(d *Def) { d.Model = "" }), wantErr: "no model"},
 		{name: "error - an empty sandbox", def: valid(func(d *Def) { d.Sandbox = "" }), wantErr: "no sandbox type"},
@@ -44,16 +58,40 @@ func TestDef_Validate(t *testing.T) {
 		{name: "error - two skills of one name", def: valid(func(d *Def) {
 			d.Skills = []Skill{NewSkill(skillFS("a", "d")), NewSkill(skillFS("a", "e"))}
 		}), wantErr: "skill a listed twice"},
-		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "tool run offered twice"},
+		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "toolset command listed twice"},
 		{name: "success - the required parts", def: valid(nil)},
 		{
 			name: "success - every part",
 			def: valid(func(d *Def) {
-				d.Tools = []Toolset{Command, Filesystem}
+				d.Tools = []Toolset{Command, Filesystem, counts(nil)}
 				d.Skills = []Skill{NewSkill(skillFS("a", "d")), NewSkill(skillFS("b", "e"))}
 				d.Prompt.Charter = "{{.Scope}}"
 			}),
 		},
+	}
+	for name, wantErr := range map[string]string{"": "a toolset has no name", "Count_2": `toolset "Count_2" is not named`, CwdKey: "toolset cwd is named for the Session key"} {
+		tests = append(tests, testCase{name: fmt.Sprintf("error - a toolset named %q", name), wantErr: wantErr, def: valid(func(d *Def) {
+			d.Tools = []Toolset{{Name: name, Tools: Command.Tools}}
+		})})
+	}
+	for _, bad := range []struct {
+		name, wantErr string
+		edit          func(*Tool)
+	}{
+		{"offered by another toolset", "tool run offered twice", func(t *Tool) { t.Name = "run" }},
+		{"without a name", "no name", func(t *Tool) { t.Name = "" }},
+		{"named skill", "the Operant's own", func(t *Tool) { t.Name = "skill" }},
+		{"named finish", "the Operant's own", func(t *Tool) { t.Name = "finish" }},
+		{"named quit", "the Operant's own", func(t *Tool) { t.Name = "quit" }},
+		{"without a schema", "not a JSON object", func(t *Tool) { t.Schema = "" }},
+		{"whose schema is a list", "not a JSON object", func(t *Tool) { t.Schema = `["object"]` }},
+		{"whose schema does not parse", "not a JSON object", func(t *Tool) { t.Schema = `{"type":` }},
+		{"without Decode", "no Decode", func(t *Tool) { t.Decode = nil }},
+		{"without Call", "no Call", func(t *Tool) { t.Call = nil }},
+	} {
+		tests = append(tests, testCase{name: "error - a tool " + bad.name, wantErr: bad.wantErr, def: valid(func(d *Def) {
+			d.Tools = []Toolset{Command, counts(bad.edit)}
+		})})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

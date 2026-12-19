@@ -9,7 +9,7 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
@@ -20,20 +20,27 @@ import (
 // It reaches its sandbox's queue and the model; the lease, the inbox and
 // the gates are its Operant's.
 type Agent struct {
-	state *pb.State
-	def   agent.Def
-	queue string
+	state   *pb.State
+	def     agent.Def
+	tools   map[string]agent.Tool
+	session *agent.Session
 }
 
-// NewAgent takes state as its own; queue is the lease's task queue.
-func NewAgent(def agent.Def, state *pb.State, queue string) *Agent {
+// NewAgent takes state as its own; sandbox is the lease's.
+func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle) *Agent {
 	if state.Context == nil {
 		state.Context = &pb.Context{}
 	}
-	if state.Cursors == nil {
-		state.Cursors = map[string]int64{}
+	if state.Session == nil {
+		state.Session = map[string]*anypb.Any{}
 	}
-	return &Agent{state: state, def: def, queue: queue}
+	tools := map[string]agent.Tool{}
+	for _, set := range def.Tools {
+		for _, tool := range set.Tools {
+			tools[tool.Name] = tool
+		}
+	}
+	return &Agent{state: state, def: def, tools: tools, session: agent.NewSession(sandbox, state.Session)}
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -114,17 +121,22 @@ func refusal(call *pb.ToolCall, output string) *pb.ToolOutput {
 	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: output, Error: true}
 }
 
-// answer runs one call: a skill from the definition, anything else in the
-// sandbox. A non-retryable failure is the call's error output.
+// answer runs one recorded call: a skill from the definition, anything else
+// through the running definition's Tool. A non-retryable failure is the
+// call's error output.
 func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput, error) {
 	if call.GetName() == "skill" {
 		return a.skill(ctx, call)
 	}
-	args, err := decode(call)
+	tool, ok := a.tools[call.GetName()]
+	if !ok {
+		return refusal(call, fmt.Sprintf("tool %s is no longer served", call.GetName())), nil
+	}
+	args, err := tool.Decode(call.GetInput())
 	if err != nil {
 		return refusal(call, err.Error()), nil
 	}
-	output, err := a.command(ctx, args)
+	out, err := tool.Call(ctx, a.session, args)
 	var refused *temporal.ApplicationError
 	if errors.As(err, &refused) && refused.NonRetryable() {
 		return refusal(call, refused.Message()), nil
@@ -132,7 +144,7 @@ func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput,
 	if err != nil {
 		return nil, err
 	}
-	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: output}, nil
+	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError()}, nil
 }
 
 // skill records its answer, so a new build's skills never reach a run in flight.
@@ -153,52 +165,4 @@ func (a *Agent) skill(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput, 
 		return refusal(call, got.Err), nil
 	}
 	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: got.Output}, nil
-}
-
-func (a *Agent) command(ctx workflow.Context, args proto.Message) (string, error) {
-	queue, cursors := a.queue, a.state.Cursors
-	switch args := args.(type) {
-	case *sandboxv1.RunArgs:
-		r, err := sandboxv1.Run(ctx, &sandboxv1.RunInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewRunActivityOptions().WithTaskQueue(queue))
-		if err != nil {
-			return "", err
-		}
-		a.state.Cwd, cursors[r.GetProcess()] = r.GetCwd(), r.GetCursor()
-		return r.GetOutput(), nil
-	case *sandboxv1.OutputArgs:
-		r, err := sandboxv1.Output(ctx, &sandboxv1.OutputInput{Args: args, Since: cursors[args.GetProcess()]}, sandboxv1.NewOutputActivityOptions().WithTaskQueue(queue))
-		if err != nil {
-			return "", err
-		}
-		cursors[args.GetProcess()] = r.GetCursor()
-		return r.GetOutput(), nil
-	case *sandboxv1.SendArgs:
-		r, err := sandboxv1.Send(ctx, &sandboxv1.SendInput{Args: args, Since: cursors[args.GetProcess()]}, sandboxv1.NewSendActivityOptions().WithTaskQueue(queue))
-		if err != nil {
-			return "", err
-		}
-		cursors[args.GetProcess()] = r.GetCursor()
-		return r.GetOutput(), nil
-	case *sandboxv1.StopArgs:
-		r, err := sandboxv1.Stop(ctx, args, sandboxv1.NewStopActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	case *sandboxv1.ReadArgs:
-		r, err := sandboxv1.Read(ctx, &sandboxv1.ReadInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewReadActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	case *sandboxv1.ListArgs:
-		r, err := sandboxv1.List(ctx, &sandboxv1.ListInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewListActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	case *sandboxv1.SearchArgs:
-		r, err := sandboxv1.Search(ctx, &sandboxv1.SearchInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewSearchActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	case *sandboxv1.WriteArgs:
-		r, err := sandboxv1.Write(ctx, &sandboxv1.WriteInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewWriteActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	case *sandboxv1.EditArgs:
-		r, err := sandboxv1.Edit(ctx, &sandboxv1.EditInput{Args: args, Cwd: a.state.Cwd}, sandboxv1.NewEditActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	default:
-		r, err := sandboxv1.Processes(ctx, sandboxv1.NewProcessesActivityOptions().WithTaskQueue(queue))
-		return r.GetOutput(), err
-	}
 }

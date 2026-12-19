@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package agent.v1;
 
+import "google/protobuf/any.proto";
 import "temporal/v1/temporal.proto";
 
 option go_package = "github.com/metacensus/library-agents/gen/agent/v1;agentv1";
@@ -40,16 +41,26 @@ message Tool {
 }
 
 // State is an Operant's Agent: what it is offered, what it has said, and
-// where its commands left off.
+// its toolsets' state.
 message State {
+  reserved 4, 5;
+  reserved "cwd", "cursors";
   string model = 1;
   Tools tools = 2;
   Context context = 3;
-  string cwd = 4;
-  // cursors are keyed by process.
-  map<string, int64> cursors = 5;
   // provider is empty in a run recorded before it, which is anthropic.
   string provider = 6;
+  // session is keyed by toolset, and cleared on a new sandbox; see agent.Session.
+  map<string, google.protobuf.Any> session = 7;
+}
+
+message WorkingDirectory {
+  string path = 1;
+}
+
+message Cursors {
+  // cursors are keyed by process.
+  map<string, int64> cursors = 1;
 }
 
 message Context {

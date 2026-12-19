@@ -66,7 +66,7 @@ An Operant's definition takes the handle at two points:
 - `Prepare` runs on each new sandbox, before the Agent's first turn on it.
 - `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
 
-The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A [`OneShot`](spec/operant/v1/operant.md#conventions) Operant instead completes once its Result is set, and always ends. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A new sandbox denied as leased, closed or failing to start, granted no lease in time, or failing `Prepare` is released, and the Operant sleeps with its Result until the next Message, which reads the Agent the failure and tries again; one assigned too late, or denied as not sealed or a type not served, fails the Operant. A Sandbox cancelled while leased tells its holders before its pods go. A lease lost that way, or to a renewal unanswered or undeliverable, never fails the Operant: it cancels what it was running there, answers the Agent's interrupted calls, and sleeps with its Result until the next Message leases a new sandbox and tells the Agent what was cut short. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A [`OneShot`](spec/operant/v1/operant.md#conventions) Operant instead completes once its Result is set, and always ends. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's Session clears, its working directory and process cursors with it, and its next input says the sandbox is new. A new sandbox denied as leased, closed or failing to start, granted no lease in time, or failing `Prepare` is released, and the Operant sleeps with its Result until the next Message, which reads the Agent the failure and tries again; one assigned too late, or denied as not sealed or a type not served, fails the Operant. A Sandbox cancelled while leased tells its holders before its pods go. A lease lost that way, or to a renewal unanswered or undeliverable, never fails the Operant: it cancels what it was running there, answers the Agent's interrupted calls, and sleeps with its Result until the next Message leases a new sandbox and tells the Agent what was cut short. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
 
 An Operant denied a sandbox in a way it does not sleep through fails with a non-retryable `ApplicationError` of type `operant.LeaseDeniedType`, its message the sandbox's reason and its details an `operant.LeaseDenied`, whose `Cause` is a [`sandboxv1.DenyCause`](proto/README.md#sandbox-v1-denycause). A worker reads it from the Operant's failure, falling back to the message when the sandbox sent no cause:
 
@@ -82,6 +82,41 @@ if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr
 ```
 
 An Operant built before a deny's cause or `sandbox_id` cannot decode a deny that carries them, and fails denied with an empty reason. So such a release deploys in order: consumers bump the library keeping any match on the message, then the sandboxes worker deploys, then consumers match on the cause. A worker rolls back no further than the release that added `sandbox_id`: an older one decodes no deny carrying it, and no `Resume` holding `held`.
+
+Once an operant worker at v0.2.6 or later has run, it rolls back no further than v0.2.6: an older one cannot replay a first run that got its first lease there, one-shot or not. The release that added `agent.Session` raises that floor to itself, since an older worker decodes no `Resume` holding `session`. It in turn decodes no `Resume` holding `cwd` or `cursors`, which an older worker records, so every running Operant finishes, or is closed, before the operant worker upgrades to it.
+
+## Writing a Toolset
+
+A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema and a Call of workflow code.
+
+```go
+var Count = agent.Toolset{Name: "count", Tools: []agent.Tool{
+	agent.New("count", "Counts the lines, words and bytes of a file.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`,
+		func(ctx workflow.Context, s *agent.Session, args *countv1.CountArgs) (*agentv1.ToolOutput, error) {
+			var cwd agentv1.WorkingDirectory
+			if err := s.Load(agent.CwdKey, &cwd); err != nil {
+				return nil, err
+			}
+			r, err := countv1.Count(ctx, &countv1.CountInput{Args: args, Cwd: cwd.GetPath()},
+				countv1.NewCountActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+			return &agentv1.ToolOutput{Output: r.GetOutput()}, err
+		}),
+}}
+```
+
+The godoc of `agent.New`, `agent.Tool` and `agent.Session` holds the rules for its input, output, errors and state. Beyond them:
+
+- A Call bounds its own output: the loop adds it to the Agent's context whole.
+- A Tool's Decode and Call are replayed, so changing or dropping one can stick a running Operant; the [Conventions](spec/operant/v1/operant.md#conventions) say how to do either.
+- The proto a toolset saves in the Session stays linked into the operant worker until no run holds it, asleep ones included: a continued run holding a proto the worker lacks fails, even once the Def has dropped the toolset.
+
+A Def offers it beside the library's: `Tools: []agent.Toolset{agent.Command, agent.Filesystem, count.Count}`. Its activities run on the sandbox's sidecar, so its package exports their registration, and the application's sidecar worker adds it:
+
+```go
+fx.New(workers.Module, sidecar.Module, fx.Invoke(count.RegisterActivities)).Run()
+```
+
+A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names the image built from that worker.
 
 ## What an image promises
 

@@ -70,7 +70,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					close fail(LeaseTimeout{"no answer to the lease request"})
 		set leased
 		prepared = false
-		# Recorded once, so a new definition never reaches a run in flight.
+		# Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
 		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
@@ -103,7 +103,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# Recorded once, at the first run's start, so a later definition never reaches a run in flight or retained.
 	if (resume == null):
 		# pseudo-twf: workflow.GetVersion, read at the first run's start.
-		# pseudo-twf: workflow.MutableSideEffect, whose marker a worker without the change skips.
+		# pseudo-twf: workflow.MutableSideEffect, whose marker an older worker cannot replay (spec Conventions).
 		oneShot = workflow.getVersion("one-shot-completes") == 1 and workflow.sideEffect(definition.oneShot)
 	else:
 		oneShot = resume.oneShot
