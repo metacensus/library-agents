@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# The library's sidecar image with this module's worker. Built from the
-# repository's root, which go.mod's replace reaches.
+# Built from the repository's root, which go.mod's replace reaches.
 ARG SIDECAR_IMAGE
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS buildstage
 WORKDIR /src/e2e/plugin

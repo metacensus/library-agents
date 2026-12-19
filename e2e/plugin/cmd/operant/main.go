@@ -18,6 +18,8 @@ import (
 	operantworker "github.com/metacensus/library-agents/lib/workers/operant"
 )
 
+const provider = "scripted"
+
 func main() {
 	fx.New(workers.Module, operantworker.Module,
 		fx.Supply(fx.Annotate(scripted{}, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
@@ -32,10 +34,10 @@ func register(w worker.WorkflowRegistry) {
 		operant.Register(w, operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 			Name: typ,
 			Agent: agent.Def{
-				Provider: scripted{}.Name(),
+				Provider: provider,
 				Model:    "claude-test",
 				Sandbox:  typ,
-				Tools:    []agent.Toolset{agent.Command, plugin.Words},
+				Tools:    []agent.Toolset{agent.Command, plugin.Count},
 				Prompt:   agent.Prompt{Fixed: "Use the count tool.", Charter: "{{.Scope}}"},
 			},
 			OneShot: true,
@@ -47,7 +49,7 @@ func register(w worker.WorkflowRegistry) {
 // own, then finishes with what every call printed.
 type scripted struct{}
 
-func (scripted) Name() string { return "scripted" }
+func (scripted) Name() string { return provider }
 
 func (scripted) CallModel(_ context.Context, _ string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 	var texts, printed []string
@@ -60,7 +62,7 @@ func (scripted) CallModel(_ context.Context, _ string, in *agentv1.CallModelInpu
 		}
 	}
 	if len(printed) < len(texts) {
-		return call("count", map[string]any{"text": texts[len(printed)]})
+		return call(plugin.Count.Name, map[string]any{"text": texts[len(printed)]})
 	}
 	return call("finish", map[string]any{"output": map[string]any{"text": strings.Join(printed, "\n")}})
 }

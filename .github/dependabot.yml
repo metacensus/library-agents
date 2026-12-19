@@ -1,7 +1,7 @@
 version: 2
 updates:
   # Together: /e2e/plugin replaces /, so it fails to build until its go.mod takes
-  # each version / does.
+  # each version / raises of a module the two share.
   - package-ecosystem: gomod
     directories:
       - /

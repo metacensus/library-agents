@@ -83,21 +83,17 @@ if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr
 
 ## Writing a Toolset
 
-A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema and a Call of workflow code. [`e2e/plugin`](e2e/plugin) is one in a module of its own, which the end-to-end tests run:
-
-- [`plugin.go`](e2e/plugin/plugin.go) holds the toolset, `Words`, and the registration of its activity, which runs on the sandbox's sidecar.
-- [`cmd/operant`](e2e/plugin/cmd/operant/main.go) offers it in a Def, beside the library's `agent.Command`.
-- [`cmd/sidecar`](e2e/plugin/cmd/sidecar/main.go) is the sidecar worker that serves it, and the [`Dockerfile`](e2e/plugin/Dockerfile) puts that worker in the library's sidecar image.
+A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema and a Call of workflow code. [`e2e/plugin`](e2e/plugin) is one in a module of its own, which the end-to-end tests run: [`plugin.go`](e2e/plugin/plugin.go) holds the toolset and its activity, [`cmd/operant`](e2e/plugin/cmd/operant/main.go) offers it in a Def, and [`cmd/sidecar`](e2e/plugin/cmd/sidecar/main.go) is the sidecar worker its [`Dockerfile`](e2e/plugin/Dockerfile) puts in the library's sidecar image. An application requires a released version with no `replace`, and passes `metacensus/worker-agents-sidecar:<that release>` as `SIDECAR_IMAGE`.
 
 The godoc of `agent.New`, `agent.Tool` and `agent.Session` holds the rules for its input, output, errors and state. Beyond them:
 
-- Its args are a proto message whose fields its schema names, the toolset's own or, as `Words` takes, the library's.
+- Its args are a proto message whose fields its schema names, the toolset's own or, as `Count` takes, the library's.
 - The working directory is the `agentv1.WorkingDirectory` under `agent.CwdKey`, for a Call that resolves a relative path.
 - A Call bounds its own output: the loop adds it to the Agent's context whole.
 - A Tool's Decode and Call are replayed, so changing or dropping one can stick a running Operant; the [Conventions](spec/operant/v1/operant.md#conventions) say how to do either.
 - The proto a toolset saves in the Session stays linked into the operant worker until no run holds it, asleep ones included: a continued run holding a proto the worker lacks fails, even once the Def has dropped the toolset.
 
-A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names that image, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,words`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
+A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names that image, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,count`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
 
 An Operant names its Def's toolsets each time it asks for a sandbox. One its type does not list is denied with cause `DENY_CAUSE_TOOLSET_NOT_SERVED` and the message `toolset not served: <name>`. The list is trusted: a toolset listed but missing from the image fails at its first call.
 

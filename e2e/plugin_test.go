@@ -19,7 +19,6 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
-// Each case's Operant offers one Def, and is named for the sandbox type it asks for.
 func TestPlugin(t *testing.T) {
 	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "operant")
@@ -27,7 +26,7 @@ func TestPlugin(t *testing.T) {
 		t.Fatalf("building the plugin's operant worker: %v\n%s", err, out)
 	}
 	s := harness.New(t)
-	queue := s.OperantWorker(binary)
+	worker, queue := s.OperantWorker(binary)
 
 	tests := []struct {
 		name       string
@@ -36,19 +35,21 @@ func TestPlugin(t *testing.T) {
 		wantDenied string
 	}{
 		{name: "success - two calls on a type that serves the toolset share its state", operant: "plugin", want: "2 words, 2 so far\n3 words, 5 so far"},
-		{name: "error - a type that does not list the toolset is denied", operant: "container", wantDenied: "toolset not served: words"},
+		{name: "error - a type that does not list the toolset is denied", operant: "container", wantDenied: "toolset not served: count"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), harness.WaitLimit)
+			ctx, cancel := context.WithTimeout(worker, harness.WaitLimit)
 			defer cancel()
 			run, err := s.Temporal().ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: t.Name(), TaskQueue: queue},
 				tt.operant, &agentv1.Task{Scope: "one two\nthree four five"})
-			if err != nil {
-				t.Fatal(err)
+			if err == nil {
+				err = run.Get(ctx, nil)
 			}
-			err = run.Get(ctx, nil)
+			if cause := context.Cause(ctx); cause != nil {
+				t.Fatal(cause)
+			}
 			if tt.wantDenied != "" {
 				var appErr *temporal.ApplicationError
 				var denied operant.LeaseDenied

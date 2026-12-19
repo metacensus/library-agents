@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 			}
 			return []harness.Type{
 				{Name: "sealed", Chart: "sealed", Image: sandbox.BaseImage},
-				{Name: "plugin", Image: sandbox.BaseImage, SidecarImage: pluginImage, Toolsets: []string{"command", "filesystem", "words"}},
+				{Name: "plugin", Image: sandbox.BaseImage, SidecarImage: pluginImage, Toolsets: []string{"command", "filesystem", "count"}},
 			}, nil
 		},
 	})

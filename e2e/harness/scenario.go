@@ -80,9 +80,9 @@ func (s *Scenario) SandboxesWorker() {
 	s.t.Cleanup(func() { _ = running.Stop(context.Background()) })
 }
 
-// OperantWorker starts binary, an application's own operant worker, on a queue
-// of its own, and returns the queue. It brings its own provider scripted.
-func (s *Scenario) OperantWorker(binary string) string {
+// OperantWorker starts an application's operant worker, which serves its own
+// provider, on the queue it returns. The context ends once the worker exits.
+func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 	s.t.Helper()
 	queue := s.t.Name()
 	cmd := exec.Command(binary)
@@ -91,11 +91,18 @@ func (s *Scenario) OperantWorker(binary string) string {
 	if err := cmd.Start(); err != nil {
 		s.t.Fatal(err)
 	}
+	running, exited := context.WithCancelCause(s.t.Context())
+	waited := make(chan struct{})
+	go func() {
+		defer close(waited)
+		_ = cmd.Wait()
+		exited(fmt.Errorf("the worker exited: %v", cmd.ProcessState))
+	}()
 	s.t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-waited
 	})
-	return queue
+	return running, queue
 }
 
 // Agent starts an Operant in a container sandbox, its model giving replies
