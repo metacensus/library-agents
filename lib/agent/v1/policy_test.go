@@ -2,7 +2,8 @@ package agent
 
 import (
 	"errors"
-	"strings"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"go.temporal.io/sdk/temporal"
@@ -29,6 +30,9 @@ func TestCheck(t *testing.T) {
 		{name: "success - a rule for another tool", policy: []Rule{refuseWith("read", "no")}},
 		{name: "refused - one rule refusing", policy: []Rule{refuseWith("write", "not here")}, want: "not here"},
 		{name: "refused - two rules refusing, in order", policy: []Rule{refuseWith("write", "first"), allow, refuseWith("write", "second")}, want: "first; second"},
+		{name: "refused - a zero rule refuses every call", policy: []Rule{{}}, want: "a rule Guard did not build"},
+		{name: "refused - a wrapped error keeps its text", policy: []Rule{Guard("write", func(Scope, *agentv1.WorkingDirectory) error { return fmt.Errorf("wrapped: %w", Refuse("inner")) })}, want: "wrapped: inner (type: Refused, retryable: false)"},
+		{name: "refused - a typed nil error refuses", policy: []Rule{Guard("write", func(Scope, *agentv1.WorkingDirectory) error { var e *temporal.ApplicationError; return e })}, want: "guard panicked: runtime error: invalid memory address or nil pointer dereference"},
 		{name: "refused - any error refuses", policy: []Rule{Guard("write", func(Scope, *agentv1.WorkingDirectory) error { return errors.New("plain") })}, want: "plain"},
 	}
 	for _, tt := range tests {
@@ -59,6 +63,7 @@ func TestGuard(t *testing.T) {
 		args   proto.Message
 		want   string
 	}{
+		{name: "refused - panic(nil)", policy: []Rule{Guard("t", func(Scope, *agentv1.WorkingDirectory) error { panic(nil) })}, args: args, want: "guard panicked: runtime error: panic called with nil argument"},
 		{name: "refused - panic", policy: []Rule{Guard("t", func(Scope, *agentv1.WorkingDirectory) error { panic("boom") })}, args: args, want: "guard panicked: boom"},
 		{name: "refused - a rule for another type", policy: []Rule{Guard("t", func(Scope, *agentv1.Cursors) error { return nil })}, args: args, want: "guard expects agent.v1.Cursors, got agent.v1.WorkingDirectory"},
 		{name: "refused - no arguments", policy: []Rule{Guard("t", func(Scope, *agentv1.Cursors) error { return nil })}, want: "guard expects agent.v1.Cursors, got nil"},
@@ -80,7 +85,7 @@ func TestGuard(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := Check(tt.policy, scope, "t", tt.args)
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || err.Error() == "" || !strings.Contains(reason(err), tt.want)) {
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || reason(err) != tt.want) {
 				t.Fatalf("want %q, got %v", tt.want, err)
 			}
 			if args.GetPath() != "/w" || charter.GetScope() != "mine" || lease.GetSandboxId() != "sb" {
@@ -143,5 +148,37 @@ func TestRefuse(t *testing.T) {
 	}
 	if app.Message() != "write only under /w (2)" || app.Type() != "Refused" || !app.NonRetryable() {
 		t.Fatalf("got %q, %q, non-retryable %v", app.Message(), app.Type(), app.NonRetryable())
+	}
+}
+
+func TestRule_Tool(t *testing.T) {
+	if got := refuseWith("write", "x").Tool(); got != "write" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestNewScope(t *testing.T) {
+	charter, lease := &agentv1.Task{}, &sandboxv1.Lease{}
+	s := NewScope("op", "wf", charter, lease, nil)
+	if s.Operant != "op" || s.WorkflowID != "wf" || s.Charter != proto.Message(charter) || s.Lease != lease {
+		t.Fatalf("got %+v", s)
+	}
+	var fields []string
+	for f := range reflect.TypeFor[Scope]().Fields() {
+		if f.IsExported() {
+			fields = append(fields, f.Name)
+		}
+	}
+	if !reflect.DeepEqual(fields, []string{"Operant", "WorkflowID", "Charter", "Lease"}) || reflect.TypeFor[Scope]().NumMethod() != 1 {
+		t.Fatalf("Scope exposes %v and %d methods; it is read-only", fields, reflect.TypeFor[Scope]().NumMethod())
+	}
+}
+
+func TestScope_Load_corrupt(t *testing.T) {
+	bad := &anypb.Any{TypeUrl: "type.googleapis.com/agent.v1.WorkingDirectory", Value: []byte{0xff}}
+	scope := NewScope("", "", nil, nil, NewSession(nil, map[string]*anypb.Any{CwdKey: bad}))
+	into := &agentv1.WorkingDirectory{Path: "stale"}
+	if scope.Load(CwdKey, into) || into.GetPath() != "" {
+		t.Fatalf("got %v", into)
 	}
 }

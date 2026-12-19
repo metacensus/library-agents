@@ -4,11 +4,13 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 
 	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
@@ -49,28 +51,28 @@ func ExampleDef() {
 	// run output send stop processes skill
 }
 
-// A rule that keeps writes under the Charter's working directory, tried
-// without an Operant.
+// A rule that keeps writes under the Session's working directory, tried
+// without an Operant. The Agent can move that directory with cd, so the rule
+// is a check and not confinement: hold the boundary in the sandbox.
 func ExampleGuard() {
-	rule := agent.Guard("write", func(s agent.Scope, a *agentv1.WorkingDirectory) error {
+	rule := agent.Guard("write", func(s agent.Scope, a *sandboxv1.WriteArgs) error {
 		var cwd agentv1.WorkingDirectory
 		if !s.Load(agent.CwdKey, &cwd) {
 			return agent.Refuse("no working directory recorded")
 		}
-		if !strings.HasPrefix(a.GetPath(), cwd.GetPath()+"/") {
+		if !strings.HasPrefix(path.Clean(a.GetPath()), cwd.GetPath()+"/") {
 			return agent.Refuse("write only under %s", cwd.GetPath())
 		}
 		return nil
 	})
-	held, _ := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
-	scope := agent.NewScope("author", "wf-1", nil, nil, agent.NewSession(nil, map[string]*anypb.Any{agent.CwdKey: held}))
-	for _, path := range []string{"/work/main.go", "/etc/passwd"} {
-		fmt.Println(agent.Check([]agent.Rule{rule}, scope, "write", &agentv1.WorkingDirectory{Path: path}) == nil)
+	session := agent.NewSession(nil, map[string]*anypb.Any{})
+	_ = session.Save(agent.CwdKey, &agentv1.WorkingDirectory{Path: "/work"})
+	scope := agent.NewScope("author", "wf-1", nil, nil, session)
+	for _, p := range []string{"/work/main.go", "/work/../etc/passwd"} {
+		err := agent.Check([]agent.Rule{rule}, scope, "write", &sandboxv1.WriteArgs{Path: p})
+		fmt.Println(p, err)
 	}
-	err := agent.Check([]agent.Rule{rule}, scope, "write", &agentv1.WorkingDirectory{Path: "/etc/passwd"})
-	fmt.Println(strings.SplitN(err.Error(), " (", 2)[0])
 	// Output:
-	// true
-	// false
-	// write only under /work
+	// /work/main.go <nil>
+	// /work/../etc/passwd write only under /work (type: Refused, retryable: false)
 }

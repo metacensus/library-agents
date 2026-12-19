@@ -187,8 +187,8 @@ func Guard[A proto.Message](tool string, check func(Scope, A) error) Rule
 type Scope struct {
 	Operant    string           // the Operant's Name
 	WorkflowID string           // the Operant's own workflow
-	Charter    proto.Message    // a copy
-	Lease      *sandboxv1.Lease // a copy; Mode is the lock held
+	Charter    proto.Message    // a guard sees a copy
+	Lease      *sandboxv1.Lease // a guard sees a copy; Mode is the lock held
 	// unexported: the Session's keyed state, read-only
 }
 
@@ -205,11 +205,8 @@ func Refuse(format string, a ...any) error
 func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
 ```
 
-- `Check` answers nil when no rule naming the tool refuses; otherwise one `Refuse` whose message is each refusal's reason in policy order, joined by `"; "`
-- A rule that panics refuses with `guard panicked: <value>`; one built for another type than the arguments refuses with `guard expects X, got Y`
 - A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
-- `Scope.Load` answers false and resets `into` for an absent key and for a key holding another type; a guard that needs the key refuses on false
-- A `Scope` holds no `workflow.Context`, clock, conversation, `Def` or setter; a guard answers from its arguments and scope alone, and a guard is never a security boundary: the activity that acts re-checks
+- A `Scope` has no setter, and a guard is never a security boundary: whatever must hold is enforced where the authority is, in the activity that holds the credential, the sandbox's user and mounts, and network policy
 
 ## Conventions
 
