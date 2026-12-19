@@ -91,6 +91,7 @@ The godoc of `agent.New`, `agent.Tool` and `agent.Session` holds the rules for i
 - The working directory is the `agentv1.WorkingDirectory` under `agent.CwdKey`, for a Call that resolves a relative path.
 - A Call bounds its own output: the loop adds it to the Agent's context whole.
 - A Tool's Decode and Call are replayed, so changing or dropping one can stick a running Operant; the [Conventions](spec/operant/v1/operant.md#conventions) say how to do either.
+- `ReadOnly` declares that no Tool changes the sandbox or anything outside the workflow; the library takes the author's word.
 - The proto a toolset saves in the Session stays linked into the operant worker until no run holds it, asleep ones included: a continued run holding a proto the worker lacks fails, even once the Def has dropped the toolset.
 
 A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names that image, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,count`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
