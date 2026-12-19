@@ -60,7 +60,7 @@ func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle,
 	if bounded {
 		return feedback(g.name, bound.Elide(exit.Pages, exit.Span)), nil
 	}
-	return feedback(g.name, exit.Output()), nil
+	return feedback(g.name, exit.Output), nil
 }
 
 // gateDeadline bounds a gate: past it, its process is stopped and the gate fails.

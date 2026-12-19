@@ -5,7 +5,6 @@ package handle
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -28,15 +27,12 @@ const outputWait = 600
 
 type Exit struct {
 	State *execdv1.State
+	// Output is every page, a line apart.
+	Output string
 	// Pages are each result's output, and Span the bytes of the process's
 	// output they were read over.
 	Pages []string
 	Span  int64
-}
-
-// Output is every page, a line apart.
-func (e *Exit) Output() string {
-	return strings.Join(e.Pages, "\n")
 }
 
 // Run runs command until it ends. Past timeout, counted once the Run activity
@@ -51,7 +47,7 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 	}
 	// Counted from Run's return, as recorded gates' Output and Stop were.
 	deadline := workflow.Now(ctx).Add(timeout)
-	exit := &Exit{State: r.GetState(), Pages: []string{r.GetOutput()}, Span: r.GetCursor()}
+	exit := &Exit{State: r.GetState(), Output: r.GetOutput(), Pages: []string{r.GetOutput()}, Span: r.GetCursor()}
 	for exit.State.GetStatus() == execdv1.Status_STATUS_RUNNING {
 		left := deadline.Sub(workflow.Now(ctx))
 		if left <= 0 {
@@ -69,7 +65,7 @@ func Run(ctx workflow.Context, h *sandboxv1.Handle, command string, timeout time
 		if err != nil {
 			return nil, err
 		}
-		exit.State, exit.Pages, exit.Span = o.GetState(), append(exit.Pages, o.GetOutput()), o.GetCursor()
+		exit.State, exit.Output, exit.Pages, exit.Span = o.GetState(), exit.Output+"\n"+o.GetOutput(), append(exit.Pages, o.GetOutput()), o.GetCursor()
 	}
 	return exit, nil
 }

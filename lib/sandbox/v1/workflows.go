@@ -358,9 +358,9 @@ func probeSeal(ctx workflow.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("seal probe: %w", err)
 	}
-	attempts := sealProbeLine.FindAllStringSubmatch(exit.Output(), -1)
+	attempts := sealProbeLine.FindAllStringSubmatch(exit.Output, -1)
 	if exit.State.GetExit() != 0 || len(attempts) == 0 {
-		return fmt.Errorf("seal probe did not run: %s", exit.Output())
+		return fmt.Errorf("seal probe did not run: %s", exit.Output)
 	}
 	var out, failed []string
 	for _, a := range attempts {
