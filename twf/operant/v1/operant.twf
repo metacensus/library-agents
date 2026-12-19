@@ -99,9 +99,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		# Unset, as in recorded histories, it is Asleep. No run continues as new while Concluding, which holds its stop.
 		if (resume.phase not in [null, Asleep, Working]):
 			close fail(BadResume{resume.phase})
-		phase = resume.phase
-		if (phase == null):
-			phase = Asleep
+		phase = resume.phase or Asleep
 		result = resume.result
 		prepared = true
 	# pseudo-twf: workflow.GetVersion, read once per run.

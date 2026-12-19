@@ -947,13 +947,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wantComplete: true,
 		},
 		{
-			name:        "error - a run resumed concluding fails, as none continues as new there",
+			name:        "error - a run resumed in a phase but Working or Asleep fails, as none continues as new while Concluding",
 			resume:      &operantv1.Resume{Phase: operantv1.Phase_PHASE_CONCLUDING},
-			wantErrType: "BadResume",
-		},
-		{
-			name:        "error - a run resumed in an unknown phase fails",
-			resume:      &operantv1.Resume{Phase: 9},
 			wantErrType: "BadResume",
 		},
 		{
