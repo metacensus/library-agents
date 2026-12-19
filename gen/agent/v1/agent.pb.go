@@ -232,7 +232,9 @@ type State struct {
 	Context *Context               `protobuf:"bytes,3,opt,name=context,proto3" json:"context,omitempty"`
 	Cwd     string                 `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	// cursors are keyed by process.
-	Cursors       map[string]int64 `protobuf:"bytes,5,rep,name=cursors,proto3" json:"cursors,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	Cursors map[string]int64 `protobuf:"bytes,5,rep,name=cursors,proto3" json:"cursors,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// provider is empty in a run recorded before it, which is anthropic.
+	Provider      string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -302,7 +304,13 @@ func (x *State) GetCursors() map[string]int64 {
 	return nil
 }
 
-// Context is the agent's whole conversation so far.
+func (x *State) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
 type Context struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Messages      []*Message             `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
@@ -543,7 +551,9 @@ type CallModelInput struct {
 	Context *Context               `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
 	Tools   *Tools                 `protobuf:"bytes,2,opt,name=tools,proto3" json:"tools,omitempty"`
 	// model is never empty.
-	Model         string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	Model string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	// provider names who serves model; empty is anthropic.
+	Provider      string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -595,6 +605,13 @@ func (x *CallModelInput) GetTools() *Tools {
 func (x *CallModelInput) GetModel() string {
 	if x != nil {
 		return x.Model
+	}
+	return ""
+}
+
+func (x *CallModelInput) GetProvider() string {
+	if x != nil {
+		return x.Provider
 	}
 	return ""
 }
@@ -658,13 +675,14 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12!\n" +
-	"\finput_schema\x18\x03 \x01(\tR\vinputSchema\"\xf7\x01\n" +
+	"\finput_schema\x18\x03 \x01(\tR\vinputSchema\"\x93\x02\n" +
 	"\x05State\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12+\n" +
 	"\acontext\x18\x03 \x01(\v2\x11.agent.v1.ContextR\acontext\x12\x10\n" +
 	"\x03cwd\x18\x04 \x01(\tR\x03cwd\x126\n" +
-	"\acursors\x18\x05 \x03(\v2\x1c.agent.v1.State.CursorsEntryR\acursors\x1a:\n" +
+	"\acursors\x18\x05 \x03(\v2\x1c.agent.v1.State.CursorsEntryR\acursors\x12\x1a\n" +
+	"\bprovider\x18\x06 \x01(\tR\bprovider\x1a:\n" +
 	"\fCursorsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"8\n" +
@@ -679,17 +697,18 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05input\x18\x03 \x01(\tR\x05input\"\\\n" +
+	"\x05input\x18\x03 \x01(\tR\x05input\"b\n" +
 	"\n" +
 	"ToolOutput\x12 \n" +
 	"\ftool_call_id\x18\x01 \x01(\tR\n" +
 	"toolCallId\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\bR\x05error\"z\n" +
+	"\x05error\x18\x04 \x01(\bR\x05errorJ\x04\b\x03\x10\x04\"\x96\x01\n" +
 	"\x0eCallModelInput\x12+\n" +
 	"\acontext\x18\x01 \x01(\v2\x11.agent.v1.ContextR\acontext\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12\x14\n" +
-	"\x05model\x18\x03 \x01(\tR\x05model\"F\n" +
+	"\x05model\x18\x03 \x01(\tR\x05model\x12\x1a\n" +
+	"\bprovider\x18\x04 \x01(\tR\bprovider\"F\n" +
 	"\x0fCallModelOutput\x12'\n" +
 	"\x05reply\x18\x01 \x01(\v2\x11.agent.v1.MessageR\x05replyJ\x04\b\x02\x10\x03R\x04done2x\n" +
 	"\x06Agents\x12_\n" +

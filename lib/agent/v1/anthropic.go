@@ -18,21 +18,42 @@ import (
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-// Anthropic's client reads ANTHROPIC_API_KEY or an `ant auth login` profile.
+// Anthropic is the built-in provider. Its client reads nothing from the
+// environment: each call carries the key it is given.
 type Anthropic struct {
 	client anthropic.Client
 }
 
+// responseHeaderTimeout fails a call the API never answers before CallModel's
+// schedule-to-close (proto/agent/v1/agent.proto), above the SDK's
+// non-streaming estimate for MaxTokens.
+const responseHeaderTimeout = 9 * time.Minute
+
 func NewAnthropic() *Anthropic {
-	return &Anthropic{client: anthropic.NewClient()}
+	return newAnthropic(responseHeaderTimeout)
 }
+
+func newAnthropic(headerTimeout time.Duration, opts ...option.RequestOption) *Anthropic {
+	client := &http.Client{Transport: http.DefaultTransport}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = t.Clone()
+		t.ResponseHeaderTimeout = headerTimeout
+		client.Transport = t
+	}
+	return &Anthropic{client: anthropic.NewClient(append([]option.RequestOption{
+		option.WithoutEnvironmentDefaults(),
+		option.WithHTTPClient(client),
+	}, opts...)...)}
+}
+
+func (a *Anthropic) Name() string { return builtinProvider }
 
 var snapshotSuffix = regexp.MustCompile(`^(-\d{8})?$`)
 
 // CallModel sends the whole context and returns the next assistant message.
 // The workflow owns the loop and its retries, so this is one request, sent
 // once, never a tool runner.
-func (a *Anthropic) CallModel(ctx context.Context, req *pb.CallModelInput) (*pb.CallModelOutput, error) {
+func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModelInput) (*pb.CallModelOutput, error) {
 	system, messages, err := toMessages(req.GetContext())
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad context", "BadContext", err)
@@ -47,7 +68,7 @@ func (a *Anthropic) CallModel(ctx context.Context, req *pb.CallModelInput) (*pb.
 		System:    system,
 		Messages:  messages,
 		Tools:     tools,
-	}, option.WithMaxRetries(0))
+	}, option.WithAPIKey(key), option.WithMaxRetries(0))
 	if err != nil {
 		return nil, requestError(err)
 	}
@@ -73,7 +94,8 @@ func (a *Anthropic) CallModel(ctx context.Context, req *pb.CallModelInput) (*pb.
 		return &pb.CallModelOutput{Reply: reply}, nil
 	case anthropic.StopReasonRefusal:
 		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil)
+			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil,
+			Refusal{Category: string(resp.StopDetails.Category)})
 	default:
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model stopped: %s", resp.StopReason), "Truncated", nil)

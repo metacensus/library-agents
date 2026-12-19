@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"go.temporal.io/sdk/worker"
@@ -22,7 +23,7 @@ var Module = fx.Module("sandbox",
 // worker does, which holds wherever the two share a network.
 func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	pods := Pods{
-		Namespace:         cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default"),
+		Namespace:         PodNamespace(),
 		SidecarImage:      os.Getenv("SANDBOX_SIDECAR_IMAGE"),
 		TemporalAddress:   cmp.Or(os.Getenv("SANDBOX_TEMPORAL_ADDRESS"), cfg.TemporalAddress),
 		TemporalNamespace: cfg.TemporalNamespace,
@@ -37,16 +38,37 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	return Workflows{pods: pods, types: types}, nil
 }
 
+// PodNamespace is where sandbox pods run.
+func PodNamespace() string {
+	return cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default")
+}
+
+// typeLabel is what a type's name matches: a label value, which every pod of
+// the type carries as agents.metacensus.org/sandbox-type.
+var typeLabel = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
+
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside
-// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default.
+// SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE, SANDBOX_SIDECAR_IMAGE by default. <NAME>
+// is the name upper-cased with "-" as "_", and no two names share one.
+//
+// A type is safe to drop only once the orchestrator has continued as new past
+// sandbox-type-spec, and every sandbox it started before then has ended.
 func parseTypes(list string) (map[string]sandboxType, error) {
 	types := map[string]sandboxType{}
+	names := map[string]string{}
 	for _, name := range strings.Split(list, ",") {
 		name = strings.TrimSpace(name)
+		if !typeLabel.MatchString(name) {
+			return nil, fmt.Errorf("SANDBOX_TYPES: %q is not a label value: at most 63 characters of [A-Za-z0-9._-], alphanumeric at each end", name)
+		}
+		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		if other, ok := names[key]; ok && other != name {
+			return nil, fmt.Errorf("SANDBOX_TYPES: %q and %q both read %s_*", other, name, key)
+		}
+		names[key] = name
 		typ, ok := builtinTypes[name]
 		if !ok {
-			key := "SANDBOX_TYPE_" + strings.ToUpper(name)
 			typ = sandboxType{chart: cmp.Or(os.Getenv(key+"_CHART"), defaultChart), image: os.Getenv(key + "_IMAGE"), sidecarImage: os.Getenv(key + "_SIDECAR_IMAGE")}
 			if typ.image == "" {
 				return nil, fmt.Errorf("SANDBOX_TYPES: %q is not built in and %s_IMAGE is unset", name, key)

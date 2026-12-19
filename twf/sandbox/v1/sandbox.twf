@@ -1,5 +1,8 @@
 # Sandbox: entity workflows, each the sole authority over one sandbox's pods.
-# Sandbox types: names in the worker's configuration; container and microvm are built in.
+# Sandbox types: names in the worker's configuration, each a label value; container and microvm are built in.
+# specs, each chart's own values: sandbox, execd's unix address; microvm, its runtime class
+# and execd's port; sealed, execd's port.
+# toolsets, what each type's sidecar serves: command and filesystem, unless a configured type's SANDBOX_TYPE_<NAME>_TOOLSETS lists others.
 package sandbox
 
 import "github.com/metacensus/library-agents/twf/operant/v1"
@@ -9,30 +12,28 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 workflow SandboxOrchestrator():
 	id_scheme: "sandboxes"
 	# An unassigned sandbox expires unleased.
-	# toolsets: the names of the requester's Def's toolsets; null is unchecked.
+	# toolsets names those the requester's Def offers; null is unchecked.
 	signal Request(requester: Identity, kind: Kind, typeName: string, toolsets: [string]):
 		if (typeName == null):
 			typeName = "container"
-		# The worker's types, recorded so a redeploy never reaches an answered request.
-		if (not workflow.sideEffect(types.has(typeName))):
-			signal operant.Operant.SandboxLeaseDeny("type not served")
+		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
+		spec = workflow.sideEffect(types[typeName])
+		if (spec == null):
+			signal operant.Operant.SandboxLeaseDeny("type not served", TypeNotServed, null)
 				id: requester.workflowId
 			return
-		# Under a version change, so a request answered before it replays as it was.
-		# A request with no toolsets, sent before the change, is not checked.
-		# Recorded as the type's spec once that spec is recorded whole.
-		if (workflow.getVersion("toolsets", 1) == 1 and toolsets != null):
-			served = workflow.sideEffect(types[typeName].toolsets)
+		# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read only for a Request that names toolsets.
+		if (toolsets != null and workflow.getVersion("toolsets") == 1):
 			for (name in toolsets):
-				if (not served.has(name)):
-					signal operant.Operant.SandboxLeaseDeny("toolset not served: {name}")
+				if (name not in spec.toolsets):
+					signal operant.Operant.SandboxLeaseDeny("toolset not served: {name}", ToolsetNotServed, null)
 						id: requester.workflowId
 					return
 		sandboxId = newId()
 		if (kind == ReadWrite):
-			detach workflow ReadWriteSandbox(sandboxId, typeName)
+			detach workflow ReadWriteSandbox(sandboxId, typeName, spec)
 		else:
-			detach workflow Sandbox(sandboxId, typeName)
+			detach workflow Sandbox(sandboxId, typeName, spec)
 		signal operant.Operant.SandboxAssign(sandboxId)
 			id: requester.workflowId
 
@@ -44,7 +45,7 @@ workflow SandboxOrchestrator():
 			close continue_as_new
 
 # Exclusive: one lease at a time, whatever mode is asked.
-workflow Sandbox(sandboxId: SandboxId, typeName: string):
+workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	id_scheme: "sandbox/{sandboxId}"
 	# Answered in the main loop once its pods are ready; denied after it.
 	signal LeaseRequest(requester: Identity, mode: Mode):
@@ -63,12 +64,15 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string):
 	lease = null
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	# Chart: sandbox container + sidecar worker polling "sandbox-{sandboxId}".
-	type = types[typeName]
+	# Chart: the sandbox and a sidecar worker polling "sandbox-{sandboxId}",
+	# every pod labelled agents.metacensus.org/sandbox-type: {typeName}.
+	type = spec
+	if (type == null):
+		type = types[typeName]
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
-	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, typeName, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
 	activity kube.Create(resources) -> ids
 		options:
 			task_queue: "infra"
@@ -81,8 +85,14 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string):
 			retry_policy:
 				initial_interval: 2s
 				maximum_interval: 10s
+	# pseudo-twf: handle.Run; workflow.GetVersion, read only for chart sealed; a failure skips the main loop.
+	if (type.chart == "sealed" and workflow.getVersion("seal-probe") == 1):
+		activity Run(sealProbe, "") -> probe
+			options:
+				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
+	# pseudo-twf: a cancellation ends the main loop, and a request it reaches waits to be denied.
 	for:
 		if (lease != null):
 			deadline = lease.expiry + grace
@@ -96,23 +106,50 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string):
 					signal operant.Operant.SandboxLeaseGrant(lease)
 						id: requester.workflowId
 				else:
-					signal operant.Operant.SandboxLeaseDeny("leased to another holder")
+					signal operant.Operant.SandboxLeaseDeny("leased to another holder", Leased, sandboxId)
 						id: requester.workflowId
 			signal LeaseRelease:
 				continue
 			timer(deadline - workflow.now()):
 				continue
 
-	# Nothing is in flight by now: any lease has been expired for the whole grace period.
+	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
+	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
+	# and closes cancelled.
+	# pseudo-twf: workflow.GetVersion("tell-holders"), read only where a cancelled run has a live lease;
+	# at 1, every live holder is denied "sandbox closed" (SandboxClosed) at once, before any pod is deleted.
+	# Unless the run was cancelled, nothing is in flight by now: any lease has been expired for the whole grace period.
 	# Its pods' termination grace period covers the sidecar's own shutdown.
-	activity kube.Delete(ids)
-		options:
-			task_queue: "infra"
+	# The pods go first, and the rest, its policies among them, only once they are gone,
+	# so a sealed sandbox stays sealed while it stops.
+	# pseudo-twf: workflow.GetVersion, read only where both are non-empty; a failed step keeps the rest,
+	# which the infra worker reaps once this run has been closed 10m and its pods are gone.
+	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
+		activity kube.Delete(ids.pods)
+			options:
+				task_queue: "infra"
+		# Gone fails until each pod is gone; the retry policy is the wait, uncapped,
+		# so the rest goes once the pods do, however long they last.
+		# pseudo-twf: workflow.GetVersion("stuck-pod-warn"); a timer of 5m raced against Gone
+		# warns once, if it fires first, that the pods are still present.
+		activity kube.Gone(ids.pods)
+			options:
+				task_queue: "infra"
+				retry_policy:
+					initial_interval: 2s
+					maximum_interval: 10s
+		activity kube.Delete(ids.rest)
+			options:
+				task_queue: "infra"
+	else:
+		activity kube.Delete(ids)
+			options:
+				task_queue: "infra"
 	close complete
 
 # Read/write: reads share the sandbox, a write holds it alone, requests wait first in first out.
 # Sandbox's ID scheme and signals, so a holder reaches either kind by sandboxId alone.
-workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
+workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 	id_scheme: "sandbox/{sandboxId}"
 	# Waits its turn in the main loop once its pods are ready; denied after it.
 	signal LeaseRequest(requester: Identity, mode: Mode):
@@ -131,11 +168,13 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
 	waiting = []
 
 	# pseudo-twf: a failure through Ready skips the main loop.
-	type = types[typeName]
+	type = spec
+	if (type == null):
+		type = types[typeName]
 	# A built-in outlives a redeploy that stops serving it.
 	if (type == null):
 		type = builtinTypes[typeName]
-	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
+	activity helm.RenderChart(type.chart, "sandbox-{sandboxId}", pods.namespace, Values{sandboxId, typeName, pods, type.image, type.sidecarImage, specs[type.chart]}) -> resources
 	activity kube.Create(resources) -> ids
 		options:
 			task_queue: "infra"
@@ -147,8 +186,14 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
 			retry_policy:
 				initial_interval: 2s
 				maximum_interval: 10s
+	# pseudo-twf: handle.Run; workflow.GetVersion, read only for chart sealed; a failure skips the main loop.
+	if (type.chart == "sealed" and workflow.getVersion("seal-probe") == 1):
+		activity Run(sealProbe, "") -> probe
+			options:
+				task_queue: "sandbox-{sandboxId}"
 
 	deadline = workflow.now() + grace
+	# pseudo-twf: a cancellation ends the main loop, and a request it reaches waits to be denied.
 	for:
 		leases = leases.liveAt(workflow.now())
 		for (waiting != [] and (leases == [] or (waiting.head.mode == Read and leases.head.mode == Read))):
@@ -176,7 +221,27 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string):
 			timer(min(deadline, leases.earliestExpiry) - workflow.now()):
 				continue
 
-	activity kube.Delete(ids)
-		options:
-			task_queue: "infra"
+	# pseudo-twf: workflow.GetVersion("teardown-disconnected"); at 1, a cancelled run denies and
+	# tears down on a disconnected context, denying its waiters "sandbox closed" (SandboxClosed),
+	# and closes cancelled.
+	# pseudo-twf: workflow.GetVersion("tell-holders"), read only where a cancelled run has a live lease;
+	# at 1, every live holder is denied "sandbox closed" (SandboxClosed) at once, before any pod is deleted.
+	if (ids.pods != [] and ids.rest != [] and workflow.getVersion("pods-gone-first") == 1):
+		activity kube.Delete(ids.pods)
+			options:
+				task_queue: "infra"
+		# pseudo-twf: workflow.GetVersion("stuck-pod-warn"); as Sandbox's.
+		activity kube.Gone(ids.pods)
+			options:
+				task_queue: "infra"
+				retry_policy:
+					initial_interval: 2s
+					maximum_interval: 10s
+		activity kube.Delete(ids.rest)
+			options:
+				task_queue: "infra"
+	else:
+		activity kube.Delete(ids)
+			options:
+				task_queue: "infra"
 	close complete

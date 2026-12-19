@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 type Skill struct {
@@ -70,8 +71,9 @@ func (d Def) skillTool() *agentv1.Tool {
 	schema, _ := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"name": map[string]any{"type": "string", "enum": names},
-			"file": map[string]any{"type": "string", "description": "Relative to the skill's SKILL.md, which is the default."},
+			"name":   map[string]any{"type": "string", "enum": names},
+			"file":   map[string]any{"type": "string", "description": "Relative to the skill's SKILL.md, which is the default."},
+			"offset": map[string]any{"type": "integer", "description": "The first line, from 1; 1 when unset."},
 		},
 		"required": []string{"name"},
 	})
@@ -79,7 +81,10 @@ func (d Def) skillTool() *agentv1.Tool {
 }
 
 func (d Def) LoadSkill(input string) (string, error) {
-	var in struct{ Name, File string }
+	var in struct {
+		Name, File string
+		Offset     uint64
+	}
 	dec := json.NewDecoder(strings.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
@@ -91,18 +96,22 @@ func (d Def) LoadSkill(input string) (string, error) {
 	}
 	file := path.Clean(cmp.Or(in.File, "SKILL.md"))
 	if !fs.ValidPath(file) {
-		// A link to a sibling skill, such as ../sdlc/SKILL.md.
-		if rest, ok := strings.CutPrefix(file, "../"); ok && !strings.HasPrefix(rest, "../") {
-			sibling, _, _ := strings.Cut(rest, "/")
-			if !slices.ContainsFunc(d.Skills, func(s Skill) bool { return s.name == sibling }) {
-				return "", fmt.Errorf("%q is not among your skills", sibling)
-			}
-		}
 		return "", fmt.Errorf("%q leaves the skill %s", in.File, in.Name)
 	}
 	doc, err := fs.ReadFile(d.Skills[i].fsys, file)
 	if err != nil {
 		return "", fmt.Errorf("skill %s has no file %q", in.Name, in.File)
 	}
-	return string(doc), nil
+	first := max(in.Offset, 1)
+	text, total, err := bound.From(doc, first, file)
+	if err != nil {
+		return "", err
+	}
+	if _, cut := bound.WholeLines(doc); first == 1 && !cut {
+		return string(doc), nil
+	}
+	output, _, _ := bound.Page(text, first, total, func(offset uint64) string {
+		return fmt.Sprintf("next: skill(name: %q, file: %q, offset: %d)", in.Name, file, offset)
+	})
+	return output, nil
 }

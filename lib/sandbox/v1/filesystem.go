@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -18,7 +17,6 @@ import (
 )
 
 const (
-	textCeiling = headSize + tailSize
 	// stdinWrite keeps each write under execd's 4 MiB request.
 	stdinWrite = 1 << 20
 )
@@ -47,6 +45,7 @@ var refusals = map[int32]struct{ code, format string }{
 	14: {"CODE_INVALID_ARGUMENT", "the pattern is not valid PCRE, so %s was not searched; fix it, or set literal"},
 	15: {"CODE_FAILED_PRECONDITION", "%s cannot be written; check it and its parents with run"},
 	16: {"CODE_FAILED_PRECONDITION", "%s changed since edit read it; edit it again"},
+	17: {"CODE_FAILED_PRECONDITION", "%s is not a regular file"},
 }
 
 // pruned are the directories list and search never enter below their path.
@@ -139,17 +138,6 @@ func feed(ctx context.Context, client execd.Client, process string, stdin []byte
 func field(b []byte) (string, []byte) {
 	f, rest, _ := bytes.Cut(b, []byte{0})
 	return string(f), rest
-}
-
-func wholeLines(text []byte) (kept []byte, cut bool) {
-	if len(text) <= textCeiling {
-		return text, false
-	}
-	return text[:bytes.LastIndexByte(text[:textCeiling+1], '\n')+1], true
-}
-
-func withStatus(output string, parts ...string) string {
-	return endLine(output) + "[" + strings.Join(parts, "; ") + "]"
 }
 
 func plural(n uint64, one, many string) string {

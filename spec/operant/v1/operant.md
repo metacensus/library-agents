@@ -14,40 +14,52 @@
 - **Charter:** what an Operant is handed: the Task and the choices it owns
 - **Result:** what the Operant delivers, read through `GetResult`
 - **Gate:** a check the Operant must pass before its Result stands
-- **Lease:** the Operant's, taken at creation, renewed asleep, released at its end; the Agent holds a lock under it
+- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; the Agent holds a lock under it
+- **One-shot:** an Operant that completes its workflow once its Result is set, where any other sleeps until a Message; it always ends
 
 ## Type
 
 ```go
 package operant // lib/operant/v1
 
-type Operant[C Charter, O proto.Message] struct {
+type Operant[C, O proto.Message] struct {
 	Name  string
 	Agent agent.Def
-	// Prepare runs once, after the lease is granted, under its renewals; nil skips it.
-	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	// Prepare runs on each new sandbox, after its lease is granted, under its
+	// renewals; nil skips it.
+	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
+	// After runs once the gates pass, with the sandbox the Agent worked in. Its
+	// non-retryable ApplicationError, one from an activity it calls included,
+	// is feedback to the Agent, as a gate's failure is; any other error fails
+	// the Operant. nil skips it. Where OneShot holds it runs on a quit too, its
+	// refusal ignored, and on a quit for a lost sandbox, with Result.Quit set
+	// and the handle's sandbox id empty, where handle.Get fails.
+	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
+	// OneShot completes the workflow once its Result is set, the workflow's
+	// value that Result.
+	OneShot bool
 }
-
-type Charter = proto.Message
 
 // Quit set, Output and Artifacts are unset.
 type Result[O proto.Message] struct {
 	Output    O
 	LeftOut   []string
 	Quit      string
-	Artifacts []string // absolute sandbox paths, readable while the lease holds
+	Artifacts []string // absolute sandbox paths, readable in After
 }
 
-type Gate[C Charter] struct{ /* unexported */ }
+type Gate[C proto.Message] struct{ /* unexported */ }
 
 // command is a text/template over C, rendered per attempt. It runs from the
 // sandbox's default directory, and cds where it needs.
-func Command[C Charter](name, command string) Gate[C]
+func Command[C proto.Message](name, command string) Gate[C]
 
-func Register[C Charter, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
+func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 
 // GetResult reads an Operant's last Result; nil until its Agent first stops.
+// A completed one-shot Operant's is also its workflow's value, which its
+// history holds with no worker running.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
 ```
 
@@ -55,11 +67,12 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 package agent // lib/agent/v1
 
 type Def struct {
-	Model   string // required: no default
-	Sandbox string // required: a type the sandboxes worker serves
-	Tools   []Toolset
-	Skills  []Skill
-	Prompt  Prompt
+	Provider string // required: a provider the operant worker serves
+	Model    string // required: no default
+	Sandbox  string // required: a type the sandboxes worker serves
+	Tools    []Toolset
+	Skills   []Skill
+	Prompt   Prompt
 }
 
 // Fixed is the system prompt, go:embed-ded in the worker, so the commit that
@@ -73,13 +86,13 @@ type Prompt struct {
 // Render fills the Charter template.
 func (p Prompt) Render(charter proto.Message) (string, error)
 
-// Tool is a name, a schema, a decoder and workflow code.
 type Tool struct {
 	Name, Description string
 	Schema            string // the input's JSON Schema, an object
 	Decode            func(input string) (proto.Message, error)
 	// Call is workflow code. A non-retryable ApplicationError is the call's
-	// error output; any other error fails the Operant.
+	// error output; any other error fails the Operant, unless its lease was
+	// lost during the call, which cancels ctx.
 	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
 }
 
@@ -88,9 +101,8 @@ type Tool struct {
 func New[A proto.Message](name, description, schema string,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool
 
-// Toolset is tools the Agent calls, named for what a sandbox type lists.
 type Toolset struct {
-	Name  string // lower case, digits and '-'
+	Name  string // what a sandbox type lists: lower case, digits and '-'
 	Tools []Tool
 }
 
@@ -116,7 +128,7 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Model, Sandbox or Prompt.Fixed, a Charter
+// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
 // an empty or duplicate toolset name, a Tool with no name, schema, Decode or
 // Call, a tool or skill named twice, and a tool named skill, finish or quit.
@@ -129,17 +141,11 @@ func (d Def) Offered() *agentv1.Tools
 func (d Def) LoadSkill(input string) (string, error)
 ```
 
-## Tools
+## Toolsets
 
-- The loop sets each output's `tool_call_id`; a decode error is the call's error output
-- Dispatch looks each call up in the run's recorded offering, then in the running Def: a call to a recorded tool the Def lacks gets the error output "tool X is no longer served", and does not fail the Operant
-- `skill`, `finish` and `quit` are the Operant's, not a Toolset's
-- A Session's state is keyed `Any`, kept in `agent.v1.State` and cleared, every key, when a Message leases a new sandbox
-- By convention a toolset keeps its state under its own name; `CwdKey` is the one key shared
-- `agent.v1.WorkingDirectory{path}` is held under `CwdKey`, and `agent.v1.Cursors{map<string, int64> cursors}` under `"command"`
-- Command's Calls load `"cwd"` and `"command"` before each activity, and save the new cwd and each process's cursor after it: `run` saves both, and `output` and `send` save the cursor; Filesystem's Calls load `"cwd"` only
-- A toolset's sidecar side is its own: its package exports its activities' registration, which the application's sidecar worker adds; the library's sidecar registers Command's and Filesystem's
-- The Def's toolset names ride the sandbox `Request`; the orchestrator denies "toolset not served: X" when the type's recorded spec lacks one
+- A toolset keeps its Session state under its own name; `CwdKey` is the one key shared
+- `CwdKey` holds `agent.v1.WorkingDirectory{path}`, and `"command"` holds `agent.v1.Cursors{map<string, int64> cursors}`; `spec/sandbox/v1/{command,filesystem}-toolset.md` say which call loads and saves each
+- A package that ships a Toolset also exports its activities' registration, which the application's sidecar worker adds with `fx.Invoke`; `sidecar.Module` registers Command's and Filesystem's
 
 ## Stop tools
 
@@ -155,16 +161,27 @@ quit(reason: string) -> {}
 ## Skill tool
 
 ```
-skill(name: string, file?: Path) -> {output: string}
+skill(name: string, file?: Path, offset?: int) -> {output: string}
 ```
 
 - Its description lists each skill's name and description; `name` is an enum of them
 - `file`: relative to the skill's `SKILL.md`, which is the default; a path leaving the skill is refused
+- `offset`: the first line, from 1. A file within 32 KiB, read from its first line, comes back as it is; otherwise the output is its whole lines from `offset` within 32 KiB, under a status line as `read`'s
 - A link to a skill the definition lacks, such as `../sdlc/SKILL.md`, answers "not among your skills"
 
 ## Conventions
 
 - Before continue-as-new, Go drains pending `Message` signals into the inbox, or they are dropped
+- The Result is set once After returns nil; a released sandbox expires on its grace
+- A one-shot Operant completes once its Result is set and its lease, where one is still held, released, its workflow's value that Result. After runs on its quit too, `Quit` set and `Output` and `Artifacts` unset, and the quit stands though After refuses it. A lease lost once the Result is set ends it all the same, and one resumed with its Result and no lease completes at once
+- A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past three relets in a row, none followed by a turn the Agent finished, it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, and whatever error it returns, the workflow completes
+- On a new sandbox, every Session key clears, and the Agent's next input says the sandbox is new and, where Prepare is set, that it has run again
+- Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
+- Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
+- The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than it, so a consumer deploys this library first, and sets `OneShot` only in a later deploy
+- Each run reads the `gate-feedback-bounded` version once, at its start: from it, a failed gate's feedback keeps the head and tail of its output across every page, elided as a command's result is; a run started before it deployed feeds back every page whole
+- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded then; a run started before it deployed names none, and is not checked. A sandboxes worker older than the field drops a Request that carries it, so a consumer deploys that worker before its Operants
+- Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions
 

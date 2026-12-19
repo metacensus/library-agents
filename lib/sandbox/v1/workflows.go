@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
 const (
@@ -33,8 +35,21 @@ const (
 	infraQueue     = "infra"
 	podTimeout     = 5 * time.Minute
 	typesChange    = "sandbox-types"
+	specChange     = "sandbox-type-spec"
 	answersChange  = "holder-signals"
+	teardownChange = "pods-gone-first"
+	sealChange     = "seal-probe"
+	stuckChange    = "stuck-pod-warn"
+	cancelChange   = "teardown-disconnected"
+	holdersChange  = "tell-holders"
+	// sealProbe tries cluster DNS, the kube API and a public address from the
+	// sandbox, printing "<attempt>: out", "<attempt>: blocked" or "<attempt>: error <err>".
+	sealProbe        = sealedExecd + " -seal-probe"
+	sealProbeTimeout = time.Minute
+	notSealedType    = "SandboxNotSealed"
 )
+
+var sealProbeLine = regexp.MustCompile(`(?m)^(\S+ \S+): (out|blocked|error .*)$`)
 
 // TaskQueue is where a sandbox's sidecar polls for tool calls.
 func TaskQueue(sandboxID string) string {
@@ -60,7 +75,7 @@ func (w Workflows) SandboxOrchestrator(_ workflow.Context, input *pb.SandboxOrch
 }
 
 func (w Workflows) Sandbox(_ workflow.Context, input *pb.SandboxWorkflowInput) (pb.SandboxWorkflow, error) {
-	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	p, err := w.newPod(input.Req, input.LeaseRequest, input.LeaseRelease)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +83,7 @@ func (w Workflows) Sandbox(_ workflow.Context, input *pb.SandboxWorkflowInput) (
 }
 
 func (w Workflows) ReadWriteSandbox(_ workflow.Context, input *pb.ReadWriteSandboxWorkflowInput) (pb.ReadWriteSandboxWorkflow, error) {
-	p, err := newPod(input.Req, input.LeaseRequest, input.LeaseRelease, w.pods, w.types)
+	p, err := w.newPod(input.Req, input.LeaseRequest, input.LeaseRelease)
 	if err != nil {
 		return nil, err
 	}
@@ -101,25 +116,22 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	typ := cmp.Or(req.GetTypeName(), defaultType)
 	// A run that served before the gate serves containers alone until it continues as new.
 	served := typ == defaultType
+	var spec *pb.TypeSpec
 	if workflow.GetVersion(ctx, typesChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
-		// Recorded, so a worker redeployed with other types replays this run's answers.
-		serves := func(workflow.Context) any {
-			_, ok := o.types[typ]
-			return ok
-		}
-		if err := workflow.SideEffect(ctx, serves).Get(&served); err != nil {
+		var err error
+		if served, spec, err = o.serves(ctx, typ); err != nil {
 			return err
 		}
 	}
 	if !served {
-		deny(ctx, req.GetRequester(), "type not served")
+		deny(ctx, req.GetRequester(), "", pb.DenyCause_DENY_CAUSE_TYPE_NOT_SERVED, "type not served")
 		return nil
 	}
 	var id string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {
 		return err
 	}
-	input := &pb.SandboxInput{SandboxId: id, TypeName: typ}
+	input := &pb.SandboxInput{SandboxId: id, TypeName: typ, Spec: spec}
 	var run interface {
 		WaitStart(workflow.Context) (*workflow.Execution, error)
 	}
@@ -144,53 +156,125 @@ func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
 	return nil
 }
 
+// serves is recorded, so a worker redeployed with other types replays this run's answers.
+func (o *orchestrator) serves(ctx workflow.Context, typ string) (bool, *pb.TypeSpec, error) {
+	if workflow.GetVersion(ctx, specChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		var served bool
+		err := workflow.SideEffect(ctx, func(workflow.Context) any {
+			_, ok := o.types[typ]
+			return ok
+		}).Get(&served)
+		return served, nil, err
+	}
+	var spec *pb.TypeSpec
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		t, ok := o.types[typ]
+		if !ok {
+			return (*pb.TypeSpec)(nil)
+		}
+		return t.spec()
+	}).Get(&spec)
+	return spec != nil, spec, err
+}
+
 type pod struct {
 	input    *pb.SandboxInput
+	typeName string
 	typ      sandboxType
 	requests *pb.LeaseRequestSignal
 	releases *pb.LeaseReleaseSignal
 	pods     Pods
 }
 
-// newPod resolves its type from the served types, or a built-in, so a sandbox
-// outlives a redeploy that stops serving a built-in.
-func newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal, pods Pods, types map[string]sandboxType) (pod, error) {
+func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal) (pod, error) {
 	if input.GetSandboxId() == "" {
 		return pod{}, errors.New("sandbox_id is required")
 	}
+	typ, ok := typeOf(input.GetSpec()), input.GetSpec() != nil
 	name := cmp.Or(input.GetTypeName(), defaultType)
-	typ, ok := types[name]
+	if !ok {
+		typ, ok = w.types[name]
+	}
+	// A built-in outlives a redeploy that stops serving it.
 	if !ok {
 		typ, ok = builtinTypes[name]
 	}
 	if !ok {
 		return pod{}, fmt.Errorf("sandbox type %q is not served", name)
 	}
-	return pod{input: input, typ: typ, requests: requests, releases: releases, pods: pods}, nil
+	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: w.pods}, nil
 }
 
-func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
-	reason := "sandbox closed"
+// Only a cancelled run leaves any waiting or live holders.
+func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, holders []*pb.Identity)) error {
+	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
+	var waiting, holders []*pb.Identity
 	if err == nil {
-		serve(ctx)
+		waiting, holders = serve(ctx)
 	} else {
-		reason = err.Error()
+		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
+		var app *temporal.ApplicationError
+		switch {
+		case errors.As(err, &app) && app.Type() == notSealedType:
+			cause = pb.DenyCause_DENY_CAUSE_NOT_SEALED
+		case temporal.IsCanceledError(err):
+			cause = pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED
+		}
+	}
+	// A cancelled run denies and tears down on a disconnected context, and closes as cancelled.
+	cancelled := func() error { return nil }
+	if workflow.GetVersion(ctx, cancelChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		cancelled = ctx.Err
+		ctx, _ = workflow.NewDisconnectedContext(ctx)
 	}
 	if len(resources) == 0 {
-		p.denyQueued(ctx, reason)
-		return err
+		p.denyQueued(ctx, cause, reason)
+		return cmp.Or(err, cancelled())
 	}
 
-	// Nothing is in flight by now: any lease has been expired for the whole
-	// grace period. Its pods' termination grace period covers the sidecar.
+	if len(holders) > 0 && cancelled() != nil && workflow.GetVersion(ctx, holdersChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		told := make([]workflow.Future, len(holders))
+		for i, h := range holders {
+			told[i] = answerAsync(ctx, h.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: p.input.GetSandboxId(), Reason: reason, Cause: cause})
+		}
+		for i, f := range told {
+			if err := f.Get(ctx, nil); err != nil {
+				workflow.GetLogger(ctx).Warn("holder not told", "holder", holders[i].GetWorkflowId(), "error", err)
+			}
+		}
+	}
+
+	// Unless the run was cancelled, nothing is in flight by now: any lease has
+	// been expired for the whole grace period. Its pods' termination grace
+	// period covers the sidecar. The pods go first, and the rest, its policies
+	// among them, only once they are gone, so a sealed sandbox stays sealed
+	// while it stops. A run that deleted before teardownChange deletes all at
+	// once.
+	first, rest := splitPods(resources)
+	if len(first) == 0 || len(rest) == 0 || workflow.GetVersion(ctx, teardownChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		first, rest = resources, nil
+	}
 	// Started first so denying queued requests cannot delay it.
-	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: resources},
+	deleted := kubev1.DeleteAsync(ctx, &kubev1.DeleteInput{Resources: first},
 		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
-	p.denyQueued(ctx, reason)
+	for _, w := range waiting {
+		deny(ctx, w, p.input.GetSandboxId(), cause, reason)
+	}
+	p.denyQueued(ctx, cause, reason)
 	_, deleteErr := deleted.Get(ctx)
-	p.denyQueued(ctx, reason)
-	if err == nil {
+	if deleteErr == nil && len(rest) > 0 {
+		deleteErr = deleteOnceGone(ctx, first, rest)
+	}
+	if deleteErr != nil && len(rest) > 0 {
+		var kept []string
+		for _, r := range rest {
+			kept = append(kept, r.GetKind()+"/"+r.GetName())
+		}
+		workflow.GetLogger(ctx).Error("policies and Service kept while a pod may still run", "sandbox", p.input.GetSandboxId(), "kept", kept, "error", deleteErr)
+	}
+	p.denyQueued(ctx, cause, reason)
+	if err = cmp.Or(err, cancelled()); err == nil {
 		return deleteErr
 	}
 	if deleteErr != nil {
@@ -199,12 +283,51 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context)) error {
 	return err
 }
 
+func splitPods(resources []*kubev1.ResourceIdentifier) (pods, rest []*kubev1.ResourceIdentifier) {
+	for _, r := range resources {
+		if r.GetApiVersion() == "v1" && r.GetKind() == "Pod" {
+			pods = append(pods, r)
+		} else {
+			rest = append(rest, r)
+		}
+	}
+	return pods, rest
+}
+
+func deleteOnceGone(ctx workflow.Context, deleted, rest []*kubev1.ResourceIdentifier) error {
+	// A run that waited before stuckChange waits unwarned.
+	warn := workflow.GetVersion(ctx, stuckChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion
+	// Gone fails until each is gone; the retry policy is the wait, uncapped,
+	// so the rest goes once the pods do, however long they last.
+	gone := kubev1.GoneAsync(ctx, &kubev1.GoneInput{Resources: deleted},
+		kubev1.NewGoneActivityOptions().WithTaskQueue(infraQueue).
+			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
+	if warn {
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
+		sel := workflow.NewSelector(ctx)
+		gone.Select(sel, func(*kubev1.GoneFuture) {})
+		sel.AddFuture(workflow.NewTimer(timerCtx, podTimeout), func(workflow.Future) {
+			var pods []string
+			for _, d := range deleted {
+				pods = append(pods, d.GetName())
+			}
+			workflow.GetLogger(ctx).Warn("pod still present after podTimeout; policies and Service wait for it", "pods", pods, "podTimeout", podTimeout)
+		})
+		sel.Select(ctx)
+		cancelTimer()
+	}
+	if _, err := gone.Get(ctx); err != nil {
+		return err
+	}
+	_, err := kubev1.Delete(ctx, &kubev1.DeleteInput{Resources: rest},
+		kubev1.NewDeleteActivityOptions().WithTaskQueue(infraQueue))
+	return err
+}
+
 // createPod returns what to delete when the sandbox is done, even when it fails.
 func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, error) {
 	id := p.input.GetSandboxId()
-
-	// Chart: sandbox container + sidecar worker polling the sandbox's queue.
-	values, err := chartValues(id, p.pods, p.typ)
+	values, err := chartValues(id, p.typeName, p.pods, p.typ)
 	if err != nil {
 		return nil, err
 	}
@@ -223,17 +346,48 @@ func (p pod) createPod(ctx workflow.Context) ([]*kubev1.ResourceIdentifier, erro
 		kubev1.NewReadyActivityOptions().WithTaskQueue(infraQueue).
 			WithScheduleToCloseTimeout(podTimeout).
 			WithRetryPolicy(&temporal.RetryPolicy{InitialInterval: 2 * time.Second, MaximumInterval: 10 * time.Second}))
-	return created.GetResources(), err
+	// A run readied before sealChange is not probed.
+	if err != nil || p.typ.chart != sealedChart || workflow.GetVersion(ctx, sealChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return created.GetResources(), err
+	}
+	return created.GetResources(), probeSeal(ctx, id)
 }
 
-func (p pod) denyQueued(ctx workflow.Context, reason string) {
+func probeSeal(ctx workflow.Context, id string) error {
+	exit, err := handle.Run(ctx, &pb.Handle{SandboxId: id, TaskQueue: TaskQueue(id)}, sealProbe, sealProbeTimeout)
+	if err != nil {
+		return fmt.Errorf("seal probe: %w", err)
+	}
+	attempts := sealProbeLine.FindAllStringSubmatch(exit.Output, -1)
+	if exit.State.GetExit() != 0 || len(attempts) == 0 {
+		return fmt.Errorf("seal probe did not run: %s", exit.Output)
+	}
+	var out, failed []string
+	for _, a := range attempts {
+		switch {
+		case a[2] == "out":
+			out = append(out, a[1])
+		case a[2] != "blocked":
+			failed = append(failed, a[0])
+		}
+	}
+	switch {
+	case len(out) > 0:
+		return temporal.NewNonRetryableApplicationError("sandbox not sealed: "+strings.Join(out, ", ")+" got out", notSealedType, nil)
+	case len(failed) > 0:
+		return fmt.Errorf("seal probe could not try %s", strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string) {
 	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
-		deny(ctx, r.GetRequester(), reason)
+		deny(ctx, r.GetRequester(), p.input.GetSandboxId(), cause, reason)
 	}
 }
 
-func deny(ctx workflow.Context, requester *pb.Identity, reason string) {
-	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{Reason: reason}); err != nil {
+func deny(ctx workflow.Context, requester *pb.Identity, sandboxID string, cause pb.DenyCause, reason string) {
+	if err := answer(ctx, requester.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: sandboxID, Reason: reason, Cause: cause}); err != nil {
 		workflow.GetLogger(ctx).Warn("requester not denied", "requester", requester.GetWorkflowId(), "reason", reason, "error", err)
 	}
 }
@@ -241,10 +395,14 @@ func deny(ctx workflow.Context, requester *pb.Identity, reason string) {
 // answer signals a holder. A run that answered before the holder's signals
 // moved to sandbox.v1 answers on agent.v1's, as its history holds.
 func answer(ctx workflow.Context, holder, signal string, in proto.Message) error {
+	return answerAsync(ctx, holder, signal, in).Get(ctx, nil)
+}
+
+func answerAsync(ctx workflow.Context, holder, signal string, in proto.Message) workflow.Future {
 	if workflow.GetVersion(ctx, answersChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		signal = strings.Replace(signal, "sandbox.v1.Sandboxes.", "agent.v1.Agents.", 1)
 	}
-	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in).Get(ctx, nil)
+	return workflow.SignalExternalWorkflow(ctx, holder, "", signal, in)
 }
 
 func (p pod) grant(ctx workflow.Context, to *pb.Identity, mode pb.Mode) *pb.Lease {
@@ -271,7 +429,8 @@ func owns(lease *pb.Lease, requester *pb.Identity) bool {
 
 type sandbox struct {
 	pod
-	lease *pb.Lease
+	lease   *pb.Lease
+	waiting []*pb.Identity // only a cancelled run's
 }
 
 func (s *sandbox) Execute(ctx workflow.Context) error {
@@ -282,9 +441,9 @@ func (s *sandbox) GetLease() (*pb.GetLeaseOutput, error) {
 	return &pb.GetLeaseOutput{Lease: s.lease}, nil
 }
 
-func (s *sandbox) serve(ctx workflow.Context) {
+func (s *sandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
 	deadline := workflow.Now(ctx).Add(grace)
-	for {
+	for ctx.Err() == nil {
 		if s.lease != nil {
 			deadline = s.lease.GetExpiry().AsTime().Add(grace)
 		}
@@ -304,11 +463,19 @@ func (s *sandbox) serve(ctx workflow.Context) {
 		sel.Select(ctx)
 		cancelTimer()
 	}
+	if s.lease != nil && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
+		holders = []*pb.Identity{s.lease.GetOwner()}
+	}
+	return s.waiting, holders
 }
 
 func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
+	if ctx.Err() != nil {
+		s.waiting = append(s.waiting, requester)
+		return
+	}
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
-		deny(ctx, requester, "leased to another holder")
+		deny(ctx, requester, s.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
 		return
 	}
 	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {
@@ -330,9 +497,9 @@ func (r *readWriteSandbox) GetLeases() (*pb.GetLeasesOutput, error) {
 	return &pb.GetLeasesOutput{Leases: r.leases}, nil
 }
 
-func (r *readWriteSandbox) serve(ctx workflow.Context) {
+func (r *readWriteSandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
 	deadline := workflow.Now(ctx).Add(grace)
-	for {
+	for ctx.Err() == nil {
 		r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return !workflow.Now(ctx).Before(l.GetExpiry().AsTime()) })
 		r.grantWaiting(ctx)
 		wake := deadline
@@ -356,6 +523,15 @@ func (r *readWriteSandbox) serve(ctx workflow.Context) {
 		sel.Select(ctx)
 		cancelTimer()
 	}
+	for _, w := range r.waiting {
+		waiting = append(waiting, w.GetRequester())
+	}
+	for _, l := range r.leases {
+		if workflow.Now(ctx).Before(l.GetExpiry().AsTime()) {
+			holders = append(holders, l.GetOwner())
+		}
+	}
+	return waiting, holders
 }
 
 func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
@@ -370,7 +546,7 @@ func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
 
 func (r *readWriteSandbox) request(ctx workflow.Context, req *pb.LeaseRequestInput) {
 	held := slices.IndexFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
-	if held < 0 {
+	if held < 0 || ctx.Err() != nil {
 		req.Mode = cmp.Or(req.GetMode(), pb.Mode_MODE_WRITE)
 		r.waiting = append(r.waiting, req)
 		return

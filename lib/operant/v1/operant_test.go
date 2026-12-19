@@ -10,8 +10,14 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/mocks"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -28,13 +34,41 @@ func (r *registry) RegisterWorkflowWithOptions(_ any, options workflow.RegisterO
 	r.names = append(r.names, options.Name)
 }
 
+func (r *registry) RegisterDynamicWorkflow(any, workflow.DynamicRegisterOptions) {
+	panic("registered dynamically")
+}
+
+// stateOperant's Charter, State, has nested, repeated and map fields.
+func stateOperant(charter string) func(worker.WorkflowRegistry) {
+	return func(r worker.WorkflowRegistry) {
+		def := definition().Agent
+		def.Prompt.Charter = charter
+		Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
+			Name: "Test", Agent: def,
+			Gates: []Gate[*agentv1.State]{Command[*agentv1.State]("tool", "echo {{(index .Tools.Tools 0).Name}}")},
+		})
+	}
+}
+
 func TestRegister(t *testing.T) {
 	tests := []struct {
-		name      string
-		edit      func(*testOperant)
-		wantPanic string
+		name           string
+		edit           func(*testOperant)
+		register       func(worker.WorkflowRegistry)
+		modelProviders string
+		wantPanic      string
 	}{
 		{name: "success - registered under its name"},
+		{name: "success - a provider MODEL_PROVIDERS lists", modelProviders: "anthropic, test"},
+		{
+			name:     "success - a Charter's templates reach nested, repeated and map fields",
+			register: stateOperant("{{range .Context.Messages}}{{.Role}}{{end}}{{range $process, $at := .Cursors}}{{$process}}{{$at}}{{end}}"),
+		},
+		{
+			name:           "error - a provider MODEL_PROVIDERS leaves out",
+			modelProviders: "anthropic,other",
+			wantPanic:      `operant "Test": provider "test" is not in MODEL_PROVIDERS (anthropic,other)`,
+		},
 		{name: "error - no name", edit: func(op *testOperant) { op.Name = "" }, wantPanic: "no name"},
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
 		{
@@ -48,6 +82,11 @@ func TestRegister(t *testing.T) {
 			wantPanic: "charter template",
 		},
 		{
+			name:      "error - a field the map's value lacks, inside a range over the map",
+			register:  stateOperant("{{range .Cursors}}{{.Offset}}{{end}}"),
+			wantPanic: "charter template: ",
+		},
+		{
 			name: "error - a gate naming a field the Charter lacks",
 			edit: func(op *testOperant) {
 				op.Gates = append(op.Gates, Command[*agentv1.Task]("vet", "go vet {{.Package}}"))
@@ -57,9 +96,14 @@ func TestRegister(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			op := definition()
-			if tt.edit != nil {
-				tt.edit(&op)
+			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
+			register := tt.register
+			if register == nil {
+				op := definition()
+				if tt.edit != nil {
+					tt.edit(&op)
+				}
+				register = func(r worker.WorkflowRegistry) { Register(r, op) }
 			}
 			r := &registry{}
 			defer func() {
@@ -71,22 +115,113 @@ func TestRegister(t *testing.T) {
 					t.Errorf("panicked %s, want %q", got, tt.wantPanic)
 				}
 			}()
-			Register(r, op)
+			register(r)
 		})
 	}
 }
 
-// A Charter is any message: its templates reach nested and repeated fields.
-func TestRegister_NestedCharter(t *testing.T) {
-	def := definition().Agent
-	def.Prompt.Charter = "{{range .Context.Messages}}{{.Role}}{{end}}"
-	r := &registry{}
-	Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
-		Name: "Test", Agent: def,
-		Gates: []Gate[*agentv1.State]{Command[*agentv1.State]("tool", "echo {{(index .Tools.Tools 0).Name}}")},
-	})
-	if len(r.names) != 1 || r.names[0] != "Test" {
-		t.Errorf("registered %v, want [Test]", r.names)
+// A replayer serves no provider, so MODEL_PROVIDERS does not bind it.
+func TestRegister_Replayer(t *testing.T) {
+	tests := []struct {
+		name           string
+		modelProviders string
+	}{
+		{name: "success - a provider MODEL_PROVIDERS leaves out", modelProviders: "anthropic"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
+			defer func() {
+				if got := recover(); got != nil {
+					t.Errorf("panicked %v, want none", got)
+				}
+			}()
+			Register(worker.NewWorkflowReplayer(), definition())
+		})
+	}
+}
+
+// Built with descriptorpb and dynamicpb: no generated Charter has a repeated
+// enum or a map of messages.
+func TestFill(t *testing.T) {
+	field := func(name string, number int32, label descriptorpb.FieldDescriptorProto_Label, kind descriptorpb.FieldDescriptorProto_Type, typeName string) *descriptorpb.FieldDescriptorProto {
+		f := &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number), Label: label.Enum(), Type: kind.Enum()}
+		if typeName != "" {
+			f.TypeName = proto.String(typeName)
+		}
+		return f
+	}
+	const (
+		optional = descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+		repeated = descriptorpb.FieldDescriptorProto_LABEL_REPEATED
+		message  = descriptorpb.FieldDescriptorProto_TYPE_MESSAGE
+	)
+	// mapOf adds to parent a map field and the entry type protoc would generate for it.
+	mapOf := func(parent *descriptorpb.DescriptorProto, name string, number int32, key, value descriptorpb.FieldDescriptorProto_Type, valueType string) {
+		entry := strings.ToUpper(name[:1]) + name[1:] + "Entry"
+		parent.NestedType = append(parent.NestedType, &descriptorpb.DescriptorProto{
+			Name:    proto.String(entry),
+			Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)},
+			Field:   []*descriptorpb.FieldDescriptorProto{field("key", 1, optional, key, ""), field("value", 2, optional, value, valueType)},
+		})
+		parent.Field = append(parent.Field, field(name, number, repeated, message, ".test."+parent.GetName()+"."+entry))
+	}
+	repeatedColors := func(number int32) *descriptorpb.FieldDescriptorProto {
+		return field("colors", number, repeated, descriptorpb.FieldDescriptorProto_TYPE_ENUM, ".test.Color")
+	}
+	item := &descriptorpb.DescriptorProto{Name: proto.String("Item"), Field: []*descriptorpb.FieldDescriptorProto{repeatedColors(1)}}
+	mapOf(item, "labels", 2, descriptorpb.FieldDescriptorProto_TYPE_INT32, descriptorpb.FieldDescriptorProto_TYPE_STRING, "")
+	mapOf(item, "parts", 3, descriptorpb.FieldDescriptorProto_TYPE_BOOL, message, ".test.Part")
+	charter := &descriptorpb.DescriptorProto{Name: proto.String("Charter"), Field: []*descriptorpb.FieldDescriptorProto{
+		repeatedColors(1),
+		field("items", 2, repeated, message, ".test.Item"),
+		field("names", 3, repeated, descriptorpb.FieldDescriptorProto_TYPE_STRING, ""),
+		field("blobs", 4, repeated, descriptorpb.FieldDescriptorProto_TYPE_BYTES, ""),
+	}}
+	mapOf(charter, "labels", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, descriptorpb.FieldDescriptorProto_TYPE_BYTES, "")
+	mapOf(charter, "index", 6, descriptorpb.FieldDescriptorProto_TYPE_INT64, message, ".test.Item")
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name:    proto.String("test/charter.proto"),
+		Package: proto.String("test"),
+		Syntax:  proto.String("proto3"),
+		EnumType: []*descriptorpb.EnumDescriptorProto{{
+			Name: proto.String("Color"),
+			Value: []*descriptorpb.EnumValueDescriptorProto{
+				{Name: proto.String("COLOR_UNSPECIFIED"), Number: proto.Int32(0)},
+				{Name: proto.String("COLOR_RED"), Number: proto.Int32(1)},
+			},
+		}},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Part")}, item, charter},
+	}, new(protoregistry.Files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	filled := fill(dynamicpb.NewMessage(file.Messages().ByName("Charter")), map[protoreflect.FullName]bool{})
+
+	// one checks that m's field holds one element, and returns it.
+	one := func(m protoreflect.Message, name protoreflect.Name) protoreflect.Value {
+		t.Helper()
+		f := m.Descriptor().Fields().ByName(name)
+		if f.IsList() {
+			if n := m.Get(f).List().Len(); n != 1 {
+				t.Fatalf("%s.%s has %d elements, want 1", m.Descriptor().Name(), name, n)
+			}
+			return m.Get(f).List().Get(0)
+		}
+		entries := m.Get(f).Map()
+		key := f.MapKey().Default().MapKey()
+		if n := entries.Len(); n != 1 || !entries.Has(key) {
+			t.Fatalf("%s.%s has %d entries, want 1 under %v", m.Descriptor().Name(), name, n, key)
+		}
+		return entries.Get(key)
+	}
+	for _, name := range []protoreflect.Name{"colors", "names", "blobs", "labels"} {
+		one(filled, name)
+	}
+	for _, item := range []protoreflect.Message{one(filled, "items").Message(), one(filled, "index").Message()} {
+		one(item, "colors")
+		one(item, "labels")
+		one(item, "parts")
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -90,6 +91,7 @@ func TestRun(t *testing.T) {
 		{name: "error - send without text", args: []string{"send", "author-7"}, wantErr: "usage"},
 		{name: "error - send with empty text", args: []string{"send", "author-7", ""}, wantErr: "usage"},
 		{name: "error - a file that is not JSON starts nothing", args: []string{"start", "Author", notJSON}, wantErr: "is not JSON"},
+		{name: "error - start with an argument past the flags starts nothing", args: []string{"start", "Author", charter, "-id", "author-7", "extra"}, wantErr: "usage"},
 		{name: "error - a missing file starts nothing", args: []string{"start", "Author", "nope.json"}, wantErr: "no such file"},
 		{name: "error - no command", wantErr: "usage"},
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},
@@ -140,5 +142,18 @@ func TestClientOptions_LogsOffStdout(t *testing.T) {
 	}
 	if len(printed) != 0 {
 		t.Errorf("the client printed %q to stdout", printed)
+	}
+}
+
+func TestClientOptions_LogsOnlyWarnings(t *testing.T) {
+	var buf bytes.Buffer
+	log := clientOptions(&buf).Logger
+	log.Info("an info line")
+	if buf.Len() != 0 {
+		t.Errorf("an info line reached the writer: %q", buf.String())
+	}
+	log.Warn("a warning line")
+	if !strings.Contains(buf.String(), "a warning line") {
+		t.Errorf("the warning did not reach the writer: %q", buf.String())
 	}
 }

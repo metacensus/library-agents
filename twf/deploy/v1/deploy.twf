@@ -6,17 +6,16 @@ import "github.com/metacensus/library-agents/twf/sandbox/v1"
 import "github.com/metacensus/library-temporal-kube/twf/helm/v1"
 import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 
-# Operants never share a worker with sandbox orchestration. Their only
-# interface to sandboxes is the sandbox package's signals and queue. An
-# application builds this worker on the module, registering its own Operants.
+# An application builds this worker on the module, registering its own Operants.
+# It serves the providers MODEL_PROVIDERS lists, anthropic built in and others
+# the application's Go adds, each keyed by MODEL_PROVIDER_<NAME>_KEY_FILE.
+# It refuses to start on an Operant whose provider MODEL_PROVIDERS leaves out.
 worker operant:
 	workflow operant.Operant
 	activity agent.CallModel
 
 # Sandbox provider, serving the sandbox types its configuration lists.
-# Swap the helm and kube backed implementation for another provider
-# without touching the operant worker. RenderChart is hosted here so
-# each type's chart compiles into the same binary.
+# RenderChart is hosted here so each type's chart compiles into the same binary.
 worker sandboxes:
 	workflow sandbox.SandboxOrchestrator
 	workflow sandbox.Sandbox
@@ -24,14 +23,14 @@ worker sandboxes:
 	activity helm.RenderChart
 
 # Holds the cluster credentials.
+# Also reaps what a teardown kept; see README.
 worker infra:
 	activity kube.Create
 	activity kube.Ready
 	activity kube.Delete
+	activity kube.Gone
 
-# Serves the toolsets the sandbox types list (SANDBOX_TYPE_<NAME>_TOOLSETS): the library's
-# Command and Filesystem activities below. An application's sidecar adds its own
-# toolsets' activities beside them.
+# Serves Command's and Filesystem's activities and the handle's; an application's sidecar adds its own toolsets'.
 worker sidecar:
 	activity sandbox.Run
 	activity sandbox.Output
@@ -43,6 +42,8 @@ worker sidecar:
 	activity sandbox.Search
 	activity sandbox.Write
 	activity sandbox.Edit
+	activity sandbox.PutFile
+	activity sandbox.GetFile
 
 namespace default:
 	worker operant

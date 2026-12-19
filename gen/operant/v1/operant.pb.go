@@ -24,7 +24,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// MessageInput is the Message signal's: input for the Agent, which wakes it.
 type MessageInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -85,7 +84,7 @@ type Result struct {
 	Output  *anypb.Any `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
 	LeftOut []string   `protobuf:"bytes,2,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	Quit    string     `protobuf:"bytes,3,opt,name=quit,proto3" json:"quit,omitempty"`
-	// artifacts are absolute sandbox paths, readable while the lease holds.
+	// artifacts are absolute sandbox paths, readable in After.
 	Artifacts     []string `protobuf:"bytes,4,rep,name=artifacts,proto3" json:"artifacts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -154,10 +153,15 @@ type Resume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Agent *v1.State              `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
 	Inbox []string               `protobuf:"bytes,2,rep,name=inbox,proto3" json:"inbox,omitempty"`
-	Lease *v11.Lease             `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
+	// lease is unset while asleep after a release.
+	Lease *v11.Lease `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
 	// result is null until the Agent first stops.
-	Result        *Result `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
-	Running       bool    `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	Result  *Result `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	Running bool    `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	// held is set while a failed relet's inbox waits for the next Message.
+	Held bool `protobuf:"varint,6,opt,name=held,proto3" json:"held,omitempty"`
+	// one_shot is the definition's OneShot, recorded at the first run's start.
+	OneShot       bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -227,6 +231,20 @@ func (x *Resume) GetRunning() bool {
 	return false
 }
 
+func (x *Resume) GetHeld() bool {
+	if x != nil {
+		return x.Held
+	}
+	return false
+}
+
+func (x *Resume) GetOneShot() bool {
+	if x != nil {
+		return x.OneShot
+	}
+	return false
+}
+
 var File_operant_v1_operant_proto protoreflect.FileDescriptor
 
 const file_operant_v1_operant_proto_rawDesc = "" +
@@ -240,13 +258,15 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x06output\x18\x01 \x01(\v2\x14.google.protobuf.AnyR\x06output\x12\x19\n" +
 	"\bleft_out\x18\x02 \x03(\tR\aleftOut\x12\x12\n" +
 	"\x04quit\x18\x03 \x01(\tR\x04quit\x12\x1c\n" +
-	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"\xb4\x01\n" +
+	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"\xe3\x01\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x14\n" +
 	"\x05inbox\x18\x02 \x03(\tR\x05inbox\x12'\n" +
 	"\x05lease\x18\x03 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\x12*\n" +
 	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x18\n" +
-	"\arunning\x18\x05 \x01(\bR\arunningB\xa6\x01\n" +
+	"\arunning\x18\x05 \x01(\bR\arunning\x12\x12\n" +
+	"\x04held\x18\x06 \x01(\bR\x04held\x12\x19\n" +
+	"\bone_shot\x18\a \x01(\bR\aoneShotB\xa6\x01\n" +
 	"\x0ecom.operant.v1B\fOperantProtoP\x01Z=github.com/metacensus/library-agents/gen/operant/v1;operantv1\xa2\x02\x03OXX\xaa\x02\n" +
 	"Operant.V1\xca\x02\n" +
 	"Operant\\V1\xe2\x02\x16Operant\\V1\\GPBMetadata\xea\x02\vOperant::V1b\x06proto3"

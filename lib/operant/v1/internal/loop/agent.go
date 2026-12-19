@@ -45,7 +45,7 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
 	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
-	out, err := pb.CallModel(ctx, &pb.CallModelInput{Model: a.state.GetModel(), Context: a.state.GetContext(), Tools: a.state.GetTools()},
+	out, err := pb.CallModel(ctx, &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Context: a.state.GetContext(), Tools: a.state.GetTools()},
 		pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName))
 	if err != nil {
 		return nil, nil, err
@@ -80,6 +80,26 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 // Answer adds one tool output: the stop's, once its Operant has judged it.
 func (a *Agent) Answer(out *pb.ToolOutput) {
 	a.add(&pb.Message{Role: "tool", ToolOutputs: []*pb.ToolOutput{out}})
+}
+
+// Interrupt answers each call of the last reply still unanswered with output.
+func (a *Agent) Interrupt(output string) {
+	messages := a.state.GetContext().GetMessages()
+	answered := map[string]bool{}
+	for i := len(messages) - 1; i >= 0 && messages[i].GetRole() == "tool"; i-- {
+		for _, out := range messages[i].GetToolOutputs() {
+			answered[out.GetToolCallId()] = true
+		}
+		messages = messages[:i]
+	}
+	if len(messages) == 0 {
+		return
+	}
+	for _, call := range messages[len(messages)-1].GetToolCalls() {
+		if !answered[call.GetId()] {
+			a.Answer(refusal(call, output))
+		}
+	}
 }
 
 func (a *Agent) State() *pb.State {

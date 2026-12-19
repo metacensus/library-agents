@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -27,14 +30,27 @@ const (
 	GetResultQueryName = "GetResult"
 )
 
-type Operant[C Charter, O proto.Message] struct {
+type Operant[C, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
-	Prepare func(ctx workflow.Context, charter C, lease *sandboxv1.Lease) error
+	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
 	Gates   []Gate[C]
-}
+	// After runs once the gates pass, with the sandbox the Agent worked in, and
+	// reads the Result the stop gave, which it does not edit; nil skips it. A
+	// non-retryable ApplicationError from it, one from an activity it calls
+	// included, is feedback to the Agent, as a gate's failure is; any other
+	// error fails the Operant. Where OneShot holds it runs on a quit too, its
+	// refusal ignored, and on a quit for a lost sandbox, with Result.Quit set
+	// and the handle's sandbox id empty, where handle.Get fails.
+	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
+	// OneShot completes the workflow once its Result is set, the workflow's
+	// value that Result (spec/operant/v1/operant.md).
+	OneShot bool
 
-type Charter = proto.Message
+	// asleep, where set, is how long a sleeping run waits before it continues
+	// as new, in place of asleepPerRun.
+	asleep time.Duration
+}
 
 type Result[O proto.Message] struct {
 	Output    O
@@ -43,12 +59,26 @@ type Result[O proto.Message] struct {
 	Artifacts []string
 }
 
+// LeaseDeniedType is the type of the ApplicationError an Operant denied a sandbox fails with.
+const LeaseDeniedType = "SandboxLeaseDenied"
+
+// LeaseDenied is the details of a SandboxLeaseDenied error.
+type LeaseDenied struct {
+	Cause sandboxv1.DenyCause `json:"cause"`
+}
+
 // Register panics, as RegisterWorkflow does, on a definition its workflow
-// cannot run: one Validate refuses, a gate that does not parse, or a
-// template naming a field C lacks.
-func Register[C Charter, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
+// cannot run: one Validate refuses, a gate that does not parse, a template
+// naming a field C lacks, or, where MODEL_PROVIDERS lists the providers this
+// worker serves, a provider it leaves out.
+func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
+	}
+	if _, replayer := w.(worker.WorkflowReplayer); !replayer {
+		if served := agent.ModelProviders(); len(served) > 0 && !slices.Contains(served, op.Agent.Provider) {
+			panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS (%s)", op.Name, op.Agent.Provider, strings.Join(served, ",")))
+		}
 	}
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
 }
@@ -72,9 +102,10 @@ func (op Operant[C, O]) validate() error {
 	return nil
 }
 
-// fill sets every message field, and gives every list one element, each
-// message type once on a path: a template that fails over it names a field
-// the Charter lacks, never a nil or empty one.
+// fill sets every message field, and gives every list one element and every
+// map one entry under its key's zero value, each message type once on a path:
+// a template that fails over it names a field the Charter lacks, never a nil
+// or empty one, but for an index with a literal key.
 func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protoreflect.Message {
 	name := m.Descriptor().FullName()
 	path[name] = true
@@ -82,16 +113,26 @@ func fill(m protoreflect.Message, path map[protoreflect.FullName]bool) protorefl
 	fields := m.Descriptor().Fields()
 	for i := range fields.Len() {
 		f := fields.Get(i)
-		nested := f.Message() != nil && !f.IsMap()
+		msg := f.Message()
+		if f.IsMap() {
+			msg = f.MapValue().Message()
+		}
+		filled := func(v protoreflect.Value) protoreflect.Value {
+			if msg == nil {
+				return v
+			}
+			return protoreflect.ValueOfMessage(fill(v.Message(), path))
+		}
 		switch {
-		case nested && path[f.Message().FullName()]:
-		case f.IsList() && nested:
-			list := m.Mutable(f).List()
-			list.Append(protoreflect.ValueOfMessage(fill(list.NewElement().Message(), path)))
+		case msg != nil && path[msg.FullName()]:
+		case f.IsMap():
+			entries := m.Mutable(f).Map()
+			entries.Set(f.MapKey().Default().MapKey(), filled(entries.NewValue()))
 		case f.IsList():
-			m.Mutable(f).List().Append(f.Default())
-		case nested:
-			m.Set(f, protoreflect.ValueOfMessage(fill(m.NewField(f).Message(), path)))
+			list := m.Mutable(f).List()
+			list.Append(filled(list.NewElement()))
+		case msg != nil:
+			m.Set(f, filled(m.NewField(f)))
 		}
 	}
 	return m

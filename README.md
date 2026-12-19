@@ -4,17 +4,13 @@ A Go library for running AI agents on Temporal. An Operant is one Agent harnesse
 
 ![Columns are concerns. An application writes the top row, each arrow names the seam it writes against, and the two rows beneath are the library's API and its core.](docs/figures/architecture.svg)
 
-![One Operant run. The workflow leases a sandbox, then each turn calls the model and runs its tool calls as activities on the sandbox's sidecar, until the Agent calls finish and the gates run.](docs/figures/operant-run.svg)
+![One Operant run. The workflow leases a sandbox, then each turn calls the model and runs its tool calls as activities on the sandbox's sidecar, until the Agent calls finish and the gates and After run.](docs/figures/operant-run.svg)
 
 ## Names and layout
 
 | Name | Value |
 |---|---|
-| Go module | `github.com/metacensus/library-agents`, laid out as `cmd/`, `lib/`, `gen/`, `mocks/`, `proto/`, `twf/`, `spec/`, `helm/` and `e2e/` |
-| `go_package` | `github.com/metacensus/library-agents/gen/<pkg>/v1;<pkg>v1` |
-| twf module | `github.com/metacensus/library-agents` |
-| `gen.go` package | `agents` |
-| Pod label key | `agents.metacensus.org/sandbox-id` |
+| Pod label keys, published for an operator's policy to select on | `agents.metacensus.org/sandbox-id`, `agents.metacensus.org/sandbox-type` |
 | Kubernetes field manager | `library-agents` |
 | Default Temporal namespace (`cmd/operant`) and `SANDBOX_NAMESPACE` | `default`; an application sets its own |
 | Command output marker | `\0agents:cwd=` |
@@ -27,23 +23,93 @@ These stay as they are, so an application's configuration and workflow histories
 
 - Proto packages `agent.v1`, `execd.v1`, `operant.v1` and `sandbox.v1`, and with them every workflow and activity name.
 - Task queues `operant`, `sandboxes`, `infra` and `sandbox-<id>`.
-- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them.
-- Charts `sandbox` and `microvm`.
+- Env vars `TEMPORAL_*` and `SANDBOX_*`, the sandbox types' `SANDBOX_TYPE_<NAME>_IMAGE`, `_CHART` and `_SIDECAR_IMAGE` among them; a dashed type name reads its keys with `-` as `_`.
+  - A type's name must be a valid label value: at most 63 characters of `[A-Za-z0-9._-]`, alphanumeric at each end. A worker refuses any other name at startup.
+  - The sandboxes worker rolls forward only.
+    - A sandbox carries `agents.metacensus.org/sandbox-type` only if it started after every sandboxes worker runs a version that sets it.
+  - A type leaves `SANDBOX_TYPES` only once the orchestrator has continued as new past the `sandbox-type-spec` change, and every sandbox it started before then has ended. `temporal workflow describe --workflow-id sandboxes` gives its current run's start time.
+- Charts `sandbox`, `microvm` and `sealed`.
+- Pod labels `app.kubernetes.io/name: sandbox`, `agents.metacensus.org/sandbox-id: <id>` and `agents.metacensus.org/sandbox-type: <type's name>` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
+
+## Model providers
+
+A Def names its provider and model; the operant worker calls them.
+
+- `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
+- `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
+- `anthropic` is built in. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
+
+  ```go
+  fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
+  ```
+
+- A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
+
+## Chart `sealed`
+
+A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime. Its two pods are the sandbox pod and its sidecar pod, behind a headless Service at execd's port.
+
+- Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
+- Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
+- The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
+- Teardown deletes the pods, and the policies and Service once the pods are gone. What a failed or terminated run leaves, the infra worker reaps at start and every 10 minutes once its workflow has been closed for 10 minutes: its pods first, then, on a later pass, its NetworkPolicies and Service. A sandbox stays sealed until its pods are gone. A workflow its Temporal namespace no longer holds counts as closed, so a `SANDBOX_NAMESPACE` shared by two Temporal namespaces has each infra worker delete the other's live sandboxes; the deploy keeps them one to one.
+- Once its pods are ready, and before any lease, execd tries three ways out from the sandbox pod: a lookup of `kubernetes.default.svc.cluster.local` through the pod's resolver, TCP to the kube API at `KUBERNETES_SERVICE_HOST:KUBERNETES_SERVICE_PORT`, and TCP to `1.1.1.1:443`. Only a timeout, refusal or unreachable network counts as blocked. If any attempt gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`; a holder waiting on it is denied with cause `DENY_CAUSE_NOT_SEALED`, its message naming each attempt that got out. If an attempt fails any other way, or execd cannot run them, the start fails without that type.
+
+A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
+
+## Reaching a sandbox
+
+Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
+
+An Operant's definition takes the handle at two points:
+
+- `Prepare` runs on each new sandbox, before the Agent's first turn on it.
+- `After` runs once the gates pass, with the sandbox the Agent worked in, and the Result it is about to set; it gets the Result's artifacts out through `handle.Get`. A non-retryable `ApplicationError` from it, one from an activity it calls included, is feedback to the Agent, as a failed gate's is; any other error fails the Operant.
+
+The lease is released once the Agent quits or `After` returns nil, and the sandbox expires on its grace. A [`OneShot`](spec/operant/v1/operant.md#conventions) Operant instead completes once its Result is set, and always ends. A later Message leases a new sandbox of the Def's type and runs `Prepare` on it; the Agent's working directory and process cursors reset, and its next input says the sandbox is new. A new sandbox denied as leased, closed or failing to start, granted no lease in time, or failing `Prepare` is released, and the Operant sleeps with its Result until the next Message, which reads the Agent the failure and tries again; one assigned too late, or denied as not sealed or a type not served, fails the Operant. A Sandbox cancelled while leased tells its holders before its pods go. A lease lost that way, or to a renewal unanswered or undeliverable, never fails the Operant: it cancels what it was running there, answers the Agent's interrupted calls, and sleeps with its Result until the next Message leases a new sandbox and tells the Agent what was cut short. A finish that names no artifacts keeps the last Result's, and after a new sandbox those name files in the released one, so name them again.
+
+An Operant denied a sandbox in a way it does not sleep through fails with a non-retryable `ApplicationError` of type `operant.LeaseDeniedType`, its message the sandbox's reason and its details an `operant.LeaseDenied`, whose `Cause` is a [`sandboxv1.DenyCause`](proto/README.md#sandbox-v1-denycause). A worker reads it from the Operant's failure, falling back to the message when the sandbox sent no cause:
+
+```go
+var appErr *temporal.ApplicationError
+var denied operant.LeaseDenied
+if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr.Details(&denied) == nil {
+	unsealed := denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED
+	if denied.Cause == sandboxv1.DenyCause_DENY_CAUSE_UNSPECIFIED {
+		unsealed = strings.Contains(appErr.Message(), "sandbox not sealed")
+	}
+}
+```
+
+An Operant built before a deny's cause or `sandbox_id` cannot decode a deny that carries them, and fails denied with an empty reason. So such a release deploys in order: consumers bump the library keeping any match on the message, then the sandboxes worker deploys, then consumers match on the cause. A worker rolls back no further than the release that added `sandbox_id`: an older one decodes no deny carrying it, and no `Resume` holding `held`.
 
 ## What an image promises
 
-- The sidecar's `data` volume outlasts the sidecar's restart.
-- The sidecar image has `/bin/worker` and `/bin/execd`. The library's charts run it as uid 1001.
+- In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
+- The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
+- The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
+
+`scripts/image-check.sh` holds each image to these, before and after each push.
+
+## Using a release
+
+A semver tag is the module's release, and publishes the four images at that version. `latest` moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+
+- Module: `go get github.com/metacensus/library-agents@<tag>`.
+- Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
+- Each image's provenance is signed by the run that pushed it: `gh attestation verify oci://docker.io/metacensus/<image>:<tag> -R metacensus/library-agents`.
+- A HIGH or CRITICAL finding with a fix on the content tag is fixed by editing `lib/sandbox/v1/Dockerfile`, which mints a new content tag. One on the `sandbox-base` of the newest release, or of a newer prerelease, is fixed by the daily rebuild, which pushes that tag's Dockerfile, built cold and scanned clean, as `<tag>-<YYYYMMDD>` and opens an issue here naming its digest; a cold build still dirty opens an issue instead, to edit the Dockerfile and cut a release.
+- The rebuild covers a newer prerelease as well as the newest release because consumers pin either one.
 
 ## Threat model
 
 The sandbox runs commands a model chose, so it is treated as hostile.
 
-- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, which admits only its sidecar, on execd's port. Neither chart limits egress.
-- **What holds credentials.** The workers, never the sandbox: the operant worker holds the model's API key, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
-- **What an application must supply.** The model's API key and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; and the network policy that limits what its sandboxes reach.
+- **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 on a read-only root, without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, whose policy admits only pods carrying its sidecar's two labels, on execd's port. That holds only where the cluster's network plugin enforces NetworkPolicy, since over tcp execd checks no peer. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own with no egress at all, DNS included; [Chart `sealed`](#chart-sealed) holds the policies.
+- **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
+- **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; a network plugin that enforces NetworkPolicy; and the network policy that limits what its sandboxes reach.
 
 ## Building
 
-`make help` lists the targets. `make check` is the gate, and CI adds `make test-race`. Build tools are pinned in `tools/go.mod`, so the module's consumers never inherit them.
+`make help` lists the targets, and `make check` is the gate.

@@ -3,5 +3,5 @@ package charts
 
 import "embed"
 
-//go:embed all:sandbox all:microvm
+//go:embed all:sandbox all:microvm all:sealed
 var FS embed.FS

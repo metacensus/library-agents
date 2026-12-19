@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-# Must match release.yml's tag filter, or the tag publishes nothing.
+# Must match release.yml's tag filter, or the tag goes unverified.
 VERSION_REGEX="^v?[0-9]+\.[0-9]+\.[0-9]+$"
 
 # grep exits 1 when no tag matches.
@@ -50,12 +50,11 @@ determine_version() {
             echo "$bumped"
         fi
     else
-        version=$(echo "$version" | sed 's/^v//')
         if ! validate_version "$version"; then
             echo "Error: Invalid version format '$version'. Must match semver format (e.g., 1.0.0)" >&2
             exit 1
         fi
-        echo "$version"
+        echo "${version#v}"
     fi
 }
 

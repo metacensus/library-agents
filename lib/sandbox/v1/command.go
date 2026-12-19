@@ -13,11 +13,11 @@ import (
 	"unicode/utf8"
 
 	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 	execd "github.com/metacensus/library-agents/lib/execd/v1"
 )
 
@@ -25,13 +25,12 @@ const (
 	defaultWait = 30 * time.Second
 	replyMargin = 10 * time.Second
 	maxTimeout  = time.Hour
-	// headSize and tailSize bound what a result carries into history.
-	headSize = 8 << 10
-	tailSize = 24 << 10
-	maxLabel = 1 << 10
+	maxLabel    = 1 << 10
 
 	killGrace  = 5 * time.Second
 	maxCommand = 80
+	// settle spaces reads once only a process's end counts, not each write.
+	settle = 250 * time.Millisecond
 )
 
 const wrapper = `trap '[ -f /dev/stdout ] || printf "\0agents:cwd=%s\0" "$PWD"' EXIT
@@ -152,7 +151,7 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 		read, err = client.Read(ctx, &execdv1.ReadRequest{
 			Process: process,
 			Cursor:  c.cursor,
-			Max:     uint32(headSize - len(c.head)),
+			Max:     uint32(bound.HeadSize - len(c.head)),
 			Wait:    durationpb.New(time.Until(until)),
 		})
 		if err != nil {
@@ -163,7 +162,7 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 		}
 		if !full {
 			c.head = append(c.head, read.GetBytes()...)
-			full = len(c.head) == headSize
+			full = len(c.head) == bound.HeadSize
 		}
 		c.cursor = read.GetCursor()
 		if full {
@@ -174,14 +173,14 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 			break
 		}
 		if full {
-			time.Sleep(250 * time.Millisecond) // past the head only the end counts, not each write
+			time.Sleep(settle)
 		}
 	}
 	c.state = read.GetState()
 	headEnd := start + int64(len(c.head))
 	c.since = max(c.since, headEnd)
-	if from := max(c.since, read.GetEnd()-tailSize); from < read.GetEnd() {
-		tail, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: tailSize})
+	if from := max(c.since, read.GetEnd()-bound.TailSize); from < read.GetEnd() {
+		tail, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: bound.TailSize})
 		if err != nil {
 			return nil, err
 		}
@@ -210,11 +209,7 @@ func (c *capture) cutEpilogue() (string, bool) {
 }
 
 func (c *capture) text(line string) string {
-	out := string(strip(c.head))
-	if c.elided > 0 {
-		out = endLine(out) + fmt.Sprintf("[%d bytes elided]\n", c.elided)
-	}
-	return strings.ToValidUTF8(endLine(out+string(strip(c.tail)))+line, "\uFFFD")
+	return bound.Join(string(strip(c.head)), string(strip(c.tail)), c.elided, line)
 }
 
 // strip removes b's 7-bit ECMA-48 escapes, dropping one cut by b's end.
@@ -263,13 +258,6 @@ func sequence(b []byte, last byte) int {
 		i++
 	}
 	return i
-}
-
-func endLine(s string) string {
-	if s == "" || strings.HasSuffix(s, "\n") {
-		return s
-	}
-	return s + "\n"
 }
 
 func commit(input *pb.RunInput, state *execdv1.State, final string, found bool) (persisted, cwdPart string) {
@@ -336,7 +324,7 @@ func spec(v fmt.Stringer) string {
 func refusal(err error) error {
 	var refused *execd.Error
 	if errors.As(err, &refused) {
-		return temporal.NewNonRetryableApplicationError(refused.Message, refused.Code.String(), nil)
+		return refuse(refused.Code.String(), "%s", refused.Message)
 	}
 	return err
 }
@@ -390,7 +378,7 @@ type output struct {
 func newOutput(info activity.Info, input *pb.OutputInput) (output, error) {
 	args := input.GetArgs()
 	if args.Since != nil && args.GetTail() > 0 {
-		return output{}, temporal.NewNonRetryableApplicationError("since and tail exclude each other", "CODE_INVALID_ARGUMENT", nil)
+		return output{}, refuse("CODE_INVALID_ARGUMENT", "since and tail exclude each other")
 	}
 	from := input.GetSince()
 	if args.Since != nil {
@@ -427,8 +415,8 @@ func (o output) read(ctx context.Context, client execd.Client, process string, e
 		c.cutEpilogue()
 		return c, c.elided > 0, nil
 	}
-	from := max(0, end-tailSize)
-	window, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: tailSize})
+	from := max(0, end-bound.TailSize)
+	window, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: bound.TailSize})
 	if err != nil {
 		return nil, false, err
 	}
@@ -494,7 +482,7 @@ func unwritten(ctx context.Context, client execd.Client, process string, err err
 	case held.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING:
 		return err
 	}
-	return temporal.NewNonRetryableApplicationError(fmt.Sprintf("process %s is %s", process, statePart(held.GetState(), held, time.Now())), "CODE_FAILED_PRECONDITION", nil)
+	return refuse("CODE_FAILED_PRECONDITION", "process %s is %s", process, statePart(held.GetState(), held, time.Now()))
 }
 
 func (a *Activities) Stop(ctx context.Context, args *pb.StopArgs) (_ *pb.StopResult, err error) {
@@ -534,7 +522,7 @@ func newStop(args *pb.StopArgs) (string, error) {
 	case "kill":
 		return "SIGKILL", nil
 	}
-	return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("unknown signal %q", args.GetSignal()), "CODE_INVALID_ARGUMENT", nil)
+	return "", refuse("CODE_INVALID_ARGUMENT", "unknown signal %q", args.GetSignal())
 }
 
 // signal sends process sig, and returns its state once it ends or killGrace
@@ -554,7 +542,7 @@ func signal(ctx context.Context, client execd.Client, process, sig string) (*exe
 			return read.GetState(), nil
 		}
 		cursor = read.GetEnd()
-		time.Sleep(250 * time.Millisecond) // only the end counts, not each write
+		time.Sleep(settle)
 	}
 }
 
@@ -564,7 +552,7 @@ func holding(ctx context.Context, client execd.Client, process string) error {
 		return err
 	}
 	if held.GetState().GetStatus() != execdv1.Status_STATUS_LOST && held.GetHolder() != activity.GetInfo(ctx).WorkflowExecution.ID {
-		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("process %s is another agent's", process), "CODE_PERMISSION_DENIED", nil)
+		return refuse("CODE_PERMISSION_DENIED", "process %s is another agent's", process)
 	}
 	return nil
 }

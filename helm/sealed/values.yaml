@@ -1,0 +1,29 @@
+# lib/sandbox/v1/types.go sets every value.
+sandboxId: ""
+typeName: ""
+taskQueue: ""
+namespace: ""
+images:
+  sandbox: ""
+  sidecar: ""
+  pullPolicy: ""
+uids:
+  sandbox: null
+  sidecar: null
+resources:
+  sandbox:
+    requests:
+      cpu: ""
+      memory: ""
+      ephemeral-storage: ""
+    limits:
+      cpu: ""
+      memory: ""
+      ephemeral-storage: ""
+workspaceSizeLimit: ""
+dataSizeLimit: ""
+temporal:
+  address: ""
+  namespace: ""
+execdPort: null
+terminationGracePeriodSeconds: null

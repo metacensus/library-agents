@@ -173,3 +173,52 @@ message EditResult {
   string path = 2;
   uint32 replaced = 3;
 }
+
+// FileTransfers moves whole files for workflow code, which reaches a sandbox
+// through a Handle; no tool wraps them. A relative path is under /workspace,
+// and a file over 1 MiB is refused, never cut.
+service FileTransfers {
+  // PutFile writes data over path, making its parents.
+  rpc PutFile(PutFileInput) returns (PutFileResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.PutFile"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  // GetFile reads path whole.
+  rpc GetFile(GetFileInput) returns (GetFileResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.GetFile"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+}
+
+// Handle is a leased sandbox, as workflow code reaches it.
+message Handle {
+  string sandbox_id = 1;
+  string task_queue = 2;
+}
+
+message PutFileInput {
+  string path = 1;
+  bytes data = 2;
+}
+
+message PutFileResult {
+  string path = 1;
+}
+
+message GetFileInput {
+  string path = 1;
+}
+
+message GetFileResult {
+  string path = 1;
+  bytes data = 2;
+}

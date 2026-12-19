@@ -1,0 +1,276 @@
+//go:build integration
+
+// Package harness runs Operants through every worker against Temporal and a
+// cluster in containers, with a scripted model served as a provider.
+package harness
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/k3s"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+	"go.uber.org/fx"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers"
+	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/infra"
+	"github.com/metacensus/library-agents/lib/workers/operant"
+	"github.com/metacensus/library-agents/lib/workers/sandboxes"
+)
+
+const (
+	// build.yml reads this line with sed and pulls it ahead of the test, so it stays one line.
+	temporalImage = "temporalio/temporal:1.5.1@sha256:597a5dbbcc6e7716b326dde4a51622d5ea0879eb0cf06ff8a94381361d0a987d"
+	namespace     = "default"
+)
+
+const sandboxNamespace = "default"
+
+var (
+	server  client.Client
+	address string
+	node    *k3s.K3sContainer
+	model   = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+
+	temporalPod string
+
+	whyNoKataFC string
+)
+
+type App struct {
+	// Operants registers the app's Operants, required. MODEL_PROVIDERS is
+	// scripted, so each Operant's Def.Provider is scripted too.
+	Operants func(worker.WorkflowRegistry)
+	// Types starts what the app's sandbox types need beside the cluster, and
+	// returns them.
+	Types func(context.Context, Env) ([]Type, error)
+}
+
+// Env is the cluster, its network up and its workers not yet started. An app
+// keeps the one App.Types receives, to call OnNode from its tests.
+type Env struct {
+	// Cluster is the node sandbox pods run on, which holds kubectl.
+	Cluster *k3s.K3sContainer
+	// Namespace is the one sandbox pods run in.
+	Namespace string
+	// Dir lasts until the tests end.
+	Dir string
+}
+
+// Type is a sandbox type beyond the built-ins; an empty Chart is sandbox, and
+// an empty SidecarImage the built-ins' sidecar image.
+type Type struct {
+	Name, Chart, Image, SidecarImage string
+}
+
+func Main(m *testing.M, app App) {
+	code, err := runTests(m, app)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "set up:", err)
+	}
+	os.Exit(code)
+}
+
+func runTests(m *testing.M, app App) (code int, err error) {
+	if app.Operants == nil {
+		return 1, errors.New("App.Operants is required")
+	}
+	sidecarImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("NODE_IMAGE")
+	if sidecarImage == "" || nodeImage == "" {
+		return 1, errors.New("SIDECAR_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	temporal, err := testcontainers.Run(ctx, temporalImage,
+		testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
+		testcontainers.WithExposedPorts("7233/tcp"),
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
+	)
+	defer stop(temporal, &code)
+	if err != nil {
+		return 1, err
+	}
+	var wiring []testcontainers.ContainerCustomizer
+	wiring, whyNoKataFC = kataFC()
+	cluster, err := k3s.Run(ctx, nodeImage, wiring...)
+	defer stop(cluster, &code)
+	if err != nil {
+		return 1, err
+	}
+
+	address, err = temporal.PortEndpoint(ctx, "7233/tcp", "")
+	if err != nil {
+		return 1, err
+	}
+	// Pods leave the cluster's container by its address, so they reach
+	// Temporal at its own rather than at the port published to this host.
+	temporalPod, err = temporal.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	kubeconfig, err := cluster.GetKubeConfig(ctx)
+	if err != nil {
+		return 1, err
+	}
+	dir, err := os.MkdirTemp("", "e2e")
+	if err != nil {
+		return 1, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	kubeconfigPath := filepath.Join(dir, "kubeconfig")
+	if err := os.WriteFile(kubeconfigPath, kubeconfig, 0o600); err != nil {
+		return 1, err
+	}
+
+	var appTypes []Type
+	if app.Types != nil {
+		if appTypes, err = app.Types(ctx, Env{Cluster: cluster, Namespace: sandboxNamespace, Dir: dir}); err != nil {
+			return 1, err
+		}
+	}
+	images, types := []string{sidecarImage, sandbox.BaseImage}, []string{"container"}
+	for _, typ := range appTypes {
+		if typ.Image == "" {
+			return 1, fmt.Errorf("sandbox type %q has no image", typ.Name)
+		}
+		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(typ.Name, "-", "_"))
+		if err := errors.Join(os.Setenv(key+"_IMAGE", typ.Image), os.Setenv(key+"_CHART", typ.Chart), os.Setenv(key+"_SIDECAR_IMAGE", typ.SidecarImage)); err != nil {
+			return 1, err
+		}
+		images, types = append(images, typ.Image), append(types, typ.Name)
+		if typ.SidecarImage != "" {
+			images = append(images, typ.SidecarImage)
+		}
+	}
+	if err := cluster.LoadImages(ctx, images...); err != nil {
+		return 1, err
+	}
+	modelKeyFile := filepath.Join(dir, "model-key")
+	if err := os.WriteFile(modelKeyFile, []byte(model.key+"\n"), 0o600); err != nil {
+		return 1, err
+	}
+	if whyNoKataFC == "" {
+		types = append(types, "microvm")
+	}
+	for key, value := range map[string]string{
+		"KUBECONFIG":                       kubeconfigPath,
+		"MODEL_PROVIDERS":                  model.Name(),
+		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
+		"SANDBOX_NAMESPACE":                sandboxNamespace,
+		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
+		"SANDBOX_TYPES":                    strings.Join(types, ","),
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			return 1, err
+		}
+	}
+	for queue, module := range map[string]fx.Option{
+		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(types), app.Operants)),
+		"sandboxes": sandboxes.Module,
+		"infra":     infra.Module,
+	} {
+		running, err := startWorker(ctx, queue, module)
+		if err != nil {
+			return 1, err
+		}
+		defer func() { _ = running.Stop(context.Background()) }()
+	}
+
+	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace})
+	if err != nil {
+		return 1, err
+	}
+	defer c.Close()
+	server, node = c, cluster
+	return m.Run(), nil
+}
+
+func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, error) {
+	running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
+		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
+	}))
+	return running, running.Start(ctx)
+}
+
+func kataFC() (wiring []testcontainers.ContainerCustomizer, whyNot string) {
+	if _, err := os.Stat("/dev/kvm"); err != nil {
+		return nil, "this host has no /dev/kvm"
+	}
+	if _, err := os.Stat("/dev/mapper/kata-pool"); err != nil {
+		return nil, "this host has no kata-pool; make kata-fc makes one"
+	}
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+			module := req.HostConfigModifier
+			req.HostConfigModifier = func(hc *container.HostConfig) {
+				module(hc)
+				hc.Binds = append(hc.Binds, "/opt/kata:/opt/kata:ro")
+			}
+			return nil
+		}),
+		testcontainers.WithFiles(
+			testcontainers.ContainerFile{Reader: strings.NewReader(kataFCContainerd), ContainerFilePath: "/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl", FileMode: 0o644},
+			testcontainers.ContainerFile{Reader: strings.NewReader(kataFCRuntimeClass), ContainerFilePath: "/var/lib/rancher/k3s/server/manifests/kata-fc.yaml", FileMode: 0o644},
+		),
+	}, ""
+}
+
+// Only where kata-pool exists: containerd told of a pool it cannot find fails
+// whole, runc pods too.
+const kataFCContainerd = `{{ template "base" . }}
+
+[plugins.'io.containerd.snapshotter.v1.devmapper']
+  pool_name = 'kata-pool'
+  base_image_size = '4096MB'
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-fc]
+  runtime_type = 'io.containerd.kata-fc.v2'
+  runtime_path = '/opt/kata/bin/containerd-shim-kata-v2'
+  snapshotter = 'devmapper'
+  [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-fc.options]
+    ConfigPath = '/opt/kata/share/defaults/kata-containers/configuration-fc.toml'
+`
+
+const kataFCRuntimeClass = `apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata-fc
+handler: kata-fc
+`
+
+func stop(c testcontainers.Container, code *int) {
+	// Run returns a typed nil when it could not create the container.
+	if *code != 0 && !reflect.ValueOf(c).IsNil() {
+		printLogs(c)
+	}
+	_ = testcontainers.TerminateContainer(c)
+}
+
+func printLogs(c testcontainers.Container) {
+	logs, err := c.Logs(context.Background())
+	if err != nil {
+		return
+	}
+	defer func() { _ = logs.Close() }()
+	out, _ := io.ReadAll(logs)
+	fmt.Fprintf(os.Stderr, "%s logs, last 16 KiB:\n%s\n", c.GetContainerID(), out[max(0, len(out)-16*1024):])
+}

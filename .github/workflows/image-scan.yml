@@ -1,0 +1,61 @@
+name: Image scan
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  image-scan:
+    name: Scan ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - worker-agents-sandboxes
+          - worker-agents-infra
+          - worker-agents-sidecar
+          - sandbox-base
+    permissions:
+      packages: read
+      id-token: write
+    uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
+    with:
+      image: docker.io/metacensus/${{ matrix.image }}:latest
+
+  content:
+    name: Content tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The ones the built-in sandbox types pull in the latest releases.
+      - id: refs
+        run: |
+          set -o pipefail
+          releases=$(scripts/latest-releases.sh)
+          refs=$(for release in $releases; do scripts/sandbox-image.sh "$release"; done | jq -Rcn '[inputs] | unique')
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+
+  content-scan:
+    name: Scan ${{ matrix.image }}
+    needs: content
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.content.outputs.refs) }}
+    permissions:
+      packages: read
+      id-token: write
+    uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
+    with:
+      image: ${{ matrix.image }}

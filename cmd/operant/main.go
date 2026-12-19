@@ -1,7 +1,7 @@
 // Command operant starts an Operant from a Charter file, messages it, and
 // reads its Result. The Charter goes as the file's JSON, which the Operant's
 // workflow decodes strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE,
-// by default Temporal's local localhost:7233 and namespace default.
+// by default localhost:7233 and namespace default.
 package main
 
 import (
@@ -50,13 +50,14 @@ func main() {
 	}
 }
 
-// clientOptions logs to w: the SDK's default logger writes to stdout, which
-// would mix its lines into the ID that start prints.
+// clientOptions logs the client's warnings and errors to w: the SDK's default
+// logger writes every level to stdout, which would mix its lines into the ID
+// that start prints.
 func clientOptions(w io.Writer) client.Options {
 	return client.Options{
 		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
 		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, nil))),
+		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	}
 }
 
@@ -67,6 +68,9 @@ func run(ctx context.Context, c client.Client, from string, args []string, out i
 		id := flags.String("id", "", "workflow ID; <Name>-<YYYYMMDD-HHMMSS> when unset")
 		if err := flags.Parse(args[3:]); err != nil {
 			return err
+		}
+		if flags.NArg() > 0 {
+			return errUsage
 		}
 		return start(ctx, c, args[1], args[2], *id, out)
 	case len(args) == 3 && args[0] == "send" && args[2] != "":

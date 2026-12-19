@@ -7,6 +7,7 @@ metadata:
     app.kubernetes.io/name: sandbox
     app.kubernetes.io/component: sandbox
     agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+    agents.metacensus.org/sandbox-type: {{ .Values.typeName | quote }}
 spec:
   runtimeClassName: {{ .Values.runtimeClassName }}
   restartPolicy: Never
@@ -19,6 +20,10 @@ spec:
     - name: workspace
       emptyDir:
         sizeLimit: {{ .Values.workspaceSizeLimit }}
+    - name: home
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
     - name: execd
       emptyDir: {}
   initContainers:
@@ -38,9 +43,14 @@ spec:
       securityContext:
         runAsUser: {{ .Values.uids.sandbox }}
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
       resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
       volumeMounts:
         - name: workspace
           mountPath: /workspace
+        - name: home
+          mountPath: /home/sandbox
+        - name: tmp
+          mountPath: /tmp
         - name: execd
           mountPath: /execd

@@ -1,13 +1,12 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 // readText refuses all but a text file, prints its line count as a field,
@@ -19,7 +18,7 @@ sed -n "$2" -- "$p" | head -c "$3"`
 
 func (a *Activities) Read(ctx context.Context, input *pb.ReadInput) (*pb.ReadResult, error) {
 	r := newRead(input.GetArgs())
-	abs, out, err := a.script(ctx, "read", input.GetCwd(), input.GetArgs().GetPath(), nil, readText, r.program(), strconv.Itoa(textCeiling+1))
+	abs, out, err := a.script(ctx, "read", input.GetCwd(), input.GetArgs().GetPath(), nil, readText, r.program(), strconv.Itoa(bound.TextCeiling+1))
 	if err != nil {
 		return nil, err
 	}
@@ -51,41 +50,15 @@ func (r read) result(abs string, out []byte) (*pb.ReadResult, error) {
 	if err != nil {
 		return nil, internal("read counted %q lines", count)
 	}
-	if r.first > max(total, 1) {
-		return nil, refuse("CODE_OUT_OF_RANGE", "offset %d is past line %d, the last of %s", r.first, total, abs)
+	if err := bound.InRange(r.first, total, abs); err != nil {
+		return nil, refuse("CODE_OUT_OF_RANGE", "%v", err)
 	}
-	kept, cut := wholeLines(text)
-	lone := cut && len(kept) == 0
-	if lone {
-		kept = text[:textCeiling]
-	}
-	// A line left unended is the file's last, or the lone one cut.
-	n := uint64(bytes.Count(kept, []byte("\n")))
-	if len(kept) > 0 && kept[len(kept)-1] != '\n' {
-		n++
-	}
-	last := r.first + n - 1
+	output, last, cut := bound.Page(text, r.first, total, func(offset uint64) string { return r.next(abs, offset) })
 	lines := &pb.Lines{Total: uint32(total)}
-	status := []string{"empty"}
-	if n > 0 {
+	if last >= r.first {
 		lines.First, lines.Last = uint32(r.first), uint32(last)
-		status[0] = fmt.Sprintf("lines %d-%d of %d", r.first, last, total)
 	}
-	switch {
-	case lone:
-		status = append(status, fmt.Sprintf("line %d cut at %d KiB", r.first, textCeiling>>10))
-	case cut:
-		status = append(status, fmt.Sprintf("cut at %d KiB", textCeiling>>10))
-	}
-	if n > 0 && last < total {
-		status = append(status, r.next(abs, last+1))
-	}
-	return &pb.ReadResult{
-		Output:    withStatus(strings.ToValidUTF8(string(kept), ""), status...),
-		Path:      abs,
-		Lines:     lines,
-		Truncated: cut,
-	}, nil
+	return &pb.ReadResult{Output: output, Path: abs, Lines: lines, Truncated: cut}, nil
 }
 
 func (r read) next(abs string, offset uint64) string {

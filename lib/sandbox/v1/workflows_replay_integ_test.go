@@ -3,10 +3,13 @@
 package sandbox
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,30 +19,59 @@ import (
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 
 	helmv1 "github.com/metacensus/library-temporal-kube/gen/helm/v1"
 	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// TestSandboxes_Record records the histories testdata/replay lacks, on the
+// replay is every identity and sticky queue host the recorded histories name.
+const replay = "replay"
+
+// TestSandboxes_Record records the histories the replay directory lacks, on the
 // SDK's dev server over the temporal CLI on PATH, helm and kube stubbed and
 // each holder a workflow on a queue no worker polls:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/sandbox/v1/
+//
+// REPLAY_DIR names the directory, testdata/replay-1.53 by default, and must
+// match the replay test's testdata/replay-* glob; a set recorded under another
+// SDK version has a directory of its own.
+//
+// configured-type's holder leases a type the replayer does not serve,
+// sealed's a type on chart sealed, its probe answered blocked by a Run worker
+// on the new sandbox's queue, and cancelled-holder's holds its lease while the
+// Sandbox is cancelled, recording the Sandbox alone. replay-1.34/Sandbox/sealed.json
+// predates sealChange.
 func TestSandboxes_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	const name = "holder-signals"
-	orchestratorFile := filepath.Join("testdata/replay/SandboxOrchestrator", name+".json")
-	sandboxFile := filepath.Join("testdata/replay/Sandbox", name+".json")
+	for name, tt := range map[string]struct {
+		typeName string
+		cancel   bool
+	}{"holder-signals": {}, "configured-type": {typeName: "app"}, "sealed": {typeName: "sealed"}, "cancelled-holder": {cancel: true}} {
+		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, tt.typeName, tt.cancel) })
+	}
+}
+
+func recordSandboxes(t *testing.T, name, typeName string, cancel bool) {
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
+	orchestratorFile := filepath.Join(dir, "SandboxOrchestrator", name+".json")
+	sandboxFile := filepath.Join(dir, "Sandbox", name+".json")
+	for _, file := range []string{orchestratorFile, sandboxFile} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, orchestratorErr := os.Stat(orchestratorFile)
 	_, sandboxErr := os.Stat(sandboxFile)
-	if orchestratorErr == nil && sandboxErr == nil {
+	if (cancel || orchestratorErr == nil) && sandboxErr == nil {
 		t.Skipf("%s and %s are recorded", orchestratorFile, sandboxFile)
 	}
 
@@ -47,7 +79,8 @@ func TestSandboxes_Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI})
+	options := worker.Options{Identity: replay}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,12 +88,12 @@ func TestSandboxes_Record(t *testing.T) {
 	c := server.Client()
 	ctx := t.Context()
 
-	sandboxes := worker.New(c, "sandboxes", worker.Options{})
-	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"]}})
+	sandboxes := worker.New(c, "sandboxes", options)
+	pb.RegisterSandboxesWorkflows(sandboxes, Workflows{types: map[string]sandboxType{"container": builtinTypes["container"], "app": {chart: defaultChart, image: BaseImage}, "sealed": {chart: "sealed", image: BaseImage}}})
 	helmv1.RegisterRenderChartActivity(sandboxes, func(context.Context, *helmv1.RenderChartInput) (*helmv1.RenderChartOutput, error) {
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})
-	infra := worker.New(c, infraQueue, worker.Options{})
+	infra := worker.New(c, infraQueue, options)
 	kubev1.RegisterCreateActivity(infra, func(context.Context, *kubev1.CreateInput) (*kubev1.CreateOutput, error) {
 		return &kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil
 	})
@@ -93,22 +126,58 @@ func TestSandboxes_Record(t *testing.T) {
 		}
 	}
 
-	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder})
+	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: holder, TypeName: typeName})
 	signal(orchestrator.ID(), pb.RequestSignalName, &pb.RequestInput{Requester: other, TypeName: "microvm"})
+	if typeName == "sealed" {
+		// The seal probe runs on the new sandbox's queue before it assigns.
+		probed := worker.New(c, TaskQueue(sandboxStarted(t, c, orchestrator.ID())), options)
+		pb.RegisterRunActivity(probed, func(context.Context, *pb.RunInput) (*pb.RunResult, error) {
+			return &pb.RunResult{Output: "dns kubernetes.default.svc.cluster.local: blocked\ntcp 1.1.1.1:443: blocked\n", State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
+		})
+		if err := probed.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer probed.Stop()
+	}
 	var assign pb.SandboxAssignInput
 	if err := converter.GetDefaultDataConverter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
 		t.Fatal(err)
 	}
 	received(t, c, other.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
-	record(t, c, orchestrator.ID(), pb.SandboxLeaseDenySignalName, orchestratorFile)
+	if !cancel {
+		record(t, c, orchestrator.ID(), pb.SandboxLeaseDenySignalName, orchestratorFile)
+	}
 
 	sandbox := "sandbox/" + assign.GetSandboxId()
 	signal(sandbox, pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: holder})
 	received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseGrantSignalName)
 	signal(sandbox, pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: other})
 	received(t, c, other.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
+	if cancel {
+		if err := c.CancelWorkflow(ctx, sandbox, ""); err != nil {
+			t.Fatal(err)
+		}
+		received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
+		if err := c.GetWorkflow(ctx, sandbox, "").Get(ctx, nil); !temporal.IsCanceledError(err) {
+			t.Fatalf("want cancelled, got %v", err)
+		}
+		record(t, c, sandbox, pb.SandboxLeaseDenySignalName, sandboxFile)
+		return
+	}
 	signal(sandbox, pb.LeaseReleaseSignalName, &pb.LeaseReleaseInput{Requester: holder})
 	record(t, c, sandbox, pb.LeaseReleaseSignalName, sandboxFile)
+}
+
+func sandboxStarted(t *testing.T, c client.Client, orchestratorID string) string {
+	t.Helper()
+	for {
+		for _, e := range history(t, c, orchestratorID).GetEvents() {
+			if a := e.GetChildWorkflowExecutionStartedEventAttributes(); a != nil {
+				return strings.TrimPrefix(a.GetWorkflowExecution().GetWorkflowId(), "sandbox/")
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // received waits for the holder's history to hold signal, and returns its input.
@@ -145,6 +214,12 @@ func record(t *testing.T, c client.Client, workflowID, signal, file string) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The recording host's name, in sticky queues, reads replay.
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}

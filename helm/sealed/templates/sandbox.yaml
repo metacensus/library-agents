@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sandbox-{{ .Values.sandboxId }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: sandbox
+    app.kubernetes.io/component: sandbox
+    agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+    agents.metacensus.org/sandbox-type: {{ .Values.typeName | quote }}
+spec:
+  restartPolicy: Never
+  # The sandbox runs model-chosen commands; it gets no cluster identity.
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  volumes:
+    - name: workspace
+      emptyDir:
+        sizeLimit: {{ .Values.workspaceSizeLimit }}
+    - name: home
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: execd
+      emptyDir: {}
+  initContainers:
+    - name: execd
+      image: {{ .Values.images.sidecar }}
+      imagePullPolicy: {{ .Values.images.pullPolicy }}
+      command: ["cp", "/bin/execd", "/execd/execd"]
+      securityContext: {{- include "sealed.restricted" .Values.uids.sidecar | nindent 8 }}
+      volumeMounts:
+        - name: execd
+          mountPath: /execd
+  containers:
+    - name: sandbox
+      image: {{ .Values.images.sandbox }}
+      imagePullPolicy: {{ .Values.images.pullPolicy }}
+      command: ["/execd/execd", "-address", "tcp::{{ .Values.execdPort }}", "-client-uid", {{ .Values.uids.sidecar | quote }}]
+      workingDir: /workspace
+      securityContext:
+        {{- include "sealed.restricted" .Values.uids.sandbox | nindent 8 }}
+        readOnlyRootFilesystem: true
+      resources: {{- toYaml .Values.resources.sandbox | nindent 8 }}
+      volumeMounts:
+        - name: workspace
+          mountPath: /workspace
+        - name: home
+          mountPath: /home/sandbox
+        - name: tmp
+          mountPath: /tmp
+        - name: execd
+          mountPath: /execd

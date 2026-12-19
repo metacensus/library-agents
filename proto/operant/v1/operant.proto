@@ -11,7 +11,6 @@ option go_package = "github.com/metacensus/library-agents/gen/operant/v1;operant
 // Messages only: each Operant's workflow is registered under its own name,
 // over its own Charter (spec/operant/v1/operant.md).
 
-// MessageInput is the Message signal's: input for the Agent, which wakes it.
 message MessageInput {
   string from = 1;
   string text = 2;
@@ -24,7 +23,7 @@ message Result {
   google.protobuf.Any output = 1;
   repeated string left_out = 2;
   string quit = 3;
-  // artifacts are absolute sandbox paths, readable while the lease holds.
+  // artifacts are absolute sandbox paths, readable in After.
   repeated string artifacts = 4;
 }
 
@@ -32,8 +31,13 @@ message Result {
 message Resume {
   agent.v1.State agent = 1;
   repeated string inbox = 2;
+  // lease is unset while asleep after a release.
   sandbox.v1.Lease lease = 3;
   // result is null until the Agent first stops.
   Result result = 4;
   bool running = 5;
+  // held is set while a failed relet's inbox waits for the next Message.
+  bool held = 6;
+  // one_shot is the definition's OneShot, recorded at the first run's start.
+  bool one_shot = 7;
 }

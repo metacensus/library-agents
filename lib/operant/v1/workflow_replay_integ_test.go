@@ -3,10 +3,14 @@
 package operant
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,18 +33,22 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// TestOperant_Record records the histories testdata/replay/Test lacks, on the
-// SDK's dev server over the temporal CLI on PATH:
+// TestOperant_Record records the histories the replay directory lacks, on the
+// SDK's dev server over the temporal CLI on PATH. gate-timing-out alone takes
+// about 31 minutes. REPLAY_DIR names the directory, testdata/replay-1.53 by
+// default, and must match the replay test's testdata/replay-* glob; a set
+// recorded under another SDK version has a directory of its own:
 //
-//	REPLAY_RECORD=1 go test -tags=integration -run Record ./lib/operant/v1/
+//	REPLAY_RECORD=1 go test -tags=integration -timeout 45m -run Record ./lib/operant/v1/
 func TestOperant_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
 	const sandboxID, queue = "sb-1", "sandbox-sb-1"
-	lease := func(expiry time.Duration) *sandboxv1.Lease {
+	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
+	lease := func(sandboxID string, expiry time.Duration) *sandboxv1.Lease {
 		return &sandboxv1.Lease{
-			SandboxId: sandboxID, TaskQueue: queue, Mode: sandboxv1.Mode_MODE_WRITE,
+			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: sandboxv1.Mode_MODE_WRITE,
 			Expiry: timestamppb.New(time.Now().Add(expiry)), RenewBefore: durationpb.New(5 * time.Minute),
 		}
 	}
@@ -54,10 +62,18 @@ func TestOperant_Record(t *testing.T) {
 	tests := []struct {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
+		oneShot bool // the definition is one-shot, and the run completes
 		turns   []*agentv1.CallModelOutput
-		message string // sent once the first Result stands
+		message string // sent once the first Result stands, or the run sleeps on a lost lease
+		lost    bool   // sb-1 is closed while the first run command runs
+		relet   bool   // the message leases sb-2, its lease released
 		bounded string // sent while the turn bound's last model call runs
+		asleep  bool   // the sleep timer fires, and the run continues as new
 		want    func(*operantv1.Result) bool
+
+		// deniedRelets is how many relets, sb-2 onward, have their lease
+		// denied as leased once sb-1 is closed.
+		deniedRelets int
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -71,6 +87,21 @@ func TestOperant_Record(t *testing.T) {
 			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			// make test fails over two pages, past the text ceiling.
+			name:  "gate-failing-paged",
+			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			// make test runs past the gate's deadline, its Run taking 30s. Its
+			// third Output ends early, within that 30s of a deadline counted
+			// from Run's return, so one counted from before Run replays Stop
+			// where Output was.
+			name:  "gate-timing-out",
+			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:  "quit",
 			turns: []*agentv1.CallModelOutput{quit("blocked")},
 			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
@@ -79,6 +110,7 @@ func TestOperant_Record(t *testing.T) {
 			name:    "woken-by-message",
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
 			message: "once more",
+			relet:   true,
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
 		},
 		{
@@ -88,6 +120,52 @@ func TestOperant_Record(t *testing.T) {
 				quit("read"),
 			},
 			want: func(r *operantv1.Result) bool { return r.GetQuit() == "read" },
+		},
+		{
+			name:  "provider-recorded",
+			turns: []*agentv1.CallModelOutput{quit("blocked")},
+			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			name:    "released-and-woken",
+			turns:   []*agentv1.CallModelOutput{reply("", finish("first")), quit("again")},
+			message: "once more",
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
+			name:    "lease-lost",
+			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`)), quit("again")},
+			message: "once more",
+			lost:    true,
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
+			name:    "one-shot-finished",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{reply("", finish("done"))},
+			want:    func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:    "one-shot-quit",
+			oneShot: true,
+			turns:   []*agentv1.CallModelOutput{quit("blocked")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			name:         "one-shot-relets-run-out",
+			oneShot:      true,
+			turns:        []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "make build"}`))},
+			lost:         true,
+			deniedRelets: maxRelets,
+			want:         func(r *operantv1.Result) bool { return r.GetQuit() == fmt.Sprintf(gaveUp, sandboxID, maxRelets) },
+		},
+		{
+			name:   "asleep-continued-as-new",
+			asleep: true,
+			turns:  []*agentv1.CallModelOutput{quit("blocked")},
+			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
 			name:    "resumed",
@@ -101,7 +179,10 @@ func TestOperant_Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI})
+	// Every identity reads replay, as the recorded histories do.
+	const replay = "replay"
+	options := worker.Options{Identity: replay}
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,22 +190,59 @@ func TestOperant_Record(t *testing.T) {
 	c := server.Client()
 	ctx := t.Context()
 
-	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID)} {
+	for _, id := range []string{orchestratorID, sandboxWorkflowID(sandboxID), sandboxWorkflowID("sb-2"), sandboxWorkflowID("sb-3"), sandboxWorkflowID("sb-4")} {
 		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "unpolled"}, "placeholder"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var gates sync.Map // each gate command's runs so far
-	tools := worker.New(c, queue, worker.Options{})
-	sandboxv1.RegisterRunActivity(tools, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
-		command := in.GetArgs().GetCommand()
-		runs, _ := gates.LoadOrStore(command, new(int))
-		*runs.(*int)++
-		exit := int32(0)
-		if command == "make test" && *runs.(*int) == 1 {
-			exit = 1
+	var gates sync.Map // each scenario's gate command's runs so far, and its Output calls
+	count := func(key string) int {
+		n, _ := gates.LoadOrStore(key, new(int))
+		*n.(*int)++
+		return *n.(*int)
+	}
+	running := &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}
+	tools := worker.New(c, queue, options)
+	sandboxv1.RegisterRunActivity(tools, func(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
+		scenario, command := activity.GetInfo(ctx).WorkflowExecution.ID, in.GetArgs().GetCommand()
+		first := count(scenario+"/"+command) == 1
+		switch {
+		case scenario == "gate-timing-out" && command == "make test" && first:
+			hold(ctx, 30*time.Second) // Run's default wait
+			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
+		case (scenario == "lease-lost" || scenario == "one-shot-relets-run-out") && command == "make build":
+			closed := &sandboxv1.SandboxLeaseDenyInput{SandboxId: sandboxID, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"}
+			if err := c.SignalWorkflow(ctx, scenario, "", sandboxv1.SandboxLeaseDenySignalName, closed); err != nil {
+				return nil, err
+			}
+			hold(ctx, 10*time.Second)
+		case scenario == "gate-failing-paged" && command == "make test" && first:
+			page := strings.Repeat("a", 8<<10) + "\n[5000 bytes elided]\n" + strings.Repeat("b", 100) + "\n" + `[running for 30s; next: output(process: "p1")]`
+			return &sandboxv1.RunResult{Process: "p1", Output: page, Cursor: 13292, Truncated: true, State: running}, nil
+		case scenario == "gate-failing-then-passing" && command == "make test" && first:
+			return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
 		}
-		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: exit}}, nil
+		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
+	})
+	sandboxv1.RegisterOutputActivity(tools, func(ctx context.Context, in *sandboxv1.OutputInput) (*sandboxv1.OutputResult, error) {
+		if activity.GetInfo(ctx).WorkflowExecution.ID == "gate-failing-paged" {
+			page := strings.Repeat("c", 30000) + "\n[exited 1 after 1m]"
+			return &sandboxv1.OutputResult{Output: page, Cursor: 43293, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
+		}
+		// Cut short of the activity's deadline, as the sidecar cuts it.
+		wait := min(time.Duration(in.GetArgs().GetWait())*time.Second, time.Until(activity.GetInfo(ctx).Deadline)-5*time.Second)
+		if count(activity.GetInfo(ctx).WorkflowExecution.ID+"/output") == 3 {
+			hold(ctx, wait-10*time.Second)
+			return &sandboxv1.OutputResult{Output: "still testing", State: running}, nil
+		}
+		hold(ctx, wait)
+		return &sandboxv1.OutputResult{State: running}, nil
+	})
+	sandboxv1.RegisterStopActivity(tools, func(context.Context, *sandboxv1.StopArgs) (*sandboxv1.StopResult, error) {
+		return &sandboxv1.StopResult{State: &execdv1.State{Status: execdv1.Status_STATUS_SIGNALED}}, nil
+	})
+	sandboxv1.RegisterGetFileActivity(tools, func(context.Context, *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+		return &sandboxv1.GetFileResult{Data: []byte("notes")}, nil
 	})
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
@@ -133,13 +251,20 @@ func TestOperant_Record(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file := filepath.Join("testdata/replay/Test", tt.name+".json")
+			op := recorded(tt.oneShot)
+			if tt.asleep {
+				op.asleep = 5 * time.Second // the dev server skips no time
+			}
+			file := filepath.Join(dir, op.Name, tt.name+".json")
 			if _, err := os.Stat(file); err == nil {
 				t.Skipf("%s is recorded", file)
 			}
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
 
-			operants := worker.New(c, "operant", worker.Options{})
-			Register(operants, definition())
+			operants := worker.New(c, "operant", options)
+			Register(operants, op)
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
@@ -170,47 +295,91 @@ func TestOperant_Record(t *testing.T) {
 						Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}},
 					}},
 					Inbox: []string{"Message from alice:\nresumed"},
-					Lease: lease(-time.Minute),
+					Lease: lease(sandboxID, -time.Minute),
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				args = append(args, converter.NewRawValue(resume))
 			}
-			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, "Test", args...)
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Get follows continue-as-new; the history recorded is this run's.
 			started := c.GetWorkflow(ctx, run.GetID(), run.GetRunID())
-			if !tt.resumed {
-				asked(t, c, run, sandboxv1.RequestSignalName)
-				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: sandboxID}); err != nil {
+			// assign and grant answer the n-th request for a sandbox, and for a lease.
+			assign := func(n int, id string) {
+				asked(t, c, run, sandboxv1.RequestSignalName, n)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: id}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			asked(t, c, run, sandboxv1.LeaseRequestSignalName)
-			if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(time.Hour)}); err != nil {
-				t.Fatal(err)
+			grant := func(n int, id string) {
+				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(id, time.Hour)}); err != nil {
+					t.Fatal(err)
+				}
 			}
+			if !tt.resumed {
+				assign(1, sandboxID)
+			}
+			grant(1, sandboxID)
 			if tt.message != "" {
-				resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
+				if tt.lost {
+					cancelled(t, c, run)
+				} else {
+					resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
+				}
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			resulted(t, c, run, tt.want)
-			if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
-				t.Fatal(err)
+			if tt.relet {
+				assign(2, "sb-2")
+				grant(2, "sb-2")
 			}
-			if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
-				t.Fatalf("want cancelled, got %v", err)
+			if tt.deniedRelets > 0 {
+				cancelled(t, c, run)
+			}
+			for n := 2; n <= 1+tt.deniedRelets; n++ {
+				id := fmt.Sprintf("sb-%d", n)
+				assign(n, id)
+				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
+				leased := &sandboxv1.SandboxLeaseDenyInput{SandboxId: id, Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased"}
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseDenySignalName, leased); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.oneShot {
+				// A completed run still answers GetResult.
+				if err := run.Get(ctx, nil); err != nil {
+					t.Fatalf("want completed, got %v", err)
+				}
+				resulted(t, c, run, tt.want)
+			} else {
+				resulted(t, c, run, tt.want)
+				if tt.asleep {
+					continuedAsNew(t, c, started)
+				}
+				if err := c.CancelWorkflow(ctx, run.GetID(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := run.Get(ctx, nil); !temporal.IsCanceledError(err) {
+					t.Fatalf("want cancelled, got %v", err)
+				}
 			}
 			// As `temporal workflow show --output json` writes it.
 			data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, started))
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The recording host's name, in sticky queues, reads replay.
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
 			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -218,18 +387,58 @@ func TestOperant_Record(t *testing.T) {
 	}
 }
 
-// asked waits until the run has sent signal and gone back to waiting.
-func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string) {
+// hold sleeps d, heartbeating under the Command activities' 30s timeout.
+func hold(ctx context.Context, d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		activity.RecordHeartbeat(ctx)
+		time.Sleep(min(5*time.Second, time.Until(end)))
+	}
+}
+
+// asked waits until the run has sent signal the n-th time and gone back to waiting.
+func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string, n int) {
 	t.Helper()
 	for {
 		var sent, delivered int64
+		sends := 0
 		for _, e := range history(t, c, run).GetEvents() {
 			switch {
 			case e.GetSignalExternalWorkflowExecutionInitiatedEventAttributes().GetSignalName() == signal:
-				sent = e.GetEventId()
+				if sends++; sends == n {
+					sent = e.GetEventId()
+				}
 			case sent > 0 && e.GetExternalWorkflowExecutionSignaledEventAttributes().GetInitiatedEventId() == sent:
 				delivered = e.GetEventId()
 			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// cancelled waits until the run has cancelled an activity and gone back to waiting.
+func cancelled(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		requested := false
+		for _, e := range history(t, c, run).GetEvents() {
+			switch {
+			case e.GetEventType() == enumspb.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED:
+				requested = true
+			case requested && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		for _, e := range history(t, c, run).GetEvents() {
+			if e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW {
 				return
 			}
 		}

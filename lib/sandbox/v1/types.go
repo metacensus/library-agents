@@ -5,12 +5,14 @@ import (
 	"maps"
 
 	"sigs.k8s.io/yaml"
+
+	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 const (
-	// sandboxImage runs the commands, tagged with Dockerfile's digest; execd
-	// comes from the sidecar's image.
-	sandboxImage = "docker.io/metacensus/sandbox-base:c4d57141ceb9"
+	// BaseImage is the image the built-in sandbox types run commands in,
+	// tagged with its Dockerfile's digest; execd comes from the sidecar's image.
+	BaseImage = "docker.io/metacensus/sandbox-base:5c33ab6775d6"
 	// pullPolicy keeps the kubelet from looking on Docker Hub for the images
 	// a test loads into the cluster node.
 	pullPolicy = "IfNotPresent"
@@ -27,52 +29,65 @@ const (
 	sandboxMemoryRequest  = "256Mi"
 	sandboxMemoryLimit    = "4Gi"
 	sandboxStorageRequest = "1Gi"
-	// sandboxStorageLimit counts the workspace; what workspaceSizeLimit leaves
-	// holds $HOME's caches.
+	// sandboxStorageLimit bounds the pod's emptyDirs together: workspace,
+	// home and tmp, and in chart sandbox the sidecar's data.
 	sandboxStorageLimit = "8Gi"
 	workspaceSizeLimit  = "4Gi"
+	// dataSizeLimit bounds the sidecar's data volume, in charts sandbox and sealed.
+	dataSizeLimit = "1Gi"
 
 	// containerExecdAddress is on the volume a container's sandbox and sidecar share.
 	containerExecdAddress = "unix:/execd/execd.sock"
 
 	// microVMRuntimeClass runs a microVM's sandbox pod, not its sidecar's.
 	microVMRuntimeClass = "kata-fc"
-	// microVMExecdPort is the one port a microVM's sidecar reaches its sandbox at.
-	microVMExecdPort = 7070
+	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
+	podExecdPort = 7070
 
-	// defaultType is the type an unset name asks for, and defaultChart the
-	// chart a configured type renders unless it names one.
 	defaultType  = "container"
 	defaultChart = "sandbox"
+	sealedChart  = "sealed"
+	// sealedExecd is where chart sealed's init container copies execd.
+	sealedExecd = "/execd/execd"
 )
 
-// sandboxType is a type's chart in helm/, the image its sandbox runs, and the
-// image its sidecar runs, Pods.SidecarImage if empty.
+// sandboxType is a TypeSpec as this worker holds it.
 type sandboxType struct {
 	chart        string
 	image        string
 	sidecarImage string
 }
 
+func (t sandboxType) spec() *pb.TypeSpec {
+	return &pb.TypeSpec{Chart: t.chart, Image: t.image, SidecarImage: t.sidecarImage}
+}
+
+func typeOf(spec *pb.TypeSpec) sandboxType {
+	return sandboxType{chart: spec.GetChart(), image: spec.GetImage(), sidecarImage: spec.GetSidecarImage()}
+}
+
 var chartSpecs = map[string]map[string]any{
 	defaultChart: {"execdAddress": containerExecdAddress},
-	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": microVMExecdPort},
+	"microvm":    {"runtimeClassName": microVMRuntimeClass, "execdPort": podExecdPort},
+	sealedChart:  {"execdPort": podExecdPort},
 }
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: sandboxImage},
-	"microvm":   {chart: "microvm", image: sandboxImage},
+	defaultType: {chart: defaultChart, image: BaseImage},
+	"microvm":   {chart: "microvm", image: BaseImage},
 }
 
-func chartValues(id string, pods Pods, typ sandboxType) (string, error) {
+func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
 	values := map[string]any{
 		"sandboxId":                     id,
+		"typeName":                      typeName,
 		"taskQueue":                     TaskQueue(id),
 		"namespace":                     pods.Namespace,
 		"images":                        map[string]any{"sandbox": typ.image, "sidecar": cmp.Or(typ.sidecarImage, pods.SidecarImage), "pullPolicy": pullPolicy},
 		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
+		"dataSizeLimit":                 dataSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
 		"resources": map[string]any{"sandbox": map[string]any{
 			"requests": map[string]any{"cpu": sandboxCPURequest, "memory": sandboxMemoryRequest, "ephemeral-storage": sandboxStorageRequest},
