@@ -436,6 +436,16 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name: "success - a read-only toolset's definition answers a write call an error output",
+			edit: func(op *testOperant) { op.Agent.Tools = []agent.Toolset{agent.Command, agent.FilesystemRead} },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "a", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "read"}`)),
+			},
+			wantSaid:   map[int][]string{1: {`unknown tool "write"`}},
+			wantResult: &operantv1.Result{Quit: "read"},
+		},
+		{
 			name:   "success - a tool the running definition offers but the run never recorded is unknown",
 			edit:   func(op *testOperant) { op.Agent.Tools = append(op.Agent.Tools, agent.Filesystem) },
 			resume: resumed(agent.Command),

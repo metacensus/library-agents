@@ -17,6 +17,10 @@ import (
 type Toolset struct {
 	Name  string // lower case, digits and '-'
 	Tools []Tool
+	// ReadOnly declares that no Tool here changes the sandbox or anything
+	// outside the workflow. A Reviewer's Agent may offer only such toolsets.
+	// The library takes the declaration on its author's word.
+	ReadOnly bool
 }
 
 //go:embed toolsets

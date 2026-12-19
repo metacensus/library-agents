@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"slices"
+
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -17,6 +19,15 @@ var Filesystem = load(filesystemName, map[string]binding{
 	"write":  bind(write, "path", "content"),
 	"edit":   bind(edit, "path", "new"),
 })
+
+// FilesystemRead is Filesystem's read, list and search, under Filesystem's
+// name: the sidecar that serves "filesystem" serves it. A Def offers one of
+// the two.
+var FilesystemRead = Toolset{
+	Name:     filesystemName,
+	ReadOnly: true,
+	Tools:    slices.DeleteFunc(slices.Clone(Filesystem.Tools), func(t Tool) bool { return t.Name == "write" || t.Name == "edit" }),
+}
 
 const filesystemName = "filesystem"
 
