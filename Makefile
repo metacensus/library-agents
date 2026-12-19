@@ -72,9 +72,10 @@ breaking: install-tools-gen
 fmt:
 	@gofmt -w $(GO_SRC)
 
-## vet — go vet, integration-tagged code too
+## vet — go vet, integration-tagged code and e2e/plugin too
 vet:
 	@go vet -tags=integration ./...
+	@cd e2e/plugin && go vet ./...
 
 ## test — unit tests
 test:
@@ -93,10 +94,12 @@ sandbox-image:
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
 test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
+test-integration: PLUGIN_IMAGE = metacensus/e2e-plugin:$(TAG)
 test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
+	@docker build -f e2e/plugin/Dockerfile --build-arg SIDECAR_IMAGE=$(SIDECAR_IMAGE) -t $(PLUGIN_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -tags=integration -count=1 -timeout 15m ./...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
@@ -124,11 +127,12 @@ image-check: sandbox-image docker-build
 	@./scripts/image-check.sh sandbox-base $(BASE_IMAGE)
 	@for w in $(WORKERS); do ./scripts/image-check.sh worker-agents-$$w metacensus/worker-agents-$$w:local || exit 1; done
 
-## tidy-check — go mod tidy leaves both modules unchanged
+## tidy-check — go mod tidy leaves every module unchanged
 tidy-check:
 	@go mod tidy
 	@cd tools && GOWORK=off go mod tidy
-	@git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum || (echo 'go.mod dirty; run go mod tidy' && exit 1)
+	@cd e2e/plugin && go mod tidy
+	@git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum e2e/plugin/go.mod e2e/plugin/go.sum || (echo 'go.mod dirty; run go mod tidy' && exit 1)
 
 ## versions-check — go.mod and tools/go.mod agree on protoc-gen-go-temporal and protobuf, so generated code matches its runtime
 versions-check:
@@ -141,6 +145,7 @@ versions-check:
 lint: lint-proto-check install-tools-lint vet
 	@test -z "$$(gofmt -l $(GO_SRC) | tee /dev/stderr)"
 	@$(TOOL_PATH) golangci-lint run ./...
+	@cd e2e/plugin && $(TOOL_PATH) golangci-lint run ./...
 
 ## check — proto and mock freshness, twf, helm lint, tidy, versions, lint, unit tests
 check: gen lint tidy-check versions-check install-tools-helm

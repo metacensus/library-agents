@@ -1,7 +1,11 @@
 version: 2
 updates:
+  # Together: /e2e/plugin replaces /, so it fails to build until its go.mod takes
+  # each version / does.
   - package-ecosystem: gomod
-    directory: /
+    directories:
+      - /
+      - /e2e/plugin
     schedule:
       interval: weekly
     groups:
@@ -32,6 +36,7 @@ updates:
       - /cmd/workers/sandboxes
       - /cmd/workers/sidecar
       - /e2e/harness
+      - /e2e/plugin
     schedule:
       interval: weekly
     groups:
