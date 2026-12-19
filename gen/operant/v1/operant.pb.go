@@ -24,6 +24,124 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Kind is what an inbox entry is, and so how it reads (spec/operant/v1/operant.md).
+type Kind int32
+
+const (
+	// The entry was a string of Resume.inbox.
+	Kind_KIND_UNSPECIFIED Kind = 0
+	Kind_KIND_BRIEF       Kind = 1
+	Kind_KIND_MESSAGE     Kind = 2
+	Kind_KIND_FEEDBACK    Kind = 3
+	Kind_KIND_SUB_RESULT  Kind = 4
+	Kind_KIND_ESCALATION  Kind = 5
+	Kind_KIND_ANSWER      Kind = 6
+	Kind_KIND_INFLUENCE   Kind = 7
+)
+
+// Enum value maps for Kind.
+var (
+	Kind_name = map[int32]string{
+		0: "KIND_UNSPECIFIED",
+		1: "KIND_BRIEF",
+		2: "KIND_MESSAGE",
+		3: "KIND_FEEDBACK",
+		4: "KIND_SUB_RESULT",
+		5: "KIND_ESCALATION",
+		6: "KIND_ANSWER",
+		7: "KIND_INFLUENCE",
+	}
+	Kind_value = map[string]int32{
+		"KIND_UNSPECIFIED": 0,
+		"KIND_BRIEF":       1,
+		"KIND_MESSAGE":     2,
+		"KIND_FEEDBACK":    3,
+		"KIND_SUB_RESULT":  4,
+		"KIND_ESCALATION":  5,
+		"KIND_ANSWER":      6,
+		"KIND_INFLUENCE":   7,
+	}
+)
+
+func (x Kind) Enum() *Kind {
+	p := new(Kind)
+	*p = x
+	return p
+}
+
+func (x Kind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Kind) Descriptor() protoreflect.EnumDescriptor {
+	return file_operant_v1_operant_proto_enumTypes[0].Descriptor()
+}
+
+func (Kind) Type() protoreflect.EnumType {
+	return &file_operant_v1_operant_proto_enumTypes[0]
+}
+
+func (x Kind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Kind.Descriptor instead.
+func (Kind) EnumDescriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{0}
+}
+
+type Phase int32
+
+const (
+	Phase_PHASE_UNSPECIFIED Phase = 0
+	Phase_PHASE_WORKING     Phase = 1
+	Phase_PHASE_CONCLUDING  Phase = 2
+	Phase_PHASE_ASLEEP      Phase = 3
+)
+
+// Enum value maps for Phase.
+var (
+	Phase_name = map[int32]string{
+		0: "PHASE_UNSPECIFIED",
+		1: "PHASE_WORKING",
+		2: "PHASE_CONCLUDING",
+		3: "PHASE_ASLEEP",
+	}
+	Phase_value = map[string]int32{
+		"PHASE_UNSPECIFIED": 0,
+		"PHASE_WORKING":     1,
+		"PHASE_CONCLUDING":  2,
+		"PHASE_ASLEEP":      3,
+	}
+)
+
+func (x Phase) Enum() *Phase {
+	p := new(Phase)
+	*p = x
+	return p
+}
+
+func (x Phase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Phase) Descriptor() protoreflect.EnumDescriptor {
+	return file_operant_v1_operant_proto_enumTypes[1].Descriptor()
+}
+
+func (Phase) Type() protoreflect.EnumType {
+	return &file_operant_v1_operant_proto_enumTypes[1]
+}
+
+func (x Phase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Phase.Descriptor instead.
+func (Phase) EnumDescriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{1}
+}
+
 type MessageInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -76,6 +194,74 @@ func (x *MessageInput) GetText() string {
 	return ""
 }
 
+type Entry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          Kind                   `protobuf:"varint,1,opt,name=kind,proto3,enum=operant.v1.Kind" json:"kind,omitempty"`
+	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	Payload       *anypb.Any             `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Entry) Reset() {
+	*x = Entry{}
+	mi := &file_operant_v1_operant_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Entry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Entry) ProtoMessage() {}
+
+func (x *Entry) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Entry.ProtoReflect.Descriptor instead.
+func (*Entry) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Entry) GetKind() Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return Kind_KIND_UNSPECIFIED
+}
+
+func (x *Entry) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *Entry) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *Entry) GetPayload() *anypb.Any {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 // Result is what the GetResult query answers. Quit set, output and artifacts
 // are unset.
 type Result struct {
@@ -92,7 +278,7 @@ type Result struct {
 
 func (x *Result) Reset() {
 	*x = Result{}
-	mi := &file_operant_v1_operant_proto_msgTypes[1]
+	mi := &file_operant_v1_operant_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -104,7 +290,7 @@ func (x *Result) String() string {
 func (*Result) ProtoMessage() {}
 
 func (x *Result) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[1]
+	mi := &file_operant_v1_operant_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -117,7 +303,7 @@ func (x *Result) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Result.ProtoReflect.Descriptor instead.
 func (*Result) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{1}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Result) GetOutput() *anypb.Any {
@@ -152,23 +338,32 @@ func (x *Result) GetArtifacts() []string {
 type Resume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Agent *v1.State              `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
-	Inbox []string               `protobuf:"bytes,2,rep,name=inbox,proto3" json:"inbox,omitempty"`
+	// inbox is read as entries with no kind, and never written: recorded
+	// histories start from it.
+	//
+	// Deprecated: Marked as deprecated in operant/v1/operant.proto.
+	Inbox []string `protobuf:"bytes,2,rep,name=inbox,proto3" json:"inbox,omitempty"`
 	// lease is unset while asleep after a release.
 	Lease *v11.Lease `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
 	// result is null until the Agent first stops.
-	Result  *Result `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
-	Running bool    `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
-	// held is set while a failed relet's inbox waits for the next Message.
+	Result *Result `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	// held is set while a failed relet's entries wait for the next Message.
 	Held bool `protobuf:"varint,6,opt,name=held,proto3" json:"held,omitempty"`
 	// one_shot is the definition's OneShot, recorded at the first run's start.
-	OneShot       bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	OneShot bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	// entries is the inbox.
+	Entries []*Entry `protobuf:"bytes,12,rep,name=entries,proto3" json:"entries,omitempty"`
+	// phase is Working or Asleep: no run continues as new while Concluding.
+	// Unset, as in recorded histories, it is Asleep; any other fails the run
+	// as BadResume.
+	Phase         Phase `protobuf:"varint,13,opt,name=phase,proto3,enum=operant.v1.Phase" json:"phase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Resume) Reset() {
 	*x = Resume{}
-	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -180,7 +375,7 @@ func (x *Resume) String() string {
 func (*Resume) ProtoMessage() {}
 
 func (x *Resume) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -193,7 +388,7 @@ func (x *Resume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resume.ProtoReflect.Descriptor instead.
 func (*Resume) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{2}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Resume) GetAgent() *v1.State {
@@ -203,6 +398,7 @@ func (x *Resume) GetAgent() *v1.State {
 	return nil
 }
 
+// Deprecated: Marked as deprecated in operant/v1/operant.proto.
 func (x *Resume) GetInbox() []string {
 	if x != nil {
 		return x.Inbox
@@ -224,13 +420,6 @@ func (x *Resume) GetResult() *Result {
 	return nil
 }
 
-func (x *Resume) GetRunning() bool {
-	if x != nil {
-		return x.Running
-	}
-	return false
-}
-
 func (x *Resume) GetHeld() bool {
 	if x != nil {
 		return x.Held
@@ -245,6 +434,20 @@ func (x *Resume) GetOneShot() bool {
 	return false
 }
 
+func (x *Resume) GetEntries() []*Entry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *Resume) GetPhase() Phase {
+	if x != nil {
+		return x.Phase
+	}
+	return Phase_PHASE_UNSPECIFIED
+}
+
 var File_operant_v1_operant_proto protoreflect.FileDescriptor
 
 const file_operant_v1_operant_proto_rawDesc = "" +
@@ -253,20 +456,41 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"operant.v1\x1a\x14agent/v1/agent.proto\x1a\x19google/protobuf/any.proto\x1a\x18sandbox/v1/sandbox.proto\"6\n" +
 	"\fMessageInput\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\x83\x01\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\x85\x01\n" +
+	"\x05Entry\x12$\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x10.operant.v1.KindR\x04kind\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12.\n" +
+	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"\x83\x01\n" +
 	"\x06Result\x12,\n" +
 	"\x06output\x18\x01 \x01(\v2\x14.google.protobuf.AnyR\x06output\x12\x19\n" +
 	"\bleft_out\x18\x02 \x03(\tR\aleftOut\x12\x12\n" +
 	"\x04quit\x18\x03 \x01(\tR\x04quit\x12\x1c\n" +
-	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"\xe3\x01\n" +
+	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"\xb2\x02\n" +
 	"\x06Resume\x12%\n" +
-	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x14\n" +
-	"\x05inbox\x18\x02 \x03(\tR\x05inbox\x12'\n" +
+	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
+	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
 	"\x05lease\x18\x03 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\x12*\n" +
-	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x18\n" +
-	"\arunning\x18\x05 \x01(\bR\arunning\x12\x12\n" +
+	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x12\n" +
 	"\x04held\x18\x06 \x01(\bR\x04held\x12\x19\n" +
-	"\bone_shot\x18\a \x01(\bR\aoneShotB\xa6\x01\n" +
+	"\bone_shot\x18\a \x01(\bR\aoneShot\x12+\n" +
+	"\aentries\x18\f \x03(\v2\x11.operant.v1.EntryR\aentries\x12'\n" +
+	"\x05phase\x18\r \x01(\x0e2\x11.operant.v1.PhaseR\x05phaseJ\x04\b\x05\x10\x06R\arunning*\xa0\x01\n" +
+	"\x04Kind\x12\x14\n" +
+	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"KIND_BRIEF\x10\x01\x12\x10\n" +
+	"\fKIND_MESSAGE\x10\x02\x12\x11\n" +
+	"\rKIND_FEEDBACK\x10\x03\x12\x13\n" +
+	"\x0fKIND_SUB_RESULT\x10\x04\x12\x13\n" +
+	"\x0fKIND_ESCALATION\x10\x05\x12\x0f\n" +
+	"\vKIND_ANSWER\x10\x06\x12\x12\n" +
+	"\x0eKIND_INFLUENCE\x10\a*Y\n" +
+	"\x05Phase\x12\x15\n" +
+	"\x11PHASE_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rPHASE_WORKING\x10\x01\x12\x14\n" +
+	"\x10PHASE_CONCLUDING\x10\x02\x12\x10\n" +
+	"\fPHASE_ASLEEP\x10\x03B\xa6\x01\n" +
 	"\x0ecom.operant.v1B\fOperantProtoP\x01Z=github.com/metacensus/library-agents/gen/operant/v1;operantv1\xa2\x02\x03OXX\xaa\x02\n" +
 	"Operant.V1\xca\x02\n" +
 	"Operant\\V1\xe2\x02\x16Operant\\V1\\GPBMetadata\xea\x02\vOperant::V1b\x06proto3"
@@ -283,25 +507,33 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 	return file_operant_v1_operant_proto_rawDescData
 }
 
-var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_operant_v1_operant_proto_goTypes = []any{
-	(*MessageInput)(nil), // 0: operant.v1.MessageInput
-	(*Result)(nil),       // 1: operant.v1.Result
-	(*Resume)(nil),       // 2: operant.v1.Resume
-	(*anypb.Any)(nil),    // 3: google.protobuf.Any
-	(*v1.State)(nil),     // 4: agent.v1.State
-	(*v11.Lease)(nil),    // 5: sandbox.v1.Lease
+	(Kind)(0),            // 0: operant.v1.Kind
+	(Phase)(0),           // 1: operant.v1.Phase
+	(*MessageInput)(nil), // 2: operant.v1.MessageInput
+	(*Entry)(nil),        // 3: operant.v1.Entry
+	(*Result)(nil),       // 4: operant.v1.Result
+	(*Resume)(nil),       // 5: operant.v1.Resume
+	(*anypb.Any)(nil),    // 6: google.protobuf.Any
+	(*v1.State)(nil),     // 7: agent.v1.State
+	(*v11.Lease)(nil),    // 8: sandbox.v1.Lease
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
-	3, // 0: operant.v1.Result.output:type_name -> google.protobuf.Any
-	4, // 1: operant.v1.Resume.agent:type_name -> agent.v1.State
-	5, // 2: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
-	1, // 3: operant.v1.Resume.result:type_name -> operant.v1.Result
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	0, // 0: operant.v1.Entry.kind:type_name -> operant.v1.Kind
+	6, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
+	6, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
+	7, // 3: operant.v1.Resume.agent:type_name -> agent.v1.State
+	8, // 4: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	4, // 5: operant.v1.Resume.result:type_name -> operant.v1.Result
+	3, // 6: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1, // 7: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }
@@ -314,13 +546,14 @@ func file_operant_v1_operant_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_operant_v1_operant_proto_rawDesc), len(file_operant_v1_operant_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
+			NumEnums:      2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_operant_v1_operant_proto_goTypes,
 		DependencyIndexes: file_operant_v1_operant_proto_depIdxs,
+		EnumInfos:         file_operant_v1_operant_proto_enumTypes,
 		MessageInfos:      file_operant_v1_operant_proto_msgTypes,
 	}.Build()
 	File_operant_v1_operant_proto = out.File
