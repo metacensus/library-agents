@@ -32,11 +32,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# Outlasts the Sandbox's own creation caps, so a slow sandbox answers first.
 	leaseWait = 15m
 
-	# null is unchecked.
-	toolsets = null
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start.
-	if (workflow.getVersion("toolsets") == 1):
-		toolsets = workflow.sideEffect(definition.agent.toolsetNames)
+	namesToolsets = workflow.getVersion("toolsets") == 1
 
 	if (resume == null):
 		# Rendered before any sandbox, so a Charter its template rejects costs none.
@@ -44,6 +41,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		if (brief.error != null):
 			close fail(brief.error)
 		deadline = workflow.now() + leaseWait
+		toolsets = null
+		if (namesToolsets):
+			# pseudo-twf: workflow.MutableSideEffect. Every Request of a run shares the id "toolsets", compared
+			# as lists, so a marker is recorded at the first and at each whose names changed since the last.
+			# A worker without the change fails to replay one, which shifts the id of the Request after it.
+			toolsets = workflow.sideEffect(definition.agent.toolsetNames)
 		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox, toolsets)
 			id: "sandboxes"
 		await one:
@@ -72,7 +75,6 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		model = workflow.sideEffect(definition.agent.model)
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
-		# The toolsets' state, by key (spec/operant/v1/operant.md).
 		session = {}
 		inbox = [brief.text]
 		set unread
@@ -88,8 +90,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		model = resume.agent.model
 		tools = resume.agent.tools
 		context = resume.agent.context
-		# Absent from a Resume recorded before it.
-		session = resume.agent.session ?? {}
+		session = resume.agent.session
 		inbox = resume.inbox
 		held = resume.held
 		if (inbox != [] and not held):
@@ -146,11 +147,11 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				if (lease == null):
 					# Unread again only by a Message the relet outlasts.
 					unset unread
-					# pseudo-twf: requested, assigned and granted as at the start, each earlier answer pending
+					# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
 					# dropped and a deny naming another sandbox ignored, then prepared; on a failure, it
 					# releases any sandbox assigned and returns it, with sleeps set where the next may not
 					# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or Prepare failing.
-					relet = newSandbox(definition.agent.sandbox, toolsets, charter)
+					relet = newSandbox(definition.agent.sandbox, charter)
 					# Asleep with its Result: the failure waits for the next Message, which retries.
 					if (relet.sleeps):
 						inbox = inbox + ReletFailed{relet.error}
@@ -191,12 +192,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						if (stop != null):
 							context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
 							continue
-						# null for skill, finish and quit, which are the Operant's own.
+						# tool is null for the Operant's own skill, finish and quit. decode fails on a tool not in tools,
+						# whatever the running definition offers, or input its schema rejects.
 						tool = definition.agent.tool(call.name)
 						if (tool == null and call.name in tools and call.name not in ["skill", "finish", "quit"]):
 							context = context + ToolOutput{call.id, "tool {call.name} is no longer served", error: true}
 							continue
-						# decode fails on a tool not in tools, whatever the running definition offers, or input its schema rejects.
 						args = decode(call)
 						if (args.error != null):
 							context = context + ToolOutput{call.id, args.error, error: true}
@@ -211,7 +212,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
 							# call's error output; any other fails the Operant, unless the lease was lost.
 							out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
-						context = context + ToolOutput{call.id, out.output}
+						out.toolCallId = call.id
+						context = context + out
 
 					if (stop != null):
 						if (unread):

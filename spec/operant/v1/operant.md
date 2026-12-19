@@ -92,7 +92,8 @@ type Tool struct {
 	Decode            func(input string) (proto.Message, error)
 	// Call is workflow code. A non-retryable ApplicationError is the call's
 	// error output; any other error fails the Operant, unless its lease was
-	// lost during the call, which cancels ctx.
+	// lost during the call, which cancels ctx. The loop sets each output's
+	// tool_call_id.
 	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
 }
 
@@ -119,7 +120,7 @@ type Session struct {
 func (s *Session) Load(key string, state proto.Message) error
 func (s *Session) Save(key string, state proto.Message) error
 
-const CwdKey = "cwd" // the working directory, shared by every toolset that wants it
+const CwdKey = "cwd"
 
 // Skill is a skill directory: SKILL.md, whose frontmatter names and
 // describes it, and the files it links. Embedded, so the commit that built
@@ -144,7 +145,7 @@ func (d Def) LoadSkill(input string) (string, error)
 ## Toolsets
 
 - A toolset keeps its Session state under its own name; `CwdKey` is the one key shared
-- `CwdKey` holds `agent.v1.WorkingDirectory{path}`, and `"command"` holds `agent.v1.Cursors{map<string, int64> cursors}`; `spec/sandbox/v1/{command,filesystem}-toolset.md` say which call loads and saves each
+- `CwdKey` holds `agent.v1.WorkingDirectory`; Command's key `"command"` holds `agent.v1.Cursors`
 - A package that ships a Toolset also exports its activities' registration, which the application's sidecar worker adds with `fx.Invoke`; `sidecar.Module` registers Command's and Filesystem's
 
 ## Stop tools
@@ -180,7 +181,9 @@ skill(name: string, file?: Path, offset?: int) -> {output: string}
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
 - The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than it, so a consumer deploys this library first, and sets `OneShot` only in a later deploy
 - Each run reads the `gate-feedback-bounded` version once, at its start: from it, a failed gate's feedback keeps the head and tail of its output across every page, elided as a command's result is; a run started before it deployed feeds back every page whole
-- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded then; a run started before it deployed names none, and is not checked. A sandboxes worker older than the field drops a Request that carries it, so a consumer deploys that worker before its Operants
+- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded at that Request; a run started before it deployed names none, and is not checked
+- A sandboxes worker older than `toolsets` drops a Request that names them, which stays in the orchestrator's history. So that worker deploys before the Operants, and does not roll back: a newer worker decodes the dropped Request on replay and the orchestrator sticks on `TMPRL1100`, as it does on an older worker once a newer one has served such a Request
+- `agent.v1.State` reserves `cwd` and `cursors`: a Resume recorded with either does not decode, so running Operants end before the upgrade
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions

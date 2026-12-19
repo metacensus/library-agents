@@ -135,7 +135,6 @@ terminal_close(terminal: string) -> {stopped: string[]}
 - Shell, buffers and registry live in the sandbox daemon; executor holds ids and cursors
 - Snapshot owned by the daemon; survives executor restart; lost with the daemon
 - Daemon loss: terminals report `lost`; `terminal_new` replaces; held state gone
-- Cursors in the Session under `"terminal"` (`spec/operant/v1/operant.md`), explicit on every `output`
 - Long waits heartbeat
 
 ## Possible Additions

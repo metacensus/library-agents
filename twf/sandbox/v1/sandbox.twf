@@ -22,8 +22,9 @@ workflow SandboxOrchestrator():
 			signal operant.Operant.SandboxLeaseDeny("type not served", TypeNotServed, null)
 				id: requester.workflowId
 			return
-		# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read only for a Request that names toolsets.
-		if (toolsets != null and workflow.getVersion("toolsets") == 1):
+		# pseudo-twf: a run without "sandbox-type-spec" records only that the type is served, so it checks no toolsets.
+		# pseudo-twf: workflow.GetVersion("toolsets"), DefaultVersion to 1, read only for a Request that names toolsets.
+		if (toolsets != null and workflow.getVersion("sandbox-type-spec") == 1 and workflow.getVersion("toolsets") == 1):
 			for (name in toolsets):
 				if (name not in spec.toolsets):
 					signal operant.Operant.SandboxLeaseDeny("toolset not served: {name}", ToolsetNotServed, null)
