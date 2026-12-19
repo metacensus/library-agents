@@ -196,6 +196,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							activity agent.CallModel(provider, model, context, tools) -> reply
 								options:
 									schedule_to_close_timeout: 10m
+									heartbeat_timeout: 30s
 							context = context + reply
 
 							if (reply.toolCalls == []):

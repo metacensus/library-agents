@@ -197,6 +197,7 @@ go_name: Reply</pre></td>
 
 <table>
 <tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
 <tr><td>schedule_to_close_timeout</td><td>10 minutes</td></tr>
 </table>
 

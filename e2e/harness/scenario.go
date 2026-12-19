@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,6 +104,19 @@ func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 		<-waited
 	})
 	return running, queue
+}
+
+// ProviderWorker starts an operant worker on queue whose provider is p, named
+// scripted, and returns what stops it.
+func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(worker.WorkflowRegistry)) (stop func()) {
+	s.t.Helper()
+	running, err := startWorker(s.t.Context(), queue, operantModule(p, operants))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	stop = sync.OnceFunc(func() { _ = running.Stop(context.Background()) })
+	s.t.Cleanup(stop)
+	return stop
 }
 
 // Agent starts an Operant in a container sandbox, its model giving replies

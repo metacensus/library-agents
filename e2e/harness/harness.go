@@ -185,7 +185,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		}
 	}
 	for queue, module := range map[string]fx.Option{
-		"operant":   fx.Options(operant.Module, fx.Supply(fx.Annotate(model, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(registerOperants(types), app.Operants)),
+		"operant":   operantModule(model, registerOperants(types), app.Operants),
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {
@@ -203,6 +203,12 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	defer c.Close()
 	server, node = c, cluster
 	return m.Run(), nil
+}
+
+// operantModule is the operant worker serving provider p, with what register
+// registers on it.
+func operantModule(p agent.Provider, register ...any) fx.Option {
+	return fx.Options(operant.Module, fx.Supply(fx.Annotate(p, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(register...))
 }
 
 func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, error) {
