@@ -58,5 +58,7 @@ type binding func(name, description, schema string) Tool
 // bind requires exactly the fields required names: a library schema's
 // "required" may name more, which its activity refuses itself.
 func bind[A proto.Message](call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error), required ...protoreflect.Name) binding {
-	return func(name, description, schema string) Tool { return newTool(name, description, schema, required, call) }
+	return func(name, description, schema string) Tool {
+		return newTool(name, description, schema, required, onMessage, call)
+	}
 }

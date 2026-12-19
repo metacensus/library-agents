@@ -104,10 +104,11 @@ var Count = agent.Toolset{Name: "count", Tools: []agent.Tool{
 }}
 ```
 
-- **Input.** `agent.New` decodes it strictly into the Call's proto, refusing an unknown field or a missing one that the schema's top-level `required` names, by its proto name. Presence is read from the decoded proto, so a required field whose `0`, `""` or `false` is meant is declared `optional` in the proto.
-- **Output.** A Call bounds its own output: the loop adds it to the Agent's context whole. A refusal sets its output's `error`.
-- **Errors.** A non-retryable `ApplicationError` is the call's error output, and any other error fails the Operant. A lease lost during the call cancels its `ctx` instead, so a Call runs everything on that `ctx`.
-- **State.** A toolset keeps its state in the Session under its own name, with `Save` and `Load`. A new sandbox clears the Session. The proto it saves is linked into the operant worker, or a `Resume` holding it does not decode.
+The godoc of `agent.New`, `agent.Tool` and `agent.Session` holds the rules for its input, output, errors and state. Beyond them:
+
+- A Call bounds its own output: the loop adds it to the Agent's context whole.
+- A Tool's Decode and Call are replayed, so changing or dropping one can stick a running Operant; the [Conventions](spec/operant/v1/operant.md#conventions) say how to do either.
+- The proto a toolset saves in the Session stays linked into the operant worker until no run holds it, asleep ones included: a continued run holding a proto the worker lacks fails, even once the Def has dropped the toolset.
 
 A Def offers it beside the library's: `Tools: []agent.Toolset{agent.Command, agent.Filesystem, count.Count}`. Its activities run on the sandbox's sidecar, so its package exports their registration, and the application's sidecar worker adds it:
 

@@ -17,7 +17,6 @@ var Command = load(commandName, map[string]binding{
 	"processes": bind(processes),
 })
 
-// commandName is Command's name, and the key of its cursors.
 const commandName = "command"
 
 func run(ctx workflow.Context, s *Session, args *sandboxv1.RunArgs) (*agentv1.ToolOutput, error) {

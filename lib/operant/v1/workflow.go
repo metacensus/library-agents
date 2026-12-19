@@ -133,8 +133,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
 	// Recorded once, so a later definition never reaches a run in flight or retained.
 	if resume == nil && workflow.GetVersion(ctx, oneShotChange, workflow.DefaultVersion, 1) == 1 {
-		// A worker without this change cannot replay a run holding this marker: the SDK
-		// leaves an unknown MutableSideEffect out of its count, so later commands' ids are off by one.
+		// An older worker cannot replay this marker (spec Conventions).
 		same := func(a, b any) bool { return a == b }
 		if err := workflow.MutableSideEffect(ctx, oneShotChange, func(workflow.Context) any { return r.op.OneShot }, same).Get(&r.oneShot); err != nil {
 			return err
@@ -444,7 +443,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return err
 	}
 
-	// Recorded once, so a new definition never reaches a run in flight.
+	// Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
 	var state *agentv1.State
 	err = workflow.SideEffect(ctx, func(workflow.Context) any {
 		return &agentv1.State{

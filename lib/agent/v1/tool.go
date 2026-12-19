@@ -19,14 +19,15 @@ type Tool struct {
 	Decode            func(input string) (proto.Message, error)
 	// Call is workflow code. A non-retryable ApplicationError is the call's
 	// error output; any other error fails the Operant, unless its lease was
-	// lost during the call, which cancels ctx. The loop sets each output's
-	// tool_call_id.
+	// lost during the call, which cancels ctx. An output that is a refusal sets
+	// error; a nil output with a nil error is an empty success. The loop sets
+	// each output's tool_call_id.
 	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
 }
 
 // New builds a Tool whose input decodes strictly into A, with each field in
-// schema's top-level "required" present on the decoded proto, where an empty
-// proto3 scalar is absent. New panics on a "required" that is not a list of
+// schema's top-level "required" present: a key of the input, under its proto or
+// JSON name, and not null. New panics on a "required" that is not a list of
 // strings, or names a field A lacks.
 func New[A proto.Message](name, description, schema string,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
@@ -38,20 +39,44 @@ func New[A proto.Message](name, description, schema string,
 			panic(fmt.Sprintf("tool %s: required %s is not a list of strings", name, list))
 		}
 	}
-	return newTool(name, description, schema, required, call)
+	return newTool(name, description, schema, required, inInput, call)
 }
 
-func newTool[A proto.Message](name, description, schema string, required []protoreflect.Name,
+// presence answers whether a decoded input holds a field.
+type presence func(input string, args protoreflect.Message) func(protoreflect.FieldDescriptor) bool
+
+func inInput(input string, _ protoreflect.Message) func(protoreflect.FieldDescriptor) bool {
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(input), &keys) // protojson decoded it
+	return func(f protoreflect.FieldDescriptor) bool {
+		for _, key := range []string{string(f.Name()), f.JSONName()} {
+			if value, ok := keys[key]; ok && string(value) != "null" {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// onMessage finds an empty proto3 scalar absent.
+func onMessage(_ string, args protoreflect.Message) func(protoreflect.FieldDescriptor) bool {
+	return args.Has
+}
+
+func newTool[A proto.Message](name, description, schema string, required []protoreflect.Name, present presence,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
 	var zero A
 	fields := zero.ProtoReflect().Descriptor().Fields()
-	var present []protoreflect.FieldDescriptor
+	var needs []protoreflect.FieldDescriptor
 	for _, field := range required {
 		f := fields.ByName(field)
 		if f == nil {
+			f = fields.ByJSONName(string(field))
+		}
+		if f == nil {
 			panic(fmt.Sprintf("tool %s: required %s is not a field of %s", name, field, zero.ProtoReflect().Descriptor().FullName()))
 		}
-		present = append(present, f)
+		needs = append(needs, f)
 	}
 	return Tool{
 		Name: name, Description: description, Schema: schema,
@@ -60,9 +85,10 @@ func newTool[A proto.Message](name, description, schema string, required []proto
 			if err := protojson.Unmarshal([]byte(input), args.Interface()); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			for _, f := range present {
-				if !args.Has(f) {
-					return nil, fmt.Errorf("%s needs %s", name, f.Name())
+			has := present(input, args)
+			for i, f := range needs {
+				if !has(f) {
+					return nil, fmt.Errorf("%s needs %s", name, required[i])
 				}
 			}
 			return args.Interface(), nil

@@ -11,7 +11,8 @@ import (
 const CwdKey = "cwd"
 
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
-// continue-as-new.
+// continue-as-new, and cleared on a new sandbox. A toolset keeps its own under
+// its name.
 type Session struct {
 	Sandbox *sandboxv1.Handle
 	state   map[string]*anypb.Any
@@ -32,7 +33,6 @@ func (s *Session) Load(key string, state proto.Message) error {
 	return held.UnmarshalTo(state)
 }
 
-// Save holds state under key, marshalled deterministically, as history is.
 func (s *Session) Save(key string, state proto.Message) error {
 	held := &anypb.Any{}
 	if err := anypb.MarshalFrom(held, state, proto.MarshalOptions{Deterministic: true}); err != nil {

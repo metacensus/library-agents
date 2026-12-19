@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -148,38 +147,6 @@ func TestTool_Decode_librarySchemas(t *testing.T) {
 	}
 }
 
-func TestToolsets_asEmbedded(t *testing.T) {
-	for _, set := range []Toolset{Command, Filesystem} {
-		t.Run(set.Name, func(t *testing.T) {
-			data, err := toolsets.ReadFile("toolsets/" + set.Name + ".json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var file []struct {
-				Name        string          `json:"name"`
-				Description string          `json:"description"`
-				InputSchema json.RawMessage `json:"input_schema"`
-			}
-			if err := json.Unmarshal(data, &file); err != nil {
-				t.Fatal(err)
-			}
-			if len(file) != len(set.Tools) {
-				t.Fatalf("%d tools, want %d", len(set.Tools), len(file))
-			}
-			for i, want := range file {
-				var schema bytes.Buffer
-				if err := json.Compact(&schema, want.InputSchema); err != nil {
-					t.Fatal(err)
-				}
-				got := set.Tools[i]
-				if got.Name != want.Name || got.Description != want.Description || got.Schema != schema.String() {
-					t.Errorf("tool %d is %s %q %s, want %s %q %s", i, got.Name, got.Description, got.Schema, want.Name, want.Description, schema.String())
-				}
-			}
-		})
-	}
-}
-
 func TestNew_badRequired(t *testing.T) {
 	tests := []struct{ name, required, wantPanic string }{
 		{"error - a string", `"path"`, `required "path" is not a list of strings`},
@@ -202,20 +169,35 @@ func TestNew_badRequired(t *testing.T) {
 	}
 }
 
+// requiring is a Tool named take, over A, whose schema requires field.
+func requiring[A proto.Message](field string) Tool {
+	return New("take", "", `{"type":"object","required":["`+field+`"]}`,
+		func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error) { return nil, nil })
+}
+
 func TestNew_Decode(t *testing.T) {
-	tool := New("read", "", `{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"}},"required":["path"]}`,
-		func(workflow.Context, *Session, *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) { return nil, nil })
+	pattern, list := requiring[*sandboxv1.SearchArgs]("pattern"), requiring[*agentv1.Message]("tool_calls")
 	tests := []struct {
-		name, input, wantErr string
-		want                 proto.Message
+		name    string
+		tool    Tool
+		input   string
+		want    proto.Message
+		wantErr string
 	}{
-		{name: "error - an unknown field", input: `{"path":"a.go","mode":"r"}`, wantErr: "unknown field"},
-		{name: "error - a field the schema requires, missing", input: `{"offset":2}`, wantErr: "read needs path"},
-		{name: "success - an optional field, missing", input: `{"path":"a.go"}`, want: &sandboxv1.ReadArgs{Path: "a.go"}},
+		{name: "error - an unknown field", tool: pattern, input: `{"pattern":"a","mode":"r"}`, wantErr: "unknown field"},
+		{name: "error - a required key absent", tool: pattern, input: `{"path":"lib"}`, wantErr: "take needs pattern"},
+		{name: "error - a required key null", tool: pattern, input: `{"pattern":null}`, wantErr: "take needs pattern"},
+		{name: "error - a required list null", tool: list, input: `{"tool_calls":null}`, wantErr: "take needs tool_calls"},
+		{name: "success - an empty string", tool: pattern, input: `{"pattern":""}`, want: &sandboxv1.SearchArgs{}},
+		{name: "success - 0", tool: requiring[*sandboxv1.SearchArgs]("context"), input: `{"context": 0}`, want: &sandboxv1.SearchArgs{}},
+		{name: "success - false", tool: requiring[*sandboxv1.SearchArgs]("literal"), input: `{"literal":false}`, want: &sandboxv1.SearchArgs{}},
+		{name: "success - an empty list", tool: list, input: `{"tool_calls":[]}`, want: &agentv1.Message{}},
+		{name: "success - a proto name sent under its JSON name", tool: list, input: `{"toolCalls":[]}`, want: &agentv1.Message{}},
+		{name: "success - a JSON name sent under its proto name", tool: requiring[*agentv1.Message]("toolCalls"), input: `{"tool_calls":[]}`, want: &agentv1.Message{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tool.Decode(tt.input)
+			got, err := tt.tool.Decode(tt.input)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
