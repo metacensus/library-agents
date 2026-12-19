@@ -13,6 +13,7 @@ import (
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -39,13 +40,14 @@ func (g Gate[C]) render(charter C) (string, error) {
 }
 
 // run runs the gate until its command ends, and answers its failure as
-// feedback for the Agent: "" when it passes.
-func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) (string, error) {
+// feedback for the Agent: "" when it passes. Where bound holds, the feedback
+// keeps the head and tail of the output across every page.
+func (g Gate[C]) run(ctx workflow.Context, charter C, h *sandboxv1.Handle, bound bool) (string, error) {
 	command, err := g.render(charter)
 	if err != nil {
 		return feedback(g.name, err.Error()), nil
 	}
-	exit, err := handle.Run(ctx, sandbox, command, gateDeadline)
+	exit, err := handle.Run(ctx, h, command, gateDeadline)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == handle.TimeoutType {
 		return feedback(g.name, fmt.Sprintf("gate %s timed out after %.0fm", g.name, gateDeadline.Minutes())), nil
@@ -55,6 +57,9 @@ func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle)
 	}
 	if exit.State.GetStatus() == execdv1.Status_STATUS_EXITED && exit.State.GetExit() == 0 {
 		return "", nil
+	}
+	if bound {
+		exit.Output = sandbox.Elide(exit.Output)
 	}
 	return feedback(g.name, exit.Output), nil
 }

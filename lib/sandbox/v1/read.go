@@ -54,6 +54,14 @@ func (r read) result(abs string, out []byte) (*pb.ReadResult, error) {
 	if r.first > max(total, 1) {
 		return nil, refuse("CODE_OUT_OF_RANGE", "offset %d is past line %d, the last of %s", r.first, total, abs)
 	}
+	output, lines, cut := Page(text, r.first, total, func(offset uint64) string { return r.next(abs, offset) })
+	return &pb.ReadResult{Output: output, Path: abs, Lines: lines, Truncated: cut}, nil
+}
+
+// Page keeps the whole lines of text, line first on of total, within the text
+// ceiling, under a status line whose next, where lines are left, is the call
+// reading on from offset.
+func Page(text []byte, first, total uint64, next func(offset uint64) string) (output string, lines *pb.Lines, cut bool) {
 	kept, cut := wholeLines(text)
 	lone := cut && len(kept) == 0
 	if lone {
@@ -64,28 +72,23 @@ func (r read) result(abs string, out []byte) (*pb.ReadResult, error) {
 	if len(kept) > 0 && kept[len(kept)-1] != '\n' {
 		n++
 	}
-	last := r.first + n - 1
-	lines := &pb.Lines{Total: uint32(total)}
+	last := first + n - 1
+	lines = &pb.Lines{Total: uint32(total)}
 	status := []string{"empty"}
 	if n > 0 {
-		lines.First, lines.Last = uint32(r.first), uint32(last)
-		status[0] = fmt.Sprintf("lines %d-%d of %d", r.first, last, total)
+		lines.First, lines.Last = uint32(first), uint32(last)
+		status[0] = fmt.Sprintf("lines %d-%d of %d", first, last, total)
 	}
 	switch {
 	case lone:
-		status = append(status, fmt.Sprintf("line %d cut at %d KiB", r.first, textCeiling>>10))
+		status = append(status, fmt.Sprintf("line %d cut at %d KiB", first, textCeiling>>10))
 	case cut:
 		status = append(status, fmt.Sprintf("cut at %d KiB", textCeiling>>10))
 	}
 	if n > 0 && last < total {
-		status = append(status, r.next(abs, last+1))
+		status = append(status, next(last+1))
 	}
-	return &pb.ReadResult{
-		Output:    withStatus(strings.ToValidUTF8(string(kept), ""), status...),
-		Path:      abs,
-		Lines:     lines,
-		Truncated: cut,
-	}, nil
+	return withStatus(strings.ToValidUTF8(string(kept), ""), status...), lines, cut
 }
 
 func (r read) next(abs string, offset uint64) string {

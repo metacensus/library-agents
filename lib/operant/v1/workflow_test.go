@@ -171,6 +171,13 @@ func TestOperant_Workflow(t *testing.T) {
 				Return(&sandboxv1.RunResult{Process: "p1"}, nil).Times(times)
 		}
 	}
+	// pagedGate fails make test once, its output in two pages of 20000 bytes.
+	pagedGate := func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+		commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == "make test" })).
+			Return(&sandboxv1.RunResult{Process: "p1", Cursor: 4, Output: strings.Repeat("a", 20000), State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
+		commands.EXPECT().Output(mock.Anything, mock.Anything).
+			Return(&sandboxv1.OutputResult{Output: strings.Repeat("b", 20000), State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil).Once()
+	}
 	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
 	type testCase struct {
 		name    string
@@ -181,6 +188,8 @@ func TestOperant_Workflow(t *testing.T) {
 		oldVersion  bool
 		beforeRelet bool
 		beforeLoss  bool
+		// beforeBound runs as a run started before gate-feedback-bounded.
+		beforeBound bool
 		// beforeOneShot runs as a run started before one-shot-completes.
 		beforeOneShot bool
 		leaseFor      time.Duration                    // each grant's term; 25h, past a day asleep, when unset
@@ -266,6 +275,23 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			gateExits:  map[string][]int32{"make lint": {0}},
 			wantResult: finished("done"),
+		},
+		{
+			name:       "success - a gate's feedback keeps the head and tail of its output across every page",
+			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			toolsMock:  pagedGate,
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0, 0}},
+			wantSaid:   map[int][]string{1: {"Gate test failed:\n" + strings.Repeat("a", 8<<10) + "\n[7233 bytes elided]\n"}},
+			wantResult: finished("done"),
+		},
+		{
+			name:        "success - a run started before gate-feedback-bounded feeds back every page whole",
+			replies:     []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			beforeBound: true,
+			toolsMock:   pagedGate,
+			gateExits:   map[string][]int32{"make test": {0}, "make lint": {0, 0}},
+			wantSaid:    map[int][]string{1: {"Gate test failed:\n" + strings.Repeat("a", 20000) + "\n" + strings.Repeat("b", 20000)}},
+			wantResult:  finished("done"),
 		},
 		{
 			name:    "success - a gate past its deadline is stopped, and fails as feedback",
@@ -1102,6 +1128,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.beforeLoss {
 				env.OnGetVersion(lostChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforeBound {
+				env.OnGetVersion(boundChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.beforeOneShot {
 				env.OnGetVersion(oneShotChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)

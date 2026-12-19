@@ -269,6 +269,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								options:
 									task_queue: "sandbox-{lease.sandboxId}"
 							# pseudo-twf: a non-retryable failure, Timeout included, is the gate's feedback.
+							# pseudo-twf: past workflow.GetVersion("gate-feedback-bounded"), read once per run, at its start (spec Conventions), the feedback keeps verdict.output's first 8 KiB and last 24 KiB across every page.
 							if (verdict.exit != 0):
 								failures = failures + Feedback{gate, verdict.output}
 					if (failures != []):

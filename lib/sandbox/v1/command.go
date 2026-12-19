@@ -218,6 +218,17 @@ func (c *capture) text(line string) string {
 	return strings.ToValidUTF8(endLine(out+string(strip(c.tail)))+line, "\uFFFD")
 }
 
+// Elide keeps text's head and tail as a command's result does, marking the
+// bytes between.
+func Elide(text string) string {
+	n := len(text) - textCeiling
+	if n <= 0 {
+		return text
+	}
+	c := &capture{head: []byte(text[:headSize]), tail: []byte(text[len(text)-tailSize:]), elided: int64(n)}
+	return c.text("")
+}
+
 // strip removes b's 7-bit ECMA-48 escapes, dropping one cut by b's end.
 func strip(b []byte) []byte {
 	var out []byte

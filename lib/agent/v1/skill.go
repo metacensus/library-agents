@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 )
 
 type Skill struct {
@@ -70,8 +71,9 @@ func (d Def) skillTool() *agentv1.Tool {
 	schema, _ := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"name": map[string]any{"type": "string", "enum": names},
-			"file": map[string]any{"type": "string", "description": "Relative to the skill's SKILL.md, which is the default."},
+			"name":   map[string]any{"type": "string", "enum": names},
+			"file":   map[string]any{"type": "string", "description": "Relative to the skill's SKILL.md, which is the default."},
+			"offset": map[string]any{"type": "integer", "description": "The first line, from 1; 1 when unset."},
 		},
 		"required": []string{"name"},
 	})
@@ -79,7 +81,10 @@ func (d Def) skillTool() *agentv1.Tool {
 }
 
 func (d Def) LoadSkill(input string) (string, error) {
-	var in struct{ Name, File string }
+	var in struct {
+		Name, File string
+		Offset     uint64
+	}
 	dec := json.NewDecoder(strings.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
@@ -97,5 +102,21 @@ func (d Def) LoadSkill(input string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("skill %s has no file %q", in.Name, in.File)
 	}
-	return string(doc), nil
+	// Lines counted as read counts them: an unended last line is one.
+	total := uint64(bytes.Count(doc, []byte("\n")))
+	if len(doc) > 0 && doc[len(doc)-1] != '\n' {
+		total++
+	}
+	first := max(in.Offset, 1)
+	if first > max(total, 1) {
+		return "", fmt.Errorf("offset %d is past line %d, the last of %s", first, total, file)
+	}
+	text := doc
+	for range first - 1 {
+		_, text, _ = bytes.Cut(text, []byte("\n"))
+	}
+	output, _, _ := sandbox.Page(text, first, total, func(offset uint64) string {
+		return fmt.Sprintf("next: skill(name: %q, file: %q, offset: %d)", in.Name, file, offset)
+	})
+	return output, nil
 }
