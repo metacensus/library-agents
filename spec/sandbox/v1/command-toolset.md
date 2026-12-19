@@ -166,8 +166,7 @@ Process = {process, command, status, started, owner}
 - `send` retries; keyed on its `write`, so input is written once
 - `stop` idempotent; `output`, `processes` safe to retry
 - Output buffers and registry live in the sandbox daemon; executor holds ids
-- Cursors held in workflow state, passed explicitly on every `output`
-- Persisted cwd is data; serializable in workflow state
+- State in the Session (`spec/operant/v1/operant.md`): the persisted cwd under `"cwd"`, loaded and saved by `run`; the cursors, by process, under `"command"`, saved by `run`, `output` and `send`, and passed explicitly on every `output` and `send`
 - `lost`: daemon no longer knows the process (restart, sandbox replaced); reported, not retried
 - Long waits heartbeat; `wait` bounded below the activity timeout
 

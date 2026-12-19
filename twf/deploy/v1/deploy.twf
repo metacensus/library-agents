@@ -30,6 +30,7 @@ worker infra:
 	activity kube.Delete
 	activity kube.Gone
 
+# Serves Command's and Filesystem's activities and the handle's; an application's sidecar adds its own toolsets'.
 worker sidecar:
 	activity sandbox.Run
 	activity sandbox.Output

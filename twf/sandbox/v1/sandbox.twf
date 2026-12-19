@@ -2,6 +2,7 @@
 # Sandbox types: names in the worker's configuration, each a label value; container and microvm are built in.
 # specs, each chart's own values: sandbox, execd's unix address; microvm, its runtime class
 # and execd's port; sealed, execd's port.
+# toolsets, what each type's sidecar serves: command and filesystem, unless a configured type's SANDBOX_TYPE_<NAME>_TOOLSETS lists others.
 package sandbox
 
 import "github.com/metacensus/library-agents/twf/operant/v1"
@@ -11,7 +12,8 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 workflow SandboxOrchestrator():
 	id_scheme: "sandboxes"
 	# An unassigned sandbox expires unleased.
-	signal Request(requester: Identity, kind: Kind, typeName: string):
+	# toolsets names those the requester's Def offers; null is unchecked.
+	signal Request(requester: Identity, kind: Kind, typeName: string, toolsets: [string]):
 		if (typeName == null):
 			typeName = "container"
 		# The worker's type, recorded so a redeploy never reaches an answered request or its sandbox.
@@ -20,6 +22,14 @@ workflow SandboxOrchestrator():
 			signal operant.Operant.SandboxLeaseDeny("type not served", TypeNotServed, null)
 				id: requester.workflowId
 			return
+		# pseudo-twf: a run without "sandbox-type-spec" records only that the type is served, so it checks no toolsets.
+		# pseudo-twf: workflow.GetVersion("toolsets"), DefaultVersion to 1, read only for a Request that names toolsets.
+		if (toolsets != null and workflow.getVersion("sandbox-type-spec") == 1 and workflow.getVersion("toolsets") == 1):
+			for (name in toolsets):
+				if (name not in spec.toolsets):
+					signal operant.Operant.SandboxLeaseDeny("toolset not served: {name}", ToolsetNotServed, null)
+						id: requester.workflowId
+					return
 		sandboxId = newId()
 		if (kind == ReadWrite):
 			detach workflow ReadWriteSandbox(sandboxId, typeName, spec)

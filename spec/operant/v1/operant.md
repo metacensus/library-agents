@@ -86,11 +86,41 @@ type Prompt struct {
 // Render fills the Charter template.
 func (p Prompt) Render(charter proto.Message) (string, error)
 
-// Toolset is tools the Agent calls, each answered by one activity on its
-// sandbox's queue (spec/sandbox/v1). Dispatch stays the Agent's.
-type Toolset struct{ /* unexported */ }
+type Tool struct {
+	Name, Description string
+	Schema            string // the input's JSON Schema, an object
+	Decode            func(input string) (proto.Message, error)
+	// Call is workflow code. A non-retryable ApplicationError is the call's
+	// error output; any other error fails the Operant, unless its lease was
+	// lost during the call, which cancels ctx. The loop sets each output's
+	// tool_call_id.
+	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
+}
 
-var Command, Filesystem Toolset
+// New builds a Tool whose input decodes strictly into A, with each field in
+// schema's top-level "required" present.
+func New[A proto.Message](name, description, schema string,
+	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool
+
+type Toolset struct {
+	Name  string // what a sandbox type lists: lower case, digits and '-'
+	Tools []Tool
+}
+
+var Command, Filesystem Toolset // named "command" and "filesystem"
+
+// Session is what a Call sees. Its state is kept in agent.v1.State, through
+// continue-as-new.
+type Session struct {
+	Sandbox *sandboxv1.Handle // the leased sandbox
+	// unexported: the run's state
+}
+
+// Load fills state from key, or resets it when key holds nothing.
+func (s *Session) Load(key string, state proto.Message) error
+func (s *Session) Save(key string, state proto.Message) error
+
+const CwdKey = "cwd"
 
 // Skill is a skill directory: SKILL.md, whose frontmatter names and
 // describes it, and the files it links. Embedded, so the commit that built
@@ -101,7 +131,8 @@ func NewSkill(fsys fs.FS) Skill
 
 // Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
-// and a tool or skill named twice.
+// an empty or duplicate toolset name, a Tool with no name, schema, Decode or
+// Call, a tool or skill named twice, and a tool named skill, finish or quit.
 func (d Def) Validate() error
 
 // Offered is each toolset's tools, then skill when Skills is not empty.
@@ -110,6 +141,12 @@ func (d Def) Offered() *agentv1.Tools
 // LoadSkill answers a skill call's input; its error is the call's error output.
 func (d Def) LoadSkill(input string) (string, error)
 ```
+
+## Toolsets
+
+- A toolset keeps its Session state under its own name; `CwdKey` is the one key shared
+- `CwdKey` holds `agent.v1.WorkingDirectory`; Command's key `"command"` holds `agent.v1.Cursors`
+- A package that ships a Toolset also exports its activities' registration, which the application's sidecar worker adds with `fx.Invoke`; `sidecar.Module` registers Command's and Filesystem's
 
 ## Stop tools
 
@@ -139,11 +176,14 @@ skill(name: string, file?: Path, offset?: int) -> {output: string}
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - A one-shot Operant completes once its Result is set and its lease, where one is still held, released, its workflow's value that Result. After runs on its quit too, `Quit` set and `Output` and `Artifacts` unset, and the quit stands though After refuses it. A lease lost once the Result is set ends it all the same, and one resumed with its Result and no lease completes at once
 - A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past three relets in a row, none followed by a turn the Agent finished, it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, and whatever error it returns, the workflow completes
-- On a new sandbox, the Agent's working directory and process cursors reset, and its next input says the sandbox is new and, where Prepare is set, that it has run again
+- On a new sandbox, every Session key clears, and the Agent's next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
 - The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than it, so a consumer deploys this library first, and sets `OneShot` only in a later deploy
 - Each run reads the `gate-feedback-bounded` version once, at its start: from it, a failed gate's feedback keeps the head and tail of its output across every page, elided as a command's result is; a run started before it deployed feeds back every page whole
+- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded at that Request; a run started before it deployed names none, and is not checked
+- A sandboxes worker older than `toolsets` drops a Request that names them, which stays in the orchestrator's history. So that worker deploys before the Operants, and does not roll back: a newer worker decodes the dropped Request on replay and the orchestrator sticks on `TMPRL1100`, as it does on an older worker once a newer one has served such a Request
+- `agent.v1.State` reserves `cwd` and `cursors`: a Resume recorded with either does not decode, so running Operants end before the upgrade
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions

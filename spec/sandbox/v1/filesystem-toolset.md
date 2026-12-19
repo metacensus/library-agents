@@ -3,7 +3,7 @@
 ## Scope
 
 - Typed tools over the sandbox's disk; text only
-- Stateless: no handles; reads Command Toolset's persisted cwd, never changes it
+- Stateless: no handles; reads Command Toolset's persisted cwd from the Session's `"cwd"`, never changes it
 - Offered with Command Toolset; the agent's tool list carries both
 - Out of scope: moving files in or out of the sandbox
 

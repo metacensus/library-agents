@@ -32,13 +32,22 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# Outlasts the Sandbox's own creation caps, so a slow sandbox answers first.
 	leaseWait = 15m
 
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start.
+	namesToolsets = workflow.getVersion("toolsets") == 1
+
 	if (resume == null):
 		# Rendered before any sandbox, so a Charter its template rejects costs none.
 		brief = workflow.sideEffect(definition.agent.prompt.render(charter))
 		if (brief.error != null):
 			close fail(brief.error)
 		deadline = workflow.now() + leaseWait
-		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox)
+		toolsets = null
+		if (namesToolsets):
+			# pseudo-twf: workflow.MutableSideEffect. Every Request of a run shares the id "toolsets", compared
+			# as lists, so a marker is recorded at the first and at each whose names changed since the last.
+			# A worker without the change fails to replay one, which shifts the id of the Request after it.
+			toolsets = workflow.sideEffect(definition.agent.toolsetNames)
+		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox, toolsets)
 			id: "sandboxes"
 		await one:
 			signal SandboxAssign:
@@ -66,6 +75,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		model = workflow.sideEffect(definition.agent.model)
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
+		session = {}
 		inbox = [brief.text]
 		set unread
 		held = false
@@ -80,8 +90,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		model = resume.agent.model
 		tools = resume.agent.tools
 		context = resume.agent.context
-		cwd = resume.agent.cwd
-		cursors = resume.agent.cursors
+		session = resume.agent.session
 		inbox = resume.inbox
 		held = resume.held
 		if (inbox != [] and not held):
@@ -118,7 +127,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					await one:
 						unread:
 						timer(1d):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held, oneShot})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, inbox, lease, result, running, held, oneShot})
 				# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 				# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 				# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -138,7 +147,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 				if (lease == null):
 					# Unread again only by a Message the relet outlasts.
 					unset unread
-					# pseudo-twf: requested, assigned and granted as at the start, each earlier answer pending
+					# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
 					# dropped and a deny naming another sandbox ignored, then prepared; on a failure, it
 					# releases any sandbox assigned and returns it, with sleeps set where the next may not
 					# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or Prepare failing.
@@ -153,13 +162,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					held = false
 					lease = relet.lease
 					set leased
-					cwd = ""
-					cursors = {}
+					session = {}
 					inbox = [NewSandbox{prepared: definition.prepare != null}] + inbox
 					set unread
 
 				# pseudo-twf: the Agent, an object inside this workflow.
-				# It holds provider, model, context, cwd and cursors, and reaches only the sandbox's queue;
+				# It holds provider, model, context and session, and reaches only the sandbox's queue;
 				# the lease, the inbox and the gates are the Operant's. Running alone, it holds
 				# the sandbox's write lock by the stage sequence.
 				running = true
@@ -184,7 +192,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						if (stop != null):
 							context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
 							continue
-						# decode fails on an unknown tool, or input its schema rejects.
+						# tool is null for the Operant's own skill, finish and quit. decode fails on a tool not in tools,
+						# whatever the running definition offers, or input its schema rejects.
+						tool = definition.agent.tool(call.name)
+						if (tool == null and call.name in tools and call.name not in ["skill", "finish", "quit"]):
+							context = context + ToolOutput{call.id, "tool {call.name} is no longer served", error: true}
+							continue
 						args = decode(call)
 						if (args.error != null):
 							context = context + ToolOutput{call.id, args.error, error: true}
@@ -193,55 +206,14 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							stop = args
 							stopCall = call
 							continue
-						# pseudo-twf: a non-retryable failure becomes the call's error output; any other fails the Operant.
-						switch (call.name):
-							case "skill":
-								out = workflow.sideEffect(definition.agent.skills.load(args))
-							case "run":
-								activity sandbox.Run(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-								cwd = out.cwd
-								cursors[out.process] = out.cursor
-							case "output":
-								activity sandbox.Output(args, cursors[args.process]) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-								cursors[args.process] = out.cursor
-							case "send":
-								activity sandbox.Send(args, cursors[args.process]) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-								cursors[args.process] = out.cursor
-							case "stop":
-								activity sandbox.Stop(args) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "processes":
-								activity sandbox.Processes() -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "read":
-								activity sandbox.Read(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "list":
-								activity sandbox.List(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "search":
-								activity sandbox.Search(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "write":
-								activity sandbox.Write(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-							case "edit":
-								activity sandbox.Edit(args, cwd) -> out
-									options:
-										task_queue: "sandbox-{lease.sandboxId}"
-						context = context + ToolOutput{call.id, out.output}
+						if (call.name == "skill"):
+							out = workflow.sideEffect(definition.agent.skills.load(args))
+						else:
+							# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
+							# call's error output; any other fails the Operant, unless the lease was lost.
+							out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
+						out.toolCallId = call.id
+						context = context + out
 
 					if (stop != null):
 						if (unread):
@@ -253,7 +225,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					relets = 0
 					if (stop == null and turns >= 50):
 						# pseudo-twf: compaction of context happens here, later.
-						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, cwd, cursors}, inbox, lease, result, running, held, oneShot})
+						close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, inbox, lease, result, running, held, oneShot})
 				running = false
 
 				# Quit is a judgment returned to the delegator, and skips the gates.
