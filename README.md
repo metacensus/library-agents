@@ -15,7 +15,7 @@ A Go library for running AI agents on Temporal. An Operant is one Agent harnesse
 | Default Temporal namespace (`cmd/operant`) and `SANDBOX_NAMESPACE` | `default`; an application sets its own |
 | Command output marker | `\0agents:cwd=` |
 | Images | `metacensus/worker-agents-sandboxes`, `metacensus/worker-agents-infra`, `metacensus/worker-agents-sidecar`, `metacensus/sandbox-base` |
-| Test-only image, never published | `metacensus/e2e-node` |
+| Test-only images, never published | `metacensus/e2e-node`, `metacensus/e2e-plugin` |
 
 Image names put the kind first, and name no application.
 
@@ -83,36 +83,18 @@ if errors.As(err, &appErr) && appErr.Type() == operant.LeaseDeniedType && appErr
 
 ## Writing a Toolset
 
-A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema and a Call of workflow code.
-
-```go
-var Count = agent.Toolset{Name: "count", Tools: []agent.Tool{
-	agent.New("count", "Counts the lines, words and bytes of a file.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`,
-		func(ctx workflow.Context, s *agent.Session, args *countv1.CountArgs) (*agentv1.ToolOutput, error) {
-			var cwd agentv1.WorkingDirectory
-			if err := s.Load(agent.CwdKey, &cwd); err != nil {
-				return nil, err
-			}
-			r, err := countv1.Count(ctx, &countv1.CountInput{Args: args, Cwd: cwd.GetPath()},
-				countv1.NewCountActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
-			return &agentv1.ToolOutput{Output: r.GetOutput()}, err
-		}),
-}}
-```
+A Toolset is built in any package: each `agent.Tool` is a name, a JSON Schema and a Call of workflow code. [`e2e/plugin`](e2e/plugin) is one in a module of its own, which the end-to-end tests run: [`plugin.go`](e2e/plugin/plugin.go) holds the toolset and its activity, [`cmd/operant`](e2e/plugin/cmd/operant/main.go) offers it in a Def, and [`cmd/sidecar`](e2e/plugin/cmd/sidecar/main.go) is the sidecar worker its [`Dockerfile`](e2e/plugin/Dockerfile) puts in the library's sidecar image. An application requires a released version with no `replace`, and passes `metacensus/worker-agents-sidecar:<that release>` as `SIDECAR_IMAGE`.
 
 The godoc of `agent.New`, `agent.Tool` and `agent.Session` holds the rules for its input, output, errors and state. Beyond them:
 
+- Its args are a proto message whose fields its schema names, the toolset's own or, as `Count` takes, the library's.
+- The working directory is the `agentv1.WorkingDirectory` under `agent.CwdKey`, for a Call that resolves a relative path.
 - A Call bounds its own output: the loop adds it to the Agent's context whole.
 - A Tool's Decode and Call are replayed, so changing or dropping one can stick a running Operant; the [Conventions](spec/operant/v1/operant.md#conventions) say how to do either.
+- `ReadOnly` declares that no Tool changes the sandbox or anything outside the workflow; the library takes the author's word.
 - The proto a toolset saves in the Session stays linked into the operant worker until no run holds it, asleep ones included: a continued run holding a proto the worker lacks fails, even once the Def has dropped the toolset.
 
-A Def offers it beside the library's: `Tools: []agent.Toolset{agent.Command, agent.Filesystem, count.Count}`. Its activities run on the sandbox's sidecar, so its package exports their registration, and the application's sidecar worker adds it:
-
-```go
-fx.New(workers.Module, sidecar.Module, fx.Invoke(count.RegisterActivities)).Run()
-```
-
-A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names the image built from that worker, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,count`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
+A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names that image, and its `SANDBOX_TYPE_<NAME>_TOOLSETS` lists, comma-separated, every toolset that image serves: `command,filesystem,count`. Unset, and always for the built-in types, it is `command,filesystem`. A worker refuses at startup a name no Def could offer.
 
 An Operant names its Def's toolsets each time it asks for a sandbox. One its type does not list is denied with cause `DENY_CAUSE_TOOLSET_NOT_SERVED` and the message `toolset not served: <name>`. The list is trusted: a toolset listed but missing from the image fails at its first call.
 

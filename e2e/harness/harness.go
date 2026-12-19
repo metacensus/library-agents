@@ -74,10 +74,11 @@ type Env struct {
 	Dir string
 }
 
-// Type is a sandbox type beyond the built-ins; an empty Chart is sandbox, and
-// an empty SidecarImage the built-ins' sidecar image.
+// Type is a sandbox type beyond the built-ins; an empty Chart is sandbox, an
+// empty SidecarImage the built-ins' sidecar image, and no Toolsets theirs.
 type Type struct {
 	Name, Chart, Image, SidecarImage string
+	Toolsets                         []string
 }
 
 func Main(m *testing.M, app App) {
@@ -152,7 +153,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 			return 1, fmt.Errorf("sandbox type %q has no image", typ.Name)
 		}
 		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(typ.Name, "-", "_"))
-		if err := errors.Join(os.Setenv(key+"_IMAGE", typ.Image), os.Setenv(key+"_CHART", typ.Chart), os.Setenv(key+"_SIDECAR_IMAGE", typ.SidecarImage)); err != nil {
+		if err := errors.Join(os.Setenv(key+"_IMAGE", typ.Image), os.Setenv(key+"_CHART", typ.Chart), os.Setenv(key+"_SIDECAR_IMAGE", typ.SidecarImage), os.Setenv(key+"_TOOLSETS", strings.Join(typ.Toolsets, ","))); err != nil {
 			return 1, err
 		}
 		images, types = append(images, typ.Image), append(types, typ.Name)

@@ -170,6 +170,44 @@ skill(name: string, file?: Path, offset?: int) -> {output: string}
 - `offset`: the first line, from 1. A file within 32 KiB, read from its first line, comes back as it is; otherwise the output is its whole lines from `offset` within 32 KiB, under a status line as `read`'s
 - A link to a skill the definition lacks, such as `../sdlc/SKILL.md`, answers "not among your skills"
 
+## Policy
+
+```go
+// Rule is one check on one tool's calls. Guard builds it.
+type Rule struct{ /* unexported */ }
+
+// Tool is the tool the rule names.
+func (r Rule) Tool() string
+
+// Guard is a Rule on tool. check sees each call's decoded arguments and its
+// Scope. Nil allows; any other error refuses, and its message is the reason.
+func Guard[A proto.Message](tool string, check func(Scope, A) error) Rule
+
+// Scope is what a guard may read: recorded state only.
+type Scope struct {
+	Operant    string           // the Operant's Name
+	WorkflowID string           // the Operant's own workflow
+	Charter    proto.Message    // a guard sees a copy
+	Lease      *sandboxv1.Lease // a guard sees a copy; Mode is the lock held
+	// unexported: the Session's keyed state, read-only
+}
+
+// Load fills into from the Session's key and reports whether it held one of into's type.
+func (s Scope) Load(key string, into proto.Message) bool
+
+// NewScope is for the Operant's loop and for a guard's own tests; session may be nil.
+func NewScope(operant, workflowID string, charter proto.Message, lease *sandboxv1.Lease, session *Session) Scope
+
+// Refuse is a non-retryable ApplicationError of type "Refused".
+func Refuse(format string, a ...any) error
+
+// Check runs every rule of policy that names tool, each over its own copy of args and of scope's messages.
+func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
+```
+
+- A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
+- A `Scope` has no setter, and a guard is never a security boundary: whatever must hold is enforced where the authority is, in the activity that holds the credential, the sandbox's user and mounts, and network policy
+
 ## Conventions
 
 The deploy order, recovery and rollback floors that follow from these are the README's [Upgrading](../../../README.md#upgrading).
