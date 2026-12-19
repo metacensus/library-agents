@@ -15,12 +15,15 @@ updates:
   # Separate from /: in a shared entry Dependabot raises this module's
   # indirect modules to the versions / uses. Its Temporal API stays on
   # 1.62, and the SDK below the first release that needs 1.63; see the header
-  # of tools/go.mod.
+  # of tools/go.mod. buf stays below 1.75, whose successors require a protobuf
+  # the root module does not hold.
   - package-ecosystem: gomod
     directory: /tools
     schedule:
       interval: weekly
     ignore:
+      - dependency-name: github.com/bufbuild/buf
+        versions: [">=1.75.0"]
       - dependency-name: go.temporal.io/api
         versions: [">=1.63.0"]
       - dependency-name: go.temporal.io/sdk
