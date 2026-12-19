@@ -14,7 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
-	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 type Skill struct {
@@ -102,20 +102,15 @@ func (d Def) LoadSkill(input string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("skill %s has no file %q", in.Name, in.File)
 	}
-	// Lines counted as read counts them: an unended last line is one.
-	total := uint64(bytes.Count(doc, []byte("\n")))
-	if len(doc) > 0 && doc[len(doc)-1] != '\n' {
-		total++
-	}
 	first := max(in.Offset, 1)
-	if first > max(total, 1) {
-		return "", fmt.Errorf("offset %d is past line %d, the last of %s", first, total, file)
+	text, total, err := bound.From(doc, first, file)
+	if err != nil {
+		return "", err
 	}
-	text := doc
-	for range first - 1 {
-		_, text, _ = bytes.Cut(text, []byte("\n"))
+	if _, cut := bound.WholeLines(doc); first == 1 && !cut {
+		return string(doc), nil
 	}
-	output, _, _ := sandbox.Page(text, first, total, func(offset uint64) string {
+	output, _, _ := bound.Page(text, first, total, func(offset uint64) string {
 		return fmt.Sprintf("next: skill(name: %q, file: %q, offset: %d)", in.Name, file, offset)
 	})
 	return output, nil

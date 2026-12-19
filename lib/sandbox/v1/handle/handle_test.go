@@ -2,6 +2,7 @@ package handle
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestRun(t *testing.T) {
 				c.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "make"}})).
 					Return(&sandboxv1.RunResult{Process: "p1", State: exited, Output: "out"}, nil).Once()
 			},
-			want: &Exit{State: exited, Output: "out"},
+			want: &Exit{State: exited, Pages: []string{"out"}},
 		},
 		{
 			name:    "success - a command still running is followed from its cursor until it ends",
@@ -48,7 +49,7 @@ func TestRun(t *testing.T) {
 				c.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1", Wait: outputWait}, Since: 4})).
 					Return(&sandboxv1.OutputResult{State: exited, Output: "two", Cursor: 8}, nil).Once()
 			},
-			want: &Exit{State: exited, Output: "one\ntwo"},
+			want: &Exit{State: exited, Pages: []string{"one", "two"}, Span: 8},
 		},
 		{
 			name:    "error - past its timeout the process is stopped, unretried as Timeout, each wait cut to the time left",
@@ -105,8 +106,8 @@ func TestRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !proto.Equal(got.State, tt.want.State) || got.Output != tt.want.Output {
-				t.Errorf("got %v, %q; want %v, %q", got.State, got.Output, tt.want.State, tt.want.Output)
+			if !proto.Equal(got.State, tt.want.State) || !slices.Equal(got.Pages, tt.want.Pages) || got.Span != tt.want.Span {
+				t.Errorf("got %v, %q, %d; want %v, %q, %d", got.State, got.Pages, got.Span, tt.want.State, tt.want.Pages, tt.want.Span)
 			}
 		})
 	}

@@ -63,8 +63,7 @@ type run[C, O proto.Message] struct {
 	oneShot     bool
 	reletSleeps bool
 	hearsLoss   bool
-	// bounds elides a gate's feedback past its output's head and tail.
-	bounds bool
+	bounds      bool
 	// unkeep stops the renewals of the lease, where releases holds.
 	unkeep workflow.CancelFunc
 	lost   error

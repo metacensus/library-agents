@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -18,7 +17,6 @@ import (
 )
 
 const (
-	textCeiling = headSize + tailSize
 	// stdinWrite keeps each write under execd's 4 MiB request.
 	stdinWrite = 1 << 20
 )
@@ -140,17 +138,6 @@ func feed(ctx context.Context, client execd.Client, process string, stdin []byte
 func field(b []byte) (string, []byte) {
 	f, rest, _ := bytes.Cut(b, []byte{0})
 	return string(f), rest
-}
-
-func wholeLines(text []byte) (kept []byte, cut bool) {
-	if len(text) <= textCeiling {
-		return text, false
-	}
-	return text[:bytes.LastIndexByte(text[:textCeiling+1], '\n')+1], true
-}
-
-func withStatus(output string, parts ...string) string {
-	return endLine(output) + "[" + strings.Join(parts, "; ") + "]"
 }
 
 func plural(n uint64, one, many string) string {

@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 func TestRead_Program(t *testing.T) {
@@ -36,12 +37,12 @@ func TestRead_Program(t *testing.T) {
 
 func TestRead_Result(t *testing.T) {
 	line := strings.Repeat("x", 39) + "\n"
-	lone := "a" + strings.Repeat("é", textCeiling) // its cut falls inside an é
+	lone := "a" + strings.Repeat("é", bound.TextCeiling) // its cut falls inside an é
 	tests := []struct {
 		name string
 		args *pb.ReadArgs
 		// printed is what readText printed after the path; head cuts its text
-		// to textCeiling+1 bytes.
+		// to bound.TextCeiling+1 bytes.
 		printed     string
 		want        *pb.ReadResult
 		wantErrType string
@@ -89,22 +90,22 @@ func TestRead_Result(t *testing.T) {
 		{
 			name:    "success - lines past the ceiling are cut whole",
 			args:    &pb.ReadArgs{},
-			printed: "1000\x00" + strings.Repeat(line, 1000)[:textCeiling+1],
+			printed: "1000\x00" + strings.Repeat(line, 1000)[:bound.TextCeiling+1],
 			want: readResult(strings.Repeat(line, 819)+`[lines 1-819 of 1000; cut at 32 KiB; next: read(path: "/w/f", offset: 820)]`,
 				1, 819, 1000, true),
 		},
 		{
 			name:    "success - a line filling the ceiling comes back whole",
 			args:    &pb.ReadArgs{},
-			printed: "2\x00" + strings.Repeat("x", textCeiling) + "\n",
-			want: readResult(strings.Repeat("x", textCeiling)+"\n"+`[lines 1-1 of 2; cut at 32 KiB; next: read(path: "/w/f", offset: 2)]`,
+			printed: "2\x00" + strings.Repeat("x", bound.TextCeiling) + "\n",
+			want: readResult(strings.Repeat("x", bound.TextCeiling)+"\n"+`[lines 1-1 of 2; cut at 32 KiB; next: read(path: "/w/f", offset: 2)]`,
 				1, 1, 2, true),
 		},
 		{
 			name:    "success - a lone line past the ceiling is cut on a rune, and marked",
 			args:    &pb.ReadArgs{Offset: 2},
-			printed: "3\x00" + lone[:textCeiling+1],
-			want: readResult(lone[:textCeiling-1]+"\n"+`[lines 2-2 of 3; line 2 cut at 32 KiB; next: read(path: "/w/f", offset: 3)]`,
+			printed: "3\x00" + lone[:bound.TextCeiling+1],
+			want: readResult(lone[:bound.TextCeiling-1]+"\n"+`[lines 2-2 of 3; line 2 cut at 32 KiB; next: read(path: "/w/f", offset: 3)]`,
 				2, 2, 3, true),
 		},
 	}

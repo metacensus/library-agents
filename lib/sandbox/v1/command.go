@@ -17,6 +17,7 @@ import (
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 	execd "github.com/metacensus/library-agents/lib/execd/v1"
 )
 
@@ -24,10 +25,7 @@ const (
 	defaultWait = 30 * time.Second
 	replyMargin = 10 * time.Second
 	maxTimeout  = time.Hour
-	// headSize and tailSize bound what a result carries into history.
-	headSize = 8 << 10
-	tailSize = 24 << 10
-	maxLabel = 1 << 10
+	maxLabel    = 1 << 10
 
 	killGrace  = 5 * time.Second
 	maxCommand = 80
@@ -153,7 +151,7 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 		read, err = client.Read(ctx, &execdv1.ReadRequest{
 			Process: process,
 			Cursor:  c.cursor,
-			Max:     uint32(headSize - len(c.head)),
+			Max:     uint32(bound.HeadSize - len(c.head)),
 			Wait:    durationpb.New(time.Until(until)),
 		})
 		if err != nil {
@@ -164,7 +162,7 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 		}
 		if !full {
 			c.head = append(c.head, read.GetBytes()...)
-			full = len(c.head) == headSize
+			full = len(c.head) == bound.HeadSize
 		}
 		c.cursor = read.GetCursor()
 		if full {
@@ -181,8 +179,8 @@ func follow(ctx context.Context, client execd.Client, process string, start int6
 	c.state = read.GetState()
 	headEnd := start + int64(len(c.head))
 	c.since = max(c.since, headEnd)
-	if from := max(c.since, read.GetEnd()-tailSize); from < read.GetEnd() {
-		tail, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: tailSize})
+	if from := max(c.since, read.GetEnd()-bound.TailSize); from < read.GetEnd() {
+		tail, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: bound.TailSize})
 		if err != nil {
 			return nil, err
 		}
@@ -211,22 +209,7 @@ func (c *capture) cutEpilogue() (string, bool) {
 }
 
 func (c *capture) text(line string) string {
-	out := string(strip(c.head))
-	if c.elided > 0 {
-		out = endLine(out) + fmt.Sprintf("[%d bytes elided]\n", c.elided)
-	}
-	return strings.ToValidUTF8(endLine(out+string(strip(c.tail)))+line, "\uFFFD")
-}
-
-// Elide keeps text's head and tail as a command's result does, marking the
-// bytes between.
-func Elide(text string) string {
-	n := len(text) - textCeiling
-	if n <= 0 {
-		return text
-	}
-	c := &capture{head: []byte(text[:headSize]), tail: []byte(text[len(text)-tailSize:]), elided: int64(n)}
-	return c.text("")
+	return bound.Join(string(strip(c.head)), string(strip(c.tail)), c.elided, line)
 }
 
 // strip removes b's 7-bit ECMA-48 escapes, dropping one cut by b's end.
@@ -275,13 +258,6 @@ func sequence(b []byte, last byte) int {
 		i++
 	}
 	return i
-}
-
-func endLine(s string) string {
-	if s == "" || strings.HasSuffix(s, "\n") {
-		return s
-	}
-	return s + "\n"
 }
 
 func commit(input *pb.RunInput, state *execdv1.State, final string, found bool) (persisted, cwdPart string) {
@@ -439,8 +415,8 @@ func (o output) read(ctx context.Context, client execd.Client, process string, e
 		c.cutEpilogue()
 		return c, c.elided > 0, nil
 	}
-	from := max(0, end-tailSize)
-	window, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: tailSize})
+	from := max(0, end-bound.TailSize)
+	window, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: from, Max: bound.TailSize})
 	if err != nil {
 		return nil, false, err
 	}

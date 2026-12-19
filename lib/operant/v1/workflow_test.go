@@ -171,12 +171,15 @@ func TestOperant_Workflow(t *testing.T) {
 				Return(&sandboxv1.RunResult{Process: "p1"}, nil).Times(times)
 		}
 	}
-	// pagedGate fails make test once, its output in two pages of 20000 bytes.
+	// pagedGate fails make test once over two pages, 43293 bytes of output:
+	// Run's elided 5000 of its own, and Output's ends it.
+	runPage := strings.Repeat("a", 8<<10) + "\n[5000 bytes elided]\n" + strings.Repeat("b", 100) + "\n" + `[running for 30s; next: output(process: "p1")]`
+	outputPage := strings.Repeat("c", 30000) + "\n[exited 1 after 1m]"
 	pagedGate := func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
 		commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == "make test" })).
-			Return(&sandboxv1.RunResult{Process: "p1", Cursor: 4, Output: strings.Repeat("a", 20000), State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
+			Return(&sandboxv1.RunResult{Process: "p1", Cursor: 13292, Output: runPage, State: &execdv1.State{Status: execdv1.Status_STATUS_RUNNING}}, nil).Once()
 		commands.EXPECT().Output(mock.Anything, mock.Anything).
-			Return(&sandboxv1.OutputResult{Output: strings.Repeat("b", 20000), State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil).Once()
+			Return(&sandboxv1.OutputResult{Output: outputPage, Cursor: 43293, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil).Once()
 	}
 	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
 	type testCase struct {
@@ -188,7 +191,6 @@ func TestOperant_Workflow(t *testing.T) {
 		oldVersion  bool
 		beforeRelet bool
 		beforeLoss  bool
-		// beforeBound runs as a run started before gate-feedback-bounded.
 		beforeBound bool
 		// beforeOneShot runs as a run started before one-shot-completes.
 		beforeOneShot bool
@@ -220,8 +222,10 @@ func TestOperant_Workflow(t *testing.T) {
 		closed     string
 		grantAfter map[int]time.Duration // delays the answer to a lease request, counted from 1
 		// wantSaid holds what the i-th model call reads.
-		wantSaid   map[int][]string
-		wantResult *operantv1.Result
+		wantSaid map[int][]string
+		// wantFeedback is the whole of what the second model call reads last.
+		wantFeedback string
+		wantResult   *operantv1.Result
 		// wantLeaseRequests, when set, counts the first request and each renewal.
 		wantLeaseRequests int
 		// wantRelets counts the sandboxes leased after a release.
@@ -277,21 +281,22 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: finished("done"),
 		},
 		{
-			name:       "success - a gate's feedback keeps the head and tail of its output across every page",
-			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
-			toolsMock:  pagedGate,
-			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0, 0}},
-			wantSaid:   map[int][]string{1: {"Gate test failed:\n" + strings.Repeat("a", 8<<10) + "\n[7233 bytes elided]\n"}},
-			wantResult: finished("done"),
+			name:      "success - a gate's feedback keeps the head and tail of its output across every page",
+			replies:   []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			toolsMock: pagedGate,
+			gateExits: map[string][]int32{"make test": {0}, "make lint": {0, 0}},
+			// The first page's head, the 10525 bytes after it, and the last page's 24 KiB tail.
+			wantFeedback: "Gate test failed:\n" + strings.Repeat("a", 8<<10) + "\n[10525 bytes elided]\n" + strings.Repeat("c", 24575) + "\n[exited 1 after 1m]",
+			wantResult:   finished("done"),
 		},
 		{
-			name:        "success - a run started before gate-feedback-bounded feeds back every page whole",
-			replies:     []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
-			beforeBound: true,
-			toolsMock:   pagedGate,
-			gateExits:   map[string][]int32{"make test": {0}, "make lint": {0, 0}},
-			wantSaid:    map[int][]string{1: {"Gate test failed:\n" + strings.Repeat("a", 20000) + "\n" + strings.Repeat("b", 20000)}},
-			wantResult:  finished("done"),
+			name:         "success - a run started before gate-feedback-bounded feeds back every page whole",
+			replies:      []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			beforeBound:  true,
+			toolsMock:    pagedGate,
+			gateExits:    map[string][]int32{"make test": {0}, "make lint": {0, 0}},
+			wantFeedback: "Gate test failed:\n" + runPage + "\n" + outputPage,
+			wantResult:   finished("done"),
 		},
 		{
 			name:    "success - a gate past its deadline is stopped, and fails as feedback",
@@ -1309,6 +1314,16 @@ func TestOperant_Workflow(t *testing.T) {
 					if !strings.Contains(said(heard[i].GetContext()), w) {
 						t.Errorf("model call %d reads %q, want it to hold %q", i, said(heard[i].GetContext()), w)
 					}
+				}
+			}
+
+			if tt.wantFeedback != "" {
+				if len(heard) < 2 {
+					t.Fatal("model call 1 never made")
+				}
+				messages := heard[1].GetContext().GetMessages()
+				if got := messages[len(messages)-1].GetContent(); got != tt.wantFeedback {
+					t.Errorf("model call 1 reads %d bytes ending %q, want %d ending %q", len(got), got[max(0, len(got)-60):], len(tt.wantFeedback), tt.wantFeedback[len(tt.wantFeedback)-60:])
 				}
 			}
 

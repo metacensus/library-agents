@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/bound"
 )
 
 const searchLineCeiling = 512
@@ -47,7 +48,7 @@ type search struct{ *pb.SearchArgs }
 func (s search) args() []string {
 	args := []string{
 		s.GetPattern(), cmp.Or(s.GetGlob(), "*"), strconv.FormatUint(uint64(s.GetContext()), 10),
-		strconv.Itoa(textCeiling + 1), strconv.Itoa(searchLineCeiling), s.mode(),
+		strconv.Itoa(bound.TextCeiling + 1), strconv.Itoa(searchLineCeiling), s.mode(),
 	}
 	for _, dir := range pruned {
 		args = append(args, "--exclude-dir="+dir)
@@ -77,18 +78,18 @@ func (s search) result(abs string, out []byte) (*pb.SearchResult, error) {
 	}
 	counts, lines := field(out)
 	status := []string{fmt.Sprintf("%s in %s under %s", plural(matches, "match", "matches"), plural(files, "file", "files"), abs)}
-	kept, cut := wholeLines(lines)
+	kept, cut := bound.WholeLines(lines)
 	if cut {
 		var countsCut bool
-		kept, countsCut = wholeLines([]byte(counts))
-		status = append(status, fmt.Sprintf("counts per file in place of lines past %d KiB", textCeiling>>10))
+		kept, countsCut = bound.WholeLines([]byte(counts))
+		status = append(status, fmt.Sprintf("counts per file in place of lines past %d KiB", bound.TextCeiling>>10))
 		if countsCut {
-			status = append(status, fmt.Sprintf("cut at %d KiB", textCeiling>>10))
+			status = append(status, fmt.Sprintf("cut at %d KiB", bound.TextCeiling>>10))
 		}
 		status = append(status, s.narrower(counts, files))
 	}
 	return &pb.SearchResult{
-		Output:    withStatus(strings.ToValidUTF8(string(kept), ""), status...),
+		Output:    bound.WithStatus(strings.ToValidUTF8(string(kept), ""), status...),
 		Matches:   uint32(matches),
 		Files:     uint32(files),
 		Truncated: cut,

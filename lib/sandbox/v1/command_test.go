@@ -281,26 +281,6 @@ func TestCapture_Text(t *testing.T) {
 	}
 }
 
-func TestElide(t *testing.T) {
-	head, tail := strings.Repeat("h", headSize), strings.Repeat("t", tailSize)
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{name: "success - text within the ceiling comes back as is", in: head + tail, want: head + tail},
-		{name: "success - text past the ceiling keeps its head and tail, the bytes between marked", in: head + "middle" + tail,
-			want: head + "\n[6 bytes elided]\n" + tail + "\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := Elide(tt.in); got != tt.want {
-				t.Errorf("got %d bytes ending %q, want %d ending %q", len(got), got[max(0, len(got)-40):], len(tt.want), tt.want[len(tt.want)-40:])
-			}
-		})
-	}
-}
-
 func TestCommit(t *testing.T) {
 	tests := []struct {
 		name          string
