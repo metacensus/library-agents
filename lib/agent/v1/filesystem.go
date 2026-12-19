@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"slices"
 
 	"go.temporal.io/sdk/workflow"
@@ -26,7 +27,20 @@ var Filesystem = load(filesystemName, map[string]binding{
 var FilesystemRead = Toolset{
 	Name:     filesystemName,
 	ReadOnly: true,
-	Tools:    slices.DeleteFunc(slices.Clone(Filesystem.Tools), func(t Tool) bool { return t.Name == "write" || t.Name == "edit" }),
+	Tools:    pick(Filesystem, "read", "list", "search"),
+}
+
+// pick is the named tools of set, in the order named; a name set lacks panics.
+func pick(set Toolset, names ...string) []Tool {
+	tools := make([]Tool, 0, len(names))
+	for _, name := range names {
+		i := slices.IndexFunc(set.Tools, func(t Tool) bool { return t.Name == name })
+		if i < 0 {
+			panic(fmt.Sprintf("toolset %s: no tool %s", set.Name, name))
+		}
+		tools = append(tools, set.Tools[i])
+	}
+	return tools
 }
 
 const filesystemName = "filesystem"

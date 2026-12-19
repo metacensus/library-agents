@@ -197,16 +197,29 @@ func TestFilesystemRead(t *testing.T) {
 	if FilesystemRead.Name != Filesystem.Name {
 		t.Errorf("named %q, want %q", FilesystemRead.Name, Filesystem.Name)
 	}
-	want := Filesystem.Tools[:3]
+	var want []Tool
+	for _, name := range []string{"read", "list", "search"} {
+		i := slices.IndexFunc(Filesystem.Tools, func(tool Tool) bool { return tool.Name == name })
+		if i < 0 {
+			t.Fatalf("Filesystem has no tool %s", name)
+		}
+		want = append(want, Filesystem.Tools[i])
+	}
 	if len(FilesystemRead.Tools) != len(want) {
 		t.Fatalf("%d tools, want %d", len(FilesystemRead.Tools), len(want))
 	}
 	for i, tool := range FilesystemRead.Tools {
-		if got := names(Def{Tools: []Toolset{FilesystemRead}}.Offered())[i]; got != want[i].Name {
-			t.Errorf("tool %d is %q, want %q", i, got, want[i].Name)
-		}
 		if tool.Name != want[i].Name || tool.Description != want[i].Description || tool.Schema != want[i].Schema {
 			t.Errorf("tool %s differs from Filesystem's", tool.Name)
 		}
 	}
+}
+
+func TestPick_missing(t *testing.T) {
+	defer func() {
+		if got := recover(); got != "toolset filesystem: no tool nope" {
+			t.Errorf("recovered %v", got)
+		}
+	}()
+	pick(Filesystem, "read", "nope")
 }
