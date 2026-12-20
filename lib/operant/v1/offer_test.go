@@ -1,0 +1,250 @@
+package operant
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
+)
+
+// workerOperant is the Operant the fake Worker stands in for.
+func workerOperant() testOperant {
+	op := definition()
+	op.Name = "Worker"
+	return op
+}
+
+// offerWorker offers workerOperant, the Agent filling scope over prefill.
+func offerWorker(prefill func(proto.Message, *agentv1.Task) *agentv1.Task) []agent.Toolset {
+	return []agent.Toolset{agent.Command, agent.Filesystem, Offered(Offer(workerOperant(), prefill, "scope"))}
+}
+
+// toolOutputs is each tool output a Resume's context holds, in order.
+func toolOutputs(r *operantv1.Resume) []*agentv1.ToolOutput {
+	var outs []*agentv1.ToolOutput
+	for _, m := range r.GetAgent().GetContext().GetMessages() {
+		outs = append(outs, m.GetToolOutputs()...)
+	}
+	return outs
+}
+
+func TestOffer(t *testing.T) {
+	reviewWorker := Operant[*operantv1.Standing, *agentv1.Instructions]{Name: "ReviewWorker"}
+	keep := func(_ proto.Message, fill *operantv1.Standing) *operantv1.Standing { return fill }
+	tool := Offer(reviewWorker, keep, "reviewer", "held", "reasons", "finding")
+	if tool.Name != "start_review_worker" {
+		t.Errorf("named %q, want start_review_worker", tool.Name)
+	}
+	if want := "Starts a ReviewWorker sub-Operant: you fill its Charter's reviewer, held, reasons, finding, and the rest is set for you. Its Result arrives as input."; tool.Description != want {
+		t.Errorf("description %q, want %q", tool.Description, want)
+	}
+	want := `{"additionalProperties":false,"properties":{` +
+		`"finding":{"additionalProperties":false,"properties":{"id":{"type":"string"},"text":{"type":"string"},"where":{"type":"string"}},"type":"object"},` +
+		`"held":{"type":"integer"},"reasons":{"items":{"type":"string"},"type":"array"},"reviewer":{"type":"string"}},` +
+		`"required":["reviewer","held","reasons","finding"],"type":"object"}`
+	if tool.Schema != want {
+		t.Errorf("schema\n%s, want\n%s", tool.Schema, want)
+	}
+	if got := Offer(reviewWorker, keep).Schema; got != `{"additionalProperties":false,"properties":{},"required":[],"type":"object"}` {
+		t.Errorf("an empty fill's schema %s, want an object with no properties", got)
+	}
+}
+
+func TestOffer_Decode(t *testing.T) {
+	tool := Offer(Operant[*operantv1.Standing, *agentv1.Instructions]{Name: "ReviewWorker"}, Fixed(&operantv1.Standing{}), "reviewer", "reasons")
+	tests := []struct {
+		name  string
+		input string
+		want  *operantv1.Standing
+		err   string
+	}{
+		{name: "error - a field outside agentFills", input: `{"reviewer": "a", "reasons": [], "declined": true}`, err: "declined is not yours to fill"},
+		{name: "error - a field C lacks", input: `{"reviewer": "a", "reasons": [], "whom": "b"}`, err: "whom is not yours to fill"},
+		{name: "error - a fill left out", input: `{"reviewer": "a"}`, err: "needs reasons"},
+		{name: "success - the fills alone", input: `{"reviewer": "a", "reasons": ["b"]}`, want: &operantv1.Standing{Reviewer: "a", Reasons: []string{"b"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tool.Decode(tt.input)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("Decode errs %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if _, ok := got.(*operantv1.Standing); !ok || err != nil || !proto.Equal(got, tt.want) {
+				t.Errorf("Decode %v (%T), %v, want the Standing %v", got, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestOffer_Panics(t *testing.T) {
+	op := Operant[*agentv1.Task, *agentv1.Instructions]{Name: "Worker"}
+	tests := []struct {
+		name  string
+		offer func()
+	}{
+		{name: "error - a nil prefill", offer: func() { Offer(op, nil, "scope") }},
+		{name: "error - an unknown field", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "goal") }},
+		{name: "error - a nested field", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope.text") }},
+		{name: "error - a field given twice", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope", "scope") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("want a panic")
+				}
+			}()
+			tt.offer()
+		})
+	}
+}
+
+// The delegator's Charter is a list of findings; the Agent names one by its id.
+func TestOffer_FillSelectsByTheAgentsKey(t *testing.T) {
+	o := offer[*operantv1.Finding, *agentv1.Instructions]{
+		name: "Fixer",
+		prefill: func(delegator proto.Message, fill *operantv1.Finding) *operantv1.Finding {
+			for _, f := range delegator.(*operantv1.Review).GetFindings() {
+				if f.GetId() == fill.GetId() {
+					return f
+				}
+			}
+			return nil
+		},
+		fills: []protoreflect.FieldDescriptor{(&operantv1.Finding{}).ProtoReflect().Descriptor().Fields().ByName("id")},
+	}
+	review := &operantv1.Review{Findings: []*operantv1.Finding{{Id: "a-1", Text: "first"}, {Id: "a-2", Where: "x.go:3", Text: "second"}}}
+	got := o.fill(review, &operantv1.Finding{Id: "a-2"})
+	if want := (&operantv1.Finding{Id: "a-2", Where: "x.go:3", Text: "second"}); !proto.Equal(got, want) {
+		t.Errorf("filled %v, want %v", got, want)
+	}
+	if got := o.fill(review, &operantv1.Finding{Id: "b-1"}); !proto.Equal(got, &operantv1.Finding{Id: "b-1"}) {
+		t.Errorf("a nil pre-fill filled %v, want the Agent's id alone", got)
+	}
+	if review.GetFindings()[1].GetId() != "a-2" {
+		t.Errorf("the delegator's Charter changed: %v", review)
+	}
+}
+
+func TestOffer_Call(t *testing.T) {
+	prefilled := Fixed(&agentv1.Task{Scope: "pre", FinishConditions: "pre-done"})
+	start := func(id, input string) *agentv1.ToolCall { return call(id, "start_worker", input) }
+	tests := []struct {
+		name    string
+		prefill func(proto.Message, *agentv1.Task) *agentv1.Task
+		calls   []*agentv1.ToolCall
+		// want is each call's output: an error's text or a success's ID.
+		want     []string
+		children []*agentv1.Task
+	}{
+		{
+			name:  "error - a field outside agentFills starts nothing",
+			calls: []*agentv1.ToolCall{start("s1", `{"scope": "mine", "finish_conditions": "mine"}`)},
+			want:  []string{"error: start_worker: finish_conditions is not yours to fill"},
+		},
+		{
+			name:     "success - the Agent's fields over the pre-fill's",
+			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`)},
+			want:     []string{"Test-1/Worker-1"},
+			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "pre-done"}},
+		},
+		{
+			name:     "success - an Agent's empty field over one the pre-fill set",
+			calls:    []*agentv1.ToolCall{start("s1", `{"scope": ""}`)},
+			want:     []string{"Test-1/Worker-1"},
+			children: []*agentv1.Task{{FinishConditions: "pre-done"}},
+		},
+		{
+			name: "success - the pre-fill reads the delegator's Charter and a copy of the fill",
+			prefill: func(delegator proto.Message, fill *agentv1.Task) *agentv1.Task {
+				fill.Scope = "changed"
+				return &agentv1.Task{FinishConditions: delegator.(*agentv1.Task).GetScope()}
+			},
+			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`)},
+			want:     []string{"Test-1/Worker-1"},
+			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "fix #7"}},
+		},
+		{
+			name:     "error - a second call on the Charter of a live sub",
+			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`), start("s2", `{"scope": "mine"}`)},
+			want:     []string{"Test-1/Worker-1", "error: Test-1/Worker-1 is started on this Charter and not closed"},
+			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "pre-done"}},
+		},
+		{
+			name:     "success - each key is the ordinal among subs of the name",
+			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "one"}`), start("s2", `{"scope": "two"}`)},
+			want:     []string{"Test-1/Worker-1", "Test-1/Worker-2"},
+			children: []*agentv1.Task{{Scope: "one", FinishConditions: "pre-done"}, {Scope: "two", FinishConditions: "pre-done"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prefill := tt.prefill
+			if prefill == nil {
+				prefill = prefilled
+			}
+			got := subsCase{
+				tools:   offerWorker(prefill),
+				replies: []*agentv1.CallModelOutput{reply("", tt.calls...), quitReply("started")},
+			}.run(t)
+			if got.resume == nil {
+				t.Fatalf("want continue-as-new, got %v", got.err)
+			}
+			var outs []string
+			for _, out := range toolOutputs(got.resume)[:len(tt.calls)] {
+				text, _, _ := strings.Cut(out.GetOutput(), "\n")
+				if out.GetError() {
+					text = "error: " + text
+				} else if id, ok := strings.CutPrefix(text, `{"id":"`); ok {
+					text = strings.TrimSuffix(id, `"}`)
+				}
+				outs = append(outs, text)
+			}
+			if !slices.Equal(outs, tt.want) {
+				t.Errorf("outputs %q, want %q", outs, tt.want)
+			}
+			if len(got.children) != len(tt.children) {
+				t.Fatalf("started %d children, want %d", len(got.children), len(tt.children))
+			}
+			for i, child := range got.children {
+				subs := subsHeld(t, got.resume)
+				if !proto.Equal(child.args[0].(*agentv1.Task), tt.children[i]) {
+					t.Errorf("child %d's Charter %v, want %v", i+1, child.args[0], tt.children[i])
+				}
+				sub := subs[child.options.WorkflowID]
+				held := &agentv1.Task{}
+				if err := sub.GetCharter().UnmarshalTo(held); err != nil || !sub.GetOffered() || !proto.Equal(held, tt.children[i]) {
+					t.Errorf("Subs[%s] %v, want offered over %v", child.options.WorkflowID, sub, tt.children[i])
+				}
+			}
+			// The sandbox type serves command and filesystem; operants runs here.
+			if !slices.EqualFunc(got.toolsets, [][]string{{"command", "filesystem"}}, slices.Equal) {
+				t.Errorf("requests named %q, want command and filesystem", got.toolsets)
+			}
+		})
+	}
+}
+
+func TestOffer_RefusedOutsideAnOperant(t *testing.T) {
+	tool := Offer(workerOperant(), Fixed(&agentv1.Task{}), "scope")
+	_, _, err := runFan(t, func(ctx workflow.Context) (bool, error) {
+		_, err := tool.Call(Delegator(ctx), nil, &agentv1.Task{})
+		return true, err
+	})
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || app.Type() != NotDelegatorType {
+		t.Errorf("want %s, got %v", NotDelegatorType, err)
+	}
+}

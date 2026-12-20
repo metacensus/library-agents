@@ -71,6 +71,8 @@ type scope struct {
 	subs  map[string]*operantv1.Sub
 	// plain is a plain workflow's scope, which drops a closed sub and has no lifetime cap.
 	plain bool
+	// charter is an Operant's Charter, which an offered sub's pre-fill reads.
+	charter proto.Message
 	// results is an Operant's signal channel, drained wherever it decides;
 	// a plain workflow's goroutine drains its own.
 	results workflow.ReceiveChannel

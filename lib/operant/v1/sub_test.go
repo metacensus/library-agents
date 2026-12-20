@@ -24,6 +24,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
@@ -257,6 +258,8 @@ type subsCase struct {
 	messageAt  time.Duration
 	cancelAt   time.Duration
 	beforeSubs bool
+	// tools, where set, is the definition's toolsets.
+	tools []agent.Toolset
 }
 
 type subsRun struct {
@@ -265,6 +268,9 @@ type subsRun struct {
 	log     []string
 	resume  *operantv1.Resume
 	status  *operantv1.Status
+	// children are the subs started, and toolsets what each sandbox request named.
+	children []started
+	toolsets [][]string
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -283,6 +289,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.check != nil {
 		op.Conclude = []testStage{{Gates: []testGate{Check("start", func(ctx workflow.Context, _ *testRound) error { return c.check(ctx) })}}}
 	}
+	if c.tools != nil {
+		op.Agent.Tools = c.tools
+	}
 	Register(env, op)
 	fakeWorker(env)
 	if c.beforeSubs {
@@ -291,8 +300,10 @@ func (c subsCase) run(t *testing.T) subsRun {
 	for _, r := range c.replies {
 		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Return(r, nil).Once()
 	}
+	var out subsRun
 	requests := 0
-	signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(any) error {
+	signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
+		out.toolsets = append(out.toolsets, arg.(*sandboxv1.RequestInput).GetToolsets())
 		requests++
 		env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: fmt.Sprintf("sb-%d", requests)})
 		return nil
@@ -307,7 +318,6 @@ func (c subsCase) run(t *testing.T) subsRun {
 		}).Maybe()
 		signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseReleaseSignalName, func(any) error { return nil }).Maybe()
 	}
-	var out subsRun
 	signals.on(env, delegatorID, ResultSignalName, func(arg any) error {
 		out.reports = append(out.reports, arg.(*operantv1.OperantResult))
 		return nil
@@ -326,7 +336,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	env.ExecuteWorkflow("Test", args...)
 	signals.Wait()
-	out.err, out.log = env.GetWorkflowError(), signals.log
+	out.err, out.log, out.children = env.GetWorkflowError(), signals.log, signals.children
 	var can *workflow.ContinueAsNewError
 	if errors.As(out.err, &can) {
 		var raw converter.RawValue

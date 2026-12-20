@@ -65,7 +65,7 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 }
 
 // toolsetNames is every toolset the Agent and its reviewers offer, once
-// each, the Agent's first: the sandbox serves them all.
+// each, the Agent's first, but those InWorkflow: the sandbox serves them all.
 func (op Operant[C, O]) toolsetNames() []string {
 	names := make([]string, 0, len(op.Agent.Tools))
 	defs := []agent.Def{op.Agent}
@@ -74,7 +74,7 @@ func (op Operant[C, O]) toolsetNames() []string {
 	}
 	for _, def := range defs {
 		for _, set := range def.Tools {
-			if !slices.Contains(names, set.Name) {
+			if !set.InWorkflow && !slices.Contains(names, set.Name) {
 				names = append(names, set.Name)
 			}
 		}

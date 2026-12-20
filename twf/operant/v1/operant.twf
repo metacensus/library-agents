@@ -80,7 +80,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			# pseudo-twf: workflow.MutableSideEffect. Every Request of a run shares the id "toolsets", compared
 			# as lists, so a marker is recorded at the first and at each whose names changed since the last.
 			# A worker without the change fails to replay one, which shifts the id of the Request after it.
-			# The Agent's toolsets and its reviewers'.
+			# The Agent's toolsets and its reviewers', but those InWorkflow.
 			toolsets = workflow.sideEffect(definition.toolsetNames)
 		# ReadWrite when the definition holds a reviewer.
 		signal sandbox.SandboxOrchestrator.Request(workflow.id, definition.kind, definition.agent.sandbox, toolsets)
