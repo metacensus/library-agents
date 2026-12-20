@@ -68,6 +68,7 @@ func TestOperant_Record(t *testing.T) {
 		asked   bool // a resumed run holding no lease, so it leases sb-1 anew
 		renamed bool // the definition's toolset changes after the first Request
 		oneShot bool // the definition is one-shot, and the run completes
+		staged  bool // the definition is staged()
 		turns   []*agentv1.CallModelOutput
 		message string // sent once the first Result stands, or the run sleeps on a lost lease
 		lost    bool   // sb-1 is closed while the first run command runs
@@ -90,6 +91,12 @@ func TestOperant_Record(t *testing.T) {
 			name:  "gate-failing-then-passing",
 			turns: []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
 			want:  func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:   "stages-failing-then-passing",
+			staged: true,
+			turns:  []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			want:   func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
 			// make test fails over two pages, past the text ceiling.
@@ -253,7 +260,7 @@ func TestOperant_Record(t *testing.T) {
 		case scenario == "gate-failing-paged" && command == "make test" && first:
 			page := strings.Repeat("a", 8<<10) + "\n[5000 bytes elided]\n" + strings.Repeat("b", 100) + "\n" + `[running for 30s; next: output(process: "p1")]`
 			return &sandboxv1.RunResult{Process: "p1", Output: page, Cursor: 13292, Truncated: true, State: running}, nil
-		case scenario == "gate-failing-then-passing" && command == "make test" && first:
+		case (scenario == "gate-failing-then-passing" || scenario == "stages-failing-then-passing") && command == "make test" && first:
 			return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1}}, nil
 		}
 		return &sandboxv1.RunResult{Process: "p1", Output: command, State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
@@ -286,6 +293,9 @@ func TestOperant_Record(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			op := recorded(tt.oneShot)
+			if tt.staged {
+				op = staged()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}

@@ -34,14 +34,17 @@ type Operant[C, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
-	Gates   []Gate[C]
-	// After runs once the gates pass, with the sandbox the Agent worked in, and
-	// reads the Result the stop gave, which it does not edit; nil skips it. A
+	// Conclude is the stages a finish must pass, in order. Empty, a finish
+	// stands at once. quit skips it.
+	Conclude []Stage[C, O]
+	// After runs once every stage has passed, before the Result is set, with
+	// the sandbox the Agent worked in, and reads that Result, which it does
+	// not edit; its Output is the passing Round's. nil skips it. A
 	// non-retryable ApplicationError from it, one from an activity it calls
-	// included, is feedback to the Agent, as a gate's failure is; any other
-	// error fails the Operant. Where OneShot holds it runs on a quit too, its
-	// refusal ignored, and on a quit for a lost sandbox, with Result.Quit set
-	// and the handle's sandbox id empty, where handle.Get fails.
+	// included, is a finding, as a gate's is; any other error fails the
+	// Operant. Where OneShot holds it runs on a quit too, its refusal ignored,
+	// and on a quit for a lost sandbox, with Result.Quit set and the handle's
+	// sandbox id empty, where handle.Get fails.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result (spec/operant/v1/operant.md).
@@ -68,9 +71,10 @@ type LeaseDenied struct {
 }
 
 // Register panics, as RegisterWorkflow does, on a definition its workflow
-// cannot run: one Validate refuses, a gate that does not parse, a template
-// naming a field C lacks, or, where MODEL_PROVIDERS lists the providers this
-// worker serves, a provider it leaves out.
+// cannot run: one Validate refuses, a Stage with no Gate, a gate name used
+// twice, a template that does not parse or names a field C lacks, or, where
+// MODEL_PROVIDERS lists the providers this worker serves, a provider it
+// leaves out.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
@@ -94,9 +98,19 @@ func (op Operant[C, O]) validate() error {
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {
 		return fmt.Errorf("charter template: %w", err)
 	}
-	for _, g := range op.Gates {
-		if _, err := g.render(filled); err != nil {
-			return err
+	names := map[string]bool{}
+	for i, stage := range op.Conclude {
+		if len(stage.Gates) == 0 {
+			return fmt.Errorf("stage %d has no gate", i+1)
+		}
+		for _, g := range stage.Gates {
+			if names[g.name] {
+				return fmt.Errorf("gate %s is named twice", g.name)
+			}
+			names[g.name] = true
+			if _, err := g.render(filled); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

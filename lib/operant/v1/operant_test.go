@@ -45,7 +45,9 @@ func stateOperant(charter string) func(worker.WorkflowRegistry) {
 		def.Prompt.Charter = charter
 		Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
 			Name: "Test", Agent: def,
-			Gates: []Gate[*agentv1.State]{Command[*agentv1.State]("tool", "echo {{(index .Tools.Tools 0).Name}}")},
+			Conclude: []Stage[*agentv1.State, *agentv1.Instructions]{{Gates: []Gate[*agentv1.State, *agentv1.Instructions]{
+				Command[*agentv1.State, *agentv1.Instructions]("tool", "echo {{(index .Tools.Tools 0).Name}}"),
+			}}},
 		})
 	}
 }
@@ -73,8 +75,18 @@ func TestRegister(t *testing.T) {
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
 		{
 			name:      "error - a gate that does not parse",
-			edit:      func(op *testOperant) { op.Gates = append(op.Gates, Command[*agentv1.Task]("vet", "go vet {{.Scope")) },
+			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Scope")),
 			wantPanic: "gate vet",
+		},
+		{
+			name:      "error - a stage with no gate",
+			edit:      func(op *testOperant) { op.Conclude = append(op.Conclude, testStage{}) },
+			wantPanic: "stage 2 has no gate",
+		},
+		{
+			name:      "error - a gate name used twice, in another stage",
+			edit:      gated(Check("test", func(workflow.Context, *testRound) error { return nil })),
+			wantPanic: "gate test is named twice",
 		},
 		{
 			name:      "error - a Charter template naming a field the Charter lacks",
@@ -87,10 +99,8 @@ func TestRegister(t *testing.T) {
 			wantPanic: "charter template: ",
 		},
 		{
-			name: "error - a gate naming a field the Charter lacks",
-			edit: func(op *testOperant) {
-				op.Gates = append(op.Gates, Command[*agentv1.Task]("vet", "go vet {{.Package}}"))
-			},
+			name:      "error - a gate naming a field the Charter lacks",
+			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Package}}")),
 			wantPanic: "gate vet",
 		},
 	}

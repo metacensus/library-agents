@@ -334,6 +334,61 @@ func (x *Result) GetArtifacts() []string {
 	return nil
 }
 
+// Concluding is what a conclusion keeps between attempts.
+type Concluding struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// attempt counts the attempts since the Result was last set.
+	Attempt uint32 `protobuf:"varint,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// conclusions counts the Operant's conclusions over its life.
+	Conclusions   uint32 `protobuf:"varint,2,opt,name=conclusions,proto3" json:"conclusions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Concluding) Reset() {
+	*x = Concluding{}
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Concluding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Concluding) ProtoMessage() {}
+
+func (x *Concluding) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Concluding.ProtoReflect.Descriptor instead.
+func (*Concluding) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Concluding) GetAttempt() uint32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *Concluding) GetConclusions() uint32 {
+	if x != nil {
+		return x.Conclusions
+	}
+	return 0
+}
+
 // Resume is set only by continue_as_new.
 type Resume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -350,7 +405,8 @@ type Resume struct {
 	// held is set while a failed relet's entries wait for the next Message.
 	Held bool `protobuf:"varint,6,opt,name=held,proto3" json:"held,omitempty"`
 	// one_shot is the definition's OneShot, recorded at the first run's start.
-	OneShot bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	OneShot    bool        `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	Concluding *Concluding `protobuf:"bytes,10,opt,name=concluding,proto3" json:"concluding,omitempty"`
 	// entries is the inbox.
 	Entries []*Entry `protobuf:"bytes,12,rep,name=entries,proto3" json:"entries,omitempty"`
 	// phase is Working or Asleep: no run continues as new while Concluding.
@@ -363,7 +419,7 @@ type Resume struct {
 
 func (x *Resume) Reset() {
 	*x = Resume{}
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -375,7 +431,7 @@ func (x *Resume) String() string {
 func (*Resume) ProtoMessage() {}
 
 func (x *Resume) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -388,7 +444,7 @@ func (x *Resume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resume.ProtoReflect.Descriptor instead.
 func (*Resume) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Resume) GetAgent() *v1.State {
@@ -434,6 +490,13 @@ func (x *Resume) GetOneShot() bool {
 	return false
 }
 
+func (x *Resume) GetConcluding() *Concluding {
+	if x != nil {
+		return x.Concluding
+	}
+	return nil
+}
+
 func (x *Resume) GetEntries() []*Entry {
 	if x != nil {
 		return x.Entries
@@ -466,14 +529,22 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x06output\x18\x01 \x01(\v2\x14.google.protobuf.AnyR\x06output\x12\x19\n" +
 	"\bleft_out\x18\x02 \x03(\tR\aleftOut\x12\x12\n" +
 	"\x04quit\x18\x03 \x01(\tR\x04quit\x12\x1c\n" +
-	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"\xb2\x02\n" +
+	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"H\n" +
+	"\n" +
+	"Concluding\x12\x18\n" +
+	"\aattempt\x18\x01 \x01(\rR\aattempt\x12 \n" +
+	"\vconclusions\x18\x02 \x01(\rR\vconclusions\"\xea\x02\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
 	"\x05lease\x18\x03 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\x12*\n" +
 	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x12\n" +
 	"\x04held\x18\x06 \x01(\bR\x04held\x12\x19\n" +
-	"\bone_shot\x18\a \x01(\bR\aoneShot\x12+\n" +
+	"\bone_shot\x18\a \x01(\bR\aoneShot\x126\n" +
+	"\n" +
+	"concluding\x18\n" +
+	" \x01(\v2\x16.operant.v1.ConcludingR\n" +
+	"concluding\x12+\n" +
 	"\aentries\x18\f \x03(\v2\x11.operant.v1.EntryR\aentries\x12'\n" +
 	"\x05phase\x18\r \x01(\x0e2\x11.operant.v1.PhaseR\x05phaseJ\x04\b\x05\x10\x06R\arunning*\xa0\x01\n" +
 	"\x04Kind\x12\x14\n" +
@@ -508,32 +579,34 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 }
 
 var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_operant_v1_operant_proto_goTypes = []any{
 	(Kind)(0),            // 0: operant.v1.Kind
 	(Phase)(0),           // 1: operant.v1.Phase
 	(*MessageInput)(nil), // 2: operant.v1.MessageInput
 	(*Entry)(nil),        // 3: operant.v1.Entry
 	(*Result)(nil),       // 4: operant.v1.Result
-	(*Resume)(nil),       // 5: operant.v1.Resume
-	(*anypb.Any)(nil),    // 6: google.protobuf.Any
-	(*v1.State)(nil),     // 7: agent.v1.State
-	(*v11.Lease)(nil),    // 8: sandbox.v1.Lease
+	(*Concluding)(nil),   // 5: operant.v1.Concluding
+	(*Resume)(nil),       // 6: operant.v1.Resume
+	(*anypb.Any)(nil),    // 7: google.protobuf.Any
+	(*v1.State)(nil),     // 8: agent.v1.State
+	(*v11.Lease)(nil),    // 9: sandbox.v1.Lease
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
 	0, // 0: operant.v1.Entry.kind:type_name -> operant.v1.Kind
-	6, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
-	6, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
-	7, // 3: operant.v1.Resume.agent:type_name -> agent.v1.State
-	8, // 4: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	7, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
+	7, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
+	8, // 3: operant.v1.Resume.agent:type_name -> agent.v1.State
+	9, // 4: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
 	4, // 5: operant.v1.Resume.result:type_name -> operant.v1.Result
-	3, // 6: operant.v1.Resume.entries:type_name -> operant.v1.Entry
-	1, // 7: operant.v1.Resume.phase:type_name -> operant.v1.Phase
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	5, // 6: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
+	3, // 7: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1, // 8: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }
@@ -547,7 +620,7 @@ func file_operant_v1_operant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_operant_v1_operant_proto_rawDesc), len(file_operant_v1_operant_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
