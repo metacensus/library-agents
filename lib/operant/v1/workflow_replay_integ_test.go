@@ -379,7 +379,14 @@ func TestOperant_Record(t *testing.T) {
 				}
 				args = append(args, converter.NewRawValue(resume))
 			}
-			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: tt.name, TaskQueue: "operant"}, op.Name, args...)
+			// The replayer runs every history as ReplayId, and a reviewer's
+			// workflow id is its operant's with a suffix, so a reviewed run is
+			// recorded under that id.
+			id := tt.name
+			if tt.reviewed {
+				id = "ReplayId"
+			}
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -421,7 +428,7 @@ func TestOperant_Record(t *testing.T) {
 			if tt.reviewed {
 				// The swap to read, then the reviewer's own read lease.
 				grantTo(run, 2, sandboxID, sandboxv1.Mode_MODE_READ)
-				grantTo(child(t, c, tt.name+"/review/reader/1"), 1, sandboxID, sandboxv1.Mode_MODE_READ)
+				grantTo(child(t, c, id+"/review/reader/1"), 1, sandboxID, sandboxv1.Mode_MODE_READ)
 			}
 			if tt.deniedRelets > 0 {
 				cancelled(t, c, run)
