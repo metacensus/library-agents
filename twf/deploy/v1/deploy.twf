@@ -12,6 +12,7 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 # It refuses to start on an Operant whose provider MODEL_PROVIDERS leaves out.
 worker operant:
 	workflow operant.Operant
+	workflow operant.Review
 	activity agent.CallModel
 
 # Sandbox provider, serving the sandbox types its configuration lists.
