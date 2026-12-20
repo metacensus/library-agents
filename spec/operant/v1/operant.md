@@ -313,7 +313,7 @@ One finding's life:
 | declines | holds it, not `Judge` | feedback, marked held |
 | declines a held finding | not asked | disagreement: `LeftOut`, settled, `disagree` |
 
-So a finding ends within two declines. A disagreement leaves the gate and the conclusion goes on: no gate vetoes alone, and a conclusion waits on no one. Settled findings reset when the Result is set, as do the attempt count and `LeftOut`.
+So a finding ends within two declines. A disagreement leaves the gate and the conclusion goes on: no gate vetoes alone, and a conclusion waits on no one. Settled findings reset when the Result is set, as do the attempt count, `LeftOut` and each reviewer's next finding number.
 
 ## Skill tool
 

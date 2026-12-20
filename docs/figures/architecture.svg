@@ -35,7 +35,7 @@ text{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
 <text x="1004" y="24" text-anchor="middle" class="h">Images</text>
 <rect x="120" y="40" width="168" height="48" rx="4" class="app"/>
 <text x="204" y="61" text-anchor="middle" class="t">its Operants</text>
-<text x="204" y="76" text-anchor="middle" class="s">Prepare · Gates</text>
+<text x="204" y="76" text-anchor="middle" class="s">Prepare · Conclude</text>
 <rect x="320" y="40" width="168" height="48" rx="4" class="app"/>
 <text x="404" y="61" text-anchor="middle" class="t">its agent.Def</text>
 <text x="404" y="76" text-anchor="middle" class="s">model · prompt · toolsets</text>
@@ -80,7 +80,7 @@ text{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}
 <text x="0" y="236" text-anchor="start" class="rl">core</text>
 <rect x="120" y="144" width="168" height="48" rx="4" class="lib"/>
 <text x="204" y="165" text-anchor="middle" class="t">operant.Operant</text>
-<text x="204" y="180" text-anchor="middle" class="s">Agent · Prepare · Gates</text>
+<text x="204" y="180" text-anchor="middle" class="s">Agent · Prepare · Conclude</text>
 <polyline points="208,192 208,208" class="ln" marker-end="url(#ah)"/>
 <rect x="120" y="208" width="168" height="48" rx="4" class="lib"/>
 <text x="204" y="229" text-anchor="middle" class="t">Operant workflow</text>
