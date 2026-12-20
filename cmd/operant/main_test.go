@@ -194,7 +194,7 @@ func treeClient(t *testing.T, runs map[string]fakeRun) *mocks.Client {
 		st := cmp.Or(r.closed, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING)
 		c.On("DescribeWorkflow", mock.Anything, id, "").Return(&client.WorkflowExecutionDescription{
 			WorkflowExecutionMetadata: client.WorkflowExecutionMetadata{Status: st},
-		}, nil).Once()
+		}, nil)
 		if r.status == nil {
 			c.On("QueryWorkflow", mock.Anything, id, "", "GetStatus").Return(nil, serviceerror.NewQueryFailed("unknown queryType GetStatus")).Once()
 			continue
@@ -253,6 +253,15 @@ func TestTree(t *testing.T) {
 			want: "lead             working  waiting  none\n  lead/Worker-1  failed   -        failed\n",
 		},
 		{
+			name: "success - an ended sub without the query still shows what its delegator recorded",
+			args: []string{"tree", "lead"},
+			runs: map[string]fakeRun{
+				"lead":          {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Subs: subsOf(map[string]string{"lead/Worker-1": "lease denied"})}},
+				"lead/Worker-1": {closed: enumspb.WORKFLOW_EXECUTION_STATUS_FAILED},
+			},
+			want: "lead             working  -  none\n  lead/Worker-1  failed   -  failed\n",
+		},
+		{
 			name: "success - a run without the query prints ? and the command goes on",
 			args: []string{"tree", "lead"},
 			runs: map[string]fakeRun{
@@ -297,7 +306,7 @@ func TestTree(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := treeClient(t, tt.runs)
 			if tt.wantErr != "" {
-				c.On("DescribeWorkflow", mock.Anything, "lead", "").Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+				c.On("DescribeWorkflow", mock.Anything, "lead", "").Return(nil, serviceerror.NewNotFound("workflow not found"))
 			}
 			var out strings.Builder
 			err := run(context.Background(), c, "alice", tt.args, &out)

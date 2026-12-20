@@ -1,8 +1,8 @@
 // Command operant starts an Operant from a Charter file, messages it, reads
-// its Result, prints the tree of it and its sub-Operants, and closes it. A
-// person answers an escalation shown in the tree with send. The Charter goes as the file's JSON, which the Operant's
-// workflow decodes strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE,
-// by default localhost:7233 and namespace default.
+// its Result, prints the tree of it and its sub-Operants, and closes it. The
+// Charter goes as the file's JSON, which the Operant's workflow decodes
+// strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE, by default
+// localhost:7233 and namespace default.
 package main
 
 import (
@@ -149,10 +149,10 @@ type node struct {
 // tree prints the Operant and, by recursion over GetStatus, every sub-Operant
 // it started, closed ones included.
 func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.Writer) error {
-	root, err := read(ctx, c, id, "", true)
-	if err != nil {
+	if _, err := c.DescribeWorkflow(ctx, id, ""); err != nil {
 		return noRunning(id, err)
 	}
+	root := read(ctx, c, id, "")
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -179,22 +179,23 @@ func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.W
 }
 
 // read builds the node of one Operant. failed is why its delegator records
-// that it ended without a Result. Only the root's lookup may fail the command.
-func read(ctx context.Context, c client.Client, id, failed string, root bool) (*node, error) {
-	n := &node{ID: id, Phase: "?", Result: "?"}
+// that it ended without a Result.
+func read(ctx context.Context, c client.Client, id, failed string) *node {
+	n := &node{ID: id, Phase: "?", Result: resultKind(nil, failed)}
 	desc, err := c.DescribeWorkflow(ctx, id, "")
 	if err != nil {
-		if root {
-			return nil, err
-		}
-		return n, nil
+		n.Result = "?"
+		return n
 	}
 	if st := desc.Status; st != enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
 		n.Phase = strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(st.String(), "WORKFLOW_EXECUTION_STATUS_"), "_", " "))
 	}
 	status, err := operant.GetStatus(ctx, c, id)
 	if err != nil {
-		return n, nil
+		if failed == "" {
+			n.Result = "?"
+		}
+		return n
 	}
 	if n.Phase == "?" {
 		n.Phase = strings.ToLower(strings.TrimPrefix(status.GetPhase().String(), "PHASE_"))
@@ -204,13 +205,9 @@ func read(ctx context.Context, c client.Client, id, failed string, root bool) (*
 	n.Escalation = status.GetEscalation().GetText()
 	subs := status.GetSubs().GetSubs()
 	for _, sid := range slices.Sorted(maps.Keys(subs)) {
-		sub, err := read(ctx, c, sid, subs[sid].GetFailed(), false)
-		if err != nil {
-			return nil, err
-		}
-		n.Subs = append(n.Subs, sub)
+		n.Subs = append(n.Subs, read(ctx, c, sid, subs[sid].GetFailed()))
 	}
-	return n, nil
+	return n
 }
 
 // result prints the Result as the worker encoded it, so it needs no Output type.
