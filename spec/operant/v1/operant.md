@@ -21,6 +21,8 @@
 - **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; a read lease while its reviewers read, the Agent holding a lock under it otherwise
 - **Phase:** where a run is: Working, its Agent taking turns; Concluding, its stages and After judging a stop; or Asleep
 - **Inbox:** the entries the Agent's next turn reads, each of a [kind](#inbox)
+- **Sub-Operant:** an Operant another Operant or a plain workflow started, as a detached child that outlives a continue-as-new of its delegator
+- **Delegator:** the workflow that started a sub-Operant, named by the sub's Origin; a root has none
 - **One-shot:** an Operant that completes its workflow once its Result is set, where any other sleeps until a Message; it always ends
 
 ## Type
@@ -231,7 +233,8 @@ func (d Def) LoadSkill(input string) (string, error)
 ## Phases
 
 - Asleep → Working: an entry is unread and not held, or a `Message` arrives. A run starts Asleep, its brief unread; a one-shot Operant without a lease waits for neither
-- Working → Concluding: a `finish` with nothing unread, each decline naming a standing finding and giving a reason, or a one-shot Operant's `quit`, which skips the stages. Any other `quit` sets the Result and goes to Asleep
+- Working, waiting: no model call, the lease kept, until any entry arrives. An Agent waits by ending its turn with no tool call, or by a `finish` that is answered at once with "waiting on N sub-Operants: …", while an offered sub-Operant owes a Result; a turn with no tool call also waits while the Operant's own escalation is open. `quit` is not deferred
+- Working → Concluding: a `finish` with nothing unread and no offered sub-Operant owing a Result, each decline naming a standing finding and giving a reason, or a one-shot Operant's `quit`, which skips the stages. Any other `quit` sets the Result and goes to Asleep
 - Concluding → Asleep: the Result is set, or one Feedback entry is unread, which wakes the Agent at once
 - Any → Asleep: the lease is lost, or a relet fails that the next may not. A run resumed Working relets again at once until it first sleeps
 
@@ -244,9 +247,57 @@ A turn reads every entry, a blank line between two.
 | Kind | What it is | Read as |
 |---|---|---|
 | Brief | the Charter, rendered | its text |
-| Message | a `Message` signal | `Message from {from}:`, then its text on the next line |
+| Message | a `Message` signal of kind unset or Message | `Message from {from}:`, then its text on the next line |
 | Feedback | a failed stage's findings or After's, as one entry, or the Operant's own notice: a new sandbox, a lease lost, a relet failed, the reminder to stop | its text |
-| SubResult, Escalation, Answer, Influence | declared for sub-Operants; none is sent yet | |
+| SubResult | a sub-Operant's Result, or its end without one | `Result from {from}:`, then the Result as protojson; or `{from} ended without a Result:`, then `failed` |
+| Escalation | a sub-Operant's escalation | `Escalation from {from}:`, its text, then `Answer it with answer(to: "{from}").` |
+| Answer | the delegator's answer to an escalation | `Answer from your delegator:`, then its text |
+| Influence | the delegator's message to a sub-Operant it started | `From your delegator:`, then its text |
+
+A `Message` keeps its kind only where the sender fits: Answer and Influence when `from` is the Origin's delegator, Escalation when `from` is a key of `Subs` not closed. Anything else is read as Message with `from` as sent. `from` is a claim, since workers share one namespace: the enforced side is the sender's.
+
+## Sub-Operants
+
+| Name | Payload | From → to |
+|---|---|---|
+| `Message` | `MessageInput`, kind unset | a person or `cmd/operant` → any Operant |
+| `Message` | `MessageInput{ESCALATION}` | sub → its delegator: the Agent's `escalate`, or a held disagreement |
+| `Message` | `MessageInput{ANSWER or INFLUENCE}` | delegator → a sub it started |
+| `OperantResult` | `OperantResult` | sub → its delegator: every Result, and once more with `failed` set if it ends without one |
+| `GetResult` query | `Result` | a person or `cmd/operant` |
+| `GetStatus` query | `Status` | `cmd/operant tree`, `operant.GetStatus`; closed runs included |
+| request-cancel | none | delegator → each sub by ID: `Sub.Close`, and any end of the delegator but continue-as-new |
+
+| Thing | Form | Example |
+|---|---|---|
+| Root Operant | `<Name>-<UTC stamp>`, or the `-id` given | `Lead-20261214-031500` |
+| Sub-Operant | `<delegator ID>/<name>-<key>` | `Lead-20261214-031500/Worker-1` |
+| Key from `Start` | `StartOptions.Key`, `[A-Za-z0-9._-]{1,64}` | `item_2023` |
+| Key from an offered tool | the ordinal among that delegator's subs of that name | `1` |
+| Workflow type | the Operant's `Name`, holding no `/` | `Worker` |
+| Task queue | the caller's own | `operant` |
+| Offered tool | `start_<snake(Name)>` | `start_worker` |
+| Toolsets | `messaging` (from `Messaging` or `Escalate`) and `operants`, each `InWorkflow` | |
+| Session key | `operant.SubsKey` | `operant/subs` |
+| Change ID | `subs-v1` | |
+
+- The Origin, `operant.v1.Origin`, is the workflow's third argument: nil at a root, which `cmd/operant` starts, and the delegator's ID and depth plus one in a sub-Operant
+- A sub-Operant is a child workflow with parent-close policy abandon, on its delegator's task queue; its Results come up as `OperantResult` signals, so they reach the delegator's current run through its continue-as-new
+- A sub-Operant reports its own end: its last step request-cancels each sub it holds not closed, then signals `OperantResult{failed}` if it holds no Result for that end. An operator's terminate or timeout sends no signal
+- A held disagreement does not hold the conclusion: it goes to `LeftOut`, the Result is set, and the same line also goes to the delegator as an escalation, sent without waiting
+- An escalation of a root, or under a plain-workflow delegator, waits in the escalating Operant's Status until the next answer, influence or message it receives
+- A sleeping sub-Operant holds no sandbox, so what a delegator needs from a sub leaves through its `After` or its Output; an Operant waiting on a Result or an answer keeps its lease
+- No toolset's name holds a `/`, so none keeps a Session key under `operant/`
+
+Fan-out is bounded by structure, as three constants and not parameters:
+
+| Constant | Value | Bounds | What flips it |
+|---|---|---|---|
+| `maxLiveSubs` | 16 | sub-Operants a delegator holds that have not ended | the first client that hits it for a reason |
+| `maxDepth` | 4 | nesting, and so the length of an ID | the first client that hits it for a reason |
+| `maxSubs` | 64 | sub-Operants an Operant starts in its life, closed ones counted: its `Subs` rides through continue-as-new | the first client that hits it for a reason |
+
+A plain-workflow delegator does not continue as new, drops a sub from its scope on `Sub.Close`, and is held to `maxLiveSubs` alone, so it may work through any number of subs, 16 at a time. An offered start whose filled Charter equals that of a sub still alive is refused with that sub's ID.
 
 ## Stop tools
 
@@ -374,7 +425,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - A one-shot Operant completes once its Result is set and its lease, where one is still held, released, its workflow's value that Result. After runs on its quit too, `Quit` set and `Output` and `Artifacts` unset, and the quit stands though After refuses it. A lease lost once the Result is set ends it all the same, and one resumed with its Result and no lease completes at once
 - A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past three relets in a row, none followed by a turn the Agent finished, it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, and whatever error it returns, the workflow completes
-- On a new sandbox, every Session key clears, and the Agent's next input says the sandbox is new and, where Prepare is set, that it has run again
+- On a new sandbox, every Session key clears but those under `operant/`, and the Agent's next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
 - The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than v0.2.6, which added it. Nor can such a worker replay a first run that recorded `OneShot`, whatever its value: the SDK leaves an unknown MutableSideEffect marker out of its count, so later commands' ids are off by one
@@ -391,8 +442,3 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - A run never continues as new while Concluding: one that has concluded 20 times continues as new in Working, between two. `Resume.concluding` carries the attempt, the conclusions, the standing and settled findings, the pending `LeftOut` and each reviewer's next finding number
 - A reviewer is a child workflow, ID `<operant id>/review/<name>/<conclusion>`, on the Operant's task queue, parent-close policy request-cancel. It renews its read lease as an Operant does and releases it on every end
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
-
-## Possible Additions
-
-- An Operant offered as a tool, its Charter pre-filled
-- Messages to a delegator and to sub-Operants

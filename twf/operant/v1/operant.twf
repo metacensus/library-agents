@@ -5,14 +5,36 @@ package operant
 import "github.com/metacensus/library-agents/twf/agent/v1"
 import "github.com/metacensus/library-agents/twf/sandbox/v1"
 
-workflow Operant(charter: Charter, resume: Resume) -> (Result):
+# origin is the third input: nil at a root, whatever cmd/operant started, and the delegator and depth in a sub-Operant (spec Inbox and Sub-Operants).
+workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	state:
 		condition unread
 		condition leased
 
 	signal Message(message: Message):
-		inbox = inbox + Entry{Message, message.from, message.text}
+		kind = Message
+		if (message.kind in [Answer, Influence] and origin != null and message.from == origin.delegator):
+			kind = message.kind
+		if (message.kind == Escalation and message.from in subs and not subs[message.from].closed):
+			kind = Escalation
+			subs[message.from].escalated = true
+		if (kind in [Answer, Influence, Message]):
+			escalation = null
+		inbox = inbox + Entry{kind, message.from, message.text, message.payload}
 		set unread
+
+	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
+	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub; Sub.Result reads the rest.
+	signal OperantResult(result: OperantResult):
+		sub = subs[result.from]
+		if (sub != null):
+			sub.result = result.result or sub.result
+			sub.concluded = result.failed == ""
+			sub.failed = result.failed
+			sub.closed = sub.closed or result.failed != ""
+			if (sub.offered):
+				inbox = inbox + Entry{SubResult, result.from, "", result}
+				set unread
 
 	signal SandboxAssign(id: SandboxId):
 		assigned = id
@@ -29,11 +51,19 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	query GetResult() -> (Result):
 		return result
 
+	# Phase, whether it waits, its delegator, its Result, its sub-Operants and its open escalation. Answers for a closed run too,
+	# so a tree is read by recursion over each ID in subs.
+	query GetStatus() -> (Status):
+		return Status{phase, waiting, delegator, result, subs, escalation}
+
 	# Outlasts the Sandbox's own creation caps, so a slow sandbox answers first.
 	leaseWait = 15m
 
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start.
 	namesToolsets = workflow.getVersion("toolsets") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. Every command it adds is also
+	# conditioned on state an earlier run cannot hold: no origin, no subs.
+	subsV1 = workflow.getVersion("subs-v1") == 1
 
 	if (resume == null):
 		# Rendered before any sandbox, so a Charter its template rejects costs none.
@@ -92,6 +122,8 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		settled = []
 		leftOut = []
 		next = {}
+		waiting = false
+		escalation = null
 	else:
 		lease = resume.lease
 		if (lease != null):
@@ -119,6 +151,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		leftOut = resume.concluding.leftOut
 		next = resume.concluding.next
 		readWrite = resume.readWrite
+		waiting = resume.waiting
+		escalation = resume.escalation
+	# subs is the Session's operant/subs entry, so every write to it is a write to session and rides through continue-as-new.
+	subs = session["operant/subs"] or {}
+	delegator = origin.delegator if origin != null else null
+	depth = origin.depth if origin != null else 0
 	# Counts this run's conclusions only.
 	concluded = 0
 	# pseudo-twf: workflow.GetVersion, read once per run.
@@ -153,7 +191,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							await one:
 								unread:
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 						# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 						# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -162,6 +200,9 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							if (relets == 3):
 								# pseudo-twf: lostSandbox is the sandbox the last loss named.
 								result = Result{quit: GaveUp{lostSandbox, relets}}
+								if (subsV1 and delegator != null):
+									signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+										id: delegator
 								if (definition.after != null):
 									definition.after(charter, result, Handle{})
 								close complete(result)
@@ -174,7 +215,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 					case Working:
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
 						if (concluded >= 20):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
@@ -199,7 +240,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							held = false
 							lease = relet.lease
 							set leased
-							session = {}
+							session = session.keepPrefix("operant/")
 							inbox = [Entry{Feedback, NewSandbox{prepared: definition.prepare != null}}] + inbox
 							set unread
 
@@ -210,6 +251,13 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						stop = null
 						turns = 0
 						for (stop == null):
+							# A waiting run makes no model call until an entry arrives, the lease kept; a resume carries waiting.
+							if (waiting):
+								await one:
+									unread:
+									timer(1d):
+										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+								waiting = false
 							if (unread):
 								context = context + inbox
 								inbox = []
@@ -223,6 +271,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							context = context + reply
 
 							if (reply.toolCalls == []):
+								if (subsV1 and (owed(subs) != [] or escalation != null)):
+									# A turn with no tool call waits while a Result or the Operant's own escalation is outstanding.
+									waiting = true
+									continue
 								context = context + Reminder{"Stop by calling finish or quit."}
 
 							for (call in reply.toolCalls):
@@ -246,34 +298,78 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								if (call.name == "skill"):
 									out = workflow.sideEffect(definition.agent.skills.load(args))
 								else:
-									# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
-									# call's error output; any other fails the Operant, unless the lease was lost.
-									out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
+									# The messaging and operants toolsets run here, as any Tool's Call does. A refusal is the call's error output.
+									switch (call.name):
+										case "escalate":
+											if (delegator != null):
+												signal Operant.Message(Message{workflow.id, args.text, Escalation, null})
+													id: delegator
+												out = ToolOutput{"sent"}
+											else:
+												out = ToolOutput{"no delegator: nothing sent"}
+											escalation = Entry{Escalation, workflow.id, args.text}
+										case "answer":
+											signal Operant.Message(Message{workflow.id, args.text, Answer, null})
+												id: args.to
+											subs[args.to].escalated = false
+											out = ToolOutput{"sent"}
+										case "influence":
+											signal Operant.Message(Message{workflow.id, args.text, Influence, null})
+												id: args.to
+											# A new Result is owed.
+											subs[args.to].concluded = false
+											out = ToolOutput{"sent"}
+										case "start_<name>":
+											# Abandoned, so the sub outlives this run; its Result is never awaited, it comes as a signal. Refusals are in the spec's Sub-Operants.
+											# Its ID is "{workflow.id}/{name}-{key}", which no id: or id_scheme: can state: the key is the
+											# caller's, or the ordinal among that delegator's subs of the name.
+											filled = workflow.sideEffect(offer.fill(charter, args))
+											workflow Operant(filled, null, Origin{workflow.id, depth + 1})
+												options:
+													parent_close_policy: ABANDON
+											subs[id] = Sub{name, filled, null, false, "", false, true, false}
+											out = Started{id}
+										else:
+											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
+											# call's error output; any other fails the Operant, unless the lease was lost.
+											out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
 								out.toolCallId = call.id
 								context = context + out
 
-							# pseudo-twf: done(), which holds when nothing is unread.
+							# pseudo-twf: done(), which holds when the Agent has finished, nothing is unread, and no offered sub owes a Result.
+							# owed(subs) is each offered sub with no Result since its Charter or its last Influence, that has neither failed nor
+							# closed. A sub's escalation, answered or not, holds nothing. quit is not deferred by it.
 							if (stop != null):
 								if (unread):
 									context = context + ToolOutput{stopCall.id, "input arrived: read it, then stop again", error: true}
 									stop = null
 								else:
-									# A decline names a standing finding and gives a reason; refused, the output lists the standing ids.
-									refused = stop.declines(standing)
-									if (refused != null):
-										context = context + ToolOutput{stopCall.id, refused, error: true}
+									if (subsV1 and stopCall.name == "finish" and owed(subs) != []):
+										# Answered at once; the workflow then waits on owed Results alone.
+										context = context + ToolOutput{stopCall.id, "waiting on {len(owed(subs))} sub-Operants: {owed(subs)}", error: true}
 										stop = null
+										waiting = true
 									else:
-										context = context + ToolOutput{stopCall.id, Stopped{}}
+										# A decline names a standing finding and gives a reason; refused, the output lists the standing ids.
+										refused = stop.declines(standing)
+										if (refused != null):
+											context = context + ToolOutput{stopCall.id, refused, error: true}
+											stop = null
+										else:
+											context = context + ToolOutput{stopCall.id, Stopped{}}
 							turns = turns + 1
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 
 						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
 							result = Result{quit: stop.reason}
+							# pseudo-twf: setResult, as in Concluding.
+							if (subsV1 and delegator != null):
+								signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+									id: delegator
 							# The sandbox expires on its grace; a Message leases a new one.
 							if (releases):
 								signal sandbox.Sandbox.LeaseRelease(workflow.id)
@@ -307,8 +403,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								finding = standing[decline.findingId]
 								if (finding.held > 0):
 									# Held once and declined again: a disagreement, which no gate settles alone.
-									# pseudo-twf: disagree appends the "disputed:" line; the sub-Operants Epic also escalates from there.
+									# pseudo-twf: disagree appends the "disputed:" line.
 									leftOut = leftOut + Disagreement{finding, decline.reason}
+									# Also sent to the delegator, without waiting and not recorded as this Operant's open escalation.
+									if (subsV1 and delegator != null):
+										signal Operant.Message(Message{workflow.id, leftOut.last, Escalation, Disagreement{finding, decline.reason}})
+											id: delegator
 									settled = settled + finding
 									standing = standing.without(decline.findingId)
 								else:
@@ -416,6 +516,10 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							next = {}
 						# pseudo-twf: setResult, the one place a Result is set.
 						result = stopped
+						# A signal the delegator can no longer take, for it has ended, is logged and dropped.
+						if (subsV1 and delegator != null):
+							signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+								id: delegator
 
 						if (releases):
 							signal sandbox.Sandbox.LeaseRelease(workflow.id)
@@ -469,6 +573,16 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								lease = null
 								unset leased
 
+	# pseudo-twf: the last step of any end but continue_as_new, on a disconnected context, in this order: request-cancel each sub in subs
+	# not closed, by its ID; then, where no Result was set for this end, tell the delegator it ended; then release the lease.
+	# A sub's own end does the same for its subs, so closing the root closes the tree.
+	if (subsV1):
+		for (id in subs):
+			if (not subs[id].closed):
+				cancel workflow id
+		if (delegator != null and not resultSet):
+			signal Operant.OperantResult(OperantResult{workflow.id, null, reasonOfEnd})
+				id: delegator
 	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{lease.sandboxId}"
