@@ -196,10 +196,7 @@ func leftOut(s *operantv1.Standing) string {
 // declines refuses a finish unless each decline names a standing finding
 // once and gives a reason, listing the standing ids.
 func (r *run[C, O]) declines(declined []*operantv1.Decline) error {
-	ids := make([]string, len(r.standing))
-	for i, s := range r.standing {
-		ids[i] = s.GetFinding().GetId()
-	}
+	ids := idsOf(r.standing)
 	seen := map[string]bool{}
 	for _, d := range declined {
 		id, why := d.GetFindingId(), ""
@@ -217,6 +214,15 @@ func (r *run[C, O]) declines(declined []*operantv1.Decline) error {
 		seen[id] = true
 	}
 	return nil
+}
+
+// idsOf is each standing finding's id, in order.
+func idsOf(standing []*operantv1.Standing) []string {
+	ids := make([]string, len(standing))
+	for i, s := range standing {
+		ids[i] = s.GetFinding().GetId()
+	}
+	return ids
 }
 
 func listed(ids []string) string {
@@ -397,10 +403,7 @@ func decodeReview(call *agentv1.ToolCall, standing []*operantv1.Standing) (*oper
 		if in.Findings == nil {
 			return nil, errors.New("finish needs findings")
 		}
-		ids := make([]string, len(standing))
-		for i, s := range standing {
-			ids[i] = s.GetFinding().GetId()
-		}
+		ids := idsOf(standing)
 		review := &operantv1.Review{}
 		held := map[string]bool{}
 		for _, f := range in.Findings {
