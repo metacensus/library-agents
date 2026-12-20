@@ -19,7 +19,11 @@ var env harness.Env
 
 func TestMain(m *testing.M) {
 	harness.Main(m, harness.App{
-		Operants: func(w worker.WorkflowRegistry) { operant.Register(w, afterOperant()) },
+		Operants: func(w worker.WorkflowRegistry) {
+			operant.Register(w, afterOperant())
+			operant.Register(w, reviewOperant("review", false))
+			operant.Register(w, reviewOperant("review-judge", true))
+		},
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started
 			pluginImage := os.Getenv("PLUGIN_IMAGE")

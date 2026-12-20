@@ -148,7 +148,7 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 	if s.starts > 1 {
 		id = fmt.Sprintf("%s/%d", id, s.starts)
 	}
-	model.register(s.t, id, replies)
+	s.Script(id, replies...)
 	_, err := server.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: "operant"},
 		name, charter)
 	if err != nil {
@@ -163,6 +163,24 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 		_ = server.GetWorkflow(ctx, id, "").Get(ctx, nil)
 	})
 	return Run{id: id, t: s.t, step: new(int)}
+}
+
+// Script scripts the model for workflow id, an Operant's or a reviewer's,
+// giving replies one per call, until the test ends.
+func (s *Scenario) Script(id string, replies ...Reply) Script {
+	s.t.Helper()
+	model.register(s.t, id, replies)
+	return Script{id: id}
+}
+
+// Script is one workflow's scripted model.
+type Script struct {
+	id string
+}
+
+// Context is the context the model last read for the workflow.
+func (s Script) Context() *agentv1.Context {
+	return model.last(s.id)
 }
 
 // Holder starts a workflow named name within the test on a queue no worker
