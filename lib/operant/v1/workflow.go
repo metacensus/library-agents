@@ -15,7 +15,6 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
-	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/operant/v1/internal/loop"
 )
 
@@ -88,15 +87,19 @@ type run[C, O proto.Message] struct {
 	relets      int
 	lostSandbox string
 
+	// readWrite is set where the run's sandbox is a ReadWriteSandbox.
+	readWrite bool
+	// swapTo is the mode a swap waits on the lease coroutine for, unset when
+	// none waits, and swapped is the failure of the last swap.
+	swapTo  sandboxv1.Mode
+	swapped error
+
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
 }
 
-// workflow takes the Charter raw, as a person's file sends it, so a run that
-// cannot decode it fails as BadCharter. Resume is typed, and a worker that
-// cannot decode it, one older than a field it carries among them, fails the run.
-func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
-	r := &run[C, O]{
+func (op Operant[C, O]) newRun(ctx workflow.Context) *run[C, O] {
+	return &run[C, O]{
 		op: op,
 		// Its brief, unread, wakes a first run at once, through the timer its history records.
 		phase:    operantv1.Phase_PHASE_ASLEEP,
@@ -106,6 +109,13 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		deny:     workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseDenySignalName),
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
 	}
+}
+
+// workflow takes the Charter raw, as a person's file sends it, so a run that
+// cannot decode it fails as BadCharter. Resume is typed, and a worker that
+// cannot decode it, one older than a field it carries among them, fails the run.
+func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
+	r := op.newRun(ctx)
 	if err := workflow.SetQueryHandler(ctx, GetResultQueryName, func() (*operantv1.Result, error) { return r.result, nil }); err != nil {
 		return nil, err
 	}
@@ -146,7 +156,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		r.lease, r.inbox, r.result, r.oneShot = resume.GetLease(), resumeInbox(resume), resume.GetResult(), resume.GetOneShot()
 		r.attempt, r.conclusions = resume.GetConcluding().GetAttempt(), resume.GetConcluding().GetConclusions()
-		r.sandboxID = r.lease.GetSandboxId()
+		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
 
@@ -336,21 +346,6 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 	return true
 }
 
-func (r *run[C, O]) release(ctx workflow.Context) {
-	if r.unkeep != nil {
-		r.unkeep()
-	}
-	r.sendRelease(ctx)
-	r.sandboxID, r.lease = "", nil
-}
-
-// A sandbox that is gone holds nothing to release, and one that never granted
-// ignores it.
-func (r *run[C, O]) sendRelease(ctx workflow.Context) {
-	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
-}
-
 // sleepsThrough holds for a relet failing where the next may not: Prepare,
 // once granted; no grant in time, once assigned; or a deny of a sleepCause.
 func (r *run[C, O]) sleepsThrough(err error) bool {
@@ -451,58 +446,6 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	return nil
 }
 
-func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
-	// An answer pending to an earlier request is not this one's.
-	for r.deny.ReceiveAsync(nil) {
-	}
-	if r.reletSleeps {
-		for r.assign.ReceiveAsync(nil) {
-		}
-		for r.grant.ReceiveAsync(nil) {
-		}
-	}
-	deadline := workflow.Now(ctx).Add(leaseWait)
-	request := &sandboxv1.RequestInput{Requester: r.me, TypeName: r.op.Agent.Sandbox}
-	if r.namesToolsets {
-		// An older worker cannot replay this marker (spec Conventions).
-		same := func(a, b any) bool { return slices.Equal(a.([]string), b.([]string)) }
-		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return toolsetNames(r.op.Agent) }, same).Get(&request.Toolsets); err != nil {
-			return err
-		}
-	}
-	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", request)
-	if err != nil {
-		return err
-	}
-	for r.sandboxID == "" {
-		err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
-			var in *sandboxv1.SandboxAssignInput
-			c.ReceiveAsync(&in)
-			r.sandboxID = in.GetSandboxId()
-		})
-		if err != nil {
-			return err
-		}
-	}
-	if err := r.requestLease(ctx, r.sandboxID, sandboxv1.Mode_MODE_UNSPECIFIED); err != nil {
-		return err
-	}
-	for r.lease == nil {
-		if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func toolsetNames(def agent.Def) []string {
-	names := make([]string, len(def.Tools))
-	for i, set := range def.Tools {
-		names[i] = set.Name
-	}
-	return names
-}
-
 // work runs the Agent's turns until it stops, or continues as new past the
 // turn bound.
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
@@ -576,114 +519,10 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
-		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions},
+		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions}, ReadWrite: r.readWrite,
 	})
 	if err != nil {
 		return err
 	}
 	return workflow.NewContinueAsNewError(ctx, r.op.Name, raw, converter.NewRawValue(resume))
-}
-
-// A run started before releaseChange renews on ctx, as its history records.
-func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
-	if r.releases {
-		ctx, r.unkeep = workflow.WithCancel(ctx)
-	}
-	workflow.Go(ctx, func(ctx workflow.Context) {
-		err := r.renew(ctx)
-		switch {
-		case ctx.Err() != nil:
-		case r.hearsLoss:
-			r.drop(err)
-		default:
-			r.lost = err
-			cancel()
-		}
-	})
-}
-
-func (r *run[C, O]) renew(ctx workflow.Context) error {
-	for {
-		renewBefore := r.lease.GetRenewBefore().AsDuration()
-		if err := r.untilRenewal(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore)); err != nil {
-			return err
-		}
-		if err := r.requestLease(ctx, r.lease.GetSandboxId(), r.lease.GetMode()); err != nil {
-			return err
-		}
-		deadline, before := workflow.Now(ctx).Add(renewBefore), r.lease
-		for r.lease == before {
-			if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-// untilRenewal waits for renewAt, returning a deny naming the leased sandbox.
-func (r *run[C, O]) untilRenewal(ctx workflow.Context, renewAt time.Time) error {
-	if !r.hearsLoss {
-		return workflow.Sleep(ctx, renewAt.Sub(workflow.Now(ctx)))
-	}
-	for workflow.Now(ctx).Before(renewAt) {
-		waitCtx, stopWait := workflow.WithCancel(ctx)
-		woke, err := sleep(waitCtx, renewAt.Sub(workflow.Now(ctx)), func() bool { return r.deny.Len() > 0 })
-		stopWait()
-		if err != nil || !woke {
-			return err
-		}
-		var in *sandboxv1.SandboxLeaseDenyInput
-		r.deny.ReceiveAsync(&in)
-		if in.GetSandboxId() == r.sandboxID {
-			return leaseDenied(in)
-		}
-	}
-	return nil
-}
-
-func (r *run[C, O]) requestLease(ctx workflow.Context, sandboxID string, mode sandboxv1.Mode) error {
-	return sandboxv1.LeaseRequestExternal(ctx, sandboxWorkflowID(sandboxID), "", &sandboxv1.LeaseRequestInput{Requester: r.me, Mode: mode})
-}
-
-// await hands answered the channel once ch holds the sandbox's answer: a deny,
-// or none by deadline, fails.
-func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, deadline time.Time, waited string, answered func(workflow.ReceiveChannel)) error {
-	timerCtx, cancelTimer := workflow.WithCancel(ctx)
-	defer cancelTimer()
-	var err error
-	sel := workflow.NewSelector(ctx)
-	sel.AddReceive(ch, func(c workflow.ReceiveChannel, _ bool) { answered(c) })
-	sel.AddReceive(r.deny, func(c workflow.ReceiveChannel, _ bool) {
-		var in *sandboxv1.SandboxLeaseDenyInput
-		c.ReceiveAsync(&in)
-		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
-			return
-		}
-		err = leaseDenied(in)
-	})
-	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
-		// A cancelled run's timer answers its cancellation.
-		if err = f.Get(ctx, nil); err == nil {
-			err = temporal.NewNonRetryableApplicationError("sandbox lease timed out: "+waited, leaseTimeoutType, nil)
-		}
-	})
-	sel.Select(ctx)
-	return err
-}
-
-func leaseDenied(in *sandboxv1.SandboxLeaseDenyInput) error {
-	return temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
-}
-
-func (r *run[C, O]) granted(c workflow.ReceiveChannel) {
-	var in *sandboxv1.SandboxLeaseGrantInput
-	c.ReceiveAsync(&in)
-	if in.GetLease().GetSandboxId() == r.sandboxID {
-		r.lease = in.GetLease()
-	}
-}
-
-// sandboxWorkflowID is the Sandbox workflow's id (sandbox.proto).
-func sandboxWorkflowID(sandboxID string) string {
-	return "sandbox/" + sandboxID
 }

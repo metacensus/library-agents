@@ -79,6 +79,8 @@ message Resume {
   // one_shot is the definition's OneShot, recorded at the first run's start.
   bool one_shot = 7;
   Concluding concluding = 10;
+  // read_write records the kind of sandbox this run holds.
+  bool read_write = 11;
   // entries is the inbox.
   repeated Entry entries = 12;
   // phase is Working or Asleep: no run continues as new while Concluding.

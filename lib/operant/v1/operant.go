@@ -53,6 +53,9 @@ type Operant[C, O proto.Message] struct {
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
 	asleep time.Duration
+	// readWrite requests a ReadWriteSandbox, whose lease a run can swap
+	// between write and read.
+	readWrite bool
 }
 
 type Result[O proto.Message] struct {
