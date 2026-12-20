@@ -148,7 +148,7 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 	if s.starts > 1 {
 		id = fmt.Sprintf("%s/%d", id, s.starts)
 	}
-	s.Script(id, replies...)
+	script := s.Script(id, replies...)
 	_, err := server.ExecuteWorkflow(s.t.Context(), client.StartWorkflowOptions{ID: id, TaskQueue: "operant"},
 		name, charter)
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 		_ = server.CancelWorkflow(ctx, id, "")
 		_ = server.GetWorkflow(ctx, id, "").Get(ctx, nil)
 	})
-	return Run{id: id, t: s.t, step: new(int)}
+	return Run{Script: script, t: s.t, step: new(int)}
 }
 
 // Script scripts the model for workflow id, an Operant's or a reviewer's,
@@ -270,7 +270,7 @@ func (h Holder) signal(workflowID, signal string, input proto.Message) {
 
 // Run is one Operant, at the step its last Message started.
 type Run struct {
-	id   string
+	Script
 	t    *testing.T
 	step *int
 }
@@ -283,11 +283,6 @@ func (r Run) Message(text string) {
 		r.t.Fatal(err)
 	}
 	*r.step++
-}
-
-// Context is the context the model last read.
-func (r Run) Context() *agentv1.Context {
-	return model.last(r.id)
 }
 
 // Result waits for the step's Result: the Output its Done gave.
