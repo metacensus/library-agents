@@ -76,7 +76,8 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run,
 // or, where MODEL_PROVIDERS lists the providers this worker serves, a
 // provider it leaves out. Each reviewer's workflow is registered beside the
-// Operant's, as <Name>/review/<Reviewer.Name>.
+// Operant's, as <Name>/review/<Reviewer.Name>. It records the name over C and
+// O, which Start checks.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
@@ -92,6 +93,7 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 			}
 		}
 	}
+	registered.Store(op.Name, typesOf[C, O]())
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
 	for _, rv := range op.reviewers() {
 		w.RegisterWorkflowWithOptions(rv.workflow, workflow.RegisterOptions{Name: reviewWorkflow(op.Name, rv.Name)})
@@ -202,17 +204,7 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 	if err := value.Get(&res); err != nil {
 		return nil, err
 	}
-	if res == nil {
-		return nil, nil
-	}
-	out := &Result[O]{LeftOut: res.GetLeftOut(), Quit: res.GetQuit(), Artifacts: res.GetArtifacts()}
-	if res.GetOutput() != nil {
-		out.Output = newMessage[O]()
-		if err := res.GetOutput().UnmarshalTo(out.Output); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return resultOf[O](res)
 }
 
 func newMessage[M proto.Message]() M {

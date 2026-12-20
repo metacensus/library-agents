@@ -1,0 +1,351 @@
+package operant
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
+
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+)
+
+const (
+	// ResultSignalName takes an operantv1.OperantResult, from a sub-Operant to its delegator.
+	ResultSignalName = "OperantResult"
+	// GetStatusQueryName answers an operantv1.Status.
+	GetStatusQueryName = "GetStatus"
+	// sessionPrefix begins every Session key an Operant keeps for itself,
+	// which a new sandbox keeps; no toolset's name holds a /.
+	sessionPrefix = "operant/"
+	// SubsKey is the Session key an Operant holds its operantv1.Subs under.
+	SubsKey = sessionPrefix + "subs"
+	// subsChange gates every command sub-Operants add (spec Conventions).
+	subsChange = "subs-v1"
+
+	// The fan-out bounds (spec Sub-Operants).
+	maxLiveSubs = 16
+	maxDepth    = 4
+	maxSubs     = 64
+)
+
+// The types of the ApplicationErrors Start and Sub refuse with, each non-retryable.
+const (
+	NotDelegatorType      = "NotDelegator"
+	SubNotRegisteredType  = "SubNotRegistered"
+	SubKeyType            = "SubKey"
+	SubAlreadyStartedType = "SubAlreadyStarted"
+	SubLimitType          = "SubLimit"
+	SubDepthType          = "SubDepth"
+	SubMessageKindType    = "SubMessageKind"
+)
+
+type Kind = operantv1.Kind
+
+var subKey = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// registered is each Operant's Charter and Output type, by name, as Register records them.
+var registered sync.Map
+
+type types struct{ charter, output string }
+
+func typesOf[C, O proto.Message]() types {
+	return types{string(newMessage[C]().ProtoReflect().Descriptor().FullName()), string(newMessage[O]().ProtoReflect().Descriptor().FullName())}
+}
+
+type scopeKey struct{}
+
+// scope is a delegator's: the sub-Operants it started, and where their signals land.
+type scope struct {
+	id    string
+	depth int32
+	subs  map[string]*operantv1.Sub
+	// plain is a plain workflow's scope, which drops a closed sub and has no lifetime cap.
+	plain bool
+	// results is an Operant's signal channel, drained wherever it decides;
+	// a plain workflow's goroutine drains its own.
+	results workflow.ReceiveChannel
+	// heard counts each sub's OperantResult signals, so a handle knows which it has returned.
+	heard map[string]int
+	// save writes subs where they outlast the run: an Operant's Session.
+	save func() error
+}
+
+func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
+	if subs == nil {
+		subs = map[string]*operantv1.Sub{}
+	}
+	return &scope{id: id, depth: depth, subs: subs, heard: map[string]int{}, save: func() error { return nil }}
+}
+
+// Delegator makes a plain workflow able to start sub-Operants: it returns a
+// context holding the receiver of their signals, which takes the workflow's
+// OperantResult and Message signals and drops every Message. An Operant's own
+// workflow has one already. Call it once, before the first Start. A plain
+// delegator Closes each sub before it returns, as an Operant's end closes its own.
+func Delegator(ctx workflow.Context) workflow.Context {
+	if _, ok := ctx.Value(scopeKey{}).(*scope); ok {
+		return ctx
+	}
+	s := newScope(workflow.GetInfo(ctx).WorkflowExecution.ID, 0, nil)
+	s.plain = true
+	results, messages := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName)
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		sel := workflow.NewSelector(ctx)
+		sel.AddReceive(results, func(c workflow.ReceiveChannel, _ bool) {
+			var in *operantv1.OperantResult
+			c.Receive(ctx, &in)
+			s.take(in)
+		})
+		// An escalation waits in the sub's own Status (spec Sub-Operants).
+		sel.AddReceive(messages, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, nil) })
+		for {
+			sel.Select(ctx)
+		}
+	})
+	return workflow.WithValue(ctx, scopeKey{}, s)
+}
+
+// drain takes each pending OperantResult.
+func (s *scope) drain() {
+	if s.results == nil {
+		return
+	}
+	var in *operantv1.OperantResult
+	for s.results.ReceiveAsync(&in) {
+		s.take(in)
+	}
+}
+
+// take records a sub's Result, or its end; one from a sub not held is dropped.
+func (s *scope) take(in *operantv1.OperantResult) {
+	sub := s.subs[in.GetFrom()]
+	if sub == nil {
+		return
+	}
+	s.heard[in.GetFrom()]++
+	if in.GetResult() != nil {
+		sub.Result = in.GetResult()
+	}
+	sub.Concluded, sub.Failed = in.GetFailed() == "", in.GetFailed()
+	sub.Closed = sub.Closed || in.GetFailed() != ""
+	if err := s.save(); err != nil {
+		panic(err) // a marshal of a message just decoded
+	}
+}
+
+func (s *scope) live() int {
+	n := 0
+	for _, sub := range s.subs {
+		if !sub.GetClosed() {
+			n++
+		}
+	}
+	return n
+}
+
+type StartOptions struct {
+	// Key ends the sub's ID, <delegator ID>/<name>-<key>: [A-Za-z0-9._-]{1,64}.
+	Key string
+}
+
+// Start starts the registered Operant name on charter as a sub-Operant of
+// this workflow, and returns once the child has started. An Operant starts
+// its subs from its Agent's tools, a check or After, not from Prepare, which
+// runs once per sandbox.
+func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opts StartOptions) (Sub[O], error) {
+	s, ok := ctx.Value(scopeKey{}).(*scope)
+	if !ok {
+		return Sub[O]{}, refuse(NotDelegatorType, "no delegator: call operant.Delegator(ctx) before Start")
+	}
+	s.drain()
+	if strings.Contains(name, "/") || !subKey.MatchString(opts.Key) {
+		return Sub[O]{}, refuse(SubKeyType, fmt.Sprintf("name %q or key %q: a name holds no /, and a key matches %s", name, opts.Key, subKey))
+	}
+	// Recorded, so a worker that stops serving name never reaches a run in flight.
+	var unserved string
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		held, ok := registered.Load(name)
+		switch want := typesOf[C, O](); {
+		case !ok:
+			return fmt.Sprintf("%q is not registered on this worker", name)
+		case held.(types) != want:
+			return fmt.Sprintf("%q is registered over %s and %s, not %s and %s", name, held.(types).charter, held.(types).output, want.charter, want.output)
+		}
+		return ""
+	}).Get(&unserved)
+	if err != nil {
+		return Sub[O]{}, err
+	}
+	id := s.id + "/" + name + "-" + opts.Key
+	switch {
+	case unserved != "":
+		return Sub[O]{}, refuse(SubNotRegisteredType, unserved)
+	case s.depth+1 > maxDepth:
+		return Sub[O]{}, refuse(SubDepthType, fmt.Sprintf("a sub-Operant nests at most %d deep", maxDepth))
+	case s.subs[id] != nil && !s.subs[id].GetClosed():
+		return Sub[O]{}, refuse(SubAlreadyStartedType, id+" is started and not closed")
+	case s.live() >= maxLiveSubs:
+		return Sub[O]{}, refuse(SubLimitType, fmt.Sprintf("a delegator holds at most %d sub-Operants not closed", maxLiveSubs))
+	case !s.plain && s.subs[id] == nil && len(s.subs) >= maxSubs:
+		return Sub[O]{}, refuse(SubLimitType, fmt.Sprintf("an Operant starts at most %d sub-Operants in its life", maxSubs))
+	}
+	held := &anypb.Any{}
+	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
+		return Sub[O]{}, err
+	}
+	// Disconnected, so the delegator's own cancel reaches its subs only as its end sends it.
+	child, _ := workflow.NewDisconnectedContext(ctx)
+	child = workflow.WithChildOptions(child, workflow.ChildWorkflowOptions{
+		WorkflowID:        id,
+		TaskQueue:         workflow.GetInfo(ctx).TaskQueueName,
+		ParentClosePolicy: enumspb.PARENT_CLOSE_POLICY_ABANDON,
+	})
+	// Held before the start, so a signal the child sends at once finds it.
+	was, heard := s.subs[id], s.heard[id]
+	s.subs[id], s.heard[id] = &operantv1.Sub{Name: name, Charter: held}, 0
+	var resume *operantv1.Resume
+	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1})
+	if err := started.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+		if was != nil {
+			s.subs[id], s.heard[id] = was, heard
+		} else {
+			delete(s.subs, id)
+			delete(s.heard, id)
+		}
+		if temporal.IsWorkflowExecutionAlreadyStartedError(err) {
+			return Sub[O]{}, refuse(SubAlreadyStartedType, id+" is running")
+		}
+		return Sub[O]{}, err
+	}
+	return Sub[O]{id: id, scope: s, taken: new(int)}, s.save()
+}
+
+// Sub is a handle on a sub-Operant this workflow started.
+type Sub[O proto.Message] struct {
+	id    string
+	scope *scope
+	// taken counts the signals this handle has read past.
+	taken *int
+}
+
+func (s Sub[O]) ID() string { return s.id }
+
+// Result blocks until the sub next sets a Result this handle has not returned,
+// or ends without one (*SubError).
+func (s Sub[O]) Result(ctx workflow.Context) (*Result[O], error) {
+	for {
+		s.scope.drain()
+		sub := s.scope.subs[s.id]
+		if sub == nil {
+			return nil, &SubError{ID: s.id, Reason: "closed"}
+		}
+		if s.scope.heard[s.id] > *s.taken {
+			*s.taken = s.scope.heard[s.id]
+			if sub.GetFailed() != "" {
+				return nil, &SubError{ID: s.id, Reason: sub.GetFailed()}
+			}
+			return resultOf[O](sub.GetResult())
+		}
+		heard := s.scope.heard[s.id]
+		err := workflow.Await(ctx, func() bool {
+			return s.scope.heard[s.id] != heard || s.scope.subs[s.id] == nil || s.scope.results != nil && s.scope.results.Len() > 0
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Message sends kind KIND_ANSWER or KIND_INFLUENCE; any other is refused.
+func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error {
+	if kind != operantv1.Kind_KIND_ANSWER && kind != operantv1.Kind_KIND_INFLUENCE {
+		return refuse(SubMessageKindType, fmt.Sprintf("a delegator sends %v or %v, not %v", operantv1.Kind_KIND_ANSWER, operantv1.Kind_KIND_INFLUENCE, kind))
+	}
+	in := &operantv1.MessageInput{From: s.scope.id, Text: text, Kind: kind}
+	if err := workflow.SignalExternalWorkflow(ctx, s.id, "", MessageSignalName, in).Get(ctx, nil); err != nil {
+		return err
+	}
+	if sub := s.scope.subs[s.id]; sub != nil {
+		if kind == operantv1.Kind_KIND_ANSWER {
+			sub.Escalated = false
+		} else {
+			sub.Concluded = false
+		}
+	}
+	return s.scope.save()
+}
+
+// Close request-cancels the sub, which cancels its own subs and releases its lease.
+func (s Sub[O]) Close(ctx workflow.Context) error {
+	s.scope.drain()
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	s.scope.cancel(ctx, s.id)
+	if s.scope.plain {
+		delete(s.scope.subs, s.id)
+		delete(s.scope.heard, s.id)
+	}
+	return s.scope.save()
+}
+
+// close ends a delegator: each sub not closed is request-cancelled, by its ID.
+func (s *scope) close(ctx workflow.Context) {
+	s.drain()
+	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+		s.cancel(ctx, id)
+	}
+}
+
+// cancel request-cancels the sub id where it is held and not closed, and marks it closed.
+func (s *scope) cancel(ctx workflow.Context, id string) {
+	if sub := s.subs[id]; sub != nil && !sub.GetClosed() {
+		// One that has ended holds nothing to cancel.
+		_ = workflow.RequestCancelExternalWorkflow(ctx, id, "").Get(ctx, nil)
+		sub.Closed = true
+	}
+}
+
+// SubError is a sub-Operant's end without a Result.
+type SubError struct{ ID, Reason string }
+
+func (e *SubError) Error() string { return e.ID + " ended without a Result: " + e.Reason }
+
+// GetStatus reads an Operant's Status, a closed run's included.
+func GetStatus(ctx context.Context, c client.Client, workflowID string) (*operantv1.Status, error) {
+	value, err := c.QueryWorkflow(ctx, workflowID, "", GetStatusQueryName)
+	if err != nil {
+		return nil, err
+	}
+	var status *operantv1.Status
+	if err := value.Get(&status); err != nil {
+		return nil, err
+	}
+	return status, nil
+}
+
+func refuse(typ, message string) error {
+	return temporal.NewNonRetryableApplicationError(message, typ, nil)
+}
+
+func resultOf[O proto.Message](res *operantv1.Result) (*Result[O], error) {
+	if res == nil {
+		return nil, nil
+	}
+	out := &Result[O]{LeftOut: res.GetLeftOut(), Quit: res.GetQuit(), Artifacts: res.GetArtifacts()}
+	if res.GetOutput() != nil {
+		out.Output = newMessage[O]()
+		if err := res.GetOutput().UnmarshalTo(out.Output); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

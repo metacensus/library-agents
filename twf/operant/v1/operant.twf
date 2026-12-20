@@ -208,7 +208,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								# pseudo-twf: lostSandbox is the sandbox the last loss named.
 								result = Result{quit: GaveUp{lostSandbox, relets}}
 								if (subsV1 and delegator != null):
-									signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+									signal Delegator.OperantResult(OperantResult{workflow.id, result, ""})
 										id: delegator
 								if (definition.after != null):
 									definition.after(charter, result, Handle{})
@@ -318,7 +318,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									switch (call.name):
 										case "escalate":
 											if (delegator != null):
-												signal Operant.Message(Message{workflow.id, args.text, Escalation, null})
+												signal Delegator.Message(Message{workflow.id, args.text, Escalation, null})
 													id: delegator
 												out = ToolOutput{"sent"}
 											else:
@@ -337,8 +337,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											out = ToolOutput{"sent"}
 										case "start_<name>":
 											# Abandoned, so the sub outlives this run; its Result is never awaited, it comes as a signal. Refusals are in the spec's Sub-Operants.
-											# Its ID is "{workflow.id}/{name}-{key}", which no id: or id_scheme: can state: the key is the
-											# caller's, or the ordinal among that delegator's subs of the name.
+											# pseudo-twf: the start's workflow ID, which no id_scheme can state; an offered key is the ordinal among this delegator's subs of the name.
+											id = "{workflow.id}/{name}-{len(subs.named(name)) + 1}"
 											filled = workflow.sideEffect(offer.fill(charter, args))
 											workflow Operant(filled, null, Origin{workflow.id, depth + 1})
 												options:
@@ -384,7 +384,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							result = Result{quit: stop.reason}
 							# pseudo-twf: setResult, as in Concluding.
 							if (subsV1 and delegator != null):
-								signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+								signal Delegator.OperantResult(OperantResult{workflow.id, result, ""})
 									id: delegator
 							# The sandbox expires on its grace; a Message leases a new one.
 							if (releases):
@@ -423,7 +423,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									leftOut = leftOut + Disagreement{finding, decline.reason}
 									# Also sent to the delegator, without waiting and not recorded as this Operant's open escalation.
 									if (subsV1 and delegator != null):
-										signal Operant.Message(Message{workflow.id, leftOut.last, Escalation, Disagreement{finding, decline.reason}})
+										signal Delegator.Message(Message{workflow.id, leftOut.last, Escalation, Disagreement{finding, decline.reason}})
 											id: delegator
 									settled = settled + finding
 									standing = standing.without(decline.findingId)
@@ -534,7 +534,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						result = stopped
 						# A signal the delegator can no longer take, for it has ended, is logged and dropped.
 						if (subsV1 and delegator != null):
-							signal Operant.OperantResult(OperantResult{workflow.id, result, ""})
+							signal Delegator.OperantResult(OperantResult{workflow.id, result, ""})
 								id: delegator
 
 						if (releases):
@@ -590,18 +590,56 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								unset leased
 
 	# pseudo-twf: the last step of any end but continue_as_new, on a disconnected context, in this order: request-cancel each sub in subs
-	# not closed, by its ID; then, where no Result was set for this end, tell the delegator it ended; then release the lease.
+	# not closed, by its ID; then, on a cancel, asleep or working, or where no Result was set for this end, tell the delegator it ended; then release the lease.
 	# A sub's own end does the same for its subs, so closing the root closes the tree.
 	if (subsV1):
 		for (id in subs):
 			if (not subs[id].closed):
 				cancel workflow id
-		if (delegator != null and not resultSet):
-			signal Operant.OperantResult(OperantResult{workflow.id, null, reasonOfEnd})
+		if (delegator != null and (cancelled or not resultSet)):
+			signal Delegator.OperantResult(OperantResult{workflow.id, null, reasonOfEnd})
 				id: delegator
 	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{lease.sandboxId}"
+
+# Delegator: any workflow that starts sub-Operants, the head of every signal a sub-Operant sends up. An Operant is one;
+# a plain workflow is one once it calls operant.Delegator(ctx), and holds its subs in that context's scope (spec Sub-Operants).
+workflow Delegator():
+	state:
+		condition heard
+
+	# Dropped from a sub not held. A plain workflow drops a closed sub from its scope; an Operant marks it closed.
+	signal OperantResult(result: OperantResult):
+		sub = subs[result.from]
+		if (sub != null):
+			sub.result = result.result or sub.result
+			sub.concluded = result.failed == ""
+			sub.failed = result.failed
+			sub.closed = sub.closed or result.failed != ""
+			set heard
+
+	# A plain workflow drops every Message: an escalation waits in the sub's own Status.
+	signal Message(message: Message):
+		dropped = message
+
+	subs = {}
+	# pseudo-twf: the client's workflow code, starting each sub with operant.Start, the key its own, in [A-Za-z0-9._-]{1,64};
+	# at most maxLiveSubs not closed (spec Sub-Operants), so a delegator that closes each after its Result works through any number.
+	for (key in keys):
+		# pseudo-twf: the start's workflow ID, which no id_scheme can state.
+		id = "{workflow.id}/{name}-{key}"
+		workflow Operant(charters[key], null, Origin{workflow.id, 1})
+			options:
+				parent_close_policy: ABANDON
+		subs[id] = Sub{name, charters[key], null, false, "", false, false, false}
+	# pseudo-twf: Sub.Result waits on the sub's next OperantResult; Sub.Close request-cancels it and drops it from subs. It closes each before it returns.
+	for (id in subs):
+		await heard
+		unset heard
+		cancel workflow id
+		subs = subs.without(id)
+	close complete(null)
 
 # Review: one reviewer's Agent, for one attempt. It reads its Operant's sandbox on a read
 # lease, messages no one, and completes with its findings.

@@ -117,12 +117,20 @@ func said(c *agentv1.Context) string {
 }
 
 // signalsSent waits out the mocks of the signals a workflow sends, which the
-// test env runs on goroutines it never joins, and counts the toolsets markers
-// it records.
+// test env runs on goroutines it never joins, counts the toolsets markers it
+// records, and logs each signal and cancel it sends, and each child it starts.
 type signalsSent struct {
 	interceptor.WorkerInterceptorBase
 	sync.WaitGroup
 	toolsetsMarkers int
+	log             []string
+	children        []started
+}
+
+// started is a child workflow as its parent started it.
+type started struct {
+	options workflow.ChildWorkflowOptions
+	args    []any
 }
 
 func (s *signalsSent) on(env *testsuite.TestWorkflowEnvironment, target, name string, fn func(arg any) error) *testsuite.MockCallWrapper {
@@ -150,7 +158,18 @@ type signalsSentOutbound struct {
 
 func (o *signalsSentOutbound) SignalExternalWorkflow(ctx workflow.Context, workflowID, runID, signalName string, arg any) workflow.Future {
 	o.sent.Add(1)
+	o.sent.log = append(o.sent.log, signalName+" to "+workflowID)
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
+}
+
+func (o *signalsSentOutbound) RequestCancelExternalWorkflow(ctx workflow.Context, workflowID, runID string) workflow.Future {
+	o.sent.log = append(o.sent.log, "cancel "+workflowID)
+	return o.Next.RequestCancelExternalWorkflow(ctx, workflowID, runID)
+}
+
+func (o *signalsSentOutbound) ExecuteChildWorkflow(ctx workflow.Context, childWorkflowType string, args ...any) workflow.ChildWorkflowFuture {
+	o.sent.children = append(o.sent.children, started{workflow.GetChildWorkflowOptions(ctx), args})
+	return o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
