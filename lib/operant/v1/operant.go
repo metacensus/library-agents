@@ -53,9 +53,6 @@ type Operant[C, O proto.Message] struct {
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
 	asleep time.Duration
-	// readWrite requests a ReadWriteSandbox, whose lease a run can swap
-	// between write and read.
-	readWrite bool
 }
 
 type Result[O proto.Message] struct {
@@ -74,20 +71,49 @@ type LeaseDenied struct {
 }
 
 // Register panics, as RegisterWorkflow does, on a definition its workflow
-// cannot run: one Validate refuses, a Stage with no Gate, a gate name used
-// twice, a template that does not parse or names a field C lacks, or, where
-// MODEL_PROVIDERS lists the providers this worker serves, a provider it
-// leaves out.
+// cannot run: one Validate refuses, a Stage with no Gate, a Gate with neither
+// a command nor a check, a gate name used twice, a template that does not
+// parse or names a field C or O lacks, a reviewer its workflow cannot run,
+// or, where MODEL_PROVIDERS lists the providers this worker serves, a
+// provider it leaves out. Each reviewer's workflow is registered beside the
+// Operant's, as <Name>/review/<Reviewer.Name>.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
 	}
 	if _, replayer := w.(worker.WorkflowReplayer); !replayer {
-		if served := agent.ModelProviders(); len(served) > 0 && !slices.Contains(served, op.Agent.Provider) {
-			panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS (%s)", op.Name, op.Agent.Provider, strings.Join(served, ",")))
+		providers := []string{op.Agent.Provider}
+		for _, rv := range op.reviewers() {
+			providers = append(providers, rv.Agent.Provider)
+		}
+		for _, provider := range providers {
+			if served := agent.ModelProviders(); len(served) > 0 && !slices.Contains(served, provider) {
+				panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS (%s)", op.Name, provider, strings.Join(served, ",")))
+			}
 		}
 	}
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
+	for _, rv := range op.reviewers() {
+		w.RegisterWorkflowWithOptions(rv.workflow, workflow.RegisterOptions{Name: reviewWorkflow(op.Name, rv.Name)})
+	}
+}
+
+// reviewers is the Reviewer of each Review gate, in the order Conclude lists them.
+func (op Operant[C, O]) reviewers() []Reviewer[C, O] {
+	var all []Reviewer[C, O]
+	for _, stage := range op.Conclude {
+		for _, g := range stage.Gates {
+			if g.review != nil {
+				all = append(all, *g.review)
+			}
+		}
+	}
+	return all
+}
+
+// reviews holds where the definition holds a Review.
+func (op Operant[C, O]) reviews() bool {
+	return len(op.reviewers()) > 0
 }
 
 func (op Operant[C, O]) validate() error {
@@ -101,6 +127,10 @@ func (op Operant[C, O]) validate() error {
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {
 		return fmt.Errorf("charter template: %w", err)
 	}
+	round := &Round[C, O]{
+		Charter: filled, Output: fill(newMessage[O]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(O),
+		Artifacts: []string{""}, Sandbox: &sandboxv1.Handle{}, N: 1, Notes: map[string]string{"": ""},
+	}
 	names := map[string]bool{}
 	for i, stage := range op.Conclude {
 		if len(stage.Gates) == 0 {
@@ -113,6 +143,14 @@ func (op Operant[C, O]) validate() error {
 			names[g.name] = true
 			if _, err := g.render(filled); err != nil {
 				return err
+			}
+			switch {
+			case g.review != nil:
+				if err := g.review.validate(round, g.brief); err != nil {
+					return err
+				}
+			case g.command == nil && g.check == nil:
+				return fmt.Errorf("gate %q has neither a command nor a check", g.name)
 			}
 		}
 	}

@@ -27,7 +27,7 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 		}
 	}
 	deadline := workflow.Now(ctx).Add(leaseWait)
-	r.readWrite = r.op.readWrite
+	r.readWrite = r.op.reviews()
 	request := &sandboxv1.RequestInput{Requester: r.me, TypeName: r.op.Agent.Sandbox}
 	if r.readWrite {
 		request.Kind = sandboxv1.Kind_KIND_READ_WRITE
@@ -35,7 +35,7 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	if r.namesToolsets {
 		// An older worker cannot replay this marker (spec Conventions).
 		same := func(a, b any) bool { return slices.Equal(a.([]string), b.([]string)) }
-		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return toolsetNames(r.op.Agent) }, same).Get(&request.Toolsets); err != nil {
+		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return r.op.toolsetNames() }, same).Get(&request.Toolsets); err != nil {
 			return err
 		}
 	}
@@ -64,10 +64,20 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	return nil
 }
 
-func toolsetNames(def agent.Def) []string {
-	names := make([]string, len(def.Tools))
-	for i, set := range def.Tools {
-		names[i] = set.Name
+// toolsetNames is every toolset the Agent and its reviewers offer, once
+// each, the Agent's first: the sandbox serves them all.
+func (op Operant[C, O]) toolsetNames() []string {
+	names := make([]string, 0, len(op.Agent.Tools))
+	defs := []agent.Def{op.Agent}
+	for _, rv := range op.reviewers() {
+		defs = append(defs, rv.Agent)
+	}
+	for _, def := range defs {
+		for _, set := range def.Tools {
+			if !slices.Contains(names, set.Name) {
+				names = append(names, set.Name)
+			}
+		}
 	}
 	return names
 }

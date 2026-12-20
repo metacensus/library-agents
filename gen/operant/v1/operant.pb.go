@@ -334,20 +334,364 @@ func (x *Result) GetArtifacts() []string {
 	return nil
 }
 
+// Finding is one thing a reviewer raises. It is raised or it is not.
+type Finding struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// id is the workflow's, "<reviewer>-<n>", fixed while the finding stands.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// where is a path, a path and line, or empty for the work as a whole.
+	Where         string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
+	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Finding) Reset() {
+	*x = Finding{}
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Finding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Finding) ProtoMessage() {}
+
+func (x *Finding) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Finding.ProtoReflect.Descriptor instead.
+func (*Finding) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Finding) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Finding) GetWhere() string {
+	if x != nil {
+		return x.Where
+	}
+	return ""
+}
+
+func (x *Finding) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Review is a reviewer's finish, and its workflow's result.
+type Review struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Findings      []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Review) Reset() {
+	*x = Review{}
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Review) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Review) ProtoMessage() {}
+
+func (x *Review) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Review.ProtoReflect.Descriptor instead.
+func (*Review) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Review) GetFindings() []*Finding {
+	if x != nil {
+		return x.Findings
+	}
+	return nil
+}
+
+// Decline is the Agent's answer to a finding it will not apply.
+type Decline struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FindingId     string                 `protobuf:"bytes,1,opt,name=finding_id,json=findingId,proto3" json:"finding_id,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Decline) Reset() {
+	*x = Decline{}
+	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Decline) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Decline) ProtoMessage() {}
+
+func (x *Decline) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Decline.ProtoReflect.Descriptor instead.
+func (*Decline) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Decline) GetFindingId() string {
+	if x != nil {
+		return x.FindingId
+	}
+	return ""
+}
+
+func (x *Decline) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// Standing is a finding and what has become of it.
+type Standing struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Finding  *Finding               `protobuf:"bytes,1,opt,name=finding,proto3" json:"finding,omitempty"`
+	Reviewer string                 `protobuf:"bytes,2,opt,name=reviewer,proto3" json:"reviewer,omitempty"`
+	// declined is set when the latest finish declined it.
+	Declined bool `protobuf:"varint,3,opt,name=declined,proto3" json:"declined,omitempty"`
+	// reasons are the Agent's, one per decline, oldest first.
+	Reasons []string `protobuf:"bytes,4,rep,name=reasons,proto3" json:"reasons,omitempty"`
+	// held counts the attempts its reviewer held it against a decline.
+	Held          uint32 `protobuf:"varint,5,opt,name=held,proto3" json:"held,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Standing) Reset() {
+	*x = Standing{}
+	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Standing) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Standing) ProtoMessage() {}
+
+func (x *Standing) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Standing.ProtoReflect.Descriptor instead.
+func (*Standing) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Standing) GetFinding() *Finding {
+	if x != nil {
+		return x.Finding
+	}
+	return nil
+}
+
+func (x *Standing) GetReviewer() string {
+	if x != nil {
+		return x.Reviewer
+	}
+	return ""
+}
+
+func (x *Standing) GetDeclined() bool {
+	if x != nil {
+		return x.Declined
+	}
+	return false
+}
+
+func (x *Standing) GetReasons() []string {
+	if x != nil {
+		return x.Reasons
+	}
+	return nil
+}
+
+func (x *Standing) GetHeld() uint32 {
+	if x != nil {
+		return x.Held
+	}
+	return 0
+}
+
+// ReviewInput starts one reviewer for one attempt.
+type ReviewInput struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	OperantId string                 `protobuf:"bytes,1,opt,name=operant_id,json=operantId,proto3" json:"operant_id,omitempty"`
+	Reviewer  string                 `protobuf:"bytes,2,opt,name=reviewer,proto3" json:"reviewer,omitempty"`
+	// conclusion counts the Operant's conclusions over its life: the ID's suffix.
+	Conclusion uint32 `protobuf:"varint,3,opt,name=conclusion,proto3" json:"conclusion,omitempty"`
+	SandboxId  string `protobuf:"bytes,4,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	// brief is rendered by the Operant.
+	Brief string `protobuf:"bytes,5,opt,name=brief,proto3" json:"brief,omitempty"`
+	// standing is this reviewer's findings from the last attempt.
+	Standing []*Standing `protobuf:"bytes,6,rep,name=standing,proto3" json:"standing,omitempty"`
+	// settled is this reviewer's findings that left the gate: not raised again.
+	Settled       []*Standing `protobuf:"bytes,7,rep,name=settled,proto3" json:"settled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewInput) Reset() {
+	*x = ReviewInput{}
+	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewInput) ProtoMessage() {}
+
+func (x *ReviewInput) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewInput.ProtoReflect.Descriptor instead.
+func (*ReviewInput) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ReviewInput) GetOperantId() string {
+	if x != nil {
+		return x.OperantId
+	}
+	return ""
+}
+
+func (x *ReviewInput) GetReviewer() string {
+	if x != nil {
+		return x.Reviewer
+	}
+	return ""
+}
+
+func (x *ReviewInput) GetConclusion() uint32 {
+	if x != nil {
+		return x.Conclusion
+	}
+	return 0
+}
+
+func (x *ReviewInput) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *ReviewInput) GetBrief() string {
+	if x != nil {
+		return x.Brief
+	}
+	return ""
+}
+
+func (x *ReviewInput) GetStanding() []*Standing {
+	if x != nil {
+		return x.Standing
+	}
+	return nil
+}
+
+func (x *ReviewInput) GetSettled() []*Standing {
+	if x != nil {
+		return x.Settled
+	}
+	return nil
+}
+
 // Concluding is what a conclusion keeps between attempts.
 type Concluding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// attempt counts the attempts since the Result was last set.
 	Attempt uint32 `protobuf:"varint,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// conclusions counts the Operant's conclusions over its life.
-	Conclusions   uint32 `protobuf:"varint,2,opt,name=conclusions,proto3" json:"conclusions,omitempty"`
+	Conclusions uint32      `protobuf:"varint,2,opt,name=conclusions,proto3" json:"conclusions,omitempty"`
+	Standing    []*Standing `protobuf:"bytes,3,rep,name=standing,proto3" json:"standing,omitempty"`
+	Settled     []*Standing `protobuf:"bytes,4,rep,name=settled,proto3" json:"settled,omitempty"`
+	// left_out is the next Result's LeftOut, as it arises.
+	LeftOut []string `protobuf:"bytes,5,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
+	// next is each reviewer's next finding number.
+	Next          map[string]uint32 `protobuf:"bytes,6,rep,name=next,proto3" json:"next,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Concluding) Reset() {
 	*x = Concluding{}
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -359,7 +703,7 @@ func (x *Concluding) String() string {
 func (*Concluding) ProtoMessage() {}
 
 func (x *Concluding) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -372,7 +716,7 @@ func (x *Concluding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Concluding.ProtoReflect.Descriptor instead.
 func (*Concluding) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Concluding) GetAttempt() uint32 {
@@ -387,6 +731,34 @@ func (x *Concluding) GetConclusions() uint32 {
 		return x.Conclusions
 	}
 	return 0
+}
+
+func (x *Concluding) GetStanding() []*Standing {
+	if x != nil {
+		return x.Standing
+	}
+	return nil
+}
+
+func (x *Concluding) GetSettled() []*Standing {
+	if x != nil {
+		return x.Settled
+	}
+	return nil
+}
+
+func (x *Concluding) GetLeftOut() []string {
+	if x != nil {
+		return x.LeftOut
+	}
+	return nil
+}
+
+func (x *Concluding) GetNext() map[string]uint32 {
+	if x != nil {
+		return x.Next
+	}
+	return nil
 }
 
 // Resume is set only by continue_as_new.
@@ -421,7 +793,7 @@ type Resume struct {
 
 func (x *Resume) Reset() {
 	*x = Resume{}
-	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	mi := &file_operant_v1_operant_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -433,7 +805,7 @@ func (x *Resume) String() string {
 func (*Resume) ProtoMessage() {}
 
 func (x *Resume) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	mi := &file_operant_v1_operant_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -446,7 +818,7 @@ func (x *Resume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resume.ProtoReflect.Descriptor instead.
 func (*Resume) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{4}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Resume) GetAgent() *v1.State {
@@ -538,11 +910,46 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x06output\x18\x01 \x01(\v2\x14.google.protobuf.AnyR\x06output\x12\x19\n" +
 	"\bleft_out\x18\x02 \x03(\tR\aleftOut\x12\x12\n" +
 	"\x04quit\x18\x03 \x01(\tR\x04quit\x12\x1c\n" +
-	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"H\n" +
+	"\tartifacts\x18\x04 \x03(\tR\tartifacts\"C\n" +
+	"\aFinding\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05where\x18\x02 \x01(\tR\x05where\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"9\n" +
+	"\x06Review\x12/\n" +
+	"\bfindings\x18\x01 \x03(\v2\x13.operant.v1.FindingR\bfindings\"@\n" +
+	"\aDecline\x12\x1d\n" +
+	"\n" +
+	"finding_id\x18\x01 \x01(\tR\tfindingId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x9f\x01\n" +
+	"\bStanding\x12-\n" +
+	"\afinding\x18\x01 \x01(\v2\x13.operant.v1.FindingR\afinding\x12\x1a\n" +
+	"\breviewer\x18\x02 \x01(\tR\breviewer\x12\x1a\n" +
+	"\bdeclined\x18\x03 \x01(\bR\bdeclined\x12\x18\n" +
+	"\areasons\x18\x04 \x03(\tR\areasons\x12\x12\n" +
+	"\x04held\x18\x05 \x01(\rR\x04held\"\xff\x01\n" +
+	"\vReviewInput\x12\x1d\n" +
+	"\n" +
+	"operant_id\x18\x01 \x01(\tR\toperantId\x12\x1a\n" +
+	"\breviewer\x18\x02 \x01(\tR\breviewer\x12\x1e\n" +
+	"\n" +
+	"conclusion\x18\x03 \x01(\rR\n" +
+	"conclusion\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x04 \x01(\tR\tsandboxId\x12\x14\n" +
+	"\x05brief\x18\x05 \x01(\tR\x05brief\x120\n" +
+	"\bstanding\x18\x06 \x03(\v2\x14.operant.v1.StandingR\bstanding\x12.\n" +
+	"\asettled\x18\a \x03(\v2\x14.operant.v1.StandingR\asettled\"\xb4\x02\n" +
 	"\n" +
 	"Concluding\x12\x18\n" +
 	"\aattempt\x18\x01 \x01(\rR\aattempt\x12 \n" +
-	"\vconclusions\x18\x02 \x01(\rR\vconclusions\"\x89\x03\n" +
+	"\vconclusions\x18\x02 \x01(\rR\vconclusions\x120\n" +
+	"\bstanding\x18\x03 \x03(\v2\x14.operant.v1.StandingR\bstanding\x12.\n" +
+	"\asettled\x18\x04 \x03(\v2\x14.operant.v1.StandingR\asettled\x12\x19\n" +
+	"\bleft_out\x18\x05 \x03(\tR\aleftOut\x124\n" +
+	"\x04next\x18\x06 \x03(\v2 .operant.v1.Concluding.NextEntryR\x04next\x1a7\n" +
+	"\tNextEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x89\x03\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
@@ -590,34 +997,47 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 }
 
 var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_operant_v1_operant_proto_goTypes = []any{
 	(Kind)(0),            // 0: operant.v1.Kind
 	(Phase)(0),           // 1: operant.v1.Phase
 	(*MessageInput)(nil), // 2: operant.v1.MessageInput
 	(*Entry)(nil),        // 3: operant.v1.Entry
 	(*Result)(nil),       // 4: operant.v1.Result
-	(*Concluding)(nil),   // 5: operant.v1.Concluding
-	(*Resume)(nil),       // 6: operant.v1.Resume
-	(*anypb.Any)(nil),    // 7: google.protobuf.Any
-	(*v1.State)(nil),     // 8: agent.v1.State
-	(*v11.Lease)(nil),    // 9: sandbox.v1.Lease
+	(*Finding)(nil),      // 5: operant.v1.Finding
+	(*Review)(nil),       // 6: operant.v1.Review
+	(*Decline)(nil),      // 7: operant.v1.Decline
+	(*Standing)(nil),     // 8: operant.v1.Standing
+	(*ReviewInput)(nil),  // 9: operant.v1.ReviewInput
+	(*Concluding)(nil),   // 10: operant.v1.Concluding
+	(*Resume)(nil),       // 11: operant.v1.Resume
+	nil,                  // 12: operant.v1.Concluding.NextEntry
+	(*anypb.Any)(nil),    // 13: google.protobuf.Any
+	(*v1.State)(nil),     // 14: agent.v1.State
+	(*v11.Lease)(nil),    // 15: sandbox.v1.Lease
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
-	0, // 0: operant.v1.Entry.kind:type_name -> operant.v1.Kind
-	7, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
-	7, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
-	8, // 3: operant.v1.Resume.agent:type_name -> agent.v1.State
-	9, // 4: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
-	4, // 5: operant.v1.Resume.result:type_name -> operant.v1.Result
-	5, // 6: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
-	3, // 7: operant.v1.Resume.entries:type_name -> operant.v1.Entry
-	1, // 8: operant.v1.Resume.phase:type_name -> operant.v1.Phase
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	0,  // 0: operant.v1.Entry.kind:type_name -> operant.v1.Kind
+	13, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
+	13, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
+	5,  // 3: operant.v1.Review.findings:type_name -> operant.v1.Finding
+	5,  // 4: operant.v1.Standing.finding:type_name -> operant.v1.Finding
+	8,  // 5: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
+	8,  // 6: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
+	8,  // 7: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
+	8,  // 8: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
+	12, // 9: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
+	14, // 10: operant.v1.Resume.agent:type_name -> agent.v1.State
+	15, // 11: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	4,  // 12: operant.v1.Resume.result:type_name -> operant.v1.Result
+	10, // 13: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
+	3,  // 14: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1,  // 15: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }
@@ -631,7 +1051,7 @@ func file_operant_v1_operant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_operant_v1_operant_proto_rawDesc), len(file_operant_v1_operant_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   5,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

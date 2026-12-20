@@ -24,13 +24,15 @@ type Stage[C, O proto.Message] struct {
 	Gates []Gate[C, O]
 }
 
-// Gate is one thing a finish must pass. Command and Check build every Gate
-// there is.
+// Gate is one thing a finish must pass. Command, Check and Review build
+// every Gate there is.
 type Gate[C, O proto.Message] struct {
 	name    string
 	command *template.Template                                   // a Command's
 	check   func(ctx workflow.Context, round *Round[C, O]) error // a Check's
-	err     error                                                // from Command, reported by Register
+	review  *Reviewer[C, O]                                      // a Review's
+	brief   *template.Template                                   // a Review's, over Round
+	err     error                                                // from Command or Review, reported by Register
 }
 
 // Command is a hard gate: a shell command, run to its end in the sandbox.
@@ -84,11 +86,14 @@ func (g Gate[C, O]) render(charter C) (string, error) {
 	return out.String(), nil
 }
 
-// run runs the gate to its end, and answers its finding as feedback for the
-// Agent: "" when it passes.
-func (g Gate[C, O]) run(ctx workflow.Context, round *Round[C, O], bounded bool) (string, error) {
+// run runs the gate to its end for r, and answers its finding as feedback
+// for the Agent: "" when it passes.
+func (g Gate[C, O]) run(ctx workflow.Context, r *run[C, O], round *Round[C, O]) (string, error) {
 	if g.check != nil {
 		return refused(g.name, g.check(ctx, round))
+	}
+	if g.review != nil {
+		return r.review(ctx, g, round)
 	}
 	command, err := g.render(round.Charter)
 	if err != nil {
@@ -105,7 +110,7 @@ func (g Gate[C, O]) run(ctx workflow.Context, round *Round[C, O], bounded bool) 
 	if exit.State.GetStatus() == execdv1.Status_STATUS_EXITED && exit.State.GetExit() == 0 {
 		return "", nil
 	}
-	if bounded {
+	if r.bounds {
 		return feedback(g.name, bound.Elide(exit.Pages, exit.Span)), nil
 	}
 	return feedback(g.name, exit.Output), nil

@@ -541,18 +541,6 @@ func TestOperant_Workflow(t *testing.T) {
 			wantLeaseRequests: 1,
 		},
 		{
-			name:       "success - a read-write definition requests a ReadWriteSandbox, and its next run's Resume records it",
-			edit:       func(op *testOperant) { op.readWrite = true },
-			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
-			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
-			wantResult: finished("done"),
-			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				if !r.GetReadWrite() {
-					t.Error("the next run's Resume does not record its ReadWriteSandbox")
-				}
-			},
-		},
-		{
 			name: "success - a run resumed on a ReadWriteSandbox carries it into its next run's Resume",
 			resume: func() *operantv1.Resume {
 				r := resumed(agent.Command)
@@ -1547,7 +1535,7 @@ func TestOperant_Workflow(t *testing.T) {
 				current = fmt.Sprintf("sb-%d", requests)
 				req := arg.(*sandboxv1.RequestInput)
 				kind := sandboxv1.Kind_KIND_UNSPECIFIED
-				if op.readWrite {
+				if op.reviews() {
 					kind = sandboxv1.Kind_KIND_READ_WRITE
 				}
 				if req.GetRequester().GetWorkflowId() != workflowID || req.GetTypeName() != "container" || req.GetKind() != kind {

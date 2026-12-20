@@ -12,11 +12,13 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 )
 
 type stop[O proto.Message] struct {
 	output    O
 	artifacts []string
+	declined  []*operantv1.Decline
 	quit      string
 }
 
@@ -27,15 +29,23 @@ func (s *stop[O]) name() string {
 	return "finish"
 }
 
-func stopTools[O proto.Message]() []*agentv1.Tool {
-	finish, _ := json.Marshal(map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"output":    schema(newMessage[O]().ProtoReflect().Descriptor(), nil),
-			"artifacts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Absolute sandbox paths. Omitted, the artifacts already delivered stand; [] names none."},
-		},
-		"required": []string{"output"},
-	})
+// stopTools are the Agent's finish and quit; finish offers declined only
+// where the definition reviews.
+func stopTools[O proto.Message](reviews bool) []*agentv1.Tool {
+	properties := map[string]any{
+		"output":    schema(newMessage[O]().ProtoReflect().Descriptor(), nil),
+		"artifacts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Absolute sandbox paths. Omitted, the artifacts already delivered stand; [] names none."},
+	}
+	if reviews {
+		decline := map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"finding_id": map[string]any{"type": "string"}, "reason": map[string]any{"type": "string"}},
+			"required":             []string{"finding_id", "reason"},
+			"additionalProperties": false,
+		}
+		properties["declined"] = map[string]any{"type": "array", "items": decline, "description": "Standing findings you will not apply, each with your reason, which its reviewer reconsiders. One you do not decline is taken as addressed."}
+	}
+	finish, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "required": []string{"output"}})
 	quit, _ := json.Marshal(map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"reason": map[string]any{"type": "string"}},
@@ -56,6 +66,10 @@ func decodeStop[O proto.Message](call *agentv1.ToolCall) (*stop[O], error) {
 		var in struct {
 			Output    json.RawMessage
 			Artifacts []string
+			Declined  []struct {
+				FindingID string `json:"finding_id"`
+				Reason    string `json:"reason"`
+			}
 		}
 		if err := dec.Decode(&in); err != nil {
 			return nil, fmt.Errorf("finish: %w", err)
@@ -64,6 +78,9 @@ func decodeStop[O proto.Message](call *agentv1.ToolCall) (*stop[O], error) {
 			return nil, errors.New("finish needs output")
 		}
 		s := &stop[O]{output: newMessage[O](), artifacts: in.Artifacts}
+		for _, d := range in.Declined {
+			s.declined = append(s.declined, &operantv1.Decline{FindingId: d.FindingID, Reason: d.Reason})
+		}
 		if err := protojson.Unmarshal(in.Output, s.output); err != nil {
 			return nil, fmt.Errorf("finish: output: %w", err)
 		}

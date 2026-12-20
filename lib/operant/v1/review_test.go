@@ -1,0 +1,519 @@
+package operant
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/interceptor"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
+)
+
+type testReviewer = Reviewer[*agentv1.Task, *agentv1.Instructions]
+
+// reader reads the work with the filesystem's read tools.
+func reader() testReviewer {
+	return testReviewer{
+		Name: "reader",
+		Agent: agent.Def{
+			Provider: "test", Model: "claude-review",
+			Tools:  []agent.Toolset{agent.FilesystemRead},
+			Prompt: agent.Prompt{Fixed: "You are a reader."},
+		},
+		Brief: "Read {{.Output.Text}} for {{.Charter.Scope}}.",
+	}
+}
+
+// reviewed is the definition with reader as its one gate.
+func reviewed() testOperant {
+	op := definition()
+	op.Conclude = []testStage{{Gates: []testGate{Review(reader())}}}
+	return op
+}
+
+// declining finishes with text, declining each finding id with its reason, in pairs.
+func declining(text string, declines ...string) *agentv1.ToolCall {
+	var each []string
+	for i := 0; i < len(declines); i += 2 {
+		each = append(each, `{"finding_id": "`+declines[i]+`", "reason": "`+declines[i+1]+`"}`)
+	}
+	return call("f-"+text, "finish", `{"output": {"text": "`+text+`"}, "artifacts": ["/work/notes.md"], "declined": [`+strings.Join(each, ", ")+`]}`)
+}
+
+// verdict is a reviewer's finish with findings, each a JSON object.
+func verdict(findings ...string) *agentv1.CallModelOutput {
+	return reply("", call("r", "finish", `{"findings": [`+strings.Join(findings, ", ")+`]}`))
+}
+
+const sayBeta = `{"where": "/work/notes.md", "text": "say beta"}`
+
+// lastInput is the last user message a model call reads.
+func lastInput(in *agentv1.CallModelInput) string {
+	messages := in.GetContext().GetMessages()
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].GetRole() == "user" {
+			return messages[i].GetContent()
+		}
+	}
+	return ""
+}
+
+// children records the options of each child workflow a run starts.
+type children struct {
+	interceptor.WorkerInterceptorBase
+	mu      sync.Mutex
+	started []workflow.ChildWorkflowOptions
+}
+
+func (c *children) InterceptWorkflow(_ workflow.Context, next interceptor.WorkflowInboundInterceptor) interceptor.WorkflowInboundInterceptor {
+	return &childrenInbound{interceptor.WorkflowInboundInterceptorBase{Next: next}, c}
+}
+
+type childrenInbound struct {
+	interceptor.WorkflowInboundInterceptorBase
+	c *children
+}
+
+func (i *childrenInbound) Init(outbound interceptor.WorkflowOutboundInterceptor) error {
+	return i.Next.Init(&childrenOutbound{interceptor.WorkflowOutboundInterceptorBase{Next: outbound}, i.c})
+}
+
+type childrenOutbound struct {
+	interceptor.WorkflowOutboundInterceptorBase
+	c *children
+}
+
+func (o *childrenOutbound) ExecuteChildWorkflow(ctx workflow.Context, name string, args ...any) workflow.ChildWorkflowFuture {
+	o.c.mu.Lock()
+	o.c.started = append(o.c.started, workflow.GetChildWorkflowOptions(ctx))
+	o.c.mu.Unlock()
+	return o.Next.ExecuteChildWorkflow(ctx, name, args...)
+}
+
+// serveSandbox assigns sb-1 and grants every lease request on it in the mode
+// asked, write for none, logging each request and release by who sent it:
+// "operant", or a reviewer's "<name>/<conclusion>".
+func serveSandbox(t *testing.T, env *testsuite.TestWorkflowEnvironment, signals *signalsSent, requested *[]*sandboxv1.RequestInput) *[]string {
+	t.Helper()
+	var leases []string
+	who := func(id string) string {
+		if id == workflowID {
+			return "operant"
+		}
+		return strings.TrimPrefix(id, workflowID+"/review/")
+	}
+	signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
+		*requested = append(*requested, arg.(*sandboxv1.RequestInput))
+		env.SignalWorkflow(sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: "sb-1"})
+		return nil
+	}).Maybe()
+	signals.on(env, sandboxWorkflowID("sb-1"), sandboxv1.LeaseRequestSignalName, func(arg any) error {
+		in := arg.(*sandboxv1.LeaseRequestInput)
+		requester := in.GetRequester().GetWorkflowId()
+		leases = append(leases, who(requester)+" request "+in.GetMode().String())
+		grant := &sandboxv1.SandboxLeaseGrantInput{Lease: &sandboxv1.Lease{
+			SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Mode: cmp.Or(in.GetMode(), sandboxv1.Mode_MODE_WRITE),
+			Expiry: timestamppb.New(env.Now().Add(25 * time.Hour)), RenewBefore: durationpb.New(5 * time.Minute),
+		}}
+		if requester == workflowID {
+			env.SignalWorkflow(sandboxv1.SandboxLeaseGrantSignalName, grant)
+			return nil
+		}
+		if err := env.SignalWorkflowByID(requester, sandboxv1.SandboxLeaseGrantSignalName, grant); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}).Maybe()
+	signals.on(env, sandboxWorkflowID("sb-1"), sandboxv1.LeaseReleaseSignalName, func(arg any) error {
+		leases = append(leases, who(arg.(*sandboxv1.LeaseReleaseInput).GetRequester().GetWorkflowId())+" release")
+		return nil
+	}).Maybe()
+	return &leases
+}
+
+func TestOperant_Review(t *testing.T) {
+	result := func(text string, leftOut ...string) *operantv1.Result {
+		r := finished(text)
+		r.LeftOut = leftOut
+		return r
+	}
+	raised := func(lines ...string) string {
+		return strings.Join(append([]string{`Review reader raised 1 finding. Change the work, or decline a finding in finish's "declined" with your reason; its reviewer reconsiders it.`}, lines...), "\n")
+	}
+	const tail = "Finish with every finding that stands now. Repeat a finding's id to hold it; leave it out to drop it. A finding with no id is new."
+	tests := []struct {
+		name     string
+		resume   *operantv1.Resume
+		agent    []*agentv1.CallModelOutput
+		reviewer []*agentv1.CallModelOutput
+		// wantSaid holds what the Agent's i-th model call reads.
+		wantSaid map[int][]string
+		// wantFeedback is the whole of the Agent's i-th model call's last input.
+		wantFeedback map[int]string
+		// wantBriefs is the whole of each reviewer's input, attempt by attempt.
+		wantBriefs []string
+		wantResult *operantv1.Result
+		// wantLeases, when set, is every lease request and release on sb-1, in order.
+		wantLeases []string
+		// wantChildren, when set, is each reviewer's workflow ID.
+		wantChildren []string
+	}{
+		{
+			name:         "success - a finding the Agent changes the work for and the reviewer drops is gone, each reviewer a child on a read lease",
+			agent:        []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			reviewer:     []*agentv1.CallModelOutput{verdict(sayBeta), verdict()},
+			wantFeedback: map[int]string{1: raised("- [reader-1] /work/notes.md: say beta")},
+			wantBriefs: []string{
+				"Read first for fix #7.",
+				"Read done for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [reader-1] /work/notes.md: say beta\n  The author changed the work.\n" + tail,
+			},
+			wantResult: result("done"),
+			wantLeases: []string{
+				"operant request MODE_UNSPECIFIED",
+				"operant release", "operant request MODE_READ", "reader/1 request MODE_READ", "reader/1 release",
+				"operant release", "operant request MODE_WRITE",
+				"operant release", "operant request MODE_READ", "reader/2 request MODE_READ", "reader/2 release",
+				"operant release",
+			},
+			wantChildren: []string{"Test-1/review/reader/1", "Test-1/review/reader/2"},
+		},
+		{
+			name:         "success - a finding the Agent changes the work for and the reviewer returns is feedback again, not marked held",
+			agent:        []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("second")), reply("", finish("done"))},
+			reviewer:     []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`), verdict()},
+			wantFeedback: map[int]string{2: raised("- [reader-1] /work/notes.md: say beta")},
+			wantResult:   result("done"),
+		},
+		{
+			name:     "success - a finding the Agent declines and the reviewer drops is gone, the reviewer reading the reason",
+			agent:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", declining("first", "reader-1", "the brief asks for one line"))},
+			reviewer: []*agentv1.CallModelOutput{verdict(sayBeta), verdict()},
+			wantBriefs: []string{
+				"Read first for fix #7.",
+				"Read first for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [reader-1] /work/notes.md: say beta\n  The author declined: the brief asks for one line\n" + tail,
+			},
+			wantResult: result("first"),
+		},
+		{
+			name: "success - a finding the Agent declines and the reviewer holds is feedback marked held",
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")), reply("", declining("first", "reader-1", "one line")), reply("", finish("done")),
+			},
+			reviewer:     []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`), verdict()},
+			wantFeedback: map[int]string{2: raised("- [reader-1] (held against your reason) /work/notes.md: say beta")},
+			wantResult:   result("done"),
+		},
+		{
+			name: "success - a held finding declined again is one disputed line in LeftOut carrying both reasons, the gate passing and the Result set",
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")), reply("", declining("first", "reader-1", "one line")), reply("", declining("first", "reader-1", "still one line")),
+			},
+			reviewer: []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`), verdict()},
+			wantBriefs: []string{
+				"Read first for fix #7.",
+				"Read first for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [reader-1] /work/notes.md: say beta\n  The author declined: one line\n" + tail,
+				"Read first for fix #7.\n\nSettled, not to be raised again:\n- [reader-1] /work/notes.md: say beta\n" + tail,
+			},
+			wantResult: result("first", "disputed: reader: /work/notes.md: say beta (declined: one line; still one line)"),
+		},
+		{
+			name: "success - a finish declining an unknown finding, or with no reason, is refused listing the standing ids",
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")),
+				reply("", declining("first", "reader-9", "no")),
+				reply("", declining("first", "reader-1", "")),
+				reply("", finish("done")),
+			},
+			reviewer: []*agentv1.CallModelOutput{verdict(sayBeta), verdict()},
+			wantSaid: map[int][]string{
+				2: {`finish: declined: "reader-9" names no standing finding; standing: reader-1`},
+				3: {"finish: declined: reader-1 has no reason; standing: reader-1"},
+			},
+			wantResult: result("done"),
+		},
+		{
+			name:         "success - a reviewer that quits returns one finding, could not review",
+			agent:        []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			reviewer:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "the sandbox is empty"}`)), verdict()},
+			wantFeedback: map[int]string{1: raised("- [reader-1] could not review: the sandbox is empty")},
+			wantResult:   result("done"),
+		},
+		{
+			name: "success - a resumed run declines the findings its Resume carries, and numbers new ones on",
+			resume: func() *operantv1.Resume {
+				r := &operantv1.Resume{
+					Agent: &agentv1.State{Provider: "test", Model: "claude-test", Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+					Lease: &sandboxv1.Lease{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1", Expiry: timestamppb.New(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)), RenewBefore: durationpb.New(5 * time.Minute)},
+					Phase: operantv1.Phase_PHASE_WORKING, ReadWrite: true, Entries: []*operantv1.Entry{feedbackEntry(raised("- [reader-1] say beta"))},
+					Concluding: &operantv1.Concluding{
+						Attempt: 1, Conclusions: 1, Next: map[string]uint32{"reader": 2},
+						Standing: []*operantv1.Standing{{Finding: &operantv1.Finding{Id: "reader-1", Text: "say beta"}, Reviewer: "reader"}},
+					},
+				}
+				return r
+			}(),
+			agent:        []*agentv1.CallModelOutput{reply("", declining("first", "reader-1", "one line")), reply("", finish("done"))},
+			reviewer:     []*agentv1.CallModelOutput{verdict(`{"text": "add a title"}`), verdict()},
+			wantFeedback: map[int]string{1: raised("- [reader-2] add a title")},
+			wantBriefs: []string{
+				"Read first for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [reader-1] say beta\n  The author declined: one line\n" + tail,
+			},
+			wantChildren: []string{"Test-1/review/reader/2", "Test-1/review/reader/3"},
+			wantResult:   result("done"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			signals, started := &signalsSent{}, &children{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals, started}})
+			t.Setenv("MODEL_PROVIDERS", "")
+			agents := agentmocks.NewMockAgentsActivities(t)
+			agentv1.RegisterAgentsActivities(env, agents)
+			Register(env, reviewed())
+
+			var heard, briefs []*agentv1.CallModelInput
+			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				in = proto.Clone(in).(*agentv1.CallModelInput)
+				if strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
+					briefs = append(briefs, in)
+					if len(briefs) > len(tt.reviewer) {
+						return nil, temporal.NewNonRetryableApplicationError("the reviewer's script has no more turns", "Unscripted", nil)
+					}
+					return tt.reviewer[len(briefs)-1], nil
+				}
+				heard = append(heard, in)
+				if len(heard) > len(tt.agent) {
+					return nil, temporal.NewNonRetryableApplicationError("the Agent's script has no more turns", "Unscripted", nil)
+				}
+				return tt.agent[len(heard)-1], nil
+			})
+			var requested []*sandboxv1.RequestInput
+			leases := serveSandbox(t, env, signals, &requested)
+
+			args := []any{charter(charterJSON)}
+			if tt.resume != nil {
+				resume, err := converter.GetDefaultDataConverter().ToPayload(tt.resume)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, converter.NewRawValue(resume))
+			}
+			env.ExecuteWorkflow("Test", args...)
+			signals.Wait()
+
+			var can *workflow.ContinueAsNewError
+			if err := env.GetWorkflowError(); !errors.As(err, &can) {
+				t.Fatalf("want continue-as-new after a day asleep, got %v", err)
+			}
+			for _, req := range requested {
+				if req.GetKind() != sandboxv1.Kind_KIND_READ_WRITE || !slices.Equal(req.GetToolsets(), []string{"command", "filesystem"}) {
+					t.Errorf("requested %v, want a ReadWriteSandbox serving the Agent's and the reviewer's toolsets", req)
+				}
+			}
+			for i, want := range tt.wantSaid {
+				for _, w := range want {
+					if i >= len(heard) || !strings.Contains(said(heard[i].GetContext()), w) {
+						t.Errorf("the Agent's model call %d does not read %q", i, w)
+					}
+				}
+			}
+			for i, want := range tt.wantFeedback {
+				if i >= len(heard) || lastInput(heard[i]) != want {
+					t.Errorf("the Agent's model call %d reads last\n%s\nwant\n%s", i, lastInput(heard[min(i, len(heard)-1)]), want)
+				}
+			}
+			for i, want := range tt.wantBriefs {
+				if i >= len(briefs) {
+					t.Errorf("reviewer %d never called the model", i+1)
+					continue
+				}
+				if got := lastInput(briefs[i]); got != want {
+					t.Errorf("reviewer %d reads\n%s\nwant\n%s", i+1, got, want)
+				}
+				if msgs := briefs[i].GetContext().GetMessages(); len(msgs) != 2 || msgs[0].GetContent() != "You are a reader." || briefs[i].GetModel() != "claude-review" {
+					t.Errorf("reviewer %d starts from %v on %s, want its fixed prompt and its brief on claude-review", i+1, msgs, briefs[i].GetModel())
+				}
+			}
+			if tt.wantLeases != nil && !slices.Equal(*leases, tt.wantLeases) {
+				t.Errorf("sb-1 read\n%q\nwant\n%q", *leases, tt.wantLeases)
+			}
+			if tt.wantChildren != nil {
+				var ids []string
+				for _, o := range started.started {
+					ids = append(ids, o.WorkflowID)
+					if o.ParentClosePolicy != enumspb.PARENT_CLOSE_POLICY_REQUEST_CANCEL {
+						t.Errorf("child %s's parent-close policy is %v, want request-cancel", o.WorkflowID, o.ParentClosePolicy)
+					}
+				}
+				if !slices.Equal(ids, tt.wantChildren) {
+					t.Errorf("started children %q, want %q", ids, tt.wantChildren)
+				}
+			}
+			value, err := env.QueryWorkflow(GetResultQueryName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got *operantv1.Result
+			if err := value.Get(&got); err != nil {
+				t.Fatal(err)
+			}
+			if !proto.Equal(got, tt.wantResult) {
+				t.Errorf("result %v, want %v", got, tt.wantResult)
+			}
+		})
+	}
+}
+
+func TestReviewer_Workflow(t *testing.T) {
+	thinking := make([]*agentv1.CallModelOutput, reviewTurns)
+	for i := range thinking {
+		thinking[i] = reply("thinking")
+	}
+	held := []*operantv1.Standing{{Finding: &operantv1.Finding{Id: "reader-1", Text: "say beta"}, Reviewer: "reader"}}
+	tests := []struct {
+		name     string
+		standing []*operantv1.Standing
+		replies  []*agentv1.CallModelOutput
+		// thinksFor delays every model call, and cancelAfter cancels the workflow.
+		thinksFor   time.Duration
+		cancelAfter time.Duration
+		wantSaid    map[int][]string
+		want        *operantv1.Review
+		wantCancel  bool
+	}{
+		{
+			name:    "success - finishes with its findings, on a read lease it releases on completion",
+			replies: []*agentv1.CallModelOutput{verdict(sayBeta)},
+			want:    &operantv1.Review{Findings: []*operantv1.Finding{{Where: "/work/notes.md", Text: "say beta"}}},
+		},
+		{
+			name:    "success - a quit is one finding, could not review",
+			replies: []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "no access"}`))},
+			want:    couldNotReview("no access"),
+		},
+		{
+			name:     "success - 50 turns with no verdict is one finding, could not review, each reply without calls reminded to stop",
+			replies:  thinking,
+			wantSaid: map[int][]string{1: {reminder}},
+			want:     couldNotReview("no verdict in 50 turns"),
+		},
+		{
+			name:     "success - a finding naming no standing id is refused, listing the standing ids",
+			standing: held,
+			replies: []*agentv1.CallModelOutput{
+				verdict(`{"id": "reader-7", "text": "say beta"}`),
+				verdict(`{"id": "reader-1", "text": "say beta"}`),
+			},
+			wantSaid: map[int][]string{1: {`finish: "reader-7" is no standing finding, or is held twice; standing: reader-1`}},
+			want:     &operantv1.Review{Findings: []*operantv1.Finding{{Id: "reader-1", Text: "say beta"}}},
+		},
+		{
+			name:        "error - cancelled mid-turn, it releases its lease",
+			replies:     []*agentv1.CallModelOutput{verdict()},
+			thinksFor:   time.Hour,
+			cancelAfter: time.Minute,
+			wantCancel:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID + "/review/reader/1"})
+			signals := &signalsSent{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+			agents := agentmocks.NewMockAgentsActivities(t)
+			agentv1.RegisterAgentsActivities(env, agents)
+			t.Setenv("MODEL_PROVIDERS", "")
+			Register(env, reviewed())
+			var heard []*agentv1.CallModelInput
+			for _, r := range tt.replies {
+				env.OnActivity(agentv1.CallModelActivityName, mock.Anything, mock.Anything).
+					Return(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+						heard = append(heard, proto.Clone(in).(*agentv1.CallModelInput))
+						return r, nil
+					}).After(tt.thinksFor).Once()
+			}
+			var requested []*sandboxv1.RequestInput
+			leases := serveSandbox(t, env, signals, &requested)
+			if tt.cancelAfter > 0 {
+				env.RegisterDelayedCallback(env.CancelWorkflow, tt.cancelAfter)
+			}
+
+			env.ExecuteWorkflow(reviewWorkflow("Test", "reader"), &operantv1.ReviewInput{
+				OperantId: workflowID, Reviewer: "reader", Conclusion: 1, SandboxId: "sb-1", Brief: "Read it.", Standing: tt.standing,
+			})
+			signals.Wait()
+			err := env.GetWorkflowError()
+
+			if want := []string{"reader/1 request MODE_READ", "reader/1 release"}; !slices.Equal(*leases, want) {
+				t.Errorf("sb-1 read %q, want %q", *leases, want)
+			}
+			for i, want := range tt.wantSaid {
+				for _, w := range want {
+					if i >= len(heard) || !strings.Contains(said(heard[i].GetContext()), w) {
+						t.Errorf("model call %d does not read %q", i, w)
+					}
+				}
+			}
+			if tt.wantCancel {
+				if !temporal.IsCanceledError(err) {
+					t.Fatalf("want cancelled, got %v", err)
+				}
+				return
+			}
+			var got *operantv1.Review
+			if err != nil || env.GetWorkflowResult(&got) != nil || !proto.Equal(got, tt.want) {
+				t.Fatalf("want %v, got %v and %v", tt.want, got, err)
+			}
+		})
+	}
+}
+
+// A definition without a Review offers finish as it did before declines.
+func TestStopTools(t *testing.T) {
+	const before = `{"properties":{"artifacts":{"description":"Absolute sandbox paths. Omitted, the artifacts already delivered stand; [] names none.","items":{"type":"string"},"type":"array"},"output":{"additionalProperties":false,"properties":{"text":{"type":"string"}},"type":"object"}},"required":["output"],"type":"object"}`
+	tests := []struct {
+		name         string
+		reviews      bool
+		wantDeclined bool
+	}{
+		{name: "success - without a Review, finish's schema is byte for byte as before"},
+		{name: "success - with a Review, finish offers declined", reviews: true, wantDeclined: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			finish := stopTools[*agentv1.Instructions](tt.reviews)[0].GetInputSchema()
+			if !tt.reviews && finish != before {
+				t.Errorf("finish's schema is\n%s\nwant\n%s", finish, before)
+			}
+			if got := strings.Contains(finish, `"declined"`); got != tt.wantDeclined {
+				t.Errorf("finish offers declined %t, want %t", got, tt.wantDeclined)
+			}
+		})
+	}
+}

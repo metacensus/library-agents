@@ -48,9 +48,9 @@ func TestOperant_Record(t *testing.T) {
 	}
 	const sandboxID, queue = "sb-1", "sandbox-sb-1"
 	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
-	lease := func(sandboxID string, expiry time.Duration) *sandboxv1.Lease {
+	lease := func(sandboxID string, expiry time.Duration, mode sandboxv1.Mode) *sandboxv1.Lease {
 		return &sandboxv1.Lease{
-			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: sandboxv1.Mode_MODE_WRITE,
+			SandboxId: sandboxID, TaskQueue: "sandbox-" + sandboxID, Mode: mode,
 			Expiry: timestamppb.New(time.Now().Add(expiry)), RenewBefore: durationpb.New(5 * time.Minute),
 		}
 	}
@@ -80,6 +80,11 @@ func TestOperant_Record(t *testing.T) {
 		// deniedRelets is how many relets, sb-2 onward, have their lease
 		// denied as leased once sb-1 is closed.
 		deniedRelets int
+
+		// reviewed makes the definition reviewedRecorded(), its reviewer
+		// taking review's turns over its one attempt.
+		reviewed bool
+		review   []*agentv1.CallModelOutput
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -97,6 +102,13 @@ func TestOperant_Record(t *testing.T) {
 			staged: true,
 			turns:  []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
 			want:   func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			name:     "reviewed-passing",
+			reviewed: true,
+			turns:    []*agentv1.CallModelOutput{reply("", finish("done"))},
+			review:   []*agentv1.CallModelOutput{verdict()},
+			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
 			// make test fails over two pages, past the text ceiling.
@@ -296,6 +308,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.staged {
 				op = staged()
 			}
+			if tt.reviewed {
+				op = reviewedRecorded()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -317,13 +332,17 @@ func TestOperant_Record(t *testing.T) {
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				turns := tt.turns
+				if strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
+					turns = tt.review
+				}
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
 					if m.GetRole() == "assistant" {
 						replies++
 					}
 				}
-				if replies >= len(tt.turns) {
+				if replies >= len(turns) {
 					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
 				}
 				if tt.bounded != "" && replies == turnsPerRun-1 {
@@ -332,7 +351,7 @@ func TestOperant_Record(t *testing.T) {
 						return nil, err
 					}
 				}
-				return tt.turns[replies], nil
+				return turns[replies], nil
 			})
 			if err := operants.Start(); err != nil {
 				t.Fatal(err)
@@ -352,7 +371,7 @@ func TestOperant_Record(t *testing.T) {
 					in.Phase = operantv1.Phase_PHASE_WORKING
 				}
 				if !tt.asked {
-					in.Lease = lease(sandboxID, -time.Minute)
+					in.Lease = lease(sandboxID, -time.Minute, sandboxv1.Mode_MODE_WRITE)
 				}
 				resume, err := converter.GetDefaultDataConverter().ToPayload(in)
 				if err != nil {
@@ -373,12 +392,14 @@ func TestOperant_Record(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			grant := func(n int, id string) {
+			// grantTo answers run's n-th lease request in mode.
+			grantTo := func(run client.WorkflowRun, n int, id string, mode sandboxv1.Mode) {
 				asked(t, c, run, sandboxv1.LeaseRequestSignalName, n)
-				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(id, time.Hour)}); err != nil {
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: lease(id, time.Hour, mode)}); err != nil {
 					t.Fatal(err)
 				}
 			}
+			grant := func(n int, id string) { grantTo(run, n, id, sandboxv1.Mode_MODE_WRITE) }
 			if !tt.resumed || tt.asked {
 				assign(1, sandboxID)
 			}
@@ -396,6 +417,11 @@ func TestOperant_Record(t *testing.T) {
 			if tt.relet {
 				assign(2, "sb-2")
 				grant(2, "sb-2")
+			}
+			if tt.reviewed {
+				// The swap to read, then the reviewer's own read lease.
+				grantTo(run, 2, sandboxID, sandboxv1.Mode_MODE_READ)
+				grantTo(child(t, c, tt.name+"/review/reader/1"), 1, sandboxID, sandboxv1.Mode_MODE_READ)
 			}
 			if tt.deniedRelets > 0 {
 				cancelled(t, c, run)
@@ -470,6 +496,17 @@ func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string,
 			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
 				return
 			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// child waits until the workflow id has started, and is its run.
+func child(t *testing.T, c client.Client, id string) client.WorkflowRun {
+	t.Helper()
+	for {
+		if _, err := c.DescribeWorkflow(t.Context(), id, ""); err == nil {
+			return c.GetWorkflow(t.Context(), id, "")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
