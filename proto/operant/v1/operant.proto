@@ -14,6 +14,10 @@ option go_package = "github.com/metacensus/library-agents/gen/operant/v1;operant
 message MessageInput {
   string from = 1;
   string text = 2;
+  // kind unset reads as KIND_MESSAGE. A received kind stands only where the
+  // sender fits it (spec/operant/v1/operant.md).
+  Kind kind = 3;
+  google.protobuf.Any payload = 4;
 }
 
 // Kind is what an inbox entry is, and so how it reads (spec/operant/v1/operant.md).
@@ -41,6 +45,77 @@ enum Phase {
   PHASE_WORKING = 1;
   PHASE_CONCLUDING = 2;
   PHASE_ASLEEP = 3;
+}
+
+// OperantResult is the signal a sub-Operant sends its delegator.
+message OperantResult {
+  string from = 1;
+  Result result = 2;
+  // failed is why the sub ended without a Result, and is unset otherwise.
+  string failed = 3;
+}
+
+// Origin is the third workflow argument: unset at a root.
+message Origin {
+  string delegator = 1;
+  // depth is the delegator's plus one.
+  int32 depth = 2;
+}
+
+// Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
+// the Agent's Session under "operant/subs".
+message Subs {
+  map<string, Sub> subs = 1;
+}
+
+message Sub {
+  string name = 1;
+  // charter is as started: pre-fill and the Agent's fields together.
+  google.protobuf.Any charter = 2;
+  // result is the latest.
+  Result result = 3;
+  // concluded is set once a Result arrives, and cleared by an Influence.
+  bool concluded = 4;
+  // failed is why it ended without a Result.
+  string failed = 5;
+  // closed is set once its delegator closed it, or it ended.
+  bool closed = 6;
+  // offered is set when the Agent started it through a tool: its Results reach
+  // the inbox, and the Operant concludes only after them.
+  bool offered = 7;
+  // escalated is set while it holds an escalation not yet answered.
+  bool escalated = 8;
+}
+
+// Status is what the GetStatus query answers.
+message Status {
+  Phase phase = 1;
+  bool waiting = 2;
+  string delegator = 3;
+  Result result = 4;
+  Subs subs = 5;
+  // escalation is the Operant's own, open until the next answer, influence or
+  // message it receives.
+  Entry escalation = 6;
+}
+
+// EscalateArgs is the input of the escalate tool.
+message EscalateArgs {
+  string text = 1;
+}
+
+// AnswerArgs is the input of the answer tool.
+message AnswerArgs {
+  // to is a sub-Operant's workflow ID.
+  string to = 1;
+  string text = 2;
+}
+
+// InfluenceArgs is the input of the influence tool.
+message InfluenceArgs {
+  // to is a sub-Operant's workflow ID.
+  string to = 1;
+  string text = 2;
 }
 
 // Result is what the GetResult query answers. Quit set, output and artifacts
@@ -131,6 +206,10 @@ message Resume {
   bool held = 6;
   // one_shot is the definition's OneShot, recorded at the first run's start.
   bool one_shot = 7;
+  // waiting is Working without model calls, until an entry arrives.
+  bool waiting = 8;
+  // escalation is the Operant's own open escalation.
+  Entry escalation = 9;
   Concluding concluding = 10;
   // read_write records the kind of sandbox this run holds.
   bool read_write = 11;

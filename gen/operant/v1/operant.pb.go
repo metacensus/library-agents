@@ -143,9 +143,13 @@ func (Phase) EnumDescriptor() ([]byte, []int) {
 }
 
 type MessageInput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	From  string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	Text  string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// kind unset reads as KIND_MESSAGE. A received kind stands only where the
+	// sender fits it (spec/operant/v1/operant.md).
+	Kind          Kind       `protobuf:"varint,3,opt,name=kind,proto3,enum=operant.v1.Kind" json:"kind,omitempty"`
+	Payload       *anypb.Any `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -192,6 +196,20 @@ func (x *MessageInput) GetText() string {
 		return x.Text
 	}
 	return ""
+}
+
+func (x *MessageInput) GetKind() Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return Kind_KIND_UNSPECIFIED
+}
+
+func (x *MessageInput) GetPayload() *anypb.Any {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
 }
 
 type Entry struct {
@@ -262,6 +280,516 @@ func (x *Entry) GetPayload() *anypb.Any {
 	return nil
 }
 
+// OperantResult is the signal a sub-Operant sends its delegator.
+type OperantResult struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	From   string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	Result *Result                `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	// failed is why the sub ended without a Result, and is unset otherwise.
+	Failed        string `protobuf:"bytes,3,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OperantResult) Reset() {
+	*x = OperantResult{}
+	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OperantResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OperantResult) ProtoMessage() {}
+
+func (x *OperantResult) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OperantResult.ProtoReflect.Descriptor instead.
+func (*OperantResult) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *OperantResult) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *OperantResult) GetResult() *Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *OperantResult) GetFailed() string {
+	if x != nil {
+		return x.Failed
+	}
+	return ""
+}
+
+// Origin is the third workflow argument: unset at a root.
+type Origin struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Delegator string                 `protobuf:"bytes,1,opt,name=delegator,proto3" json:"delegator,omitempty"`
+	// depth is the delegator's plus one.
+	Depth         int32 `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Origin) Reset() {
+	*x = Origin{}
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Origin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Origin) ProtoMessage() {}
+
+func (x *Origin) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Origin.ProtoReflect.Descriptor instead.
+func (*Origin) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Origin) GetDelegator() string {
+	if x != nil {
+		return x.Delegator
+	}
+	return ""
+}
+
+func (x *Origin) GetDepth() int32 {
+	if x != nil {
+		return x.Depth
+	}
+	return 0
+}
+
+// Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
+// the Agent's Session under "operant/subs".
+type Subs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Subs          map[string]*Sub        `protobuf:"bytes,1,rep,name=subs,proto3" json:"subs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Subs) Reset() {
+	*x = Subs{}
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Subs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Subs) ProtoMessage() {}
+
+func (x *Subs) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Subs.ProtoReflect.Descriptor instead.
+func (*Subs) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Subs) GetSubs() map[string]*Sub {
+	if x != nil {
+		return x.Subs
+	}
+	return nil
+}
+
+type Sub struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// charter is as started: pre-fill and the Agent's fields together.
+	Charter *anypb.Any `protobuf:"bytes,2,opt,name=charter,proto3" json:"charter,omitempty"`
+	// result is the latest.
+	Result *Result `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
+	// concluded is set once a Result arrives, and cleared by an Influence.
+	Concluded bool `protobuf:"varint,4,opt,name=concluded,proto3" json:"concluded,omitempty"`
+	// failed is why it ended without a Result.
+	Failed string `protobuf:"bytes,5,opt,name=failed,proto3" json:"failed,omitempty"`
+	// closed is set once its delegator closed it, or it ended.
+	Closed bool `protobuf:"varint,6,opt,name=closed,proto3" json:"closed,omitempty"`
+	// offered is set when the Agent started it through a tool: its Results reach
+	// the inbox, and the Operant concludes only after them.
+	Offered bool `protobuf:"varint,7,opt,name=offered,proto3" json:"offered,omitempty"`
+	// escalated is set while it holds an escalation not yet answered.
+	Escalated     bool `protobuf:"varint,8,opt,name=escalated,proto3" json:"escalated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Sub) Reset() {
+	*x = Sub{}
+	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Sub) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Sub) ProtoMessage() {}
+
+func (x *Sub) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Sub.ProtoReflect.Descriptor instead.
+func (*Sub) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Sub) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Sub) GetCharter() *anypb.Any {
+	if x != nil {
+		return x.Charter
+	}
+	return nil
+}
+
+func (x *Sub) GetResult() *Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *Sub) GetConcluded() bool {
+	if x != nil {
+		return x.Concluded
+	}
+	return false
+}
+
+func (x *Sub) GetFailed() string {
+	if x != nil {
+		return x.Failed
+	}
+	return ""
+}
+
+func (x *Sub) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
+}
+
+func (x *Sub) GetOffered() bool {
+	if x != nil {
+		return x.Offered
+	}
+	return false
+}
+
+func (x *Sub) GetEscalated() bool {
+	if x != nil {
+		return x.Escalated
+	}
+	return false
+}
+
+// Status is what the GetStatus query answers.
+type Status struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Phase     Phase                  `protobuf:"varint,1,opt,name=phase,proto3,enum=operant.v1.Phase" json:"phase,omitempty"`
+	Waiting   bool                   `protobuf:"varint,2,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	Delegator string                 `protobuf:"bytes,3,opt,name=delegator,proto3" json:"delegator,omitempty"`
+	Result    *Result                `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	Subs      *Subs                  `protobuf:"bytes,5,opt,name=subs,proto3" json:"subs,omitempty"`
+	// escalation is the Operant's own, open until the next answer, influence or
+	// message it receives.
+	Escalation    *Entry `protobuf:"bytes,6,opt,name=escalation,proto3" json:"escalation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Status) Reset() {
+	*x = Status{}
+	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Status) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Status) ProtoMessage() {}
+
+func (x *Status) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Status.ProtoReflect.Descriptor instead.
+func (*Status) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Status) GetPhase() Phase {
+	if x != nil {
+		return x.Phase
+	}
+	return Phase_PHASE_UNSPECIFIED
+}
+
+func (x *Status) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
+	}
+	return false
+}
+
+func (x *Status) GetDelegator() string {
+	if x != nil {
+		return x.Delegator
+	}
+	return ""
+}
+
+func (x *Status) GetResult() *Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *Status) GetSubs() *Subs {
+	if x != nil {
+		return x.Subs
+	}
+	return nil
+}
+
+func (x *Status) GetEscalation() *Entry {
+	if x != nil {
+		return x.Escalation
+	}
+	return nil
+}
+
+// EscalateArgs is the input of the escalate tool.
+type EscalateArgs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EscalateArgs) Reset() {
+	*x = EscalateArgs{}
+	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EscalateArgs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EscalateArgs) ProtoMessage() {}
+
+func (x *EscalateArgs) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EscalateArgs.ProtoReflect.Descriptor instead.
+func (*EscalateArgs) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *EscalateArgs) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// AnswerArgs is the input of the answer tool.
+type AnswerArgs struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// to is a sub-Operant's workflow ID.
+	To            string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerArgs) Reset() {
+	*x = AnswerArgs{}
+	mi := &file_operant_v1_operant_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerArgs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerArgs) ProtoMessage() {}
+
+func (x *AnswerArgs) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerArgs.ProtoReflect.Descriptor instead.
+func (*AnswerArgs) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *AnswerArgs) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *AnswerArgs) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// InfluenceArgs is the input of the influence tool.
+type InfluenceArgs struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// to is a sub-Operant's workflow ID.
+	To            string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InfluenceArgs) Reset() {
+	*x = InfluenceArgs{}
+	mi := &file_operant_v1_operant_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InfluenceArgs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InfluenceArgs) ProtoMessage() {}
+
+func (x *InfluenceArgs) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InfluenceArgs.ProtoReflect.Descriptor instead.
+func (*InfluenceArgs) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *InfluenceArgs) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *InfluenceArgs) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
 // Result is what the GetResult query answers. Quit set, output and artifacts
 // are unset.
 type Result struct {
@@ -278,7 +806,7 @@ type Result struct {
 
 func (x *Result) Reset() {
 	*x = Result{}
-	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	mi := &file_operant_v1_operant_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -290,7 +818,7 @@ func (x *Result) String() string {
 func (*Result) ProtoMessage() {}
 
 func (x *Result) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[2]
+	mi := &file_operant_v1_operant_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -303,7 +831,7 @@ func (x *Result) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Result.ProtoReflect.Descriptor instead.
 func (*Result) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{2}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Result) GetOutput() *anypb.Any {
@@ -348,7 +876,7 @@ type Finding struct {
 
 func (x *Finding) Reset() {
 	*x = Finding{}
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -360,7 +888,7 @@ func (x *Finding) String() string {
 func (*Finding) ProtoMessage() {}
 
 func (x *Finding) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[3]
+	mi := &file_operant_v1_operant_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -373,7 +901,7 @@ func (x *Finding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Finding.ProtoReflect.Descriptor instead.
 func (*Finding) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{3}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Finding) GetId() string {
@@ -407,7 +935,7 @@ type Review struct {
 
 func (x *Review) Reset() {
 	*x = Review{}
-	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	mi := &file_operant_v1_operant_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -419,7 +947,7 @@ func (x *Review) String() string {
 func (*Review) ProtoMessage() {}
 
 func (x *Review) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[4]
+	mi := &file_operant_v1_operant_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -432,7 +960,7 @@ func (x *Review) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Review.ProtoReflect.Descriptor instead.
 func (*Review) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{4}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Review) GetFindings() []*Finding {
@@ -453,7 +981,7 @@ type Decline struct {
 
 func (x *Decline) Reset() {
 	*x = Decline{}
-	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	mi := &file_operant_v1_operant_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -465,7 +993,7 @@ func (x *Decline) String() string {
 func (*Decline) ProtoMessage() {}
 
 func (x *Decline) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[5]
+	mi := &file_operant_v1_operant_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -478,7 +1006,7 @@ func (x *Decline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Decline.ProtoReflect.Descriptor instead.
 func (*Decline) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{5}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Decline) GetFindingId() string {
@@ -512,7 +1040,7 @@ type Standing struct {
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	mi := &file_operant_v1_operant_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -524,7 +1052,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[6]
+	mi := &file_operant_v1_operant_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -537,7 +1065,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{6}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Standing) GetFinding() *Finding {
@@ -595,7 +1123,7 @@ type ReviewInput struct {
 
 func (x *ReviewInput) Reset() {
 	*x = ReviewInput{}
-	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	mi := &file_operant_v1_operant_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +1135,7 @@ func (x *ReviewInput) String() string {
 func (*ReviewInput) ProtoMessage() {}
 
 func (x *ReviewInput) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[7]
+	mi := &file_operant_v1_operant_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +1148,7 @@ func (x *ReviewInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewInput.ProtoReflect.Descriptor instead.
 func (*ReviewInput) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{7}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ReviewInput) GetOperantId() string {
@@ -691,7 +1219,7 @@ type Concluding struct {
 
 func (x *Concluding) Reset() {
 	*x = Concluding{}
-	mi := &file_operant_v1_operant_proto_msgTypes[8]
+	mi := &file_operant_v1_operant_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -703,7 +1231,7 @@ func (x *Concluding) String() string {
 func (*Concluding) ProtoMessage() {}
 
 func (x *Concluding) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[8]
+	mi := &file_operant_v1_operant_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -716,7 +1244,7 @@ func (x *Concluding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Concluding.ProtoReflect.Descriptor instead.
 func (*Concluding) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{8}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Concluding) GetAttempt() uint32 {
@@ -777,7 +1305,11 @@ type Resume struct {
 	// held is set while a failed relet's entries wait for the next Message.
 	Held bool `protobuf:"varint,6,opt,name=held,proto3" json:"held,omitempty"`
 	// one_shot is the definition's OneShot, recorded at the first run's start.
-	OneShot    bool        `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	OneShot bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
+	// waiting is Working without model calls, until an entry arrives.
+	Waiting bool `protobuf:"varint,8,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// escalation is the Operant's own open escalation.
+	Escalation *Entry      `protobuf:"bytes,9,opt,name=escalation,proto3" json:"escalation,omitempty"`
 	Concluding *Concluding `protobuf:"bytes,10,opt,name=concluding,proto3" json:"concluding,omitempty"`
 	// read_write records the kind of sandbox this run holds.
 	ReadWrite bool `protobuf:"varint,11,opt,name=read_write,json=readWrite,proto3" json:"read_write,omitempty"`
@@ -793,7 +1325,7 @@ type Resume struct {
 
 func (x *Resume) Reset() {
 	*x = Resume{}
-	mi := &file_operant_v1_operant_proto_msgTypes[9]
+	mi := &file_operant_v1_operant_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +1337,7 @@ func (x *Resume) String() string {
 func (*Resume) ProtoMessage() {}
 
 func (x *Resume) ProtoReflect() protoreflect.Message {
-	mi := &file_operant_v1_operant_proto_msgTypes[9]
+	mi := &file_operant_v1_operant_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +1350,7 @@ func (x *Resume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resume.ProtoReflect.Descriptor instead.
 func (*Resume) Descriptor() ([]byte, []int) {
-	return file_operant_v1_operant_proto_rawDescGZIP(), []int{9}
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Resume) GetAgent() *v1.State {
@@ -864,6 +1396,20 @@ func (x *Resume) GetOneShot() bool {
 	return false
 }
 
+func (x *Resume) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
+	}
+	return false
+}
+
+func (x *Resume) GetEscalation() *Entry {
+	if x != nil {
+		return x.Escalation
+	}
+	return nil
+}
+
 func (x *Resume) GetConcluding() *Concluding {
 	if x != nil {
 		return x.Concluding
@@ -897,15 +1443,56 @@ var File_operant_v1_operant_proto protoreflect.FileDescriptor
 const file_operant_v1_operant_proto_rawDesc = "" +
 	"\n" +
 	"\x18operant/v1/operant.proto\x12\n" +
-	"operant.v1\x1a\x14agent/v1/agent.proto\x1a\x19google/protobuf/any.proto\x1a\x18sandbox/v1/sandbox.proto\"6\n" +
+	"operant.v1\x1a\x14agent/v1/agent.proto\x1a\x19google/protobuf/any.proto\x1a\x18sandbox/v1/sandbox.proto\"\x8c\x01\n" +
 	"\fMessageInput\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\x85\x01\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12$\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x10.operant.v1.KindR\x04kind\x12.\n" +
+	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"\x85\x01\n" +
 	"\x05Entry\x12$\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x10.operant.v1.KindR\x04kind\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12.\n" +
-	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"\x83\x01\n" +
+	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"g\n" +
+	"\rOperantResult\x12\x12\n" +
+	"\x04from\x18\x01 \x01(\tR\x04from\x12*\n" +
+	"\x06result\x18\x02 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x16\n" +
+	"\x06failed\x18\x03 \x01(\tR\x06failed\"<\n" +
+	"\x06Origin\x12\x1c\n" +
+	"\tdelegator\x18\x01 \x01(\tR\tdelegator\x12\x14\n" +
+	"\x05depth\x18\x02 \x01(\x05R\x05depth\"\x80\x01\n" +
+	"\x04Subs\x12.\n" +
+	"\x04subs\x18\x01 \x03(\v2\x1a.operant.v1.Subs.SubsEntryR\x04subs\x1aH\n" +
+	"\tSubsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12%\n" +
+	"\x05value\x18\x02 \x01(\v2\x0f.operant.v1.SubR\x05value:\x028\x01\"\xfb\x01\n" +
+	"\x03Sub\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
+	"\acharter\x18\x02 \x01(\v2\x14.google.protobuf.AnyR\acharter\x12*\n" +
+	"\x06result\x18\x03 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x1c\n" +
+	"\tconcluded\x18\x04 \x01(\bR\tconcluded\x12\x16\n" +
+	"\x06failed\x18\x05 \x01(\tR\x06failed\x12\x16\n" +
+	"\x06closed\x18\x06 \x01(\bR\x06closed\x12\x18\n" +
+	"\aoffered\x18\a \x01(\bR\aoffered\x12\x1c\n" +
+	"\tescalated\x18\b \x01(\bR\tescalated\"\xee\x01\n" +
+	"\x06Status\x12'\n" +
+	"\x05phase\x18\x01 \x01(\x0e2\x11.operant.v1.PhaseR\x05phase\x12\x18\n" +
+	"\awaiting\x18\x02 \x01(\bR\awaiting\x12\x1c\n" +
+	"\tdelegator\x18\x03 \x01(\tR\tdelegator\x12*\n" +
+	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12$\n" +
+	"\x04subs\x18\x05 \x01(\v2\x10.operant.v1.SubsR\x04subs\x121\n" +
+	"\n" +
+	"escalation\x18\x06 \x01(\v2\x11.operant.v1.EntryR\n" +
+	"escalation\"\"\n" +
+	"\fEscalateArgs\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"0\n" +
+	"\n" +
+	"AnswerArgs\x12\x0e\n" +
+	"\x02to\x18\x01 \x01(\tR\x02to\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"3\n" +
+	"\rInfluenceArgs\x12\x0e\n" +
+	"\x02to\x18\x01 \x01(\tR\x02to\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\x83\x01\n" +
 	"\x06Result\x12,\n" +
 	"\x06output\x18\x01 \x01(\v2\x14.google.protobuf.AnyR\x06output\x12\x19\n" +
 	"\bleft_out\x18\x02 \x03(\tR\aleftOut\x12\x12\n" +
@@ -949,14 +1536,18 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04next\x18\x06 \x03(\v2 .operant.v1.Concluding.NextEntryR\x04next\x1a7\n" +
 	"\tNextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x89\x03\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xd6\x03\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
 	"\x05lease\x18\x03 \x01(\v2\x11.sandbox.v1.LeaseR\x05lease\x12*\n" +
 	"\x06result\x18\x04 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x12\n" +
 	"\x04held\x18\x06 \x01(\bR\x04held\x12\x19\n" +
-	"\bone_shot\x18\a \x01(\bR\aoneShot\x126\n" +
+	"\bone_shot\x18\a \x01(\bR\aoneShot\x12\x18\n" +
+	"\awaiting\x18\b \x01(\bR\awaiting\x121\n" +
+	"\n" +
+	"escalation\x18\t \x01(\v2\x11.operant.v1.EntryR\n" +
+	"escalation\x126\n" +
 	"\n" +
 	"concluding\x18\n" +
 	" \x01(\v2\x16.operant.v1.ConcludingR\n" +
@@ -997,47 +1588,68 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 }
 
 var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_operant_v1_operant_proto_goTypes = []any{
-	(Kind)(0),            // 0: operant.v1.Kind
-	(Phase)(0),           // 1: operant.v1.Phase
-	(*MessageInput)(nil), // 2: operant.v1.MessageInput
-	(*Entry)(nil),        // 3: operant.v1.Entry
-	(*Result)(nil),       // 4: operant.v1.Result
-	(*Finding)(nil),      // 5: operant.v1.Finding
-	(*Review)(nil),       // 6: operant.v1.Review
-	(*Decline)(nil),      // 7: operant.v1.Decline
-	(*Standing)(nil),     // 8: operant.v1.Standing
-	(*ReviewInput)(nil),  // 9: operant.v1.ReviewInput
-	(*Concluding)(nil),   // 10: operant.v1.Concluding
-	(*Resume)(nil),       // 11: operant.v1.Resume
-	nil,                  // 12: operant.v1.Concluding.NextEntry
-	(*anypb.Any)(nil),    // 13: google.protobuf.Any
-	(*v1.State)(nil),     // 14: agent.v1.State
-	(*v11.Lease)(nil),    // 15: sandbox.v1.Lease
+	(Kind)(0),             // 0: operant.v1.Kind
+	(Phase)(0),            // 1: operant.v1.Phase
+	(*MessageInput)(nil),  // 2: operant.v1.MessageInput
+	(*Entry)(nil),         // 3: operant.v1.Entry
+	(*OperantResult)(nil), // 4: operant.v1.OperantResult
+	(*Origin)(nil),        // 5: operant.v1.Origin
+	(*Subs)(nil),          // 6: operant.v1.Subs
+	(*Sub)(nil),           // 7: operant.v1.Sub
+	(*Status)(nil),        // 8: operant.v1.Status
+	(*EscalateArgs)(nil),  // 9: operant.v1.EscalateArgs
+	(*AnswerArgs)(nil),    // 10: operant.v1.AnswerArgs
+	(*InfluenceArgs)(nil), // 11: operant.v1.InfluenceArgs
+	(*Result)(nil),        // 12: operant.v1.Result
+	(*Finding)(nil),       // 13: operant.v1.Finding
+	(*Review)(nil),        // 14: operant.v1.Review
+	(*Decline)(nil),       // 15: operant.v1.Decline
+	(*Standing)(nil),      // 16: operant.v1.Standing
+	(*ReviewInput)(nil),   // 17: operant.v1.ReviewInput
+	(*Concluding)(nil),    // 18: operant.v1.Concluding
+	(*Resume)(nil),        // 19: operant.v1.Resume
+	nil,                   // 20: operant.v1.Subs.SubsEntry
+	nil,                   // 21: operant.v1.Concluding.NextEntry
+	(*anypb.Any)(nil),     // 22: google.protobuf.Any
+	(*v1.State)(nil),      // 23: agent.v1.State
+	(*v11.Lease)(nil),     // 24: sandbox.v1.Lease
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
-	0,  // 0: operant.v1.Entry.kind:type_name -> operant.v1.Kind
-	13, // 1: operant.v1.Entry.payload:type_name -> google.protobuf.Any
-	13, // 2: operant.v1.Result.output:type_name -> google.protobuf.Any
-	5,  // 3: operant.v1.Review.findings:type_name -> operant.v1.Finding
-	5,  // 4: operant.v1.Standing.finding:type_name -> operant.v1.Finding
-	8,  // 5: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
-	8,  // 6: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
-	8,  // 7: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
-	8,  // 8: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
-	12, // 9: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
-	14, // 10: operant.v1.Resume.agent:type_name -> agent.v1.State
-	15, // 11: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
-	4,  // 12: operant.v1.Resume.result:type_name -> operant.v1.Result
-	10, // 13: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
-	3,  // 14: operant.v1.Resume.entries:type_name -> operant.v1.Entry
-	1,  // 15: operant.v1.Resume.phase:type_name -> operant.v1.Phase
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	0,  // 0: operant.v1.MessageInput.kind:type_name -> operant.v1.Kind
+	22, // 1: operant.v1.MessageInput.payload:type_name -> google.protobuf.Any
+	0,  // 2: operant.v1.Entry.kind:type_name -> operant.v1.Kind
+	22, // 3: operant.v1.Entry.payload:type_name -> google.protobuf.Any
+	12, // 4: operant.v1.OperantResult.result:type_name -> operant.v1.Result
+	20, // 5: operant.v1.Subs.subs:type_name -> operant.v1.Subs.SubsEntry
+	22, // 6: operant.v1.Sub.charter:type_name -> google.protobuf.Any
+	12, // 7: operant.v1.Sub.result:type_name -> operant.v1.Result
+	1,  // 8: operant.v1.Status.phase:type_name -> operant.v1.Phase
+	12, // 9: operant.v1.Status.result:type_name -> operant.v1.Result
+	6,  // 10: operant.v1.Status.subs:type_name -> operant.v1.Subs
+	3,  // 11: operant.v1.Status.escalation:type_name -> operant.v1.Entry
+	22, // 12: operant.v1.Result.output:type_name -> google.protobuf.Any
+	13, // 13: operant.v1.Review.findings:type_name -> operant.v1.Finding
+	13, // 14: operant.v1.Standing.finding:type_name -> operant.v1.Finding
+	16, // 15: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
+	16, // 16: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
+	16, // 17: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
+	16, // 18: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
+	21, // 19: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
+	23, // 20: operant.v1.Resume.agent:type_name -> agent.v1.State
+	24, // 21: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	12, // 22: operant.v1.Resume.result:type_name -> operant.v1.Result
+	3,  // 23: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
+	18, // 24: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
+	3,  // 25: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1,  // 26: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	7,  // 27: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
+	28, // [28:28] is the sub-list for method output_type
+	28, // [28:28] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }
@@ -1051,7 +1663,7 @@ func file_operant_v1_operant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_operant_v1_operant_proto_rawDesc), len(file_operant_v1_operant_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   11,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
