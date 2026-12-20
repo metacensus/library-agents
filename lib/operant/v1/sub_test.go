@@ -249,7 +249,8 @@ func TestDelegator_ClosesEachAfterItsResult(t *testing.T) {
 
 // subsCase is an Operant run, ID Test-1, beside the fake Worker.
 type subsCase struct {
-	prepare    func(ctx workflow.Context) error
+	// check, where set, is the definition's one gate: an Operant starts its subs from a check.
+	check      func(ctx workflow.Context) error
 	origin     *operantv1.Origin
 	charter    string
 	replies    []*agentv1.CallModelOutput
@@ -279,8 +280,8 @@ func (c subsCase) run(t *testing.T) subsRun {
 	t.Setenv("MODEL_PROVIDERS", "")
 	registerWorker(env)
 	op := definition()
-	if c.prepare != nil {
-		op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error { return c.prepare(ctx) }
+	if c.check != nil {
+		op.Conclude = []testStage{{Gates: []testGate{Check("start", func(ctx workflow.Context, _ *testRound) error { return c.check(ctx) })}}}
 	}
 	Register(env, op)
 	fakeWorker(env)
@@ -386,8 +387,8 @@ func TestOperant_Subs(t *testing.T) {
 		var broke error
 		got := subsCase{
 			origin:  origin,
-			replies: []*agentv1.CallModelOutput{quitReply("blocked")},
-			prepare: func(ctx workflow.Context) error {
+			replies: []*agentv1.CallModelOutput{reply("", finish("done"))},
+			check: func(ctx workflow.Context) error {
 				done, err := startWorker(ctx, "done")
 				if err != nil {
 					return err
@@ -429,34 +430,29 @@ func TestOperant_Subs(t *testing.T) {
 		if !slices.Equal(sent(got.log), want) {
 			t.Errorf("sent %q, want %q", sent(got.log), want)
 		}
-		if s := got.status; s.GetDelegator() != delegatorID || s.GetResult().GetQuit() != "blocked" || len(s.GetSubs().GetSubs()) != 3 || s.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
+		if s := got.status; s.GetDelegator() != delegatorID || !proto.Equal(s.GetResult(), finished("done")) || len(s.GetSubs().GetSubs()) != 3 || s.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
 			t.Errorf("GetStatus %v", s)
 		}
 	})
 
 	t.Run("success - Subs outlast a new sandbox", func(t *testing.T) {
-		var again error
-		prepared := 0
+		checked := 0
 		got := subsCase{
-			replies:   []*agentv1.CallModelOutput{quitReply("first"), quitReply("second")},
+			replies:   []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("second"))},
 			messageAt: time.Hour,
-			prepare: func(ctx workflow.Context) error {
-				prepared++
-				_, err := startWorker(ctx, "idle")
-				if prepared == 2 {
-					again, err = err, nil
+			// Only the first sandbox's check starts the sub, so the Session carries it past the second's.
+			check: func(ctx workflow.Context) error {
+				if checked++; checked > 1 {
+					return nil
 				}
+				_, err := startWorker(ctx, "idle")
 				return err
 			},
 		}.run(t)
-		if got.resume == nil {
-			t.Fatalf("want continue-as-new, got %v", got.err)
+		if got.resume == nil || checked != 2 {
+			t.Fatalf("want continue-as-new after two checks, got %v after %d", got.err, checked)
 		}
-		var app *temporal.ApplicationError
-		if !errors.As(again, &app) || app.Type() != SubAlreadyStartedType {
-			t.Errorf("the second sandbox's start errs %v, want %s: the sub outlasts the first", again, SubAlreadyStartedType)
-		}
-		if subs := subsHeld(t, got.resume); len(subs) != 1 {
+		if subs := subsHeld(t, got.resume); len(subs) != 1 || subs["Test-1/Worker-idle"] == nil {
 			t.Errorf("Subs %v, want Worker-idle", subs)
 		}
 	})
@@ -493,7 +489,8 @@ func TestOperant_Subs(t *testing.T) {
 		got := subsCase{
 			origin:   origin,
 			cancelAt: 30 * time.Minute,
-			prepare: func(ctx workflow.Context) error {
+			replies:  []*agentv1.CallModelOutput{reply("", finish("done"))},
+			check: func(ctx workflow.Context) error {
 				for _, key := range []string{"idle", "done"} {
 					if _, err := startWorker(ctx, key); err != nil {
 						return err
@@ -517,20 +514,31 @@ func TestOperant_Subs(t *testing.T) {
 
 	t.Run("success - a failure request-cancels each open sub, then signals, then releases", func(t *testing.T) {
 		got := subsCase{
-			origin: origin,
-			prepare: func(ctx workflow.Context) error {
+			origin:  origin,
+			replies: []*agentv1.CallModelOutput{reply("", finish("done"))},
+			check: func(ctx workflow.Context) error {
 				if _, err := startWorker(ctx, "idle"); err != nil {
 					return err
 				}
-				return errors.New("prepare broke")
+				return errors.New("check broke")
 			},
 		}.run(t)
 		want := []string{"cancel Test-1/Worker-idle", ResultSignalName + " to " + delegatorID, sandboxv1.LeaseReleaseSignalName + " to sandbox/sb-1"}
 		if got.err == nil || !slices.Equal(sent(got.log), want) {
 			t.Errorf("failed %v, sent %q, want %q", got.err, sent(got.log), want)
 		}
-		if len(got.reports) != 1 || got.reports[0].GetFailed() != "prepare broke" {
-			t.Errorf("signalled %v, want failed: prepare broke", got.reports)
+		if len(got.reports) != 1 || got.reports[0].GetFailed() != "check broke" {
+			t.Errorf("signalled %v, want failed: check broke", got.reports)
+		}
+	})
+
+	t.Run("success - a cancel while asleep on a Result signals failed", func(t *testing.T) {
+		got := subsCase{origin: origin, replies: []*agentv1.CallModelOutput{quitReply("first")}, cancelAt: time.Hour}.run(t)
+		if !temporal.IsCanceledError(got.err) {
+			t.Fatalf("want cancelled, got %v", got.err)
+		}
+		if len(got.reports) != 2 || got.reports[0].GetResult().GetQuit() != "first" || got.reports[1].GetFailed() != "cancelled" {
+			t.Errorf("signalled %v, want the quit, then failed: cancelled", got.reports)
 		}
 	})
 
@@ -539,8 +547,8 @@ func TestOperant_Subs(t *testing.T) {
 		got := subsCase{
 			origin:     origin,
 			beforeSubs: true,
-			replies:    []*agentv1.CallModelOutput{quitReply("first")},
-			prepare: func(ctx workflow.Context) error {
+			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
+			check: func(ctx workflow.Context) error {
 				_, refused = startWorker(ctx, "a")
 				return nil
 			},

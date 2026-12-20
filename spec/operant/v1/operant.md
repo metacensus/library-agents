@@ -133,31 +133,21 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 // history holds with no worker running.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
 
-// Delegator makes a plain workflow able to start sub-Operants: it returns a
-// context holding the receiver of their signals. An Operant's own workflow
-// has one already. Call it once, before the first Start.
 func Delegator(ctx workflow.Context) workflow.Context
 
 type StartOptions struct{ Key string }
 
-// Start starts the registered Operant name on charter as a sub-Operant of
-// this workflow, and returns once the child has started.
 func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opts StartOptions) (Sub[O], error)
 
 type Sub[O proto.Message] struct{ /* unexported */ }
 
 func (s Sub[O]) ID() string
-// Result blocks until the sub next sets a Result this handle has not
-// returned, or ends without one (*SubError).
 func (s Sub[O]) Result(ctx workflow.Context) (*Result[O], error)
-// Message sends Kind ANSWER or INFLUENCE; any other is refused.
 func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error
-// Close request-cancels the sub, which cancels its own subs and releases its lease.
 func (s Sub[O]) Close(ctx workflow.Context) error
 
 type SubError struct{ ID, Reason string }
 
-// GetStatus reads an Operant's Status, a closed run's included.
 func GetStatus(ctx context.Context, c client.Client, workflowID string) (*operantv1.Status, error)
 ```
 
@@ -312,7 +302,9 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 
 - The Origin, `operant.v1.Origin`, is the workflow's third argument: nil at a root, which `cmd/operant` starts, and the delegator's ID and depth plus one in a sub-Operant
 - A sub-Operant is a child workflow with parent-close policy abandon, on its delegator's task queue; its Results come up as `OperantResult` signals, so they reach the delegator's current run through its continue-as-new
-- A sub-Operant reports its own end: its last step request-cancels each sub it holds not closed, then signals `OperantResult{failed}` if it holds no Result for that end. An operator's terminate or timeout sends no signal
+- A sub-Operant reports its own end: its last step request-cancels each sub it holds not closed, then signals `OperantResult{failed}` on a cancel, asleep or working, or where it holds no Result for that end. An operator's terminate or timeout sends no signal
+- An Operant starts its sub-Operants from its Agent's tools, a check or `After`, not from `Prepare`, which runs once per sandbox
+- A plain workflow's `Delegator` takes its `OperantResult` and `Message` signals and drops every `Message`. A plain delegator `Close`s each sub before it returns; an Operant's end closes its own
 - A held disagreement does not hold the conclusion: it goes to `LeftOut`, the Result is set, and the same line also goes to the delegator as an escalation, sent without waiting
 - An escalation of a root, or under a plain-workflow delegator, waits in the escalating Operant's Status until the next answer, influence or message it receives
 - A sleeping sub-Operant holds no sandbox, so what a delegator needs from a sub leaves through its `After` or its Output; an Operant waiting on a Result or an answer keeps its lease

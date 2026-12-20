@@ -112,7 +112,7 @@ type run[C, O proto.Message] struct {
 	origin *operantv1.Origin
 	scope  *scope
 	// owes holds from a start or a wake until a Result is set: an end while
-	// it holds tells the delegator the sub ended without one.
+	// it holds, or a cancel, tells the delegator the sub ended without one.
 	owes bool
 }
 
@@ -437,7 +437,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	state := r.agent.State()
-	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, "operant/") })
+	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) })
 	r.agent = loop.NewAgent(r.op.Agent, state, r.handle())
 	note := "This is a new sandbox: the last was released, and what you left in it is gone."
 	if r.op.Prepare != nil {
@@ -607,16 +607,15 @@ func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, faile
 
 // end is the last step of any end but continue-as-new, before the lease's
 // release: each sub not closed is request-cancelled, then the delegator is
-// told of an end with no Result for it.
+// told of a cancel, asleep or working, or of a failure with no Result for it.
 func (r *run[C, O]) end(ctx workflow.Context, err error) {
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	r.scope.close(ctx)
-	if r.owes && err != nil {
-		why := reason(err)
-		if temporal.IsCanceledError(err) {
-			why = "cancelled"
-		}
-		r.report(ctx, nil, why)
+	switch {
+	case temporal.IsCanceledError(err):
+		r.report(ctx, nil, "cancelled")
+	case r.owes && err != nil:
+		r.report(ctx, nil, reason(err))
 	}
 }
 

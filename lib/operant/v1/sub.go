@@ -24,8 +24,11 @@ const (
 	ResultSignalName = "OperantResult"
 	// GetStatusQueryName answers an operantv1.Status.
 	GetStatusQueryName = "GetStatus"
+	// sessionPrefix begins every Session key an Operant keeps for itself,
+	// which a new sandbox keeps; no toolset's name holds a /.
+	sessionPrefix = "operant/"
 	// SubsKey is the Session key an Operant holds its operantv1.Subs under.
-	SubsKey = "operant/subs"
+	SubsKey = sessionPrefix + "subs"
 	// subsChange gates every command sub-Operants add (spec Conventions).
 	subsChange = "subs-v1"
 
@@ -85,8 +88,10 @@ func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
 }
 
 // Delegator makes a plain workflow able to start sub-Operants: it returns a
-// context holding the receiver of their signals. An Operant's own workflow
-// has one already. Call it once, before the first Start.
+// context holding the receiver of their signals, which takes the workflow's
+// OperantResult and Message signals and drops every Message. An Operant's own
+// workflow has one already. Call it once, before the first Start. A plain
+// delegator Closes each sub before it returns, as an Operant's end closes its own.
 func Delegator(ctx workflow.Context) workflow.Context {
 	if _, ok := ctx.Value(scopeKey{}).(*scope); ok {
 		return ctx
@@ -154,7 +159,9 @@ type StartOptions struct {
 }
 
 // Start starts the registered Operant name on charter as a sub-Operant of
-// this workflow, and returns once the child has started.
+// this workflow, and returns once the child has started. An Operant starts
+// its subs from its Agent's tools, a check or After, not from Prepare, which
+// runs once per sandbox.
 func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opts StartOptions) (Sub[O], error) {
 	s, ok := ctx.Value(scopeKey{}).(*scope)
 	if !ok {
@@ -204,15 +211,16 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 		ParentClosePolicy: enumspb.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	// Held before the start, so a signal the child sends at once finds it.
-	was := s.subs[id]
+	was, heard := s.subs[id], s.heard[id]
 	s.subs[id], s.heard[id] = &operantv1.Sub{Name: name, Charter: held}, 0
 	var resume *operantv1.Resume
 	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1})
 	if err := started.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
 		if was != nil {
-			s.subs[id] = was
+			s.subs[id], s.heard[id] = was, heard
 		} else {
 			delete(s.subs, id)
+			delete(s.heard, id)
 		}
 		if temporal.IsWorkflowExecutionAlreadyStartedError(err) {
 			return Sub[O]{}, refuse(SubAlreadyStartedType, id+" is running")
@@ -280,12 +288,8 @@ func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error {
 // Close request-cancels the sub, which cancels its own subs and releases its lease.
 func (s Sub[O]) Close(ctx workflow.Context) error {
 	s.scope.drain()
-	if sub := s.scope.subs[s.id]; sub != nil && !sub.GetClosed() {
-		ctx, _ = workflow.NewDisconnectedContext(ctx)
-		// One that has ended holds nothing to cancel.
-		_ = workflow.RequestCancelExternalWorkflow(ctx, s.id, "").Get(ctx, nil)
-		sub.Closed = true
-	}
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	s.scope.cancel(ctx, s.id)
 	if s.scope.plain {
 		delete(s.scope.subs, s.id)
 		delete(s.scope.heard, s.id)
@@ -297,10 +301,16 @@ func (s Sub[O]) Close(ctx workflow.Context) error {
 func (s *scope) close(ctx workflow.Context) {
 	s.drain()
 	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
-		if !s.subs[id].GetClosed() {
-			_ = workflow.RequestCancelExternalWorkflow(ctx, id, "").Get(ctx, nil)
-			s.subs[id].Closed = true
-		}
+		s.cancel(ctx, id)
+	}
+}
+
+// cancel request-cancels the sub id where it is held and not closed, and marks it closed.
+func (s *scope) cancel(ctx workflow.Context, id string) {
+	if sub := s.subs[id]; sub != nil && !sub.GetClosed() {
+		// One that has ended holds nothing to cancel.
+		_ = workflow.RequestCancelExternalWorkflow(ctx, id, "").Get(ctx, nil)
+		sub.Closed = true
 	}
 }
 
