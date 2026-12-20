@@ -100,6 +100,8 @@ func (r *run[C, O]) sendRelease(ctx workflow.Context) {
 // swap changes the lease's mode, through the lease coroutine, and returns
 // once the sandbox grants it; a swap to the mode held sends nothing. A swap
 // with no grant in leaseWait fails SandboxLeaseTimeout, and a deny fails it.
+// Once the coroutine has ended, a swap waits on ctx alone, so its caller
+// runs under working(ctx), which a lost lease cancels.
 func (r *run[C, O]) swap(ctx workflow.Context, mode sandboxv1.Mode) error {
 	if r.lease.GetMode() == mode {
 		return nil

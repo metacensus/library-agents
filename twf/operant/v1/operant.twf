@@ -319,15 +319,22 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							if (definition.reviews and readWrite):
 								signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
 									id: "sandbox/{lease.sandboxId}"
-								signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
-									id: "sandbox/{lease.sandboxId}"
-								await one:
-									signal SandboxLeaseGrant:
-										lease = granted
-									signal SandboxLeaseDeny:
-										close fail(denied)
-									timer(leaseWait):
-										close fail(LeaseTimeout{"no answer to the lease request"})
+								swapBy = workflow.now() + leaseWait
+								# A grant in the mode held answers a request the sandbox read before the release, so it asks again.
+								for (lease.mode != Read):
+									signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
+										id: "sandbox/{lease.sandboxId}"
+									asked = lease
+									for (lease == asked):
+										await one:
+											signal SandboxLeaseGrant:
+												# A grant from another sandbox is not this swap's answer.
+												if (granted.sandboxId == assigned):
+													lease = granted
+											signal SandboxLeaseDeny:
+												close fail(denied)
+											timer(swapBy - workflow.now()):
+												close fail(LeaseTimeout{"no answer to the lease request"})
 
 							# Stages run in order, the gates of one together; the first stage with a finding ends the attempt.
 							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, attempt, Notes{}}
@@ -379,15 +386,22 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								if (lease.mode == Read):
 									signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
 										id: "sandbox/{lease.sandboxId}"
-									signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Write)
-										id: "sandbox/{lease.sandboxId}"
-									await one:
-										signal SandboxLeaseGrant:
-											lease = granted
-										signal SandboxLeaseDeny:
-											close fail(denied)
-										timer(leaseWait):
-											close fail(LeaseTimeout{"no answer to the lease request"})
+									swapBy = workflow.now() + leaseWait
+									# A grant in the mode held answers a request the sandbox read before the release, so it asks again.
+									for (lease.mode != Write):
+										signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Write)
+											id: "sandbox/{lease.sandboxId}"
+										asked = lease
+										for (lease == asked):
+											await one:
+												signal SandboxLeaseGrant:
+													# A grant from another sandbox is not this swap's answer.
+													if (granted.sandboxId == assigned):
+														lease = granted
+												signal SandboxLeaseDeny:
+													close fail(denied)
+												timer(swapBy - workflow.now()):
+													close fail(LeaseTimeout{"no answer to the lease request"})
 								# pseudo-twf: inbox.add, one entry: every finding of the stage that failed, or After's. conclude returns false.
 								inbox = inbox + Entry{Feedback, findings}
 								set unread
