@@ -49,18 +49,22 @@ func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 }
 
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
-// where its ID ends -done, an end where it ends -broke, and otherwise
-// nothing. It follows every registration.
+// where its ID ends -done, an end where it ends -broke or its Charter's
+// scope is broke, and otherwise nothing. It follows every registration.
 func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 	// A sub that has ended takes the cancel as the server would.
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, "").Return(nil).Maybe()
 	env.OnWorkflow("Worker", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
-		func(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
+		func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
 			id := workflow.GetInfo(ctx).WorkflowExecution.ID
+			charter := &agentv1.Task{}
+			if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
+				return nil, err
+			}
 			switch {
 			case strings.HasSuffix(id, "-done"):
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
-			case strings.HasSuffix(id, "-broke"):
+			case strings.HasSuffix(id, "-broke"), charter.GetScope() == "broke":
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Failed: "lease denied"})
 			}
 			return nil, nil

@@ -93,7 +93,7 @@ operant.Register(w, operant.Operant[*Batch, *Summary]{
 })
 ```
 
-The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its Results come back as signals. `operant.Fixed(c)` is a pre-fill that ignores both. `Offered` is the toolset `operants`, which runs in the workflow, so no sandbox type lists it.
+The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its Results come back as signals.
 
 ## Reaching a sandbox
 

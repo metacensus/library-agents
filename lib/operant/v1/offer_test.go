@@ -138,31 +138,38 @@ func TestOffer_FillSelectsByTheAgentsKey(t *testing.T) {
 	}
 }
 
+// byHand starts Worker-2 from workflow code, as a check or After would.
+var byHand = agent.New("start_by_hand", "Starts Worker-2.", `{"type": "object"}`, func(ctx workflow.Context, _ *agent.Session, _ *agentv1.Task) (*agentv1.ToolOutput, error) {
+	_, err := startWorker(ctx, "2")
+	return &agentv1.ToolOutput{Output: "started"}, err
+})
+
 func TestOffer_Call(t *testing.T) {
 	prefilled := Fixed(&agentv1.Task{Scope: "pre", FinishConditions: "pre-done"})
 	start := func(id, input string) *agentv1.ToolCall { return call(id, "start_worker", input) }
 	tests := []struct {
 		name    string
 		prefill func(proto.Message, *agentv1.Task) *agentv1.Task
-		calls   []*agentv1.ToolCall
+		// turns are the Agent's calls, a reply each.
+		turns [][]*agentv1.ToolCall
 		// want is each call's output: an error's text or a success's ID.
 		want     []string
 		children []*agentv1.Task
 	}{
 		{
 			name:  "error - a field outside agentFills starts nothing",
-			calls: []*agentv1.ToolCall{start("s1", `{"scope": "mine", "finish_conditions": "mine"}`)},
+			turns: [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine", "finish_conditions": "mine"}`)}},
 			want:  []string{"error: start_worker: finish_conditions is not yours to fill"},
 		},
 		{
 			name:     "success - the Agent's fields over the pre-fill's",
-			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`)},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`)}},
 			want:     []string{"Test-1/Worker-1"},
 			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "pre-done"}},
 		},
 		{
 			name:     "success - an Agent's empty field over one the pre-fill set",
-			calls:    []*agentv1.ToolCall{start("s1", `{"scope": ""}`)},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": ""}`)}},
 			want:     []string{"Test-1/Worker-1"},
 			children: []*agentv1.Task{{FinishConditions: "pre-done"}},
 		},
@@ -172,19 +179,37 @@ func TestOffer_Call(t *testing.T) {
 				fill.Scope = "changed"
 				return &agentv1.Task{FinishConditions: delegator.(*agentv1.Task).GetScope()}
 			},
-			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`)},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`)}},
 			want:     []string{"Test-1/Worker-1"},
 			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "fix #7"}},
 		},
 		{
 			name:     "error - a second call on the Charter of a live sub",
-			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "mine"}`), start("s2", `{"scope": "mine"}`)},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`), start("s2", `{"scope": "mine"}`)}},
 			want:     []string{"Test-1/Worker-1", "error: Test-1/Worker-1 is started on this Charter and not closed"},
 			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "pre-done"}},
 		},
 		{
+			name:    "error - a pre-fill that panics starts nothing",
+			prefill: func(proto.Message, *agentv1.Task) *agentv1.Task { panic("no item") },
+			turns:   [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`)}},
+			want:    []string{"error: the pre-fill failed: no item"},
+		},
+		{
+			name:     "success - a sub that failed is offered again on its Charter",
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "broke"}`)}, {start("s2", `{"scope": "broke"}`)}},
+			want:     []string{"Test-1/Worker-1", "Test-1/Worker-2"},
+			children: []*agentv1.Task{{Scope: "broke", FinishConditions: "pre-done"}, {Scope: "broke", FinishConditions: "pre-done"}},
+		},
+		{
+			name:     "success - a key a sub started by hand holds is skipped",
+			turns:    [][]*agentv1.ToolCall{{call("h1", "start_by_hand", `{}`)}, {start("s1", `{"scope": "mine"}`)}},
+			want:     []string{"started", "Test-1/Worker-1"},
+			children: []*agentv1.Task{{Scope: "2"}, {Scope: "mine", FinishConditions: "pre-done"}},
+		},
+		{
 			name:     "success - each key is the ordinal among subs of the name",
-			calls:    []*agentv1.ToolCall{start("s1", `{"scope": "one"}`), start("s2", `{"scope": "two"}`)},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "one"}`), start("s2", `{"scope": "two"}`)}},
 			want:     []string{"Test-1/Worker-1", "Test-1/Worker-2"},
 			children: []*agentv1.Task{{Scope: "one", FinishConditions: "pre-done"}, {Scope: "two", FinishConditions: "pre-done"}},
 		},
@@ -195,15 +220,20 @@ func TestOffer_Call(t *testing.T) {
 			if prefill == nil {
 				prefill = prefilled
 			}
+			var replies []*agentv1.CallModelOutput
+			calls := 0
+			for _, turn := range tt.turns {
+				replies, calls = append(replies, reply("", turn...)), calls+len(turn)
+			}
 			got := subsCase{
-				tools:   offerWorker(prefill),
-				replies: []*agentv1.CallModelOutput{reply("", tt.calls...), quitReply("started")},
+				tools:   append(offerWorker(prefill), agent.Toolset{Name: "by-hand", Tools: []agent.Tool{byHand}}),
+				replies: append(replies, quitReply("started")),
 			}.run(t)
 			if got.resume == nil {
 				t.Fatalf("want continue-as-new, got %v", got.err)
 			}
 			var outs []string
-			for _, out := range toolOutputs(got.resume)[:len(tt.calls)] {
+			for _, out := range toolOutputs(got.resume)[:calls] {
 				text, _, _ := strings.Cut(out.GetOutput(), "\n")
 				if out.GetError() {
 					text = "error: " + text
@@ -218,20 +248,24 @@ func TestOffer_Call(t *testing.T) {
 			if len(got.children) != len(tt.children) {
 				t.Fatalf("started %d children, want %d", len(got.children), len(tt.children))
 			}
+			var subs map[string]*operantv1.Sub
+			if len(got.children) > 0 {
+				subs = subsHeld(t, got.resume)
+			}
 			for i, child := range got.children {
-				subs := subsHeld(t, got.resume)
 				if !proto.Equal(child.args[0].(*agentv1.Task), tt.children[i]) {
 					t.Errorf("child %d's Charter %v, want %v", i+1, child.args[0], tt.children[i])
 				}
 				sub := subs[child.options.WorkflowID]
 				held := &agentv1.Task{}
-				if err := sub.GetCharter().UnmarshalTo(held); err != nil || !sub.GetOffered() || !proto.Equal(held, tt.children[i]) {
+				byHand := tt.children[i].GetFinishConditions() == ""
+				if err := sub.GetCharter().UnmarshalTo(held); err != nil || sub.GetOffered() == byHand || !proto.Equal(held, tt.children[i]) {
 					t.Errorf("Subs[%s] %v, want offered over %v", child.options.WorkflowID, sub, tt.children[i])
 				}
 			}
 			// The sandbox type serves command and filesystem; operants runs here.
-			if !slices.EqualFunc(got.toolsets, [][]string{{"command", "filesystem"}}, slices.Equal) {
-				t.Errorf("requests named %q, want command and filesystem", got.toolsets)
+			if !slices.EqualFunc(got.toolsets, [][]string{{"command", "filesystem", "by-hand"}}, slices.Equal) {
+				t.Errorf("requests named %q, want command, filesystem and by-hand", got.toolsets)
 			}
 		})
 	}

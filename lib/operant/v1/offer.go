@@ -64,6 +64,9 @@ func Offered(tools ...agent.Tool) agent.Toolset {
 	return agent.Toolset{Name: "operants", Tools: tools, InWorkflow: true}
 }
 
+// prefillType is the ApplicationError type of a call whose pre-fill panicked.
+const prefillType = "Prefill"
+
 type offer[C, O proto.Message] struct {
 	name    string
 	prefill func(proto.Message, C) C
@@ -117,15 +120,21 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 	} else {
 		filled = newMessage[C]()
 	}
-	from, to := fill.ProtoReflect(), filled.ProtoReflect()
+	from, to := proto.Clone(fill).ProtoReflect(), filled.ProtoReflect()
 	for _, f := range o.fills {
 		if from.Has(f) {
-			to.Set(f, proto.Clone(fill).ProtoReflect().Get(f))
+			to.Set(f, from.Get(f))
 		} else {
 			to.Clear(f)
 		}
 	}
 	return filled
+}
+
+// filling is a filled Charter as recorded: its deterministic marshal, or prefill's panic.
+type filling struct {
+	Charter []byte
+	Panic   string
 }
 
 // call starts the sub, its filled Charter recorded once, so a new pre-fill
@@ -136,35 +145,42 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 		return nil, refuse(NotDelegatorType, "no Operant's run: an offered Operant starts from an Operant's Agent")
 	}
 	s.drain()
-	var recorded []byte
-	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+	var recorded filling
+	err := workflow.SideEffect(ctx, func(workflow.Context) (f any) {
+		defer func() {
+			if p := recover(); p != nil {
+				f = filling{Panic: fmt.Sprint(p)}
+			}
+		}()
 		out, err := proto.MarshalOptions{Deterministic: true}.Marshal(o.fill(s.charter, fill))
 		if err != nil {
 			panic(err) // a marshal of a message just built
 		}
-		return out
+		return filling{Charter: out}
 	}).Get(&recorded)
 	if err != nil {
 		return nil, err
 	}
+	if recorded.Panic != "" {
+		return nil, refuse(prefillType, "the pre-fill failed: "+recorded.Panic)
+	}
 	charter := newMessage[C]()
-	if err := proto.Unmarshal(recorded, charter); err != nil {
+	if err := proto.Unmarshal(recorded.Charter, charter); err != nil {
 		return nil, err
 	}
 	held := &anypb.Any{}
 	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return nil, err
 	}
-	n := 1
 	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
-		sub := s.subs[id]
-		if sub.GetName() != o.name {
-			continue
-		}
-		n++
-		if !sub.GetClosed() && proto.Equal(sub.GetCharter(), held) {
+		if sub := s.subs[id]; sub.GetName() == o.name && !sub.GetClosed() && proto.Equal(sub.GetCharter(), held) {
 			return nil, refuse(SubAlreadyStartedType, id+" is started on this Charter and not closed")
 		}
+	}
+	// The first ordinal free: a sub of the name started with a numeric key may hold one.
+	n := 1
+	for s.subs[s.id+"/"+o.name+"-"+strconv.Itoa(n)] != nil {
+		n++
 	}
 	sub, err := Start[C, O](ctx, o.name, charter, StartOptions{Key: strconv.Itoa(n)})
 	if err != nil {
@@ -178,16 +194,14 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	return &agentv1.ToolOutput{Output: string(id) + "\nIts Result arrives as input. End your turn to wait for it."}, nil
 }
 
-// snake is name in snake case: LeadWorker is lead_worker, HTTPServer http_server.
+// snake is name, a Go identifier, in snake case: LeadWorker is lead_worker.
 func snake(name string) string {
 	runes := []rune(name)
 	var b strings.Builder
 	for i, c := range runes {
 		switch {
 		case unicode.IsUpper(c):
-			after := i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]))
-			acronymEnds := i > 0 && unicode.IsUpper(runes[i-1]) && i+1 < len(runes) && unicode.IsLower(runes[i+1])
-			if after || acronymEnds {
+			if i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1])) {
 				b.WriteByte('_')
 			}
 			b.WriteRune(unicode.ToLower(c))
