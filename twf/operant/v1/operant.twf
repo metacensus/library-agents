@@ -51,7 +51,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetResult() -> (Result):
 		return result
 
-	# One Verdict per call of a guarded tool, in call order, kept through continue-as-new. Empty before the Agent exists.
+	# One Verdict per call of a guarded tool, in call order. Empty before the Agent exists.
 	query GetVerdicts() -> (Verdicts):
 		return verdicts
 
@@ -111,7 +111,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
 		# finish offers declined only when the definition holds a Review.
-		# Each offered tool a rule names is marked guarded. A new build's rules never reach a run in flight.
+		# Each offered tool a rule names is marked guarded; which tools are guarded is fixed for the run, and a rule a later build adds to an unmarked tool guards only runs started after it.
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		verdicts = []
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
@@ -305,8 +305,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								if (tools[call.name].guarded):
 									# Recorded, so a rule edited later never changes this call's verdict.
 									# pseudo-twf: every rule naming the tool runs, each over its own copies. A tool recorded guarded
-									# with no rule in the running build is refused: its guard is no longer served. A rule added by a
-									# later build to a tool recorded unguarded is not evaluated: it guards runs started after it.
+									# with no rule in the running build is refused: its guard is no longer served.
 									verdict = workflow.sideEffect(definition.agent.policy.check(Scope{definition.name, workflow.id, charter, lease, session}, call.name, args))
 									verdicts = verdicts + verdict
 									if (not verdict.allowed):
