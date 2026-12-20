@@ -152,6 +152,8 @@ func (o *CallModelActivityOptions) Build(ctx workflow.Context) (workflow.Context
 	opts := o.options
 	if v := o.heartbeatTimeout; v != nil {
 		opts.HeartbeatTimeout = *v
+	} else if opts.HeartbeatTimeout == 0 {
+		opts.HeartbeatTimeout = 30000000000 // 30 seconds
 	}
 	if v := o.priority; v != nil {
 		opts.Priority = *v

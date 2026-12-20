@@ -15,6 +15,7 @@ service Agents {
     option (temporal.v1.activity) = {
       name: "agent.v1.CallModel"
       schedule_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
     };
   }
 }

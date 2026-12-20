@@ -64,6 +64,7 @@ func TestOperant_Record(t *testing.T) {
 	tests := []struct {
 		name    string
 		resumed bool // a run continued as new, its renewal due, its inbox unread
+		working bool // a resumed run was working, so it sleeps on no timer first
 		asked   bool // a resumed run holding no lease, so it leases sb-1 anew
 		renamed bool // the definition's toolset changes after the first Request
 		oneShot bool // the definition is one-shot, and the run completes
@@ -174,6 +175,13 @@ func TestOperant_Record(t *testing.T) {
 		{
 			name:    "resumed",
 			resumed: true,
+			turns:   []*agentv1.CallModelOutput{quit("resumed")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
+		},
+		{
+			name:    "resumed-working",
+			resumed: true,
+			working: true,
 			turns:   []*agentv1.CallModelOutput{quit("resumed")},
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "resumed" },
 		},
@@ -327,7 +335,11 @@ func TestOperant_Record(t *testing.T) {
 					Agent: &agentv1.State{Model: "claude-test", Tools: definition().Agent.Offered(), Context: &agentv1.Context{
 						Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}},
 					}},
-					Inbox: []string{"Message from alice:\nresumed"},
+					Entries: []*operantv1.Entry{message("resumed")},
+					Phase:   operantv1.Phase_PHASE_ASLEEP,
+				}
+				if tt.working {
+					in.Phase = operantv1.Phase_PHASE_WORKING
 				}
 				if !tt.asked {
 					in.Lease = lease(sandboxID, -time.Minute)
