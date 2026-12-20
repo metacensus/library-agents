@@ -1,0 +1,240 @@
+package operant
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
+)
+
+// Every lease signal a run sends is sent from here: the request and its
+// grant, the renewals and swaps of the lease coroutine keep starts, and the
+// release.
+
+func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
+	// An answer pending to an earlier request is not this one's.
+	for r.deny.ReceiveAsync(nil) {
+	}
+	if r.reletSleeps {
+		for r.assign.ReceiveAsync(nil) {
+		}
+		for r.grant.ReceiveAsync(nil) {
+		}
+	}
+	deadline := workflow.Now(ctx).Add(leaseWait)
+	r.readWrite = r.op.readWrite
+	request := &sandboxv1.RequestInput{Requester: r.me, TypeName: r.op.Agent.Sandbox}
+	if r.readWrite {
+		request.Kind = sandboxv1.Kind_KIND_READ_WRITE
+	}
+	if r.namesToolsets {
+		// An older worker cannot replay this marker (spec Conventions).
+		same := func(a, b any) bool { return slices.Equal(a.([]string), b.([]string)) }
+		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return toolsetNames(r.op.Agent) }, same).Get(&request.Toolsets); err != nil {
+			return err
+		}
+	}
+	err := sandboxv1.RequestExternal(ctx, orchestratorID, "", request)
+	if err != nil {
+		return err
+	}
+	for r.sandboxID == "" {
+		err = r.await(ctx, r.assign, deadline, "no sandbox assigned", func(c workflow.ReceiveChannel) {
+			var in *sandboxv1.SandboxAssignInput
+			c.ReceiveAsync(&in)
+			r.sandboxID = in.GetSandboxId()
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if err := r.requestLease(ctx, r.sandboxID, sandboxv1.Mode_MODE_UNSPECIFIED); err != nil {
+		return err
+	}
+	for r.lease == nil {
+		if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func toolsetNames(def agent.Def) []string {
+	names := make([]string, len(def.Tools))
+	for i, set := range def.Tools {
+		names[i] = set.Name
+	}
+	return names
+}
+
+func (r *run[C, O]) release(ctx workflow.Context) {
+	if r.unkeep != nil {
+		r.unkeep()
+	}
+	r.sendRelease(ctx)
+	r.sandboxID, r.lease = "", nil
+}
+
+// A sandbox that is gone holds nothing to release, and one that never granted
+// ignores it.
+func (r *run[C, O]) sendRelease(ctx workflow.Context) {
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
+}
+
+// swap changes the lease's mode, through the lease coroutine, and returns
+// once the sandbox grants it; a swap to the mode held sends nothing. A swap
+// with no grant in leaseWait fails SandboxLeaseTimeout, and a deny fails it.
+func (r *run[C, O]) swap(ctx workflow.Context, mode sandboxv1.Mode) error {
+	if r.lease.GetMode() == mode {
+		return nil
+	}
+	r.swapTo, r.swapped = mode, nil
+	err := workflow.Await(ctx, func() bool { return r.swapTo == sandboxv1.Mode_MODE_UNSPECIFIED })
+	return cmp.Or(err, r.swapped, ctx.Err())
+}
+
+// A run started before releaseChange renews on ctx, as its history records.
+func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
+	if r.releases {
+		ctx, r.unkeep = workflow.WithCancel(ctx)
+	}
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		err := r.renew(ctx)
+		r.swapTo = sandboxv1.Mode_MODE_UNSPECIFIED
+		switch {
+		case ctx.Err() != nil:
+		case r.swapped != nil:
+			// The swap returns it, and the run fails.
+		case r.hearsLoss:
+			r.drop(err)
+		default:
+			r.lost = err
+			cancel()
+		}
+	})
+}
+
+// renew renews the lease in the mode it holds, and makes each swap asked of it.
+func (r *run[C, O]) renew(ctx workflow.Context) error {
+	for {
+		renewBefore := r.lease.GetRenewBefore().AsDuration()
+		if err := r.untilRenewal(ctx, r.lease.GetExpiry().AsTime().Add(-renewBefore)); err != nil {
+			return err
+		}
+		if r.swapTo != sandboxv1.Mode_MODE_UNSPECIFIED {
+			r.swapped = r.swapLease(ctx, r.swapTo)
+			r.swapTo = sandboxv1.Mode_MODE_UNSPECIFIED
+			if r.swapped != nil {
+				return r.swapped
+			}
+			continue
+		}
+		if err := r.requestLease(ctx, r.lease.GetSandboxId(), r.lease.GetMode()); err != nil {
+			return err
+		}
+		deadline, before := workflow.Now(ctx).Add(renewBefore), r.lease
+		for r.lease == before {
+			if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// swapLease releases the lease, then requests it in mode: a holder's request
+// renews in the mode it holds. A grant in another mode answers a request the
+// sandbox read before the release, which it then applies, so it asks again.
+func (r *run[C, O]) swapLease(ctx workflow.Context, mode sandboxv1.Mode) error {
+	r.sendRelease(ctx)
+	deadline := workflow.Now(ctx).Add(leaseWait)
+	for r.lease.GetMode() != mode {
+		if err := r.requestLease(ctx, r.sandboxID, mode); err != nil {
+			return err
+		}
+		before := r.lease
+		for r.lease == before {
+			if err := r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// untilRenewal waits for renewAt, or for a swap asked of it, returning a deny
+// naming the leased sandbox. A run started before lostChange swaps at renewAt.
+func (r *run[C, O]) untilRenewal(ctx workflow.Context, renewAt time.Time) error {
+	if !r.hearsLoss {
+		return workflow.Sleep(ctx, renewAt.Sub(workflow.Now(ctx)))
+	}
+	for workflow.Now(ctx).Before(renewAt) && r.swapTo == sandboxv1.Mode_MODE_UNSPECIFIED {
+		waitCtx, stopWait := workflow.WithCancel(ctx)
+		woke, err := sleep(waitCtx, renewAt.Sub(workflow.Now(ctx)), func() bool {
+			return r.deny.Len() > 0 || r.swapTo != sandboxv1.Mode_MODE_UNSPECIFIED
+		})
+		stopWait()
+		if err != nil || !woke {
+			return err
+		}
+		var in *sandboxv1.SandboxLeaseDenyInput
+		if r.deny.ReceiveAsync(&in) && in.GetSandboxId() == r.sandboxID {
+			return leaseDenied(in)
+		}
+	}
+	return nil
+}
+
+func (r *run[C, O]) requestLease(ctx workflow.Context, sandboxID string, mode sandboxv1.Mode) error {
+	return sandboxv1.LeaseRequestExternal(ctx, sandboxWorkflowID(sandboxID), "", &sandboxv1.LeaseRequestInput{Requester: r.me, Mode: mode})
+}
+
+// await hands answered the channel once ch holds the sandbox's answer: a deny,
+// or none by deadline, fails.
+func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, deadline time.Time, waited string, answered func(workflow.ReceiveChannel)) error {
+	timerCtx, cancelTimer := workflow.WithCancel(ctx)
+	defer cancelTimer()
+	var err error
+	sel := workflow.NewSelector(ctx)
+	sel.AddReceive(ch, func(c workflow.ReceiveChannel, _ bool) { answered(c) })
+	sel.AddReceive(r.deny, func(c workflow.ReceiveChannel, _ bool) {
+		var in *sandboxv1.SandboxLeaseDenyInput
+		c.ReceiveAsync(&in)
+		if r.reletSleeps && in.GetSandboxId() != r.sandboxID {
+			return
+		}
+		err = leaseDenied(in)
+	})
+	sel.AddFuture(workflow.NewTimer(timerCtx, deadline.Sub(workflow.Now(ctx))), func(f workflow.Future) {
+		// A cancelled run's timer answers its cancellation.
+		if err = f.Get(ctx, nil); err == nil {
+			err = temporal.NewNonRetryableApplicationError("sandbox lease timed out: "+waited, leaseTimeoutType, nil)
+		}
+	})
+	sel.Select(ctx)
+	return err
+}
+
+func leaseDenied(in *sandboxv1.SandboxLeaseDenyInput) error {
+	return temporal.NewNonRetryableApplicationError("sandbox lease denied: "+in.GetReason(), LeaseDeniedType, nil, LeaseDenied{Cause: in.GetCause()})
+}
+
+// granted takes a grant only from the run's own sandbox: one from a sandbox
+// it released is not this lease's answer.
+func (r *run[C, O]) granted(c workflow.ReceiveChannel) {
+	var in *sandboxv1.SandboxLeaseGrantInput
+	c.ReceiveAsync(&in)
+	if in.GetLease().GetSandboxId() == r.sandboxID {
+		r.lease = in.GetLease()
+	}
+}
+
+// sandboxWorkflowID is the Sandbox workflow's id (sandbox.proto).
+func sandboxWorkflowID(sandboxID string) string {
+	return "sandbox/" + sandboxID
+}

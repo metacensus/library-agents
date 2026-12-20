@@ -407,6 +407,8 @@ type Resume struct {
 	// one_shot is the definition's OneShot, recorded at the first run's start.
 	OneShot    bool        `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
 	Concluding *Concluding `protobuf:"bytes,10,opt,name=concluding,proto3" json:"concluding,omitempty"`
+	// read_write records the kind of sandbox this run holds.
+	ReadWrite bool `protobuf:"varint,11,opt,name=read_write,json=readWrite,proto3" json:"read_write,omitempty"`
 	// entries is the inbox.
 	Entries []*Entry `protobuf:"bytes,12,rep,name=entries,proto3" json:"entries,omitempty"`
 	// phase is Working or Asleep: no run continues as new while Concluding.
@@ -497,6 +499,13 @@ func (x *Resume) GetConcluding() *Concluding {
 	return nil
 }
 
+func (x *Resume) GetReadWrite() bool {
+	if x != nil {
+		return x.ReadWrite
+	}
+	return false
+}
+
 func (x *Resume) GetEntries() []*Entry {
 	if x != nil {
 		return x.Entries
@@ -533,7 +542,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\n" +
 	"Concluding\x12\x18\n" +
 	"\aattempt\x18\x01 \x01(\rR\aattempt\x12 \n" +
-	"\vconclusions\x18\x02 \x01(\rR\vconclusions\"\xea\x02\n" +
+	"\vconclusions\x18\x02 \x01(\rR\vconclusions\"\x89\x03\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
@@ -544,7 +553,9 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\n" +
 	"concluding\x18\n" +
 	" \x01(\v2\x16.operant.v1.ConcludingR\n" +
-	"concluding\x12+\n" +
+	"concluding\x12\x1d\n" +
+	"\n" +
+	"read_write\x18\v \x01(\bR\treadWrite\x12+\n" +
 	"\aentries\x18\f \x03(\v2\x11.operant.v1.EntryR\aentries\x12'\n" +
 	"\x05phase\x18\r \x01(\x0e2\x11.operant.v1.PhaseR\x05phaseJ\x04\b\x05\x10\x06R\arunning*\xa0\x01\n" +
 	"\x04Kind\x12\x14\n" +
