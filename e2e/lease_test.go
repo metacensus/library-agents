@@ -84,7 +84,7 @@ func TestLease_SwapsWriteForReadBesideAnotherReader(t *testing.T) {
 			written = i
 		}
 	}
-	if written < released {
+	if released < 0 || written < released {
 		t.Errorf("first's write is granted before second releases its read: %q", events)
 	}
 }

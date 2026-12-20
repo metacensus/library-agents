@@ -29,6 +29,8 @@ func TestRun_Swap(t *testing.T) {
 		swaps []sandboxv1.Mode
 		// unansweredAt is the lease request, counted from 1, that gets no answer.
 		unansweredAt int
+		// deniedAt is the lease request, counted from 1, sb-1 denies.
+		deniedAt int
 		// strayAt is the lease request, counted from 1, answered first by a grant from sb-2.
 		strayAt int
 		// renewedAt is the lease request, counted from 1, the sandbox reads
@@ -66,6 +68,13 @@ func TestRun_Swap(t *testing.T) {
 			strayAt:      2,
 			want:         []string{"request MODE_UNSPECIFIED", "release", "request MODE_READ"},
 			wantErrType:  leaseTimeoutType,
+		},
+		{
+			name:        "error - a swap the sandbox denies fails with the deny",
+			swaps:       []sandboxv1.Mode{read},
+			deniedAt:    2,
+			want:        []string{"request MODE_UNSPECIFIED", "release", "request MODE_READ"},
+			wantErrType: LeaseDeniedType,
 		},
 		{
 			name:         "error - a swap with no grant in 15 minutes fails SandboxLeaseTimeout",
@@ -120,6 +129,9 @@ func TestRun_Swap(t *testing.T) {
 				}
 				switch requests {
 				case tt.unansweredAt:
+					return nil
+				case tt.deniedAt:
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{SandboxId: "sb-1", Cause: sandboxv1.DenyCause_DENY_CAUSE_LEASED, Reason: "leased"})
 					return nil
 				case tt.renewedAt:
 					grant("sb-1", held)

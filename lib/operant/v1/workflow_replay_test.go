@@ -31,6 +31,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, recorded(false))
 			Register(replayer, recorded(true))
 			Register(replayer, staged())
+			Register(replayer, reviewedRecorded())
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -60,10 +61,19 @@ func recorded(oneShot bool) testOperant {
 func staged() testOperant {
 	op := recorded(false)
 	op.Name = "Staged"
-	gated(Check("notes", func(ctx workflow.Context, round *testRound) error {
+	gated(Check("artifact", func(ctx workflow.Context, round *testRound) error {
 		_, err := handle.Get(ctx, round.Sandbox, round.Artifacts[0])
 		return err
 	}))(&op)
+	return op
+}
+
+// reviewedRecorded is recorded's, with reader reviewing in a second stage;
+// it is named Reviewed.
+func reviewedRecorded() testOperant {
+	op := recorded(false)
+	op.Name = "Reviewed"
+	gated(Review(reader()))(&op)
 	return op
 }
 

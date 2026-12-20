@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 // registry records the names workflows are registered under.
@@ -52,15 +54,32 @@ func stateOperant(charter string) func(worker.WorkflowRegistry) {
 	}
 }
 
+// reviewedBy makes the definition reviewed's, its reader edited.
+func reviewedBy(edit func(*testReviewer)) func(*testOperant) {
+	return func(op *testOperant) {
+		r := reader()
+		edit(&r)
+		*op = reviewed()
+		op.Conclude[0].Gates[0] = Review(r)
+	}
+}
+
 func TestRegister(t *testing.T) {
 	tests := []struct {
 		name           string
 		edit           func(*testOperant)
 		register       func(worker.WorkflowRegistry)
 		modelProviders string
-		wantPanic      string
+		// wantNames is what it registers, the Operant's name alone when unset.
+		wantNames []string
+		wantPanic string
 	}{
 		{name: "success - registered under its name"},
+		{
+			name:      "success - each reviewer's workflow is registered beside the Operant's",
+			edit:      func(op *testOperant) { *op = reviewed() },
+			wantNames: []string{"Test", "Test/review/reader"},
+		},
 		{name: "success - a provider MODEL_PROVIDERS lists", modelProviders: "anthropic, test"},
 		{
 			name:     "success - a Charter's templates reach nested, repeated and map fields",
@@ -103,6 +122,22 @@ func TestRegister(t *testing.T) {
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Package}}")),
 			wantPanic: "gate vet",
 		},
+		{name: "error - a zero Gate", edit: gated(testGate{}), wantPanic: `gate "" has neither a command nor a check`},
+		{name: "error - a Check with no check", edit: gated(Check[*agentv1.Task, *agentv1.Instructions]("push", nil)), wantPanic: `gate "push" has neither a command nor a check`},
+		{
+			name:           "error - a reviewer's provider MODEL_PROVIDERS leaves out",
+			edit:           reviewedBy(func(r *testReviewer) { r.Agent.Provider = "other" }),
+			modelProviders: "test",
+			wantPanic:      `provider "other" is not in MODEL_PROVIDERS (test)`,
+		},
+		{name: "error - a reviewer's name outside lower case, digits and '-'", edit: reviewedBy(func(r *testReviewer) { r.Name = "Reader" }), wantPanic: `reviewer "Reader": its name is not`},
+		{name: "error - a reviewer's Agent setting a Sandbox", edit: reviewedBy(func(r *testReviewer) { r.Agent.Sandbox = "container" }), wantPanic: "reviewer reader: its Agent sets a Sandbox"},
+		{name: "error - a reviewer's Agent setting a Charter template", edit: reviewedBy(func(r *testReviewer) { r.Agent.Prompt.Charter = "{{.Scope}}" }), wantPanic: "reviewer reader: its Agent sets a Charter template"},
+		{name: "error - a reviewer's Agent with no model", edit: reviewedBy(func(r *testReviewer) { r.Agent.Model = "" }), wantPanic: "reviewer reader: agent: no model"},
+		{name: "error - a reviewer's Agent with no fixed prompt", edit: reviewedBy(func(r *testReviewer) { r.Agent.Prompt.Fixed = "" }), wantPanic: "reviewer reader: agent: no fixed prompt"},
+		{name: "error - a reviewer offering a toolset that is not ReadOnly", edit: reviewedBy(func(r *testReviewer) { r.Agent.Tools = []agent.Toolset{agent.Filesystem} }), wantPanic: "reviewer reader: toolset filesystem is not ReadOnly"},
+		{name: "error - a brief that does not parse", edit: reviewedBy(func(r *testReviewer) { r.Brief = "{{.Output" }), wantPanic: "gate reader"},
+		{name: "error - a brief naming a field the Output lacks", edit: reviewedBy(func(r *testReviewer) { r.Brief = "{{.Output.Title}}" }), wantPanic: "reviewer reader: brief"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,8 +153,12 @@ func TestRegister(t *testing.T) {
 			r := &registry{}
 			defer func() {
 				got := fmt.Sprint(recover())
-				if tt.wantPanic == "" && (got != "<nil>" || len(r.names) != 1 || r.names[0] != "Test") {
-					t.Errorf("panicked %s; registered %v, want [Test]", got, r.names)
+				want := tt.wantNames
+				if want == nil {
+					want = []string{"Test"}
+				}
+				if tt.wantPanic == "" && (got != "<nil>" || !slices.Equal(r.names, want)) {
+					t.Errorf("panicked %s; registered %v, want %v", got, r.names, want)
 				}
 				if tt.wantPanic != "" && !strings.Contains(got, tt.wantPanic) {
 					t.Errorf("panicked %s, want %q", got, tt.wantPanic)

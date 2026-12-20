@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 // conclude judges a stop: it returns true having called setResult, once a
@@ -36,6 +37,15 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	r.attempt++
 	r.conclusions++
 	r.concluded++
+	if err := r.decline(ctx, stop.declined); err != nil {
+		return false, err
+	}
+	// Reviewers read beside this Operant, so its write lease becomes a read lease.
+	if r.readWrite && r.op.reviews() {
+		if err := r.swap(ctx, sandboxv1.Mode_MODE_READ); err != nil {
+			return false, err
+		}
+	}
 	// [] names none; nil keeps the last Result's.
 	artifacts := stop.artifacts
 	if artifacts == nil {
@@ -44,7 +54,7 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	round := Round[C, O]{Charter: r.charter, Output: stop.output, Artifacts: artifacts, Sandbox: r.handle(), N: int(r.attempt), Notes: map[string]string{}}
 	var findings []string
 	for _, stage := range r.op.Conclude {
-		if findings, err = stage.run(ctx, &round, r.bounds); err != nil || len(findings) > 0 {
+		if findings, err = stage.run(ctx, r, &round); err != nil || len(findings) > 0 {
 			break
 		}
 	}
@@ -52,7 +62,7 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 		return false, err
 	}
 	if len(findings) == 0 && r.releases && r.op.After != nil {
-		err := r.op.After(ctx, r.charter, &Result[O]{Output: round.Output, Artifacts: artifacts}, r.handle())
+		err := r.op.After(ctx, r.charter, &Result[O]{Output: round.Output, LeftOut: r.leftOut, Artifacts: artifacts}, r.handle())
 		why, ok := refusal(err)
 		if err != nil && !ok {
 			return false, err
@@ -62,6 +72,12 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 		}
 	}
 	if len(findings) > 0 {
+		// The Agent writes again, so the lease is a write lease before it wakes.
+		if r.lease.GetMode() == sandboxv1.Mode_MODE_READ {
+			if err := r.swap(ctx, sandboxv1.Mode_MODE_WRITE); err != nil {
+				return false, err
+			}
+		}
 		r.inbox.add(feedbackEntry(strings.Join(findings, "\n\n")))
 		return false, nil
 	}
@@ -69,21 +85,21 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	if err := anypb.MarshalFrom(output, round.Output, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return false, err
 	}
-	r.attempt = 0
-	// LeftOut is the judge's, so empty until one runs.
-	return true, r.setResult(ctx, &operantv1.Result{Output: output, Artifacts: artifacts})
+	return true, r.setResult(ctx, &operantv1.Result{Output: output, LeftOut: r.leftOut, Artifacts: artifacts})
 }
 
-// setResult is the one place a Result is set.
+// setResult is the one place a Result is set. What a conclusion keeps
+// between attempts starts again from it.
 func (r *run[C, O]) setResult(_ workflow.Context, result *operantv1.Result) error {
 	r.result = result
+	r.attempt, r.standing, r.settled, r.leftOut, r.next = 0, nil, nil, nil, nil
 	return nil
 }
 
 // run runs every gate of the stage at once, each on its own copy of round's
 // Notes, and answers each finding's feedback in the Stage's order. Where none
 // fails, what each gate wrote joins round's Notes, in that order too.
-func (s Stage[C, O]) run(ctx workflow.Context, round *Round[C, O], bounded bool) ([]string, error) {
+func (s Stage[C, O]) run(ctx workflow.Context, r *run[C, O], round *Round[C, O]) ([]string, error) {
 	feedback := make([]string, len(s.Gates))
 	rounds := make([]Round[C, O], len(s.Gates))
 	var failed error
@@ -95,7 +111,7 @@ func (s Stage[C, O]) run(ctx workflow.Context, round *Round[C, O], bounded bool)
 		workflow.Go(ctx, func(ctx workflow.Context) {
 			defer wg.Done()
 			var err error
-			if feedback[i], err = g.run(ctx, &rounds[i], bounded); err != nil && failed == nil {
+			if feedback[i], err = g.run(ctx, r, &rounds[i]); err != nil && failed == nil {
 				failed = err
 			}
 		})

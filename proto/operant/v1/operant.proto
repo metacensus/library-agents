@@ -54,12 +54,65 @@ message Result {
   repeated string artifacts = 4;
 }
 
+// Finding is one thing a reviewer raises. It is raised or it is not.
+message Finding {
+  // id is the workflow's, "<reviewer>-<n>", fixed while the finding stands.
+  string id = 1;
+  // where is a path, a path and line, or empty for the work as a whole.
+  string where = 2;
+  string text = 3;
+}
+
+// Review is a reviewer's finish, and its workflow's result.
+message Review {
+  repeated Finding findings = 1;
+}
+
+// Decline is the Agent's answer to a finding it will not apply.
+message Decline {
+  string finding_id = 1;
+  string reason = 2;
+}
+
+// Standing is a finding and what has become of it.
+message Standing {
+  Finding finding = 1;
+  string reviewer = 2;
+  // declined is set when the latest finish declined it.
+  bool declined = 3;
+  // reasons are the Agent's, one per decline, oldest first.
+  repeated string reasons = 4;
+  // held counts the attempts its reviewer held it against a decline.
+  uint32 held = 5;
+}
+
+// ReviewInput starts one reviewer for one attempt.
+message ReviewInput {
+  string operant_id = 1;
+  string reviewer = 2;
+  // conclusion counts the Operant's conclusions over its life: the ID's suffix.
+  uint32 conclusion = 3;
+  string sandbox_id = 4;
+  // brief is rendered by the Operant.
+  string brief = 5;
+  // standing is this reviewer's findings from the last attempt.
+  repeated Standing standing = 6;
+  // settled is this reviewer's findings that left the gate: not raised again.
+  repeated Standing settled = 7;
+}
+
 // Concluding is what a conclusion keeps between attempts.
 message Concluding {
   // attempt counts the attempts since the Result was last set.
   uint32 attempt = 1;
   // conclusions counts the Operant's conclusions over its life.
   uint32 conclusions = 2;
+  repeated Standing standing = 3;
+  repeated Standing settled = 4;
+  // left_out is the next Result's LeftOut, as it arises.
+  repeated string left_out = 5;
+  // next is each reviewer's next finding number.
+  map<string, uint32> next = 6;
 }
 
 // Resume is set only by continue_as_new.

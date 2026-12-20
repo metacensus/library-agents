@@ -83,6 +83,12 @@ type run[C, O proto.Message] struct {
 	// attempt counts the attempts since the Result was last set, conclusions
 	// those over the Operant's life, and concluded those of this run.
 	attempt, conclusions, concluded uint32
+	// standing and settled are the reviewers' findings since the Result was
+	// last set, leftOut the next Result's LeftOut, and next each reviewer's
+	// next finding number.
+	standing, settled []*operantv1.Standing
+	leftOut           []string
+	next              map[string]uint32
 
 	relets      int
 	lostSandbox string
@@ -155,7 +161,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return temporal.NewNonRetryableApplicationError(fmt.Sprintf("resume: phase %v", p), "BadResume", nil)
 		}
 		r.lease, r.inbox, r.result, r.oneShot = resume.GetLease(), resumeInbox(resume), resume.GetResult(), resume.GetOneShot()
-		r.attempt, r.conclusions = resume.GetConcluding().GetAttempt(), resume.GetConcluding().GetConclusions()
+		c := resume.GetConcluding()
+		r.attempt, r.conclusions = c.GetAttempt(), c.GetConclusions()
+		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
@@ -434,7 +442,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return &agentv1.State{
 			Provider: def.Provider,
 			Model:    def.Model,
-			Tools:    &agentv1.Tools{Tools: append(def.Offered().GetTools(), stopTools[O]()...)},
+			Tools:    &agentv1.Tools{Tools: append(def.Offered().GetTools(), stopTools[O](r.op.reviews())...)},
 			Context:  &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
 		}
 	}).Get(&state)
@@ -470,9 +478,17 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		}
 		if call != nil {
 			ok, why := r.done()
+			stop, err := decodeStop[O](call)
+			if err != nil {
+				return nil, err
+			}
+			// A decline names a standing finding and gives a reason.
+			if err := r.declines(stop.declined); ok && err != nil {
+				ok, why = false, err.Error()
+			}
 			if ok {
 				r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
-				return decodeStop[O](call)
+				return stop, nil
 			}
 			r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: why, Error: true})
 		}
@@ -519,7 +535,8 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
-		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions}, ReadWrite: r.readWrite,
+		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
+		ReadWrite:  r.readWrite,
 	})
 	if err != nil {
 		return err
