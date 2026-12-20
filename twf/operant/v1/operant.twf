@@ -51,6 +51,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetResult() -> (Result):
 		return result
 
+	# One Verdict per call of a guarded tool, in call order, kept through continue-as-new. Empty before the Agent exists.
+	query GetVerdicts() -> (Verdicts):
+		return verdicts
+
 	# Phase, whether it waits, its delegator, its Result, its sub-Operants and its open escalation. Answers for a closed run too,
 	# so a tree is read by recursion over each ID in subs.
 	query GetStatus() -> (Status):
@@ -107,7 +111,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
 		# finish offers declined only when the definition holds a Review.
+		# Each offered tool a rule names is marked guarded. A new build's rules never reach a run in flight.
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
+		verdicts = []
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
 		session = {}
 		inbox = [Entry{Brief, brief.text}]
@@ -132,6 +138,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		provider = resume.agent.provider
 		model = resume.agent.model
 		tools = resume.agent.tools
+		verdicts = resume.agent.verdicts
 		context = resume.agent.context
 		session = resume.agent.session
 		inbox = resume.entries
@@ -191,7 +198,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							await one:
 								unread:
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 						# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 						# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -215,7 +222,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					case Working:
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
 						if (concluded >= 20):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
@@ -256,7 +263,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								await one:
 									unread:
 									timer(1d):
-										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 								waiting = false
 							if (unread):
 								context = context + inbox
@@ -295,6 +302,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									stop = args
 									stopCall = call
 									continue
+								if (tools[call.name].guarded):
+									# Recorded, so a rule edited later never changes this call's verdict.
+									# pseudo-twf: every rule naming the tool runs, each over its own copies. A tool recorded guarded
+									# with no rule in the running build is refused: its guard is no longer served. A rule added by a
+									# later build to a tool recorded unguarded is not evaluated: it guards runs started after it.
+									verdict = workflow.sideEffect(definition.agent.policy.check(Scope{definition.name, workflow.id, charter, lease, session}, call.name, args))
+									verdicts = verdicts + verdict
+									if (not verdict.allowed):
+										context = context + ToolOutput{call.id, "{call.name} refused: {verdict.reason}", error: true}
+										continue
 								if (call.name == "skill"):
 									out = workflow.sideEffect(definition.agent.skills.load(args))
 								else:
@@ -361,7 +378,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 
 						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
