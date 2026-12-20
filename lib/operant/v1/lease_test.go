@@ -91,7 +91,7 @@ func TestRun_Swap(t *testing.T) {
 			signals := &signalsSent{}
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
-				r := definition().newRun(ctx)
+				r := definition().newRun(ctx, nil)
 				r.reletSleeps, r.hearsLoss, r.releases = true, true, true
 				if err := r.leaseSandbox(ctx); err != nil {
 					return err

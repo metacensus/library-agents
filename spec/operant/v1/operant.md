@@ -132,7 +132,36 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 // A completed one-shot Operant's is also its workflow's value, which its
 // history holds with no worker running.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
+
+// Delegator makes a plain workflow able to start sub-Operants: it returns a
+// context holding the receiver of their signals. An Operant's own workflow
+// has one already. Call it once, before the first Start.
+func Delegator(ctx workflow.Context) workflow.Context
+
+type StartOptions struct{ Key string }
+
+// Start starts the registered Operant name on charter as a sub-Operant of
+// this workflow, and returns once the child has started.
+func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opts StartOptions) (Sub[O], error)
+
+type Sub[O proto.Message] struct{ /* unexported */ }
+
+func (s Sub[O]) ID() string
+// Result blocks until the sub next sets a Result this handle has not
+// returned, or ends without one (*SubError).
+func (s Sub[O]) Result(ctx workflow.Context) (*Result[O], error)
+// Message sends Kind ANSWER or INFLUENCE; any other is refused.
+func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error
+// Close request-cancels the sub, which cancels its own subs and releases its lease.
+func (s Sub[O]) Close(ctx workflow.Context) error
+
+type SubError struct{ ID, Reason string }
+
+// GetStatus reads an Operant's Status, a closed run's included.
+func GetStatus(ctx context.Context, c client.Client, workflowID string) (*operantv1.Status, error)
 ```
+
+`Start` refuses with a non-retryable ApplicationError of a type: `NotDelegator` outside a `Delegator` scope or an Operant's run; `SubNotRegistered` for a name this worker's `Register` did not record over `C` and `O`, the check recorded once; `SubKey` for a key outside `[A-Za-z0-9._-]{1,64}` or a name holding `/`; `SubAlreadyStarted` for an ID whose sub is not closed; `SubLimit` and `SubDepth` past the [bounds](#sub-operants). `Sub.Message` refuses any other Kind as `SubMessageKind`.
 
 `Register` panics on a definition its workflow cannot run: a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
@@ -441,4 +470,5 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - A run requests a `ReadWriteSandbox` exactly when its definition holds a `Review` at the request, and records which kind it holds in `Resume.read_write`. With a reviewer, a conclusion releases its write lease and requests a read lease, and requests a write lease again before feedback wakes the Agent; the sandbox's deletion deadline only moves later, so the gap deletes nothing. A read lease is cooperative: nothing stops a holder's write
 - A run never continues as new while Concluding: one that has concluded 20 times continues as new in Working, between two. `Resume.concluding` carries the attempt, the conclusions, the standing and settled findings, the pending `LeftOut` and each reviewer's next finding number
 - A reviewer is a child workflow, ID `<operant id>/review/<name>/<conclusion>`, on the Operant's task queue, parent-close policy request-cancel. It renews its read lease as an Operant does and releases it on every end
+- Each run reads the `subs-v1` version once, first: from it, the run is a delegator, signals its delegator each Result and an end without one, and closes its sub-Operants on its end; a run started before it deployed holds no scope, so `Start` refuses it `NotDelegator`, and signals nothing
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

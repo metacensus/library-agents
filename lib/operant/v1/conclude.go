@@ -88,10 +88,11 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	return true, r.setResult(ctx, &operantv1.Result{Output: output, LeftOut: r.leftOut, Artifacts: artifacts})
 }
 
-// setResult is the one place a Result is set. What a conclusion keeps
-// between attempts starts again from it.
-func (r *run[C, O]) setResult(_ workflow.Context, result *operantv1.Result) error {
-	r.result = result
+// setResult is the one place a Result is set, and signals it to the
+// delegator. What a conclusion keeps between attempts starts again from it.
+func (r *run[C, O]) setResult(ctx workflow.Context, result *operantv1.Result) error {
+	r.result, r.owes = result, false
+	r.report(ctx, result, "")
 	r.attempt, r.standing, r.settled, r.leftOut, r.next = 0, nil, nil, nil, nil
 	return nil
 }

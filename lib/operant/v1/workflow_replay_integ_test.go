@@ -85,6 +85,9 @@ func TestOperant_Record(t *testing.T) {
 		// taking review's turns over its one attempt.
 		reviewed bool
 		review   []*agentv1.CallModelOutput
+
+		// lead makes the definition lead(), beside standIn as Worker.
+		lead bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -219,6 +222,12 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
 		},
 		{
+			name:  "sub-result",
+			lead:  true,
+			turns: []*agentv1.CallModelOutput{quit("blocked")},
+			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -311,6 +320,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.reviewed {
 				op = reviewedRecorded()
 			}
+			if tt.lead {
+				op = lead()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -331,6 +343,9 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
+			if tt.lead {
+				serveStandIn(operants)
+			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				turns := tt.turns
 				if strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
@@ -380,11 +395,11 @@ func TestOperant_Record(t *testing.T) {
 				args = append(args, converter.NewRawValue(resume))
 			}
 			// The replayer runs every history as ReplayId, and a reviewer's
-			// workflow id is its operant's with a suffix, so a reviewed run is
-			// recorded under that id.
+			// or a sub-Operant's workflow id is its operant's with a suffix,
+			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed {
-				id = "ReplayId"
+			if tt.reviewed || tt.lead {
+				id = replayID
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
@@ -460,21 +475,86 @@ func TestOperant_Record(t *testing.T) {
 					t.Fatalf("want cancelled, got %v", err)
 				}
 			}
-			// As `temporal workflow show --output json` writes it.
-			data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, started))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The recording host's name, in sticky queues, reads replay.
-			host, err := os.Hostname()
-			if err != nil {
-				t.Fatal(err)
-			}
-			data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"`+replay+`:`))
-			if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			write(t, c, started, file)
 		})
+	}
+}
+
+// replayID is the workflow id the replayer runs every history as.
+const replayID = "ReplayId"
+
+// TestDelegator_Record records fan's history where the replay directory
+// lacks it, as TestOperant_Record does an Operant's.
+func TestDelegator_Record(t *testing.T) {
+	if os.Getenv("REPLAY_RECORD") != "1" {
+		t.Skip("REPLAY_RECORD=1 records the missing histories")
+	}
+	file := filepath.Join(cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53"), "Fan", "sub-closed.json")
+	if _, err := os.Stat(file); err == nil {
+		t.Skipf("%s is recorded", file)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	temporalCLI, err := exec.LookPath("temporal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const replay = "replay"
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Stop() }()
+	c := server.Client()
+	w := worker.New(c, "operant", worker.Options{Identity: replay})
+	w.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
+	serveStandIn(w)
+	if err := w.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	run, err := c.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{ID: replayID, TaskQueue: "operant"}, "Fan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Get(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	write(t, c, run, file)
+}
+
+// serveStandIn registers standIn as Worker, over the Charter and Output Start checks.
+func serveStandIn(w worker.Worker) {
+	registered.Store("Worker", typesOf[*agentv1.Task, *agentv1.Instructions]())
+	w.RegisterWorkflowWithOptions(standIn, workflow.RegisterOptions{Name: "Worker"})
+}
+
+// standIn is a sub-Operant's stand-in: it signals its delegator one Result,
+// a quit of worked, and waits to be closed.
+func standIn(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+	in := &operantv1.OperantResult{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Result: &operantv1.Result{Quit: "worked"}}
+	if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {
+		return nil, err
+	}
+	return nil, workflow.Await(ctx, func() bool { return false })
+}
+
+// write writes run's history to file, as `temporal workflow show --output
+// json` writes it, the recording host's name in sticky queues reading replay.
+func write(t *testing.T, c client.Client, run client.WorkflowRun, file string) {
+	t.Helper()
+	data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, run))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
+	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

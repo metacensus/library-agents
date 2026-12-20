@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,8 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, recorded(true))
 			Register(replayer, staged())
 			Register(replayer, reviewedRecorded())
+			Register(replayer, lead())
+			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -75,6 +78,41 @@ func reviewedRecorded() testOperant {
 	op.Name = "Reviewed"
 	gated(Review(reader()))(&op)
 	return op
+}
+
+// lead is recorded's, its first Prepare starting Worker-1 and reading its
+// Result; it is named Lead.
+func lead() testOperant {
+	op := recorded(false)
+	op.Name = "Lead"
+	op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error {
+		_, err := startAndRead(ctx)
+		return err
+	}
+	return op
+}
+
+// fan is a plain delegator: it starts Worker-1, reads its Result and closes it.
+func fan(ctx workflow.Context) (string, error) {
+	ctx = Delegator(ctx)
+	sub, err := startAndRead(ctx)
+	if err != nil {
+		return "", err
+	}
+	return sub.ID(), sub.Close(ctx)
+}
+
+// startAndRead starts Worker-1 and reads its Result, a quit of worked.
+func startAndRead(ctx workflow.Context) (testSub, error) {
+	sub, err := startWorker(ctx, "1")
+	if err != nil {
+		return sub, err
+	}
+	res, err := sub.Result(ctx)
+	if err == nil && res.Quit != "worked" {
+		err = fmt.Errorf("Worker-1's Result is %+v", res)
+	}
+	return sub, err
 }
 
 // checkStaged holds the history to one stages-v1 marker, though it concludes twice.

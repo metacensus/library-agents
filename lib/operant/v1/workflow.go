@@ -4,13 +4,16 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -102,33 +105,61 @@ type run[C, O proto.Message] struct {
 
 	assign, grant, deny workflow.ReceiveChannel
 	messages            workflow.ReceiveChannel
+
+	// subsV1 gates every command sub-Operants add, origin is the third
+	// argument, nil at a root, and scope the sub-Operants this run holds.
+	subsV1 bool
+	origin *operantv1.Origin
+	scope  *scope
+	// owes holds from a start or a wake until a Result is set: an end while
+	// it holds tells the delegator the sub ended without one.
+	owes bool
 }
 
-func (op Operant[C, O]) newRun(ctx workflow.Context) *run[C, O] {
-	return &run[C, O]{
-		op: op,
+func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
+	id := workflow.GetInfo(ctx).WorkflowExecution.ID
+	r := &run[C, O]{
+		op:     op,
+		origin: origin,
+		scope:  newScope(id, origin.GetDepth(), nil),
+		owes:   true,
 		// Its brief, unread, wakes a first run at once, through the timer its history records.
 		phase:    operantv1.Phase_PHASE_ASLEEP,
-		me:       &sandboxv1.Identity{WorkflowId: workflow.GetInfo(ctx).WorkflowExecution.ID},
+		me:       &sandboxv1.Identity{WorkflowId: id},
 		assign:   workflow.GetSignalChannel(ctx, sandboxv1.SandboxAssignSignalName),
 		grant:    workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseGrantSignalName),
 		deny:     workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseDenySignalName),
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
 	}
+	r.scope.results = workflow.GetSignalChannel(ctx, ResultSignalName)
+	r.scope.save = r.saveSubs
+	return r
 }
 
 // workflow takes the Charter raw, as a person's file sends it, so a run that
 // cannot decode it fails as BadCharter. Resume is typed, and a worker that
-// cannot decode it, one older than a field it carries among them, fails the run.
-func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
-	r := op.newRun(ctx)
+// cannot decode it, one older than a field it carries among them, fails the
+// run. origin is nil at a root, and absent from every history recorded before it.
+func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+	r := op.newRun(ctx, origin)
 	if err := workflow.SetQueryHandler(ctx, GetResultQueryName, func() (*operantv1.Result, error) { return r.result, nil }); err != nil {
 		return nil, err
+	}
+	if err := workflow.SetQueryHandler(ctx, GetStatusQueryName, r.status); err != nil {
+		return nil, err
+	}
+	// Read first, so every command it gates follows its marker.
+	r.subsV1 = workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, 1) == 1
+	if r.subsV1 {
+		ctx = workflow.WithValue(ctx, scopeKey{}, r.scope)
 	}
 
 	err := r.run(ctx, charter, resume)
 	if err != nil && r.lost != nil {
 		err = r.lost
+	}
+	if r.subsV1 && !workflow.IsContinueAsNewError(err) {
+		r.end(ctx, err)
 	}
 	if r.sandboxID != "" && !workflow.IsContinueAsNewError(err) {
 		r.sendRelease(ctx)
@@ -166,6 +197,10 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
+		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
+		if err := r.loadSubs(); err != nil {
+			return err
+		}
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
@@ -215,7 +250,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
-			slept, r.phase = true, operantv1.Phase_PHASE_WORKING
+			slept, r.phase, r.owes = true, operantv1.Phase_PHASE_WORKING, true
 
 		case operantv1.Phase_PHASE_WORKING:
 			// A conclusion never continues as new: a run that has concluded enough does so here, between two.
@@ -402,7 +437,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	state := r.agent.State()
-	state.Session = nil
+	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, "operant/") })
 	r.agent = loop.NewAgent(r.op.Agent, state, r.handle())
 	note := "This is a new sandbox: the last was released, and what you left in it is gone."
 	if r.op.Prepare != nil {
@@ -526,6 +561,7 @@ func (r *run[C, O]) read() {
 	for r.messages.ReceiveAsync(&in) {
 		r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_MESSAGE, From: in.GetFrom(), Text: in.GetText()})
 	}
+	r.scope.drain()
 }
 
 // continueAsNew reads pending messages first, or they are dropped. A grant
@@ -541,5 +577,68 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	if err != nil {
 		return err
 	}
-	return workflow.NewContinueAsNewError(ctx, r.op.Name, raw, converter.NewRawValue(resume))
+	args := []any{raw, converter.NewRawValue(resume)}
+	if r.origin != nil {
+		origin, err := converter.GetDefaultDataConverter().ToPayload(r.origin)
+		if err != nil {
+			return err
+		}
+		args = append(args, converter.NewRawValue(origin))
+	}
+	return workflow.NewContinueAsNewError(ctx, r.op.Name, args...)
+}
+
+func (r *run[C, O]) status() (*operantv1.Status, error) {
+	return &operantv1.Status{Phase: r.phase, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}}, nil
+}
+
+// report signals the delegator, where the Origin names one. A signal it can
+// no longer take, for it has ended, is logged and dropped.
+func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, failed string) {
+	if !r.subsV1 || r.origin.GetDelegator() == "" {
+		return
+	}
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed}
+	if err := workflow.SignalExternalWorkflow(ctx, r.origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("the delegator took no OperantResult", "delegator", r.origin.GetDelegator(), "error", err)
+	}
+}
+
+// end is the last step of any end but continue-as-new, before the lease's
+// release: each sub not closed is request-cancelled, then the delegator is
+// told of an end with no Result for it.
+func (r *run[C, O]) end(ctx workflow.Context, err error) {
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	r.scope.close(ctx)
+	if r.owes && err != nil {
+		why := reason(err)
+		if temporal.IsCanceledError(err) {
+			why = "cancelled"
+		}
+		r.report(ctx, nil, why)
+	}
+}
+
+func (r *run[C, O]) loadSubs() error {
+	subs := &operantv1.Subs{}
+	if held := r.agent.State().GetSession()[SubsKey]; held != nil {
+		if err := held.UnmarshalTo(subs); err != nil {
+			return err
+		}
+	}
+	if subs.GetSubs() != nil {
+		r.scope.subs = subs.GetSubs()
+	}
+	return nil
+}
+
+// saveSubs writes Subs to the Agent's Session, under SubsKey.
+func (r *run[C, O]) saveSubs() error {
+	held := &anypb.Any{}
+	if err := anypb.MarshalFrom(held, &operantv1.Subs{Subs: r.scope.subs}, proto.MarshalOptions{Deterministic: true}); err != nil {
+		return err
+	}
+	r.agent.State().Session[SubsKey] = held
+	return nil
 }

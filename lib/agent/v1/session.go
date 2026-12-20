@@ -12,8 +12,9 @@ import (
 const CwdKey = toolset.CwdKey
 
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
-// continue-as-new, and cleared on a new sandbox. A toolset keeps its own under
-// its name.
+// continue-as-new, and cleared on a new sandbox but for keys under operant/,
+// which no toolset's name can collide with. A toolset keeps its own under its
+// name.
 type Session struct {
 	Sandbox *sandboxv1.Handle
 	state   map[string]*anypb.Any
