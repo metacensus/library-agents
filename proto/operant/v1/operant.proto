@@ -14,8 +14,7 @@ option go_package = "github.com/metacensus/library-agents/gen/operant/v1;operant
 message MessageInput {
   string from = 1;
   string text = 2;
-  // kind unset reads as KIND_MESSAGE. A received kind stands only where the
-  // sender fits it (spec/operant/v1/operant.md).
+  // kind unset reads as KIND_MESSAGE.
   Kind kind = 3;
   google.protobuf.Any payload = 4;
 }
@@ -63,11 +62,13 @@ message Origin {
 }
 
 // Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
-// the Agent's Session under "operant/subs".
+// the Agent's Session under "operant/subs", or in a plain-workflow
+// delegator's scope.
 message Subs {
   map<string, Sub> subs = 1;
 }
 
+// Sub is what a delegator holds of one sub-Operant it started.
 message Sub {
   string name = 1;
   // charter is as started: pre-fill and the Agent's fields together.
@@ -113,7 +114,7 @@ message AnswerArgs {
 
 // InfluenceArgs is the input of the influence tool.
 message InfluenceArgs {
-  // to is a sub-Operant's workflow ID.
+  // As `AnswerArgs.to`.
   string to = 1;
   string text = 2;
 }
@@ -208,7 +209,7 @@ message Resume {
   bool one_shot = 7;
   // waiting is Working without model calls, until an entry arrives.
   bool waiting = 8;
-  // escalation is the Operant's own open escalation.
+  // As `Status.escalation`.
   Entry escalation = 9;
   Concluding concluding = 10;
   // read_write records the kind of sandbox this run holds.

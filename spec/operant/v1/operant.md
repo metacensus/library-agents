@@ -233,7 +233,7 @@ func (d Def) LoadSkill(input string) (string, error)
 ## Phases
 
 - Asleep → Working: an entry is unread and not held, or a `Message` arrives. A run starts Asleep, its brief unread; a one-shot Operant without a lease waits for neither
-- Working, waiting: no model call, the lease kept, until any entry arrives. An Agent waits by ending its turn with no tool call, or by a `finish` that is answered at once with "waiting on N sub-Operants: …", while an offered sub-Operant owes a Result or the Operant's own escalation is open. `quit` is not deferred
+- Working, waiting: no model call, the lease kept, until any entry arrives. An Agent waits by ending its turn with no tool call, or by a `finish` that is answered at once with "waiting on N sub-Operants: …", while an offered sub-Operant owes a Result; a turn with no tool call also waits while the Operant's own escalation is open. `quit` is not deferred
 - Working → Concluding: a `finish` with nothing unread and no offered sub-Operant owing a Result, each decline naming a standing finding and giving a reason, or a one-shot Operant's `quit`, which skips the stages. Any other `quit` sets the Result and goes to Asleep
 - Concluding → Asleep: the Result is set, or one Feedback entry is unread, which wakes the Agent at once
 - Any → Asleep: the lease is lost, or a relet fails that the next may not. A run resumed Working relets again at once until it first sleeps
@@ -265,7 +265,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | `Message` | `MessageInput{ANSWER or INFLUENCE}` | delegator → a sub it started |
 | `OperantResult` | `OperantResult` | sub → its delegator: every Result, and once more with `failed` set if it ends without one |
 | `GetResult` query | `Result` | a person or `cmd/operant` |
-| `GetStatus` query | `Status` | `cmd/operant tree`, closed runs included |
+| `GetStatus` query | `Status` | `cmd/operant tree`, `operant.GetStatus`; closed runs included |
 | request-cancel | none | delegator → each sub by ID: `Sub.Close`, and any end of the delegator but continue-as-new |
 
 | Thing | Form | Example |
@@ -275,6 +275,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | Key from `Start` | `StartOptions.Key`, `[A-Za-z0-9._-]{1,64}` | `item_2023` |
 | Key from an offered tool | the ordinal among that delegator's subs of that name | `1` |
 | Workflow type | the Operant's `Name`, holding no `/` | `Worker` |
+| Task queue | the caller's own | `operant` |
 | Offered tool | `start_<snake(Name)>` | `start_worker` |
 | Toolsets | `messaging` (from `Messaging` or `Escalate`) and `operants`, each `InWorkflow` | |
 | Session key | `operant.SubsKey` | `operant/subs` |
@@ -286,7 +287,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 - A held disagreement does not hold the conclusion: it goes to `LeftOut`, the Result is set, and the same line also goes to the delegator as an escalation, sent without waiting
 - An escalation of a root, or under a plain-workflow delegator, waits in the escalating Operant's Status until the next answer, influence or message it receives
 - A sleeping sub-Operant holds no sandbox, so what a delegator needs from a sub leaves through its `After` or its Output; an Operant waiting on a Result or an answer keeps its lease
-- Session keys under `operant/` outlast a sandbox: a new sandbox clears every other key, and no toolset's name holds a `/`
+- No toolset's name holds a `/`, so none keeps a Session key under `operant/`
 
 Fan-out is bounded by structure, as three constants and not parameters:
 

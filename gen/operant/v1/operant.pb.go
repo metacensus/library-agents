@@ -146,8 +146,7 @@ type MessageInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	From  string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
 	Text  string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// kind unset reads as KIND_MESSAGE. A received kind stands only where the
-	// sender fits it (spec/operant/v1/operant.md).
+	// kind unset reads as KIND_MESSAGE.
 	Kind          Kind       `protobuf:"varint,3,opt,name=kind,proto3,enum=operant.v1.Kind" json:"kind,omitempty"`
 	Payload       *anypb.Any `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -397,7 +396,8 @@ func (x *Origin) GetDepth() int32 {
 }
 
 // Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
-// the Agent's Session under "operant/subs".
+// the Agent's Session under "operant/subs", or in a plain-workflow
+// delegator's scope.
 type Subs struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Subs          map[string]*Sub        `protobuf:"bytes,1,rep,name=subs,proto3" json:"subs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -442,6 +442,7 @@ func (x *Subs) GetSubs() map[string]*Sub {
 	return nil
 }
 
+// Sub is what a delegator holds of one sub-Operant it started.
 type Sub struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -739,7 +740,7 @@ func (x *AnswerArgs) GetText() string {
 // InfluenceArgs is the input of the influence tool.
 type InfluenceArgs struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// to is a sub-Operant's workflow ID.
+	// As `AnswerArgs.to`.
 	To            string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1308,7 +1309,7 @@ type Resume struct {
 	OneShot bool `protobuf:"varint,7,opt,name=one_shot,json=oneShot,proto3" json:"one_shot,omitempty"`
 	// waiting is Working without model calls, until an entry arrives.
 	Waiting bool `protobuf:"varint,8,opt,name=waiting,proto3" json:"waiting,omitempty"`
-	// escalation is the Operant's own open escalation.
+	// As `Status.escalation`.
 	Escalation *Entry      `protobuf:"bytes,9,opt,name=escalation,proto3" json:"escalation,omitempty"`
 	Concluding *Concluding `protobuf:"bytes,10,opt,name=concluding,proto3" json:"concluding,omitempty"`
 	// read_write records the kind of sandbox this run holds.
