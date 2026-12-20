@@ -80,6 +80,10 @@ operant.Register(w, operant.Operant[*Task, *Report]{
 
 A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`. `LeftOut` holds only the lines of the conclusion that set the Result.
 
+## Reading and stopping Operants
+
+`cmd/operant` starts an Operant and works one at a time or a tree. `operant start <Name> <charter.json>` starts one, `operant result <ID>` prints its Result, and `operant send <ID> <text>` messages it. `operant tree <ID>` prints the Operant and every sub-Operant it started, one line each indented by depth: ID, phase (the close status Temporal reports, for an ended run), `waiting`, whether its Result is `output`, `quit`, `failed` or `none`, and an open escalation's text; `-json` prints the same as nested JSON, and a run that does not answer `GetStatus` shows `?`. An escalation that has no delegator to answer it waits in the tree for a person, who answers it with `send` to that Operant's ID. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants, and exits non-zero with "no running Operant" for an ID that has none.
+
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
