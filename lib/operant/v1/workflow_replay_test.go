@@ -24,9 +24,13 @@ func TestOperant_Replay(t *testing.T) {
 			if strings.HasSuffix(file, "/asleep-continued-as-new.json") {
 				checkAsleep(t, h)
 			}
+			if strings.Contains(file, "/Staged/") {
+				checkStaged(t, h)
+			}
 			replayer := worker.NewWorkflowReplayer()
 			Register(replayer, recorded(false))
 			Register(replayer, recorded(true))
+			Register(replayer, staged())
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -49,6 +53,32 @@ func recorded(oneShot bool) testOperant {
 		return err
 	}
 	return op
+}
+
+// staged is recorded's, with a second stage getting the first artifact a
+// finish names; it is named Staged.
+func staged() testOperant {
+	op := recorded(false)
+	op.Name = "Staged"
+	gated(Check("notes", func(ctx workflow.Context, round *testRound) error {
+		_, err := handle.Get(ctx, round.Sandbox, round.Artifacts[0])
+		return err
+	}))(&op)
+	return op
+}
+
+// checkStaged holds the history to one stages-v1 marker, though it concludes twice.
+func checkStaged(t *testing.T, h *historypb.History) {
+	t.Helper()
+	markers := 0
+	for _, e := range h.GetEvents() {
+		if details := e.GetMarkerRecordedEventAttributes().GetDetails()["change-id"]; details != nil && strings.Contains(string(details.GetPayloads()[0].GetData()), stagesChange) {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Fatalf("the history records %s %d times, want once", stagesChange, markers)
+	}
 }
 
 // checkAsleep holds the history to continue-as-new right after a timer fires.

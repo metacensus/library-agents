@@ -17,20 +17,65 @@ import (
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-type Gate[C proto.Message] struct {
+// Stage is gates that run together. A stage with a finding ends the attempt:
+// every finding of that stage reaches the Agent as one inbox entry, no later
+// stage runs, and the Agent's next finish starts again at the first stage.
+type Stage[C, O proto.Message] struct {
+	Gates []Gate[C, O]
+}
+
+// Gate is one thing a finish must pass. Command and Check build every Gate
+// there is.
+type Gate[C, O proto.Message] struct {
 	name    string
-	command *template.Template
-	err     error // from Command, reported by Register
+	command *template.Template                                   // a Command's
+	check   func(ctx workflow.Context, round *Round[C, O]) error // a Check's
+	err     error                                                // from Command, reported by Register
 }
 
-func Command[C proto.Message](name, command string) Gate[C] {
+// Command is a hard gate: a shell command, run to its end in the sandbox.
+// command is a text/template over the Charter, rendered per attempt; it runs
+// from the sandbox's default directory, and cds where it needs. A non-zero
+// exit, a non-retryable failure of its activity, or 30 minutes, is its
+// finding, carrying its output.
+func Command[C, O proto.Message](name, command string) Gate[C, O] {
 	t, err := template.New(name).Parse(command)
-	return Gate[C]{name: name, command: t, err: err}
+	return Gate[C, O]{name: name, command: t, err: err}
 }
 
-func (g Gate[C]) render(charter C) (string, error) {
+// Check is a hard gate in Go. check is workflow code, may call activities on
+// any queue, and may set fields of round.Output. A non-retryable
+// ApplicationError is its finding, its message the feedback; any other error
+// fails the Operant once its stage's other gates end; nil passes.
+func Check[C, O proto.Message](name string, check func(ctx workflow.Context, round *Round[C, O]) error) Gate[C, O] {
+	return Gate[C, O]{name: name, check: check}
+}
+
+// Round is one attempt to conclude, as a gate sees it.
+type Round[C, O proto.Message] struct {
+	Charter C
+	// Output is the finish under judgment. A Check may set its fields; the
+	// Result carries the Output of the attempt whose stages all passed. Each
+	// attempt starts from that attempt's finish.
+	Output    O
+	Artifacts []string // as the Result would carry them
+	Sandbox   *sandboxv1.Handle
+	// N counts attempts since the Result was last set, from 1.
+	N int
+	// Notes carries one attempt's facts from a stage to the stages after it.
+	// A gate reads what earlier stages wrote; what it writes joins Notes once
+	// its stage passes, gates in the order the Stage lists them. Notes is
+	// empty at stage 1 of every attempt.
+	Notes map[string]string
+}
+
+// render is a Command's command over charter, and "" for a Check.
+func (g Gate[C, O]) render(charter C) (string, error) {
 	if g.err != nil {
 		return "", fmt.Errorf("gate %s: %w", g.name, g.err)
+	}
+	if g.command == nil {
+		return "", nil
 	}
 	var out strings.Builder
 	if err := g.command.Execute(&out, charter); err != nil {
@@ -39,14 +84,17 @@ func (g Gate[C]) render(charter C) (string, error) {
 	return out.String(), nil
 }
 
-// run runs the gate until its command ends, and answers its failure as
-// feedback for the Agent: "" when it passes.
-func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle, bounded bool) (string, error) {
-	command, err := g.render(charter)
+// run runs the gate to its end, and answers its finding as feedback for the
+// Agent: "" when it passes.
+func (g Gate[C, O]) run(ctx workflow.Context, round *Round[C, O], bounded bool) (string, error) {
+	if g.check != nil {
+		return refused(g.name, g.check(ctx, round))
+	}
+	command, err := g.render(round.Charter)
 	if err != nil {
 		return feedback(g.name, err.Error()), nil
 	}
-	exit, err := handle.Run(ctx, sandbox, command, gateDeadline)
+	exit, err := handle.Run(ctx, round.Sandbox, command, gateDeadline)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == handle.TimeoutType {
 		return feedback(g.name, fmt.Sprintf("gate %s timed out after %.0fm", g.name, gateDeadline.Minutes())), nil
@@ -66,13 +114,21 @@ func (g Gate[C]) run(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle,
 // gateDeadline bounds a gate: past it, its process is stopped and the gate fails.
 const gateDeadline = 30 * time.Minute
 
-// refused answers a non-retryable failure as feedback; any other fails the Operant.
+// refused answers a non-retryable failure as feedback, and nil as a pass; any other fails the Operant.
 func refused(name string, err error) (string, error) {
-	var app *temporal.ApplicationError
-	if errors.As(err, &app) && app.NonRetryable() {
-		return feedback(name, app.Message()), nil
+	if why, ok := refusal(err); ok {
+		return feedback(name, why), nil
 	}
 	return "", err
+}
+
+// refusal is err's message where err is a non-retryable ApplicationError.
+func refusal(err error) (string, bool) {
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.NonRetryable() {
+		return app.Message(), true
+	}
+	return "", false
 }
 
 func feedback(name, output string) string {

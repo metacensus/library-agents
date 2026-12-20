@@ -26,6 +26,9 @@ const (
 	leaseWait = 15 * time.Minute
 	// turnsPerRun bounds history before continue_as_new.
 	turnsPerRun = 50
+	// concludedPerRun bounds the history conclusions add: past it, a run
+	// continues as new before the Agent's next turn.
+	concludedPerRun = 20
 	// asleepPerRun bounds a sleeper's history, which grows by its renewals.
 	asleepPerRun = 24 * time.Hour
 	reminder     = "Stop by calling finish or quit."
@@ -40,6 +43,7 @@ const (
 	oneShotChange  = "one-shot-completes"
 	boundChange    = "gate-feedback-bounded"
 	toolsetsChange = "toolsets"
+	stagesChange   = "stages-v1"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	cutShort         = "Your sandbox closed and cut short what was running in it: "
@@ -77,6 +81,9 @@ type run[C, O proto.Message] struct {
 	phase    operantv1.Phase
 	inbox    inbox
 	result   *operantv1.Result
+	// attempt counts the attempts since the Result was last set, conclusions
+	// those over the Operant's life, and concluded those of this run.
+	attempt, conclusions, concluded uint32
 
 	relets      int
 	lostSandbox string
@@ -138,6 +145,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return temporal.NewNonRetryableApplicationError(fmt.Sprintf("resume: phase %v", p), "BadResume", nil)
 		}
 		r.lease, r.inbox, r.result, r.oneShot = resume.GetLease(), resumeInbox(resume), resume.GetResult(), resume.GetOneShot()
+		r.attempt, r.conclusions = resume.GetConcluding().GetAttempt(), resume.GetConcluding().GetConclusions()
 		r.sandboxID = r.lease.GetSandboxId()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 	}
@@ -192,6 +200,10 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			slept, r.phase = true, operantv1.Phase_PHASE_WORKING
 
 		case operantv1.Phase_PHASE_WORKING:
+			// A conclusion never continues as new: a run that has concluded enough does so here, between two.
+			if r.concluded >= concludedPerRun {
+				return r.continueAsNew(ctx, raw)
+			}
 			if r.lease == nil {
 				if r.oneShot {
 					r.relets++
@@ -222,7 +234,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			if err != nil {
 				return err
 			}
-			// Quit is a judgment returned to the delegator, and skips the gates, and
+			// Quit is a judgment returned to the delegator, and skips the stages, and
 			// After where the Operant is not one-shot.
 			if stop.quit != "" && !r.oneShot {
 				if err := r.setResult(ctx, &operantv1.Result{Quit: stop.quit}); err != nil {
@@ -564,6 +576,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
+		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions},
 	})
 	if err != nil {
 		return err

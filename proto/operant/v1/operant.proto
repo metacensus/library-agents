@@ -54,6 +54,14 @@ message Result {
   repeated string artifacts = 4;
 }
 
+// Concluding is what a conclusion keeps between attempts.
+message Concluding {
+  // attempt counts the attempts since the Result was last set.
+  uint32 attempt = 1;
+  // conclusions counts the Operant's conclusions over its life.
+  uint32 conclusions = 2;
+}
+
 // Resume is set only by continue_as_new.
 message Resume {
   reserved 5;
@@ -70,6 +78,7 @@ message Resume {
   bool held = 6;
   // one_shot is the definition's OneShot, recorded at the first run's start.
   bool one_shot = 7;
+  Concluding concluding = 10;
   // entries is the inbox.
   repeated Entry entries = 12;
   // phase is Working or Asleep: no run continues as new while Concluding.

@@ -39,7 +39,12 @@ import (
 )
 
 // testOperant is the tests' definition: a Task in, Instructions out.
-type testOperant = Operant[*agentv1.Task, *agentv1.Instructions]
+type (
+	testOperant = Operant[*agentv1.Task, *agentv1.Instructions]
+	testStage   = Stage[*agentv1.Task, *agentv1.Instructions]
+	testGate    = Gate[*agentv1.Task, *agentv1.Instructions]
+	testRound   = Round[*agentv1.Task, *agentv1.Instructions]
+)
 
 const (
 	workflowID  = "Test-1"
@@ -60,10 +65,17 @@ func definition() testOperant {
 			Skills:   []agent.Skill{agent.NewSkill(skill)},
 			Prompt:   agent.Prompt{Fixed: "You are an author.", Charter: "Task: {{.Scope}}"},
 		},
-		Gates: []Gate[*agentv1.Task]{
-			Command[*agentv1.Task]("test", "make test"),
-			Command[*agentv1.Task]("lint", "make lint"),
-		},
+		Conclude: []testStage{{Gates: []testGate{
+			Command[*agentv1.Task, *agentv1.Instructions]("test", "make test"),
+			Command[*agentv1.Task, *agentv1.Instructions]("lint", "make lint"),
+		}}},
+	}
+}
+
+// gated adds a stage of gates after the definition's.
+func gated(gates ...testGate) func(*testOperant) {
+	return func(op *testOperant) {
+		op.Conclude = append(op.Conclude, testStage{Gates: gates})
 	}
 }
 
@@ -213,6 +225,10 @@ func TestOperant_Workflow(t *testing.T) {
 		}
 	}
 	oneShot := func(op *testOperant) { op.After, op.OneShot = refuseFirst, true }
+	concludes := make([]*agentv1.CallModelOutput, concludedPerRun)
+	for i := range concludes {
+		concludes[i] = reply("", finish("again"))
+	}
 	type testCase struct {
 		name    string
 		edit    func(*testOperant)
@@ -305,6 +321,105 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
 			gateExits:  map[string][]int32{"make test": {1, 0}, "make lint": {0, 0}},
 			wantSaid:   map[int][]string{1: {"Gate test failed:\nmake test: exited 1"}},
+			wantResult: finished("done"),
+		},
+		{
+			name:      "success - a failed stage runs no later stage, its findings read as one entry, and the next finish starts at stage 1",
+			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "make vet")),
+			replies:   []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			gateExits: map[string][]int32{"make test": {1, 0}, "make lint": {1, 0}, "make vet": {0}},
+			// The bytes two entries, one per gate, gave.
+			wantFeedback: "Gate test failed:\nmake test: exited 1\n\nGate lint failed:\nmake lint: exited 1",
+			wantResult:   finished("done"),
+		},
+		{
+			name: "success - a Check's refusal is feedback, and a note a stage writes is read by the next and gone at the next attempt's stage 1",
+			edit: func(op *testOperant) {
+				op.Conclude[0].Gates = append(op.Conclude[0].Gates, Check("commit", func(_ workflow.Context, round *testRound) error {
+					steps = append(steps, fmt.Sprintf("commit %d reads %v", round.N, round.Notes))
+					round.Notes["commit"] = fmt.Sprint("c", round.N)
+					return nil
+				}))
+				gated(Check("push", func(_ workflow.Context, round *testRound) error {
+					steps = append(steps, fmt.Sprintf("push %d reads %v", round.N, round.Notes))
+					if round.N == 1 {
+						return temporal.NewNonRetryableApplicationError("the branch moved", "Moved", nil)
+					}
+					return nil
+				}))(op)
+			},
+			replies:   []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("done"))},
+			gateExits: map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
+			wantSaid:  map[int][]string{1: {"Gate push failed:\nthe branch moved"}},
+			wantSteps: []string{
+				"commit 1 reads map[]", "push 1 reads map[commit:c1]",
+				"commit 2 reads map[]", "push 2 reads map[commit:c2]", "release sb-1",
+			},
+			wantResult: finished("done"),
+		},
+		{
+			name: "success - the Output a Check sets is the Result's once every stage passes, and absent from the next attempt's Round",
+			edit: func(op *testOperant) {
+				gated(Check("sign", func(_ workflow.Context, round *testRound) error {
+					steps = append(steps, fmt.Sprintf("sign %d reads %q", round.N, round.Output.GetText()))
+					round.Output.Text += " signed"
+					return nil
+				}))(op)
+				gated(Check("count", func(_ workflow.Context, round *testRound) error {
+					if round.N == 1 {
+						return temporal.NewNonRetryableApplicationError("once more", "Again", nil)
+					}
+					return nil
+				}))(op)
+			},
+			replies:    []*agentv1.CallModelOutput{reply("", finish("done")), reply("", finish("done"))},
+			gateExits:  map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
+			wantSteps:  []string{`sign 1 reads "done"`, `sign 2 reads "done"`, "release sb-1"},
+			wantResult: finished("done signed"),
+		},
+		{
+			name: "error - a Check's other error fails the Operant once its stage's other gates end",
+			edit: func(op *testOperant) {
+				op.Conclude[0].Gates = append(op.Conclude[0].Gates, Check("broken", func(workflow.Context, *testRound) error {
+					return temporal.NewApplicationError("broken", "Broken")
+				}))
+			},
+			replies:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			gateExits:   map[string][]int32{"make test": {0}, "make lint": {0}},
+			wantErrType: "Broken",
+		},
+		{
+			name:      "success - a run that has concluded 20 times continues as new on leaving a failed conclusion, carrying the attempt and its feedback",
+			replies:   concludes,
+			gateExits: map[string][]int32{"make test": slices.Repeat([]int32{1}, concludedPerRun), "make lint": slices.Repeat([]int32{1}, concludedPerRun)},
+			wantKept:  true,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				want := &operantv1.Resume{
+					Phase:      operantv1.Phase_PHASE_WORKING,
+					Entries:    []*operantv1.Entry{feedbackEntry("Gate test failed:\nmake test: exited 1\n\nGate lint failed:\nmake lint: exited 1")},
+					Concluding: &operantv1.Concluding{Attempt: concludedPerRun, Conclusions: concludedPerRun},
+				}
+				if r.GetPhase() != want.GetPhase() || !slices.EqualFunc(r.GetEntries(), want.GetEntries(), sameEntry) || !proto.Equal(r.GetConcluding(), want.GetConcluding()) {
+					t.Errorf("resume carries phase %v, entries %v and %v, want %v", r.GetPhase(), r.GetEntries(), r.GetConcluding(), want)
+				}
+			},
+		},
+		{
+			name: "success - the next run's Agent reads the feedback, and its attempts go on from the last run's",
+			edit: gated(Check("count", func(_ workflow.Context, round *testRound) error {
+				steps = append(steps, fmt.Sprintf("attempt %d", round.N))
+				return nil
+			})),
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Phase, r.Entries = operantv1.Phase_PHASE_WORKING, []*operantv1.Entry{feedbackEntry("Gate test failed:\nmake test: exited 1")}
+				r.Concluding = &operantv1.Concluding{Attempt: concludedPerRun, Conclusions: concludedPerRun}
+				return r
+			}(),
+			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
+			wantSaid:   map[int][]string{0: {"Gate test failed:\nmake test: exited 1"}},
+			wantSteps:  []string{"attempt 21", "release sb-1"},
 			wantResult: finished("done"),
 		},
 		{
