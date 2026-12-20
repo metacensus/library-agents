@@ -353,7 +353,7 @@ Finish with every finding that stands now. Repeat a finding's id to hold it; lea
 - a judge's: `<reviewer>: <where>: <text> (declined: <reason>)`
 - a disagreement: `disputed: <reviewer>: <where>: <text> (declined: <reason 1>; <reason 2>)`
 
-A finding that names no place has no `<where>: `, in these lines and in a feedback line.
+A finding that names no place has no `<where>: ` in any line that shows it.
 
 One finding's life:
 
