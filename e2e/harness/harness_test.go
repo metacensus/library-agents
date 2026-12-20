@@ -40,10 +40,6 @@ type registry struct {
 	names []string
 }
 
-func (r *registry) RegisterActivity(a any) {
-	r.RegisterActivityWithOptions(a, activity.RegisterOptions{})
-}
-
 func (r *registry) RegisterActivityWithOptions(_ any, options activity.RegisterOptions) {
 	r.names = append(r.names, options.Name)
 }

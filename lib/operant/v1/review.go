@@ -142,12 +142,12 @@ func (r *run[C, O]) reviewed(reviewer string, judge bool, review *operantv1.Revi
 		}
 		s := r.standing[i]
 		s.Finding = &operantv1.Finding{Id: f.GetId(), Where: f.GetWhere(), Text: f.GetText()}
-		if s.GetDeclined() && judge {
-			r.settled = append(r.settled, s)
-			r.leftOut = append(r.leftOut, leftOut(s))
-			continue
-		}
 		if s.GetDeclined() {
+			if judge {
+				r.settled = append(r.settled, s)
+				r.leftOut = append(r.leftOut, leftOut(s))
+				continue
+			}
 			s.Held++
 		}
 		standing = append(standing, s)
