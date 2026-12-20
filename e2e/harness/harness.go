@@ -58,6 +58,9 @@ type App struct {
 	// Operants registers the app's Operants, required. MODEL_PROVIDERS is
 	// scripted, so each Operant's Def.Provider is scripted too.
 	Operants func(worker.WorkflowRegistry)
+	// Activities registers the app's activities on the worker its Operants
+	// run on; nil registers none.
+	Activities func(worker.ActivityRegistry)
 	// Types starts what the app's sandbox types need beside the cluster, and
 	// returns them.
 	Types func(context.Context, Env) ([]Type, error)
@@ -185,7 +188,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		}
 	}
 	for queue, module := range map[string]fx.Option{
-		"operant":   operantModule(model, registerOperants(types), app.Operants),
+		"operant":   operantModule(model, app.registers(types)...),
 		"sandboxes": sandboxes.Module,
 		"infra":     infra.Module,
 	} {
@@ -203,6 +206,16 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	defer c.Close()
 	server, node = c, cluster
 	return m.Run(), nil
+}
+
+// registers is what the operant worker runs to register the built-in
+// Operants for types, and the app's Operants and activities.
+func (app App) registers(types []string) []any {
+	registers := []any{registerOperants(types), app.Operants}
+	if app.Activities != nil {
+		registers = append(registers, app.Activities)
+	}
+	return registers
 }
 
 // operantModule is the operant worker serving provider p, with what register
