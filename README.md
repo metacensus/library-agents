@@ -128,23 +128,23 @@ Before an infra worker older than v0.2.8 is replaced, grant its replacement `lis
 
 1. Stop whatever starts or messages Operants, and read each Result you need: an operant worker at v0.3.0 or later may not answer `GetResult` for an Operant an older one continued as new.
 2. With the operant worker running, close every Operant, asleep ones too: `temporal workflow cancel --query 'TaskQueue="operant" AND ExecutionStatus="Running"' --yes`. Where the operant worker's `TEMPORAL_TASK_QUEUE` is not `operant`, the query names its queue. They are closed once `temporal workflow count` prints `Total: 0` for that query; `temporal workflow terminate --query '<the same query>' --yes` closes any that does not cancel.
-3. Stop every operant and sandboxes worker, and check that none is left: `temporal task-queue describe` lists no poller on `sandboxes` or the operant worker's queue. The infra worker may keep running.
-4. `temporal workflow terminate --workflow-id sandboxes`. The Sandbox workflows keep running, and the new workers begin their teardown at most 25 minutes after step 2, once each last lease and its grace run out. To end one sooner, cancel it once the new sandboxes workers run: a worker older than v0.2.4 sticks on the cancel.
+3. Stop every operant and sandboxes worker, and check that none is left: `temporal task-queue describe --task-queue sandboxes`, and the same for the operant worker's queue, lists no poller whose `LastAccessTime` is within the last minute. A stopped worker drops off the list five minutes after its last poll. The infra worker may keep running.
+4. `temporal workflow terminate --workflow-id sandboxes`. The Sandbox workflows keep running, and the new workers' teardown begins once each last lease and its grace run out, at most 25 minutes after step 2, or as the new sandboxes workers start if that is later. To end one sooner, cancel it once the new sandboxes workers run: a worker older than v0.2.4 sticks on the cancel.
 5. Start the new release's workers, the infra worker's replacement among them, in any order. A sandboxes worker starts the orchestrator only as it starts itself.
 6. Start Operants once `sandboxes` is running: one started before it fails.
 
 **Upgrading live**, for a deployment that cannot stop:
 
 1. From before v0.2.4, pass through one of v0.2.4 to v0.2.10: consumers bump the library keeping any match on a deny's message, then the sandboxes worker deploys, then consumers match on the cause.
-2. To v0.3.0, the sandboxes worker goes first. Stop every older one before the first new one starts, as a Deployment's `Recreate` strategy does: while both run, sandboxes and the orchestrator fail. Where an operant worker at v0.3.0 already runs, the older one also drops its Requests, and their Operants fail on `SandboxLeaseTimeout`.
-3. Let every running Operant finish, or read its Result and close it as above, then deploy the operant worker.
+2. To v0.3.0, the sandboxes worker goes first. Stop every older one before the first new one starts, as a Deployment's `Recreate` strategy does: while both run, sandboxes and the orchestrator fail. Where an operant worker at v0.3.0 already runs, the older one also drops each Request that names toolsets, which every run started or continued there sends: those Operants fail on `SandboxLeaseTimeout`, and the orchestrator then needs Recovering.
+3. Let every running Operant finish, or read its Result and close it with `temporal workflow cancel --workflow-id <id>`, then deploy the operant worker.
 
 A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6 or later.
 
 **Recovering the orchestrator**, when it has failed, is stuck on `TMPRL1100`, or drops Requests. Each follows an older sandboxes worker running beside or after one at v0.3.0, or an operant worker at v0.3.0 running before the sandboxes worker reached v0.3.0:
 
 1. Stop every sandboxes worker older than v0.3.0.
-2. `temporal workflow terminate --workflow-id sandboxes`, which errs where the orchestrator has already failed.
+2. `temporal workflow terminate --workflow-id sandboxes`. Where it errs because the orchestrator has already failed, go on to step 3.
 3. Restart a sandboxes worker at v0.3.0 or later.
 
 **Rolling back**
