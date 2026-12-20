@@ -34,6 +34,9 @@ type Reviewer[C, O proto.Message] struct {
 	Agent agent.Def
 	// Brief is a text/template over Round[C, O].
 	Brief string
+	// Judge makes a finding the Agent declines and this reviewer holds an
+	// entry of Result.LeftOut, where another reviewer's would return as feedback.
+	Judge bool
 }
 
 // Review is a soft gate: r's findings return to the Agent, which changes the
@@ -99,7 +102,7 @@ func (r *run[C, O]) review(ctx workflow.Context, g Gate[C, O], round *Round[C, O
 	if err := workflow.ExecuteChildWorkflow(ctx, reviewWorkflow(r.op.Name, g.name), in).Get(ctx, &review); err != nil {
 		return "", err
 	}
-	standing := r.reviewed(g.name, review)
+	standing := r.reviewed(g.name, g.review.Judge, review)
 	if len(standing) == 0 {
 		return "", nil
 	}
@@ -120,8 +123,9 @@ func (r *run[C, O]) review(ctx workflow.Context, g Gate[C, O], round *Round[C, O
 
 // reviewed puts reviewer's findings in place of those it raised before, and
 // answers them: one returned with a standing id is held, one without takes
-// the reviewer's next id, and a standing one not returned is dropped.
-func (r *run[C, O]) reviewed(reviewer string, review *operantv1.Review) []*operantv1.Standing {
+// the reviewer's next id, and a standing one not returned is dropped. A
+// judge's finding held against a decline leaves the gate for LeftOut.
+func (r *run[C, O]) reviewed(reviewer string, judge bool, review *operantv1.Review) []*operantv1.Standing {
 	var standing []*operantv1.Standing
 	for _, f := range review.GetFindings() {
 		i := slices.IndexFunc(r.standing, func(s *operantv1.Standing) bool {
@@ -138,6 +142,11 @@ func (r *run[C, O]) reviewed(reviewer string, review *operantv1.Review) []*opera
 		}
 		s := r.standing[i]
 		s.Finding = &operantv1.Finding{Id: f.GetId(), Where: f.GetWhere(), Text: f.GetText()}
+		if s.GetDeclined() && judge {
+			r.settled = append(r.settled, s)
+			r.leftOut = append(r.leftOut, leftOut(s))
+			continue
+		}
 		if s.GetDeclined() {
 			s.Held++
 		}
@@ -175,17 +184,19 @@ func (r *run[C, O]) decline(ctx workflow.Context, declined []*operantv1.Decline)
 // it appends the "disputed:" line to the pending LeftOut. Sending it to a
 // delegator, without waiting, joins here (#58).
 func (r *run[C, O]) disagree(_ workflow.Context, d *operantv1.Standing) error {
-	r.leftOut = append(r.leftOut, fmt.Sprintf("disputed: %s: %s (declined: %s)", d.GetReviewer(), about(d.GetFinding()), strings.Join(d.GetReasons(), "; ")))
+	r.leftOut = append(r.leftOut, "disputed: "+leftOut(d))
 	return nil
+}
+
+// leftOut is a finding that left its gate declined, as LeftOut reads it.
+func leftOut(s *operantv1.Standing) string {
+	return fmt.Sprintf("%s: %s (declined: %s)", s.GetReviewer(), about(s.GetFinding()), strings.Join(s.GetReasons(), "; "))
 }
 
 // declines refuses a finish unless each decline names a standing finding
 // once and gives a reason, listing the standing ids.
 func (r *run[C, O]) declines(declined []*operantv1.Decline) error {
-	ids := make([]string, len(r.standing))
-	for i, s := range r.standing {
-		ids[i] = s.GetFinding().GetId()
-	}
+	ids := idsOf(r.standing)
 	seen := map[string]bool{}
 	for _, d := range declined {
 		id, why := d.GetFindingId(), ""
@@ -203,6 +214,15 @@ func (r *run[C, O]) declines(declined []*operantv1.Decline) error {
 		seen[id] = true
 	}
 	return nil
+}
+
+// idsOf is each standing finding's id, in order.
+func idsOf(standing []*operantv1.Standing) []string {
+	ids := make([]string, len(standing))
+	for i, s := range standing {
+		ids[i] = s.GetFinding().GetId()
+	}
+	return ids
 }
 
 func listed(ids []string) string {
@@ -383,10 +403,7 @@ func decodeReview(call *agentv1.ToolCall, standing []*operantv1.Standing) (*oper
 		if in.Findings == nil {
 			return nil, errors.New("finish needs findings")
 		}
-		ids := make([]string, len(standing))
-		for i, s := range standing {
-			ids[i] = s.GetFinding().GetId()
-		}
+		ids := idsOf(standing)
 		review := &operantv1.Review{}
 		held := map[string]bool{}
 		for _, f := range in.Findings {

@@ -58,6 +58,28 @@ A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime.
 
 A pod any policy allows egress is no longer sealed. A cluster's egress policy on `app.kubernetes.io/name: sandbox`, or on every pod, adds egress to `sandbox-<id>`'s deny-all and unseals the sandbox pod; a policy meant for sidecars selects `app.kubernetes.io/component: sidecar`.
 
+## Defining an Operant
+
+An Operant is a Go value, registered on the operant worker; [the spec](spec/operant/v1/operant.md#type) holds every field. Its `Conclude` is the stages a finish must pass, in order. This one runs its tests, then has a judge read the work:
+
+```go
+operant.Register(w, operant.Operant[*Task, *Report]{
+	Name:  "report",
+	Agent: agent.Def{Provider: "anthropic", Model: model, Sandbox: "container", Tools: []agent.Toolset{agent.Command, agent.Filesystem}, Prompt: agent.Prompt{Fixed: author, Charter: "{{.Scope}}"}},
+	Conclude: []operant.Stage[*Task, *Report]{
+		{Gates: []operant.Gate[*Task, *Report]{operant.Command[*Task, *Report]("test", "make test")}},
+		{Gates: []operant.Gate[*Task, *Report]{operant.Review(operant.Reviewer[*Task, *Report]{
+			Name:  "reader",
+			Agent: agent.Def{Provider: "anthropic", Model: model, Tools: []agent.Toolset{agent.FilesystemRead}, Prompt: agent.Prompt{Fixed: reader}},
+			Brief: "Read {{.Output.Path}} as the person who asked for {{.Charter.Scope}} would.",
+			Judge: true,
+		})}},
+	},
+})
+```
+
+A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`. `LeftOut` holds only the lines of the conclusion that set the Result.
+
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.

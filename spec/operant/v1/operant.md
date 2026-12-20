@@ -54,7 +54,7 @@ type Operant[C, O proto.Message] struct {
 // Quit set, Output and Artifacts are unset.
 type Result[O proto.Message] struct {
 	Output    O
-	LeftOut   []string // a judge's held findings and each disagreement, as they arise
+	LeftOut   []string // from the conclusion that set it: a judge's held findings and each disagreement, in the order they arose
 	Quit      string
 	Artifacts []string // absolute sandbox paths, readable in After
 }

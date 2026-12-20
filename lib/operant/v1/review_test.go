@@ -46,6 +46,13 @@ func reader() testReviewer {
 	}
 }
 
+// judge is reader, named judge, whose held findings become LeftOut.
+func judge() testReviewer {
+	r := reader()
+	r.Name, r.Judge = "judge", true
+	return r
+}
+
 // reviewed is the definition with reader as its one gate.
 func reviewed() testOperant {
 	op := definition()
@@ -159,15 +166,22 @@ func TestOperant_Review(t *testing.T) {
 		r.LeftOut = leftOut
 		return r
 	}
-	raised := func(lines ...string) string {
-		return strings.Join(append([]string{`Review reader raised 1 finding. Change the work, or decline a finding in finish's "declined" with your reason; its reviewer reconsiders it.`}, lines...), "\n")
+	raisedBy := func(reviewer string, lines ...string) string {
+		return strings.Join(append([]string{`Review ` + reviewer + ` raised 1 finding. Change the work, or decline a finding in finish's "declined" with your reason; its reviewer reconsiders it.`}, lines...), "\n")
 	}
+	raised := func(lines ...string) string { return raisedBy("reader", lines...) }
+	judged := []testStage{{Gates: []testGate{Review(judge())}}}
 	const tail = "Finish with every finding that stands now. Repeat a finding's id to hold it; leave it out to drop it. A finding with no id is new."
 	tests := []struct {
-		name     string
-		resume   *operantv1.Resume
-		agent    []*agentv1.CallModelOutput
-		reviewer []*agentv1.CallModelOutput
+		name   string
+		resume *operantv1.Resume
+		// conclude, when set, is the definition's stages in place of reader alone.
+		conclude []testStage
+		// again, when set, is when Alice messages the Operant, wantFirst the Result it holds then.
+		again     time.Duration
+		wantFirst *operantv1.Result
+		agent     []*agentv1.CallModelOutput
+		reviewer  []*agentv1.CallModelOutput
 		// wantSaid holds what the Agent's i-th model call reads.
 		wantSaid map[int][]string
 		// wantFeedback is the whole of the Agent's i-th model call's last input.
@@ -239,6 +253,65 @@ func TestOperant_Review(t *testing.T) {
 			wantResult: result("first", "disputed: reader: /work/notes.md: say beta (declined: one line; still one line)"),
 		},
 		{
+			name:         "success - a judge's finding the Agent declines and the judge holds is in LeftOut with its reason, the Result set after that attempt",
+			conclude:     judged,
+			agent:        []*agentv1.CallModelOutput{reply("", finish("first")), reply("", declining("first", "judge-1", "one line"))},
+			reviewer:     []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "judge-1", "where": "/work/notes.md", "text": "say beta"}`)},
+			wantFeedback: map[int]string{1: raisedBy("judge", "- [judge-1] /work/notes.md: say beta")},
+			wantResult:   result("first", "judge: /work/notes.md: say beta (declined: one line)"),
+		},
+		{
+			name:     "success - a judge's held finding is no feedback, and is settled in the judge's next input",
+			conclude: judged,
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")), reply("", declining("first", "judge-1", "one line")), reply("", finish("done")),
+			},
+			reviewer: []*agentv1.CallModelOutput{
+				verdict(sayBeta), verdict(`{"id": "judge-1", "where": "/work/notes.md", "text": "say beta"}`, `{"text": "add a title"}`), verdict(),
+			},
+			wantFeedback: map[int]string{2: raisedBy("judge", "- [judge-2] add a title")},
+			wantBriefs: []string{
+				"Read first for fix #7.",
+				"Read first for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [judge-1] /work/notes.md: say beta\n  The author declined: one line\n" + tail,
+				"Read done for fix #7.\n\nYour findings from the last attempt, and what the author did about each:\n- [judge-2] add a title\n  The author changed the work.\nSettled, not to be raised again:\n- [judge-1] /work/notes.md: say beta\n" + tail,
+			},
+			wantResult: result("done", "judge: /work/notes.md: say beta (declined: one line)"),
+		},
+		{
+			name:     "success - a judge's finding the Agent neither declines nor fixes returns as feedback, not marked held",
+			conclude: judged,
+			agent:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("second")), reply("", finish("done"))},
+			reviewer: []*agentv1.CallModelOutput{
+				verdict(sayBeta), verdict(`{"id": "judge-1", "where": "/work/notes.md", "text": "say beta"}`), verdict(),
+			},
+			wantFeedback: map[int]string{2: raisedBy("judge", "- [judge-1] /work/notes.md: say beta")},
+			wantResult:   result("done"),
+		},
+		{
+			name:     "success - LeftOut holds the lines of the conclusion that set the Result in the order they arose, and the next conclusion's none",
+			conclude: []testStage{{Gates: []testGate{Review(reader())}}, {Gates: []testGate{Review(judge())}}},
+			again:    time.Hour,
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")),
+				reply("", declining("first", "reader-1", "one line")),
+				reply("", declining("first", "reader-1", "still one line")),
+				reply("", declining("first", "judge-1", "no title")),
+				reply("", finish("again")),
+			},
+			// reader on each attempt, and judge from the third, once reader's stage passes.
+			reviewer: []*agentv1.CallModelOutput{
+				verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`),
+				verdict(), verdict(`{"text": "add a title"}`),
+				verdict(), verdict(`{"id": "judge-1", "text": "add a title"}`),
+				verdict(), verdict(),
+			},
+			wantFirst: result("first",
+				"disputed: reader: /work/notes.md: say beta (declined: one line; still one line)",
+				"judge: add a title (declined: no title)",
+			),
+			wantResult: result("again"),
+		},
+		{
 			name: "success - a finish declining an unknown finding, or with no reason, is refused listing the standing ids",
 			agent: []*agentv1.CallModelOutput{
 				reply("", finish("first")),
@@ -294,7 +367,11 @@ func TestOperant_Review(t *testing.T) {
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			agentv1.RegisterAgentsActivities(env, agents)
-			Register(env, reviewed())
+			op := reviewed()
+			if tt.conclude != nil {
+				op.Conclude = tt.conclude
+			}
+			Register(env, op)
 
 			var heard, briefs []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -314,6 +391,19 @@ func TestOperant_Review(t *testing.T) {
 			})
 			var requested []*sandboxv1.RequestInput
 			leases := serveSandbox(t, env, signals, &requested)
+			var first *operantv1.Result
+			if tt.again > 0 {
+				env.RegisterDelayedCallback(func() {
+					value, err := env.QueryWorkflow(GetResultQueryName)
+					if err == nil {
+						err = value.Get(&first)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "again"})
+				}, tt.again)
+			}
 
 			args := []any{charter(charterJSON)}
 			if tt.resume != nil {
@@ -373,6 +463,9 @@ func TestOperant_Review(t *testing.T) {
 				if !slices.Equal(ids, tt.wantChildren) {
 					t.Errorf("started children %q, want %q", ids, tt.wantChildren)
 				}
+			}
+			if tt.wantFirst != nil && !proto.Equal(first, tt.wantFirst) {
+				t.Errorf("result before the message %v, want %v", first, tt.wantFirst)
 			}
 			value, err := env.QueryWorkflow(GetResultQueryName)
 			if err != nil {
