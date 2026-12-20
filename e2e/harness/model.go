@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sync"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -22,6 +23,7 @@ type Reply struct {
 	tool  string
 	input map[string]any
 	next  bool
+	pause *Pause
 }
 
 // With sets key in the call's input; on Done, in finish's, beside its Output.
@@ -33,6 +35,53 @@ func (r Reply) With(key string, value any) Reply {
 	input[key] = value
 	r.input = input
 	return r
+}
+
+// At holds the model's call for r at p until p resumes.
+func (r Reply) At(p *Pause) Reply {
+	r.pause = p
+	return r
+}
+
+// Pause holds a scripted call, so a test reads what stands while it is made.
+type Pause struct {
+	reached, resumed chan struct{}
+	reach, resume    func()
+}
+
+// NewPause is a Pause that resumes, at the latest, as the test ends.
+func NewPause(t *testing.T) *Pause {
+	p := &Pause{reached: make(chan struct{}), resumed: make(chan struct{})}
+	p.reach = sync.OnceFunc(func() { close(p.reached) })
+	p.resume = sync.OnceFunc(func() { close(p.resumed) })
+	t.Cleanup(p.resume)
+	return p
+}
+
+// Reached waits for the model's call held at p.
+func (p *Pause) Reached(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.reached:
+	case <-time.After(WaitLimit):
+		t.Fatalf("no call reached the pause within %s", WaitLimit)
+	}
+}
+
+// Resume lets the call held at p answer.
+func (p *Pause) Resume() {
+	p.resume()
+}
+
+// wait holds a call until p resumes or ctx ends.
+func (p *Pause) wait(ctx context.Context) error {
+	p.reach()
+	select {
+	case <-p.resumed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 var nextOutput = regexp.MustCompile(`next: output\(process: "([^"]+)"`)
@@ -77,7 +126,7 @@ func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, e
 type stub struct {
 	key string
 	mu  sync.Mutex
-	// scripts and contexts are keyed by the Operant's workflow ID.
+	// scripts and contexts are keyed by the scripted workflow's ID.
 	scripts map[string][]Reply
 	// contexts holds each script's last context, as the model read it.
 	contexts map[string]*agentv1.Context
@@ -88,7 +137,7 @@ func (s *stub) register(t *testing.T, id string, replies []Reply) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.scripts[id]; ok {
-		t.Fatalf("%q already runs an Operant", id)
+		t.Fatalf("%q is already scripted", id)
 	}
 	s.scripts[id] = replies
 	t.Cleanup(func() {
@@ -131,6 +180,11 @@ func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModel
 	if replies >= len(script) {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("the model was called after the script's %d replies", len(script)), "Unscripted", nil)
+	}
+	if p := script[replies].pause; p != nil {
+		if err := p.wait(ctx); err != nil {
+			return nil, err
+		}
 	}
 	step := 0
 	for _, r := range script[:replies] {
