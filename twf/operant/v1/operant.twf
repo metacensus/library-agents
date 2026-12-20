@@ -46,9 +46,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 			# pseudo-twf: workflow.MutableSideEffect. Every Request of a run shares the id "toolsets", compared
 			# as lists, so a marker is recorded at the first and at each whose names changed since the last.
 			# A worker without the change fails to replay one, which shifts the id of the Request after it.
-			toolsets = workflow.sideEffect(definition.agent.toolsetNames)
-		signal sandbox.SandboxOrchestrator.Request(workflow.id, null, definition.agent.sandbox, toolsets)
+			# The Agent's toolsets and its reviewers'.
+			toolsets = workflow.sideEffect(definition.toolsetNames)
+		# ReadWrite when the definition holds a reviewer.
+		signal sandbox.SandboxOrchestrator.Request(workflow.id, definition.kind, definition.agent.sandbox, toolsets)
 			id: "sandboxes"
+		readWrite = definition.reviews
 		await one:
 			signal SandboxAssign:
 			signal SandboxLeaseDeny:
@@ -73,6 +76,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		# Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
 		provider = workflow.sideEffect(definition.agent.provider)
 		model = workflow.sideEffect(definition.agent.model)
+		# finish offers declined only when the definition holds a Review.
 		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
 		session = {}
@@ -82,6 +86,12 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		# A run starts asleep, its brief unread.
 		phase = Asleep
 		result = null
+		attempt = 0
+		conclusions = 0
+		standing = []
+		settled = []
+		leftOut = []
+		next = {}
 	else:
 		lease = resume.lease
 		if (lease != null):
@@ -102,6 +112,15 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 		phase = resume.phase or Asleep
 		result = resume.result
 		prepared = true
+		attempt = resume.concluding.attempt
+		conclusions = resume.concluding.conclusions
+		standing = resume.concluding.standing
+		settled = resume.concluding.settled
+		leftOut = resume.concluding.leftOut
+		next = resume.concluding.next
+		readWrite = resume.readWrite
+	# Counts this run's conclusions only.
+	concluded = 0
 	# pseudo-twf: workflow.GetVersion, read once per run.
 	releases = workflow.getVersion("release-on-finish") == 1
 	# Recorded once, at the first run's start, so a later definition never reaches a run in flight or retained.
@@ -134,7 +153,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							await one:
 								unread:
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot})
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 						# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 						# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -153,13 +172,17 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						phase = Working
 
 					case Working:
+						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
+						if (concluded >= 20):
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
 							# Unread again only by a Message the relet outlasts.
 							unset unread
 							# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
-							# dropped and a deny naming another sandbox ignored, then prepared; on a failure, it
+							# dropped and a deny naming another sandbox ignored, of definition.kind with readWrite set from
+							# definition.reviews, then prepared; on a failure, it
 							# releases any sandbox assigned and returns it, with sleeps set where the next may not
 							# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or Prepare failing.
 							relet = newSandbox(definition.agent.sandbox, charter)
@@ -182,7 +205,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 
 						# pseudo-twf: the Agent, an object inside this workflow.
 						# It holds provider, model, context and session, and reaches only the sandbox's queue;
-						# the lease, the inbox and the gates are the Operant's. Running alone, it holds
+						# the lease, the inbox and the stages are the Operant's. Running alone, it holds
 						# the sandbox's write lock by the stage sequence.
 						stop = null
 						turns = 0
@@ -229,19 +252,26 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 								out.toolCallId = call.id
 								context = context + out
 
+							# pseudo-twf: done(), which holds when nothing is unread.
 							if (stop != null):
 								if (unread):
 									context = context + ToolOutput{stopCall.id, "input arrived: read it, then stop again", error: true}
 									stop = null
 								else:
-									context = context + ToolOutput{stopCall.id, Stopped{}}
+									# A decline names a standing finding and gives a reason; refused, the output lists the standing ids.
+									refused = stop.declines(standing)
+									if (refused != null):
+										context = context + ToolOutput{stopCall.id, refused, error: true}
+										stop = null
+									else:
+										context = context + ToolOutput{stopCall.id, Stopped{}}
 							turns = turns + 1
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot})
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite})
 
-						# Quit is a judgment returned to the delegator, and skips the gates, and After where the Operant is not one-shot.
+						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
 							result = Result{quit: stop.reason}
 							# The sandbox expires on its grace; a Message leases a new one.
@@ -255,43 +285,122 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 						phase = Concluding
 
 					case Concluding:
-						# Feedback goes through Asleep too, which it wakes at once. Only a one-shot Operant's quit comes here, and it skips the gates.
+						# pseudo-twf: conclude(stop), in conclude.go. Feedback goes through Asleep, which it wakes at once.
+						if (concluded == 0):
+							# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run where its first conclusion begins; no branch reads it.
+							stages = workflow.getVersion("stages-v1")
+						# Only a one-shot Operant's quit comes here: it skips the stages, and stands though After refuses it.
 						if (stopCall.name == "quit"):
 							stopped = Result{quit: stop.reason}
+							if (releases and definition.after != null):
+								definition.after(charter, stopped, Handle{lease.sandboxId, lease.taskQueue})
 						else:
-							failures = []
-							await all:
-								for (gate in definition.gates):
-									# pseudo-twf: handle.Run follows a gate still running past its wait through sandbox.Output,
-									# and past 30m stops it through sandbox.Stop, failing non-retryable as Timeout.
-									activity sandbox.Run(gate.render(charter), "") -> verdict
-										options:
-											task_queue: "sandbox-{lease.sandboxId}"
-									# pseudo-twf: a non-retryable failure, Timeout included, is the gate's feedback.
-									# pseudo-twf: past workflow.GetVersion("gate-feedback-bounded"), read once per run, at its start (spec Conventions), the feedback keeps the head and tail of verdict.output across every page, elided as a command's result is.
-									if (verdict.exit != 0):
-										failures = failures + Entry{Feedback, GateFailed{gate, verdict.output}}
-							if (failures != []):
-								inbox = inbox + failures
-								set unread
-								phase = Asleep
-								continue
 							# [] names none; null keeps the last Result's.
 							artifacts = stop.artifacts
 							if (artifacts == null and result != null):
 								artifacts = result.artifacts
-							# LeftOut is the judge's, so empty until one runs.
-							stopped = Result{output: stop.output, artifacts: artifacts}
-						# A quit stands though After refuses it.
-						if (releases and definition.after != null):
-							# pseudo-twf: the definition's Go, reaching the sandbox through its handle; a non-retryable
-							# failure is feedback, as a gate's is, and any other fails the Operant.
-							refusal = definition.after(charter, stopped, Handle{lease.sandboxId, lease.taskQueue})
-							if (refusal != null and stopCall.name == "finish"):
-								inbox = inbox + Entry{Feedback, Refused{refusal}}
+							attempt = attempt + 1
+							conclusions = conclusions + 1
+							concluded = concluded + 1
+							# Working refused the finish unless each decline names a standing finding and gives a reason.
+							for (decline in stop.declined):
+								finding = standing[decline.findingId]
+								if (finding.held > 0):
+									# Held once and declined again: a disagreement, which no gate settles alone.
+									# pseudo-twf: disagree appends the "disputed:" line; the sub-Operants Epic also escalates from there.
+									leftOut = leftOut + Disagreement{finding, decline.reason}
+									settled = settled + finding
+									standing = standing.without(decline.findingId)
+								else:
+									standing[decline.findingId].declined = decline.reason
+
+							# Reviewers read beside this Operant, so its write lease becomes a read lease.
+							# pseudo-twf: the lease coroutine makes the swap, so one place sends lease signals and receives every grant.
+							if (definition.reviews and readWrite):
+								signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
+									id: "sandbox/{lease.sandboxId}"
+								signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
+									id: "sandbox/{lease.sandboxId}"
+								await one:
+									signal SandboxLeaseGrant:
+										lease = granted
+									signal SandboxLeaseDeny:
+										close fail(denied)
+									timer(leaseWait):
+										close fail(LeaseTimeout{"no answer to the lease request"})
+
+							# Stages run in order, the gates of one together; the first stage with a finding ends the attempt.
+							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, attempt, Notes{}}
+							findings = []
+							for (stage in definition.conclude):
+								await all:
+									for (gate in stage.gates):
+										switch (gate.kind):
+											case "command":
+												# pseudo-twf: handle.Run follows a command still running past its wait through sandbox.Output,
+												# and past 30m stops it through sandbox.Stop, failing non-retryable as Timeout.
+												activity sandbox.Run(gate.render(charter), "") -> verdict
+													options:
+														task_queue: "sandbox-{lease.sandboxId}"
+												# pseudo-twf: a non-retryable failure, Timeout included, is the gate's finding.
+												# pseudo-twf: past workflow.GetVersion("gate-feedback-bounded"), read once per run, at its start (spec Conventions), the finding keeps the head and tail of verdict.output across every page, elided as a command's result is.
+												if (verdict.exit != 0):
+													findings = findings + Feedback{gate, verdict.output}
+											case "check":
+												# pseudo-twf: the definition's Go, calling activities on any queue. It reads the notes
+												# of earlier stages and may set fields of round.output; its notes join once its stage
+												# passes. A non-retryable failure is its finding; any other fails the Operant.
+												verdict = gate.check(round)
+												if (verdict.finding != null):
+													findings = findings + Feedback{gate, verdict.finding}
+											case "review":
+												# Cold: the brief, and what became of its last findings, is all its Agent starts from.
+												workflow Review(ReviewInput{workflow.id, gate.name, conclusions, lease.sandboxId, gate.brief.render(round), standing.of(gate), settled.of(gate)}) -> review
+													options:
+														parent_close_policy: REQUEST_CANCEL
+												# pseudo-twf: a finding returned with a standing id is held; one without is new and
+												# takes the reviewer's next id; a standing finding not returned is dropped. A judge's
+												# finding held against a decline joins leftOut and settled, and is no feedback.
+												standing = standing.after(gate, review)
+												if (standing.of(gate) != []):
+													findings = findings + Feedback{gate, standing.of(gate)}
+								if (findings != []):
+									break
+
+							if (findings == [] and releases and definition.after != null):
+								# pseudo-twf: the definition's Go, under the lease the stages ended in. A non-retryable
+								# failure is its finding, and any other fails the Operant.
+								refusal = definition.after(charter, Result{output: round.output, leftOut: leftOut, artifacts: artifacts}, Handle{lease.sandboxId, lease.taskQueue})
+								if (refusal != null):
+									findings = findings + Feedback{"after", refusal}
+
+							if (findings != []):
+								# The Agent writes again, so the lease is a write lease before it wakes.
+								if (lease.mode == Read):
+									signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
+										id: "sandbox/{lease.sandboxId}"
+									signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Write)
+										id: "sandbox/{lease.sandboxId}"
+									await one:
+										signal SandboxLeaseGrant:
+											lease = granted
+										signal SandboxLeaseDeny:
+											close fail(denied)
+										timer(leaseWait):
+											close fail(LeaseTimeout{"no answer to the lease request"})
+								# pseudo-twf: inbox.add, one entry: every finding of the stage that failed, or After's. conclude returns false.
+								inbox = inbox + Entry{Feedback, findings}
 								set unread
 								phase = Asleep
 								continue
+							# leftOut: a judge's findings its Agent declined and it held, and each disagreement.
+							stopped = Result{output: round.output, leftOut: leftOut, artifacts: artifacts}
+							attempt = 0
+							standing = []
+							settled = []
+							leftOut = []
+							next = {}
+						# pseudo-twf: setResult, the one place a Result is set.
 						result = stopped
 
 						if (releases):
@@ -314,7 +423,7 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 							# A cancelled Sandbox tells its live holders their lease is lost.
 							if (deniedSandbox == assigned):
 								# pseudo-twf: lost. A lost lease cancels the step in flight on it (Prepare,
-								# the Agent's turns, the gates or After), the Agent's calls left unanswered
+								# the Agent's turns, the stages or After), the Agent's calls left unanswered
 								# answer "not run: the sandbox closed", and the Operant sleeps, the Agent told
 								# at its next Message that the step was cut short, or that its stop was
 								# not taken, unless the Result was set, where a one-shot Operant completes;
@@ -349,3 +458,66 @@ workflow Operant(charter: Charter, resume: Resume) -> (Result):
 	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{lease.sandboxId}"
+
+# Review: one reviewer's Agent, for one attempt. It reads its Operant's sandbox on a read
+# lease, messages no one, and completes with its findings.
+# Its definition is a Go value (spec/operant/v1/operant.md), registered as "{operant}/review/{name}".
+workflow Review(input: ReviewInput) -> (Review):
+	id_scheme: "{input.operantId}/review/{input.reviewer}/{input.conclusion}"
+	signal SandboxLeaseGrant(grant: Lease):
+		lease = grant
+
+	# The Operant's signature: a sandbox denies either by the same signal.
+	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause, sandboxId: SandboxId):
+		denied = LeaseDenied{cause, message: reason}
+
+	leaseWait = 15m
+	signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
+		id: "sandbox/{input.sandboxId}"
+	await one:
+		signal SandboxLeaseGrant:
+		signal SandboxLeaseDeny:
+			close fail(denied)
+		timer(leaseWait):
+			close fail(LeaseTimeout{"no answer to the lease request"})
+
+	# Recorded once, as an Operant's Agent is.
+	provider = workflow.sideEffect(definition.agent.provider)
+	model = workflow.sideEffect(definition.agent.model)
+	tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
+	# pseudo-twf: one user message, the brief and, where standing or settled holds any, the library's section on them.
+	context = [workflow.sideEffect(definition.agent.prompt.fixed), Brief{input.brief, input.standing, input.settled}]
+	review = null
+	turns = 0
+	await one:
+		await all:
+			for (review == null):
+				activity agent.CallModel(provider, model, context, tools) -> reply
+					options:
+						schedule_to_close_timeout: 10m
+				context = context + reply
+				# pseudo-twf: each call is dispatched as an Operant's Agent dispatches it, to tools that only read.
+				for (call in reply.toolCalls):
+					if (call.name == "finish"):
+						review = decode(call)
+					if (call.name == "quit"):
+						review = Review{[Finding{text: "could not review: {decode(call).reason}"}]}
+				turns = turns + 1
+				if (review == null and turns >= 50):
+					review = Review{[Finding{text: "could not review: no verdict in 50 turns"}]}
+		await all:
+			for:
+				await timer(lease.expiry - lease.renewBefore - workflow.now())
+				signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
+					id: "sandbox/{input.sandboxId}"
+				await one:
+					signal SandboxLeaseGrant:
+					signal SandboxLeaseDeny:
+						close fail(denied)
+					timer(lease.renewBefore):
+						close fail(LeaseTimeout{"no answer to the lease request"})
+
+	# pseudo-twf: released on every end, cancellation included, from a disconnected context.
+	signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
+		id: "sandbox/{input.sandboxId}"
+	close complete(review)

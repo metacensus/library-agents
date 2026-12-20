@@ -13,9 +13,13 @@
 - **Agent:** the Operant's one LLM context, an object inside its workflow
 - **Charter:** what an Operant is handed: the Task and the choices it owns
 - **Result:** what the Operant delivers, read through `GetResult`
-- **Gate:** a check the Operant must pass before its Result stands
-- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; the Agent holds a lock under it
-- **Phase:** where a run is: Working, its Agent taking turns; Concluding, its gates and After judging a stop; or Asleep
+- **Gate:** a check a finish must pass before its Result stands: a Command or Check, hard; or a Review, soft
+- **Stage:** gates that run together; an Operant's stages run in order
+- **Round:** one attempt to conclude, as a gate sees it
+- **Finding:** what a gate raises against a Round; a reviewer's carries an id, `<reviewer>-<n>`, while it stands
+- **Reviewer:** a soft gate's definition: a cold Agent, one child workflow per attempt, reading the Operant's sandbox on a read lease
+- **Lease:** the Operant's, taken at creation and by the Message that wakes it after a release, released once the Result is set; a read lease while its reviewers read, the Agent holding a lock under it otherwise
+- **Phase:** where a run is: Working, its Agent taking turns; Concluding, its stages and After judging a stop; or Asleep
 - **Inbox:** the entries the Agent's next turn reads, each of a [kind](#inbox)
 - **One-shot:** an Operant that completes its workflow once its Result is set, where any other sleeps until a Message; it always ends
 
@@ -30,13 +34,17 @@ type Operant[C, O proto.Message] struct {
 	// Prepare runs on each new sandbox, after its lease is granted, under its
 	// renewals; nil skips it.
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
-	Gates   []Gate[C]
-	// After runs once the gates pass, with the sandbox the Agent worked in. Its
-	// non-retryable ApplicationError, one from an activity it calls included,
-	// is feedback to the Agent, as a gate's failure is; any other error fails
-	// the Operant. nil skips it. Where OneShot holds it runs on a quit too, its
-	// refusal ignored, and on a quit for a lost sandbox, with Result.Quit set
-	// and the handle's sandbox id empty, where handle.Get fails.
+	// Conclude is the stages a finish must pass, in order. Empty, a finish
+	// stands at once. quit skips it.
+	Conclude []Stage[C, O]
+	// After runs once every stage has passed, before the Result is set, with
+	// the sandbox the Agent worked in, under the lease the stages ended in. The
+	// Result's Output is the passing Round's. Its non-retryable
+	// ApplicationError, one from an activity it calls included, is a finding,
+	// as a gate's is; any other error fails the Operant. nil skips it. Where
+	// OneShot holds it runs on a quit too, its refusal ignored, and on a quit
+	// for a lost sandbox, with Result.Quit set and the handle's sandbox id
+	// empty, where handle.Get fails.
 	After func(ctx workflow.Context, charter C, result *Result[O], sandbox *sandboxv1.Handle) error
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result.
@@ -46,16 +54,75 @@ type Operant[C, O proto.Message] struct {
 // Quit set, Output and Artifacts are unset.
 type Result[O proto.Message] struct {
 	Output    O
-	LeftOut   []string
+	LeftOut   []string // a judge's held findings and each disagreement, as they arise
 	Quit      string
 	Artifacts []string // absolute sandbox paths, readable in After
 }
 
-type Gate[C proto.Message] struct{ /* unexported */ }
+// Stage is gates that run together. A stage with a finding ends the attempt:
+// every finding of that stage reaches the Agent as one inbox entry, no later
+// stage runs, and the Agent's next finish starts again at the first stage.
+type Stage[C, O proto.Message] struct {
+	Gates []Gate[C, O]
+}
 
-// command is a text/template over C, rendered per attempt. It runs from the
-// sandbox's default directory, and cds where it needs.
-func Command[C proto.Message](name, command string) Gate[C]
+// Gate is one thing a finish must pass. Command, Check and Review build
+// every Gate there is.
+type Gate[C, O proto.Message] struct{ /* unexported */ }
+
+// Command is a hard gate: a shell command, run to its end in the sandbox.
+// command is a text/template over the Charter, rendered per attempt; it runs
+// from the sandbox's default directory, and cds where it needs. A non-zero
+// exit, a non-retryable failure of its activity, or 30 minutes, is its
+// finding, carrying its output.
+func Command[C, O proto.Message](name, command string) Gate[C, O]
+
+// Check is a hard gate in Go. check is workflow code, may call activities on
+// any queue, and may set fields of round.Output. A non-retryable
+// ApplicationError is its finding, its message the feedback; any other error
+// fails the Operant once its stage's other gates end; nil passes.
+func Check[C, O proto.Message](name string, check func(ctx workflow.Context, round *Round[C, O]) error) Gate[C, O]
+
+// Review is a soft gate: r's findings return to the Agent, which changes the
+// work or declines each with a reason r reconsiders.
+func Review[C, O proto.Message](r Reviewer[C, O]) Gate[C, O]
+
+// Round is one attempt to conclude, as a gate sees it.
+type Round[C, O proto.Message] struct {
+	Charter C
+	// Output is the finish under judgment. A Check may set its fields; the
+	// Result carries the Output of the attempt whose stages all passed. Each
+	// attempt starts from that attempt's finish.
+	Output    O
+	Artifacts []string // as the Result would carry them
+	Sandbox   *sandboxv1.Handle
+	// N counts attempts since the Result was last set, from 1.
+	N int
+	// Notes carries one attempt's facts from a stage to the stages after it.
+	// A gate reads what earlier stages wrote; what it writes joins Notes once
+	// its stage passes, gates in the order the Stage lists them. Notes is
+	// empty at stage 1 of every attempt.
+	Notes map[string]string
+}
+
+// Reviewer is a soft gate's definition. Each attempt starts one, cold: its
+// Agent's context is Agent.Prompt.Fixed, then Brief, then what became of the
+// findings it raised last attempt. It leases the Operant's sandbox for
+// reading, is offered only ReadOnly toolsets and its skills, messages no one,
+// and finishes with its findings. Quitting, or 50 turns with no finish, is
+// one finding, "could not review: …"; its workflow failing fails the Operant.
+type Reviewer[C, O proto.Message] struct {
+	// Name is lower case, digits and '-', unique among the Operant's gates.
+	Name string
+	// Agent.Sandbox and Agent.Prompt.Charter stay empty: the sandbox is the
+	// Operant's, and Brief is the reviewer's first input.
+	Agent agent.Def
+	// Brief is a text/template over Round[C, O].
+	Brief string
+	// Judge makes a finding the Agent declines and this reviewer holds an
+	// entry of Result.LeftOut, where another reviewer's would return as feedback.
+	Judge bool
+}
 
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 
@@ -64,6 +131,8 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 // history holds with no worker running.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
 ```
+
+`Register` panics on a definition its workflow cannot run: a Stage with no Gate; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
 ```go
 package agent // lib/agent/v1
@@ -107,9 +176,18 @@ func New[A proto.Message](name, description, schema string,
 type Toolset struct {
 	Name  string // what a sandbox type lists: lower case, digits and '-'
 	Tools []Tool
+	// ReadOnly declares that no Tool here changes the sandbox or anything
+	// outside the workflow. A Reviewer's Agent may offer only such toolsets.
+	// The library takes the declaration on its author's word.
+	ReadOnly bool
 }
 
 var Command, Filesystem Toolset // named "command" and "filesystem"
+
+// FilesystemRead is Filesystem's read, list and search, under Filesystem's
+// name: the sidecar that serves "filesystem" serves it. A Def offers one of
+// the two.
+var FilesystemRead Toolset // {Name: "filesystem", ReadOnly: true}
 
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
 // continue-as-new.
@@ -153,8 +231,8 @@ func (d Def) LoadSkill(input string) (string, error)
 ## Phases
 
 - Asleep → Working: an entry is unread and not held, or a `Message` arrives. A run starts Asleep, its brief unread; a one-shot Operant without a lease waits for neither
-- Working → Concluding: a `finish` with nothing unread, or a one-shot Operant's `quit`, which skips the gates. Any other `quit` sets the Result and goes to Asleep
-- Concluding → Asleep: the Result is set, or a gate's failure or After's refusal is unread, which wakes the Agent at once
+- Working → Concluding: a `finish` with nothing unread, each decline naming a standing finding and giving a reason, or a one-shot Operant's `quit`, which skips the stages. Any other `quit` sets the Result and goes to Asleep
+- Concluding → Asleep: the Result is set, or one Feedback entry is unread, which wakes the Agent at once
 - Any → Asleep: the lease is lost, or a relet fails that the next may not. A run resumed Working relets again at once until it first sleeps
 
 A relet's failure holds the inbox until the next `Message`.
@@ -167,7 +245,7 @@ A turn reads every entry, a blank line between two.
 |---|---|---|
 | Brief | the Charter, rendered | its text |
 | Message | a `Message` signal | `Message from {from}:`, then its text on the next line |
-| Feedback | a gate's failure, After's refusal, or the Operant's own notice: a new sandbox, a lease lost, a relet failed, the reminder to stop | its text |
+| Feedback | a failed stage's findings or After's, as one entry, or the Operant's own notice: a new sandbox, a lease lost, a relet failed, the reminder to stop | its text |
 | SubResult, Escalation, Answer, Influence | declared for sub-Operants; none is sent yet | |
 
 ## Stop tools
@@ -175,11 +253,67 @@ A turn reads every entry, a blank line between two.
 Notation: as in the sandbox toolsets (`spec/sandbox/v1/filesystem-toolset.md`).
 
 ```
-finish(output: O, artifacts?: Path[]) -> {}
+finish(output: O, artifacts?: Path[], declined?: {finding_id: string, reason: string}[]) -> {}
 quit(reason: string) -> {}
 ```
 
 - `artifacts`: absolute sandbox paths; omitted, the last Result's stand, and `[]` names none
+- `declined` is in the schema only when the definition holds a `Review`
+- `finish` is refused, as the call's error output, when a `finding_id` names no standing finding, the output listing the standing ids, or a `reason` is empty; the Agent stays in Working and stops again
+- A standing finding a finish does not decline is taken as addressed; its reviewer reads the work again
+
+A reviewer's:
+
+```
+finish(findings: {id?: string, where?: string, text: string}[]) -> {}
+quit(reason: string) -> {}
+```
+
+- A finding returned with a standing `id` is held. One without an `id` is new, and the workflow numbers it `<reviewer>-<n>`. A standing finding not returned is dropped
+
+## Concluding
+
+The feedback entry is each failing gate's text, in the Stage's order, joined by a blank line:
+
+```
+Gate test failed:
+<output>
+
+Review reader raised 2 findings. Change the work, or decline a finding in finish's "declined" with your reason; its reviewer reconsiders it.
+- [reader-1] /workspace/out.txt: say beta
+- [reader-2] (held against your reason) /workspace/out.txt: add a title
+```
+
+A reviewer's input, after its brief, when it raised findings last attempt or had some settled:
+
+```
+Your findings from the last attempt, and what the author did about each:
+- [reader-1] /workspace/out.txt: say beta
+  The author changed the work.
+- [reader-2] /workspace/out.txt: add a title
+  The author declined: the brief asks for one line.
+Settled, not to be raised again:
+- [reader-3] ...
+Finish with every finding that stands now. Repeat a finding's id to hold it; leave it out to drop it. A finding with no id is new.
+```
+
+`LeftOut` lines, in the order they arise:
+
+- a judge's: `<reviewer>: <where>: <text> (declined: <reason>)`
+- a disagreement: `disputed: <reviewer>: <where>: <text> (declined: <reason 1>; <reason 2>)`
+
+One finding's life:
+
+| The Agent's next finish | Reviewer, next attempt | Outcome |
+|---|---|---|
+| changes the work | drops it | gone |
+| changes the work | returns it | feedback again |
+| declines | drops it | gone |
+| declines | holds it, `Judge` | `LeftOut`, settled, no feedback |
+| declines | holds it, not `Judge` | feedback, marked held |
+| declines a held finding | not asked | disagreement: `LeftOut`, settled, `disagree` |
+
+So a finding ends within two declines. A disagreement leaves the gate and the conclusion goes on: no gate vetoes alone, and a conclusion waits on no one. Settled findings reset when the Result is set, as do the attempt count and `LeftOut`.
 
 ## Skill tool
 
@@ -250,11 +384,13 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - `Resume.inbox` is read for the recorded histories that start from it, and never written. A Resume holding `running`, as one a worker older than v0.3.0 recorded mid-work does, does not decode
 - `agent.v1.State` reserves `cwd` and `cursors`, so a Resume that a worker older than v0.3.0 recorded with either does not decode. Nor does such a worker decode a Resume holding `session`
 - The offering is recorded, but a Tool's Decode and Call are the running definition's, and are replayed: changing or dropping one sticks a run whose current history already called it. A change takes `workflow.GetVersion` in the Call, or running Operants finished or closed first; a drop, or a Decode refusing what it accepted, takes the latter. "No longer served" answers only calls made after the drop
+- Each run reads the `stages-v1` version once, where its first conclusion begins, and nothing branches on it. A definition with only `Command` gates in one Stage emits the commands a worker older than v0.3.0 emitted for its gates, so the histories it recorded replay. An application that reorders or adds gates, or adds a `Review`, changes its own workflow code, and versions that change itself
+- A run requests a `ReadWriteSandbox` exactly when its definition holds a `Review` at the request, and records which kind it holds in `Resume.read_write`. With a reviewer, a conclusion releases its write lease and requests a read lease, and requests a write lease again before feedback wakes the Agent; the sandbox's deletion deadline only moves later, so the gap deletes nothing. A read lease is cooperative: nothing stops a holder's write
+- A run never continues as new while Concluding: one that has concluded 20 times continues as new in Working, between two. `Resume.concluding` carries the attempt, the conclusions, the standing and settled findings, the pending `LeftOut` and each reviewer's next finding number
+- A reviewer is a child workflow, ID `<operant id>/review/<name>/<conclusion>`, on the Operant's task queue, parent-close policy request-cancel. It renews its read lease as an Operant does and releases it on every end
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three
 
 ## Possible Additions
 
-- Stages of gates, soft gates, and gates that are Go functions
-- `LeftOut` from the validation judge: empty in V0
 - An Operant offered as a tool, its Charter pre-filled
 - Messages to a delegator and to sub-Operants
