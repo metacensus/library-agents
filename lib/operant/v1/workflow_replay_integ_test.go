@@ -90,6 +90,10 @@ func TestOperant_Record(t *testing.T) {
 		lead bool
 		// offering makes the definition offering("recorded"), beside standIn as Worker.
 		offering bool
+		// messaging makes the definition messaging(), beside standIn as Worker.
+		messaging bool
+		// delegated starts the run as a sub-Operant of a workflow that holds its Messages, as messaging() too.
+		delegated bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -236,6 +240,38 @@ func TestOperant_Record(t *testing.T) {
 			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			name:      "sub-messaged",
+			messaging: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("s1", "start_worker", `{"scope": "item"}`)),
+				reply("", call("a1", "answer", `{"to": "`+replayID+`/Worker-1", "text": "item 2"}`)),
+				reply("", call("i1", "influence", `{"to": "`+replayID+`/Worker-1", "text": "faster"}`)),
+				reply("", call("e1", "escalate", `{"text": "blocked"}`)),
+				reply("", finish("done")),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			// standIn escalates on a scope of asks, then takes the answer.
+			name:      "sub-escalated",
+			messaging: true,
+			relet:     true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("s1", "start_worker", `{"scope": "asks"}`)),
+				quit("asked"),
+				reply("", call("a1", "answer", `{"to": "`+replayID+`/Worker-1", "text": "item 2"}`)),
+				quit("answered"),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
+		},
+		{
+			name:      "escalated-to-delegator",
+			messaging: true,
+			delegated: true,
+			turns:     []*agentv1.CallModelOutput{reply("", call("e1", "escalate", `{"text": "blocked"}`)), quit("asked")},
+			want:      func(r *operantv1.Result) bool { return r.GetQuit() == "asked" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -334,6 +370,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.offering {
 				op = offering("recorded")
 			}
+			if tt.messaging {
+				op = messaging()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -354,7 +393,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
-			if tt.lead || tt.offering {
+			if tt.lead || tt.offering || tt.messaging {
 				serveStandIn(operants)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -409,8 +448,16 @@ func TestOperant_Record(t *testing.T) {
 			// or a sub-Operant's workflow id is its operant's with a suffix,
 			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed || tt.lead || tt.offering {
+			if tt.reviewed || tt.lead || tt.offering || tt.messaging {
 				id = replayID
+			}
+			if tt.delegated {
+				const delegator = "Holder-1"
+				operants.RegisterWorkflowWithOptions(func(ctx workflow.Context) error { return workflow.Await(ctx, func() bool { return false }) }, workflow.RegisterOptions{Name: "Holder"})
+				if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: delegator, TaskQueue: "operant"}, "Holder"); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, (*operantv1.Resume)(nil), &operantv1.Origin{Delegator: delegator, Depth: 1})
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
@@ -539,8 +586,24 @@ func serveStandIn(w worker.Worker) {
 }
 
 // standIn is a sub-Operant's stand-in: it signals its delegator one Result,
-// a quit of worked, and waits to be closed.
-func standIn(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+// a quit of worked, and waits to be closed. Charter scope asks has it
+// escalate first, and wait for the answer.
+func standIn(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+	charter := &agentv1.Task{}
+	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
+		return nil, err
+	}
+	if charter.GetScope() == "asks" {
+		// After its delegator's turns, which have quit and slept by then.
+		if err := workflow.Sleep(ctx, 5*time.Second); err != nil {
+			return nil, err
+		}
+		ask := &operantv1.MessageInput{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Text: "which item?", Kind: operantv1.Kind_KIND_ESCALATION}
+		if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", MessageSignalName, ask).Get(ctx, nil); err != nil {
+			return nil, err
+		}
+		workflow.GetSignalChannel(ctx, MessageSignalName).Receive(ctx, nil)
+	}
 	in := &operantv1.OperantResult{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Result: &operantv1.Result{Quit: "worked"}}
 	if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {
 		return nil, err

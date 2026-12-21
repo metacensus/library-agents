@@ -317,24 +317,35 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									# The messaging and operants toolsets run here, as any Tool's Call does. A refusal is the call's error output.
 									switch (call.name):
 										case "escalate":
+											# A delegator that has ended takes nothing, as none does.
 											if (delegator != null):
 												signal Delegator.Message(Message{workflow.id, args.text, Escalation, null})
 													id: delegator
 												out = ToolOutput{"sent"}
 											else:
-												out = ToolOutput{"no delegator: nothing sent"}
+												out = ToolOutput{"no delegator: nothing sent; a person must answer"}
 											escalation = Entry{Escalation, workflow.id, args.text}
 										case "answer":
-											signal Operant.Message(Message{workflow.id, args.text, Answer, null})
-												id: args.to
-											subs[args.to].escalated = false
-											out = ToolOutput{"sent"}
+											# An address that is no open sub, an answer to a sub that holds no escalation, and a sub that has ended are the call's error output, sending nothing.
+											if (subs[args.to] == null or subs[args.to].closed):
+												out = ToolOutput{"not open: valid addresses {open(subs)}", error: true}
+											else:
+												if (not subs[args.to].escalated):
+													out = ToolOutput{"no open escalation to answer", error: true}
+												else:
+													signal Operant.Message(Message{workflow.id, args.text, Answer, null})
+														id: args.to
+													subs[args.to].escalated = false
+													out = ToolOutput{"sent"}
 										case "influence":
-											signal Operant.Message(Message{workflow.id, args.text, Influence, null})
-												id: args.to
-											# A new Result is owed.
-											subs[args.to].concluded = false
-											out = ToolOutput{"sent"}
+											if (subs[args.to] == null or subs[args.to].closed):
+												out = ToolOutput{"not open: valid addresses {open(subs)}", error: true}
+											else:
+												signal Operant.Message(Message{workflow.id, args.text, Influence, null})
+													id: args.to
+												# A new Result is owed.
+												subs[args.to].concluded = false
+												out = ToolOutput{"sent"}
 										case "start_<name>":
 											# Abandoned, so the sub outlives this run; its Result is never awaited, it comes as a signal. Refusals are in the spec's Sub-Operants.
 											# pseudo-twf: the start's workflow ID, which no id_scheme can state; an offered key is the ordinal among this delegator's subs of the name.

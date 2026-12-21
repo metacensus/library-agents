@@ -114,6 +114,10 @@ type run[C, O proto.Message] struct {
 	// owes holds from a start or a wake until a Result is set: an end while
 	// it holds, or a cancel, tells the delegator the sub ended without one.
 	owes bool
+	// escalation is the Operant's own, open until the next ANSWER, INFLUENCE or MESSAGE it receives.
+	escalation *operantv1.Entry
+	// broke is why a Message could not be read, which ends the run at its next step.
+	broke error
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -133,6 +137,7 @@ func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *
 	}
 	r.scope.results = workflow.GetSignalChannel(ctx, ResultSignalName)
 	r.scope.save = r.saveSubs
+	r.scope.escalate = func(ctx workflow.Context, text string) (bool, error) { return r.escalate(ctx, text, nil) }
 	return r
 }
 
@@ -199,6 +204,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
+		r.escalation = resume.GetEscalation()
 		if err := r.loadSubs(); err != nil {
 			return err
 		}
@@ -229,6 +235,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	var stopped *stop[O] // what Concluding judges
 	slept := false
 	for {
+		if r.broke != nil {
+			return r.broke
+		}
 		switch r.phase {
 		case operantv1.Phase_PHASE_ASLEEP:
 			// A one-shot Operant without a lease waits for its next relet's
@@ -495,6 +504,9 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
 	for turns := 1; ; turns++ {
 		r.read()
+		if r.broke != nil {
+			return nil, r.broke
+		}
 		var input []string
 		for _, e := range r.inbox.entries {
 			input = append(input, render(e))
@@ -545,10 +557,34 @@ func (r *run[C, O]) done() (ok bool, why string) {
 	return true, ""
 }
 
-// escalate sends text to the delegator. sent is false when there is none, as
-// for every Operant yet.
-func (r *run[C, O]) escalate(_ workflow.Context, _ string, _ proto.Message) (sent bool, err error) {
-	return false, nil
+// escalate sends text to the delegator, with payload where it is not nil. sent
+// is false when there is none, or when it has ended. The escalation stays in
+// Status until the next ANSWER, INFLUENCE or MESSAGE, unless it is sent while
+// Concluding, which nothing waits on.
+func (r *run[C, O]) escalate(ctx workflow.Context, text string, payload proto.Message) (sent bool, err error) {
+	open := &operantv1.Entry{Kind: operantv1.Kind_KIND_ESCALATION, From: r.me.GetWorkflowId(), Text: text}
+	if r.phase == operantv1.Phase_PHASE_CONCLUDING {
+		open = nil
+	}
+	if !r.subsV1 || r.origin.GetDelegator() == "" {
+		r.escalation = cmp.Or(open, r.escalation)
+		return false, nil
+	}
+	in := &operantv1.MessageInput{From: r.me.GetWorkflowId(), Text: text, Kind: operantv1.Kind_KIND_ESCALATION}
+	if payload != nil {
+		if in.Payload, err = anypb.New(payload); err != nil {
+			return false, err
+		}
+	}
+	ended, err := signal(ctx, r.origin.GetDelegator(), in)
+	if err != nil {
+		return false, err
+	}
+	if ended {
+		workflow.GetLogger(ctx).Warn("the delegator has ended and took no escalation", "delegator", r.origin.GetDelegator())
+	}
+	r.escalation = cmp.Or(open, r.escalation)
+	return !ended, nil
 }
 
 func (r *run[C, O]) handle() *sandboxv1.Handle {
@@ -559,21 +595,48 @@ func (r *run[C, O]) handle() *sandboxv1.Handle {
 // on it, so one that lands beside an activity's result is never late.
 func (r *run[C, O]) read() {
 	var in *operantv1.MessageInput
-	for r.messages.ReceiveAsync(&in) {
-		r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_MESSAGE, From: in.GetFrom(), Text: in.GetText()})
+	for r.broke == nil && r.messages.ReceiveAsync(&in) {
+		entry, err := r.received(in)
+		r.inbox.add(entry)
+		r.broke = err
 	}
 	r.scope.drain()
+}
+
+// received is the entry a Message leaves. It keeps its kind only where the
+// sender fits: ANSWER and INFLUENCE from the Origin's delegator, ESCALATION
+// from a sub not closed, which then holds an escalation. Anything else is
+// read as MESSAGE, with from as sent, since from is a claim.
+func (r *run[C, O]) received(in *operantv1.MessageInput) (*operantv1.Entry, error) {
+	kind, err := operantv1.Kind_KIND_MESSAGE, error(nil)
+	switch from := in.GetFrom(); in.GetKind() {
+	case operantv1.Kind_KIND_ANSWER, operantv1.Kind_KIND_INFLUENCE:
+		if from != "" && from == r.origin.GetDelegator() {
+			kind = in.GetKind()
+		}
+	case operantv1.Kind_KIND_ESCALATION:
+		if sub := r.scope.subs[from]; sub != nil && !sub.GetClosed() {
+			kind, sub.Escalated = in.GetKind(), true
+			err = r.scope.save()
+		}
+	}
+	if kind != operantv1.Kind_KIND_ESCALATION {
+		r.escalation = nil
+	}
+	return &operantv1.Entry{Kind: kind, From: in.GetFrom(), Text: in.GetText(), Payload: in.GetPayload()}, err
 }
 
 // continueAsNew reads pending messages first, or they are dropped. A grant
 // in flight is dropped: the next run's renewal is due at once.
 func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) error {
-	r.read()
+	if r.read(); r.broke != nil {
+		return r.broke
+	}
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
 		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
-		ReadWrite:  r.readWrite,
+		ReadWrite:  r.readWrite, Escalation: r.escalation,
 	})
 	if err != nil {
 		return err
@@ -590,7 +653,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 }
 
 func (r *run[C, O]) status() (*operantv1.Status, error) {
-	return &operantv1.Status{Phase: r.phase, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}}, nil
+	return &operantv1.Status{Phase: r.phase, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation}, nil
 }
 
 // report signals the delegator, where the Origin names one. A signal it can

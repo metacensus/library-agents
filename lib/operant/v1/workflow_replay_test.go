@@ -39,6 +39,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, reviewedRecorded())
 			Register(replayer, lead())
 			Register(replayer, offering("replayed"))
+			Register(replayer, messaging())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -120,6 +121,16 @@ func offering(finishing string) testOperant {
 		}
 		return after(ctx, charter, result, sandbox)
 	}
+	return op
+}
+
+// messaging is offering("recorded")'s with the messaging toolset, so its
+// Agent can answer a sub that has not escalated, influence the sub it
+// started, and escalate with no delegator; it is named Messaging.
+func messaging() testOperant {
+	op := offering("recorded")
+	op.Name = "Messaging"
+	op.Agent.Tools = append(op.Agent.Tools, Messaging)
 	return op
 }
 
