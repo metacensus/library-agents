@@ -100,8 +100,8 @@ jobs:
         env:
           REQUIRE_KATA_FC: 1
 
-  # Each image builds for both platforms without pushing, then the amd64 build
-  # is loaded, held to what the README promises, and scanned.
+  # Each image builds for both platforms without pushing, then each platform is
+  # loaded and scanned, and the amd64 build held to what the README promises.
   images:
     name: Image ${{ matrix.image }}
     runs-on: ubuntu-latest
@@ -142,7 +142,7 @@ jobs:
           # A scope a day keeps an apk upgrade layer under a day old; QEMU's arm64 layers stay cached within it.
           cache-to: type=gha,scope=${{ matrix.image }}-${{ steps.day.outputs.day }},mode=max
           cache-from: type=gha,scope=${{ matrix.image }}-${{ steps.day.outputs.day }}
-      # Same builder, so this reuses the amd64 layers built above.
+      # Same builder, so these reuse the layers built above.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
@@ -150,6 +150,13 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ matrix.image }}:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/arm64
+          load: true
+          tags: ${{ matrix.image }}:ci-arm64
       - name: Check what the image promises
         env:
           IMAGE: ${{ matrix.image }}
@@ -157,4 +164,4 @@ jobs:
       - name: Fail on a HIGH or CRITICAL finding with a fix
         env:
           IMAGE: ${{ matrix.image }}
-        run: scripts/image-scan.sh "$IMAGE:ci"
+        run: scripts/image-scan.sh "$IMAGE:ci" "$IMAGE:ci-arm64"

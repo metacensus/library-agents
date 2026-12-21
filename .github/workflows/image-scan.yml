@@ -8,25 +8,8 @@ on:
 permissions: {}
 
 jobs:
-  image-scan:
-    name: Scan ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - worker-agents-sandboxes
-          - worker-agents-infra
-          - worker-agents-sidecar
-          - sandbox-base
-    permissions:
-      packages: read
-      id-token: write
-    uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
-    with:
-      image: docker.io/metacensus/${{ matrix.image }}:latest
-
-  content:
-    name: Content tag
+  refs:
+    name: Platforms
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -38,24 +21,32 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The ones the built-in sandbox types pull in the latest releases.
+      # Each image's latest, and the content tags the built-in sandbox types pull in
+      # the latest releases, each platform by digest, since the shared workflow
+      # scans only the runner's.
       - id: refs
         run: |
           set -o pipefail
           releases=$(scripts/latest-releases.sh)
-          refs=$(for release in $releases; do scripts/sandbox-image.sh "$release"; done | jq -Rcn '[inputs] | unique')
+          images=$(
+            printf 'docker.io/metacensus/%s:latest\n' worker-agents-sandboxes worker-agents-infra worker-agents-sidecar sandbox-base
+            for release in $releases; do scripts/sandbox-image.sh "$release"; done
+          )
+          refs=$(for image in $(sort -u <<<"$images"); do
+            scripts/image-platforms.sh "$image" | sed "s|^|${image##*/} |" || exit 1
+          done | jq -Rcn '[inputs | split(" ") | {name: "\(.[0]) \(.[1])", ref: .[2]}]')
           echo "refs=$refs" >> "$GITHUB_OUTPUT"
 
-  content-scan:
-    name: Scan ${{ matrix.image }}
-    needs: content
+  scan:
+    name: Scan ${{ matrix.name }}
+    needs: refs
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.content.outputs.refs) }}
+        include: ${{ fromJSON(needs.refs.outputs.refs) }}
     permissions:
       packages: read
       id-token: write
     uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
     with:
-      image: ${{ matrix.image }}
+      image: ${{ matrix.ref }}
