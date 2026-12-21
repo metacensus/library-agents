@@ -80,9 +80,24 @@ operant.Register(w, operant.Operant[*Task, *Report]{
 
 A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`. `LeftOut` holds only the lines of the conclusion that set the Result.
 
+An Agent starts another Operant through a tool `operant.Offer` makes. The Agent fills only the Charter fields the offer names; the pre-fill sets the rest from the delegator's Charter and the Agent's fill, and the workflow holds each field to its side, so here the Agent names an item and the pre-fill hands that item down:
+
+```go
+offered := operant.Offered(operant.Offer(worker, func(lead proto.Message, fill *Item) *Item {
+	return itemOf(lead.(*Batch), fill.GetId())
+}, "id")) // the tool start_worker, its input {"id": …}
+
+operant.Register(w, operant.Operant[*Batch, *Summary]{
+	Name:  "lead",
+	Agent: agent.Def{Provider: "anthropic", Model: model, Sandbox: "container", Tools: []agent.Toolset{agent.Command, offered}, Prompt: agent.Prompt{Fixed: lead}},
+})
+```
+
+The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its Results come back as signals.
+
 ## Reading and stopping Operants
 
-`operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
+`cmd/operant` starts an Operant with `operant start <Name> <charter.json>`, prints its Result with `operant result <ID>` and messages it with `operant send <ID> <text>`. `operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
 
 ## Reaching a sandbox
 

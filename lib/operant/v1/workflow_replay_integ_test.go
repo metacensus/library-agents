@@ -88,6 +88,8 @@ func TestOperant_Record(t *testing.T) {
 
 		// lead makes the definition lead(), beside standIn as Worker.
 		lead bool
+		// offering makes the definition offering("recorded"), beside standIn as Worker.
+		offering bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -228,6 +230,12 @@ func TestOperant_Record(t *testing.T) {
 			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
+			name:     "sub-offered",
+			offering: true,
+			turns:    []*agentv1.CallModelOutput{reply("", call("s1", "start_worker", `{"scope": "item"}`)), reply("", finish("done"))},
+			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -323,6 +331,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.lead {
 				op = lead()
 			}
+			if tt.offering {
+				op = offering("recorded")
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -343,7 +354,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
-			if tt.lead {
+			if tt.lead || tt.offering {
 				serveStandIn(operants)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -398,7 +409,7 @@ func TestOperant_Record(t *testing.T) {
 			// or a sub-Operant's workflow id is its operant's with a suffix,
 			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed || tt.lead {
+			if tt.reviewed || tt.lead || tt.offering {
 				id = replayID
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
@@ -479,9 +490,6 @@ func TestOperant_Record(t *testing.T) {
 		})
 	}
 }
-
-// replayID is the workflow id the replayer runs every history as.
-const replayID = "ReplayId"
 
 // TestDelegator_Record records fan's history where the replay directory
 // lacks it, as TestOperant_Record does an Operant's.

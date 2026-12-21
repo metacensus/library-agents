@@ -10,12 +10,16 @@ import (
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/histories"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
+
+// replayID is the workflow id the replayer runs every history as.
+const replayID = "ReplayId"
 
 // Histories come from TestOperant_Record.
 func TestOperant_Replay(t *testing.T) {
@@ -34,6 +38,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, staged())
 			Register(replayer, reviewedRecorded())
 			Register(replayer, lead())
+			Register(replayer, offering("replayed"))
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -81,13 +86,39 @@ func reviewedRecorded() testOperant {
 }
 
 // lead is recorded's, its first Prepare starting Worker-1 and reading its
-// Result; it is named Lead.
+// Result; it is named Lead. An Operant starts no sub from Prepare, which runs
+// once per sandbox; this history leases one, so its Prepare starts Worker-1
+// once, and holds Start's own commands apart from any tool's or gate's.
 func lead() testOperant {
 	op := recorded(false)
 	op.Name = "Lead"
 	op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error {
 		_, err := startAndRead(ctx)
 		return err
+	}
+	return op
+}
+
+// offering is recorded's, its Agent offered Worker, which the pre-fill
+// gives finishing for its finish conditions; it is named Offering. Its After
+// holds Subs to the Charter the recording's pre-fill made, "recorded",
+// whatever finishing this definition's gives.
+func offering(finishing string) testOperant {
+	op := recorded(false)
+	op.Name = "Offering"
+	worker := definition()
+	worker.Name = "Worker"
+	op.Agent.Tools = append(op.Agent.Tools, Offered(Offer(worker, Fixed(&agentv1.Task{FinishConditions: finishing}), "scope")))
+	after := op.After
+	op.After = func(ctx workflow.Context, charter *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {
+		held := &agentv1.Task{}
+		if err := ctx.Value(scopeKey{}).(*scope).subs[replayID+"/Worker-1"].GetCharter().UnmarshalTo(held); err != nil {
+			return err
+		}
+		if want := (&agentv1.Task{Scope: "item", FinishConditions: "recorded"}); !proto.Equal(held, want) {
+			return fmt.Errorf("Subs holds Worker-1 over %v, want %v", held, want)
+		}
+		return after(ctx, charter, result, sandbox)
 	}
 	return op
 }

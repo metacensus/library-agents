@@ -149,9 +149,23 @@ func (s Sub[O]) Close(ctx workflow.Context) error
 type SubError struct{ ID, Reason string }
 
 func GetStatus(ctx context.Context, c client.Client, workflowID string) (*operantv1.Status, error)
+
+// Offer is a Tool that starts op as a sub-Operant. The Agent supplies only the
+// Charter fields agentFills names (proto field names, top level); prefill
+// supplies the rest from the delegator's Charter and a copy of the Agent's
+// fill, and the workflow enforces it.
+func Offer[C, O proto.Message](op Operant[C, O], prefill func(delegatorCharter proto.Message, fill C) C, agentFills ...string) agent.Tool
+
+// Fixed is a pre-fill that ignores the delegator's Charter and the fill.
+func Fixed[C proto.Message](c C) func(proto.Message, C) C
+
+// Offered is the toolset "operants" holding the offered tools, InWorkflow.
+func Offered(tools ...agent.Tool) agent.Toolset
 ```
 
 `Start` refuses with a non-retryable ApplicationError of a type: `NotDelegator` outside a `Delegator` scope or an Operant's run; `SubNotRegistered` for a name this worker's `Register` did not record over `C` and `O`, the check recorded once; `SubKey` for a key outside `[A-Za-z0-9._-]{1,64}` or a name holding `/`; `SubAlreadyStarted` for an ID whose sub is not closed; `SubLimit` and `SubDepth` past the [bounds](#sub-operants). `Sub.Message` refuses any other Kind as `SubMessageKind`.
+
+`Offer` panics on a nil `prefill`, and on an `agentFills` name that is not a top-level field of `C` or is given twice. Its Tool is `start_<snake(Name)>`, its Description generated, which a client may set over, and its Schema `finish`'s schema of `C` cut to the `agentFills` fields, each required. Its Decode yields a `C` holding only those fields, and refuses an input naming any other. A call runs in the Operant's workflow, refused as `NotDelegator` in any other: inside one side effect, `prefill` over copies of the delegator's Charter and the fill, each `agentFills` field then set from the fill whatever `prefill` returned for it, the result recorded as its deterministic marshal, or `prefill`'s panic recorded and refused as `Prefill`; then `SubAlreadyStarted` for a filled Charter equal to that of a sub of the same name not closed, a failed one being closed, naming that sub's ID; then `Start`, keyed by the first ordinal no sub of that name holds. Its output is `{"id": "<sub ID>"}` followed by "Its Result arrives as input. End your turn to wait for it.", and its `Subs` entry is `offered`.
 
 `Register` panics on a definition its workflow cannot run: a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
@@ -201,6 +215,9 @@ type Toolset struct {
 	// outside the workflow. A Reviewer's Agent may offer only such toolsets.
 	// The library takes the declaration on its author's word.
 	ReadOnly bool
+	// InWorkflow: its Calls run in the Operant's workflow and need nothing of
+	// the sidecar, so no sandbox type has to serve it.
+	InWorkflow bool
 }
 
 var Command, Filesystem Toolset // named "command" and "filesystem"
@@ -451,7 +468,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
 - The first run reads the `one-shot-completes` version once, past its first lease, and from it records the definition's `OneShot`, which continue-as-new carries in `Resume`, so a later definition never reaches a run in flight or retained; a run past its first lease before it deployed is not one-shot. `Resume.one_shot` fails the run on a worker older than v0.2.6, which added it. Nor can such a worker replay a first run that recorded `OneShot`, whatever its value: the SDK leaves an unknown MutableSideEffect marker out of its count, so later commands' ids are off by one
 - Each run reads the `gate-feedback-bounded` version once, at its start: from it, a failed gate's feedback keeps the head and tail of its output across every page, elided as a command's result is; a run started before it deployed feeds back every page whole
-- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets, as recorded at that Request; a run started before it deployed names none, and is not checked. A worker older than v0.3.0 cannot replay the names' marker, as it is `OneShot`'s kind
+- Each run reads the `toolsets` version once, at its start: from it, each sandbox Request names the Def's toolsets but those `InWorkflow`, as recorded at that Request; a run started before it deployed names none, and is not checked. A worker older than v0.3.0 cannot replay the names' marker, as it is `OneShot`'s kind
 - A sandboxes worker older than v0.3.0 drops a Request that names toolsets, which stays in the orchestrator's history: a newer one decodes it on replay, and the orchestrator sticks on `TMPRL1100`
 - The TypeSpec recorded for any Request the orchestrator granted a type to holds that type's toolsets, as does the input of the Sandbox it started. A sandboxes worker older than v0.3.0 decodes neither, and fails both workflows on `unknown field "toolsets"`
 - An Operant built before a deny's `cause`, of v0.2.3, or its `sandbox_id`, of v0.2.4, decodes no deny carrying it, and fails denied with an empty reason. A worker older than v0.2.4 decodes no Resume holding `held`. One older than v0.3.0 decodes none holding `entries` or `phase`, which every Resume since carries
