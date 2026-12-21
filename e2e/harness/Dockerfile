@@ -4,7 +4,7 @@
 FROM alpine:3.25 AS tools
 RUN apk add --no-cache device-mapper-static e2fsprogs
 
-FROM rancher/k3s:v1.37.3-k3s1
+FROM rancher/k3s:v1.37.4-k3s1
 # What containerd's devmapper snapshotter runs.
 COPY --from=tools /lib/ /lib/
 COPY --from=tools /usr/lib/ /usr/lib/
