@@ -24,10 +24,15 @@ var Module = fx.Options(
 
 var dial = client.Dial
 
-// newClient redials for dialBound, every dialEvery: a pod's network can come up
-// seconds after its process starts. The bound stays well under a liveness
-// probe's kill time, since the health port opens only after the client exists.
-// Vars so a test can shorten them.
+const (
+	healthReadHeaderTimeout = 5 * time.Second
+	healthIdleTimeout       = time.Minute
+)
+
+// A pod's network can come up seconds after its process starts, so newClient
+// redials every dialEvery until dialBound passes. The bound stays well under a
+// liveness probe's kill time, since the health port opens only after the client
+// exists. Vars so a test can shorten them.
 var (
 	dialBound = time.Minute
 	dialEvery = 2 * time.Second
@@ -35,7 +40,7 @@ var (
 
 // newClient closes the client on stop, after every hook that uses it.
 func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
-	c, err := dialWithBackoff(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+	c, err := dialUntilBound(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +48,7 @@ func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
 	return c, nil
 }
 
-func dialWithBackoff(opts client.Options) (client.Client, error) {
+func dialUntilBound(opts client.Options) (client.Client, error) {
 	deadline := time.Now().Add(dialBound)
 	for {
 		c, err := dial(opts)

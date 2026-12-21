@@ -9,7 +9,7 @@ import (
 	"go.temporal.io/sdk/mocks"
 )
 
-func TestDialWithBackoff(t *testing.T) {
+func TestDialUntilBound(t *testing.T) {
 	errDial := errors.New("failed reaching server: context deadline exceeded")
 	tests := []struct {
 		name      string
@@ -38,9 +38,9 @@ func TestDialWithBackoff(t *testing.T) {
 				dialBound, dialEvery = time.Minute, 2*time.Second
 			})
 
-			got, err := dialWithBackoff(client.Options{})
+			got, err := dialUntilBound(client.Options{})
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("dialWithBackoff returns error %v, want %v", err, tt.wantErr)
+				t.Fatalf("dialUntilBound returns error %v, want %v", err, tt.wantErr)
 			}
 			if tt.wantErr != nil {
 				if got != nil || calls < 2 {
