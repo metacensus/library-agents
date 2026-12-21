@@ -50,7 +50,8 @@ func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
 // where its ID ends -done, an end where it ends -broke or its Charter's
-// scope is broke, and otherwise nothing. It follows every registration.
+// scope is broke, and otherwise nothing. A scope of asks has it escalate to
+// its root first. It follows every registration.
 func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 	// A sub that has ended takes the cancel as the server would.
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, "").Return(nil).Maybe()
@@ -66,6 +67,9 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
 			case strings.HasSuffix(id, "-broke"), charter.GetScope() == "broke":
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Failed: "lease denied"})
+			}
+			if charter.GetScope() == "asks" {
+				env.SignalWorkflow(MessageSignalName, escalation(id, "which item?"))
 			}
 			return nil, nil
 		})
@@ -262,6 +266,8 @@ type subsCase struct {
 	messageAt  time.Duration
 	cancelAt   time.Duration
 	beforeSubs bool
+	// delegatorGone is a delegator that has ended: a Message to it finds none.
+	delegatorGone bool
 	// tools, where set, is the definition's toolsets.
 	tools []agent.Toolset
 }
@@ -275,6 +281,8 @@ type subsRun struct {
 	// children are the subs started, and toolsets what each sandbox request named.
 	children []started
 	toolsets [][]string
+	// told is each Message the Operant sent, by the ID it went to.
+	told map[string][]*operantv1.MessageInput
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -326,6 +334,12 @@ func (c subsCase) run(t *testing.T) subsRun {
 		out.reports = append(out.reports, arg.(*operantv1.OperantResult))
 		return nil
 	}).Maybe()
+	signals.on(env, delegatorID, MessageSignalName, func(any) error {
+		if c.delegatorGone {
+			return &temporal.UnknownExternalWorkflowExecutionError{}
+		}
+		return nil
+	}).Maybe()
 	if c.messageAt > 0 {
 		env.RegisterDelayedCallback(func() {
 			env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"})
@@ -340,7 +354,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	env.ExecuteWorkflow("Test", args...)
 	signals.Wait()
-	out.err, out.log, out.children = env.GetWorkflowError(), signals.log, signals.children
+	out.err, out.log, out.children, out.told = env.GetWorkflowError(), signals.log, signals.children, signals.told
 	var can *workflow.ContinueAsNewError
 	if errors.As(out.err, &can) {
 		var raw converter.RawValue

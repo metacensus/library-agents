@@ -2,6 +2,7 @@ package operant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -80,6 +81,8 @@ type scope struct {
 	heard map[string]int
 	// save writes subs where they outlast the run: an Operant's Session.
 	save func() error
+	// escalate sends an Operant's own escalation, which its messaging tool reaches.
+	escalate func(ctx workflow.Context, text string) (sent bool, err error)
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -273,18 +276,31 @@ func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error {
 	if kind != operantv1.Kind_KIND_ANSWER && kind != operantv1.Kind_KIND_INFLUENCE {
 		return refuse(SubMessageKindType, fmt.Sprintf("a delegator sends %v or %v, not %v", operantv1.Kind_KIND_ANSWER, operantv1.Kind_KIND_INFLUENCE, kind))
 	}
-	in := &operantv1.MessageInput{From: s.scope.id, Text: text, Kind: kind}
-	if err := workflow.SignalExternalWorkflow(ctx, s.id, "", MessageSignalName, in).Get(ctx, nil); err != nil {
+	return s.scope.message(ctx, s.id, kind, text)
+}
+
+// message signals the sub id a kind of Message and records what it changes in
+// subs. A sub that has ended is marked closed, and the signal's error returned.
+func (s *scope) message(ctx workflow.Context, id string, kind Kind, text string) error {
+	in := &operantv1.MessageInput{From: s.id, Text: text, Kind: kind}
+	if err := workflow.SignalExternalWorkflow(ctx, id, "", MessageSignalName, in).Get(ctx, nil); err != nil {
+		var ended *temporal.UnknownExternalWorkflowExecutionError
+		if sub := s.subs[id]; sub != nil && errors.As(err, &ended) {
+			sub.Closed = true
+			if err := s.save(); err != nil {
+				return err
+			}
+		}
 		return err
 	}
-	if sub := s.scope.subs[s.id]; sub != nil {
+	if sub := s.subs[id]; sub != nil {
 		if kind == operantv1.Kind_KIND_ANSWER {
 			sub.Escalated = false
 		} else {
 			sub.Concluded = false
 		}
 	}
-	return s.scope.save()
+	return s.save()
 }
 
 // Close request-cancels the sub, which cancels its own subs and releases its lease.

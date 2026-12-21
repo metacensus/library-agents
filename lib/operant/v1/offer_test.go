@@ -196,6 +196,18 @@ func TestOffer_Call(t *testing.T) {
 			want:    []string{"error: the pre-fill failed: no item"},
 		},
 		{
+			name:    "error - a pre-fill that panics with an empty value starts nothing",
+			prefill: func(proto.Message, *agentv1.Task) *agentv1.Task { panic("") },
+			turns:   [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`)}},
+			want:    []string{"error: the pre-fill failed: "},
+		},
+		{
+			name:    "error - a Charter that does not marshal is not the pre-fill's panic",
+			prefill: func(proto.Message, *agentv1.Task) *agentv1.Task { return &agentv1.Task{FinishConditions: "\xff"} },
+			turns:   [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`)}},
+			want:    []string{"error: the filled Charter cannot be recorded: string field contains invalid UTF-8"},
+		},
+		{
 			name:     "success - a sub that failed is offered again on its Charter",
 			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "broke"}`)}, {start("s2", `{"scope": "broke"}`)}},
 			want:     []string{"Test-1/Worker-1", "Test-1/Worker-2"},

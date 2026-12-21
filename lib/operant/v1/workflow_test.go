@@ -125,6 +125,8 @@ type signalsSent struct {
 	toolsetsMarkers int
 	log             []string
 	children        []started
+	// told is each Message sent, by the ID it went to.
+	told map[string][]*operantv1.MessageInput
 }
 
 // started is a child workflow as its parent started it.
@@ -157,7 +159,16 @@ type signalsSentOutbound struct {
 }
 
 func (o *signalsSentOutbound) SignalExternalWorkflow(ctx workflow.Context, workflowID, runID, signalName string, arg any) workflow.Future {
-	o.sent.Add(1)
+	// A child's own env takes the signal, with no mock to wait on.
+	if !slices.ContainsFunc(o.sent.children, func(c started) bool { return c.options.WorkflowID == workflowID }) {
+		o.sent.Add(1)
+	}
+	if in, ok := arg.(*operantv1.MessageInput); ok && signalName == MessageSignalName {
+		if o.sent.told == nil {
+			o.sent.told = map[string][]*operantv1.MessageInput{}
+		}
+		o.sent.told[workflowID] = append(o.sent.told[workflowID], in)
+	}
 	o.sent.log = append(o.sent.log, signalName+" to "+workflowID)
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
 }
@@ -1828,11 +1839,4 @@ func slept(failure string) string {
 
 func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
-}
-
-func TestRun_Escalate(t *testing.T) {
-	r := &run[*agentv1.Task, *agentv1.Instructions]{}
-	if sent, err := r.escalate(nil, "blocked", nil); sent || err != nil {
-		t.Errorf("an Operant with no delegator escalates %v and %v", sent, err)
-	}
 }

@@ -64,7 +64,7 @@ func Offered(tools ...agent.Tool) agent.Toolset {
 	return agent.Toolset{Name: "operants", Tools: tools, InWorkflow: true}
 }
 
-// prefillType is the ApplicationError type of a call whose pre-fill panicked.
+// prefillType is the ApplicationError type of a call whose pre-fill failed.
 const prefillType = "Prefill"
 
 type offer[C, O proto.Message] struct {
@@ -131,10 +131,31 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 	return filled
 }
 
-// filling is a filled Charter as recorded: its deterministic marshal, or prefill's panic.
+// filling is a filled Charter as recorded: its deterministic marshal, or why
+// there is none. Panicked is set where the pre-fill panicked, Panic its value,
+// which may be empty; Unmarshalable is set where the filled Charter would not marshal.
 type filling struct {
-	Charter []byte
-	Panic   string
+	Charter       []byte
+	Panicked      bool
+	Panic         string
+	Unmarshalable string
+}
+
+// filled runs the pre-fill over the delegator's Charter, recording the Charter
+// it fills, or the pre-fill's panic.
+func (o offer[C, O]) filled(delegator proto.Message, fill C) (f filling) {
+	defer func() {
+		if p := recover(); p != nil {
+			f = filling{Panicked: true, Panic: fmt.Sprint(p)}
+		}
+	}()
+	filled := o.fill(delegator, fill)
+	// A marshal that fails is not the pre-fill's panic.
+	out, err := proto.MarshalOptions{Deterministic: true}.Marshal(filled)
+	if err != nil {
+		return filling{Unmarshalable: err.Error()}
+	}
+	return filling{Charter: out}
 }
 
 // call starts the sub, its filled Charter recorded once, so a new pre-fill
@@ -146,23 +167,15 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	}
 	s.drain()
 	var recorded filling
-	err := workflow.SideEffect(ctx, func(workflow.Context) (f any) {
-		defer func() {
-			if p := recover(); p != nil {
-				f = filling{Panic: fmt.Sprint(p)}
-			}
-		}()
-		out, err := proto.MarshalOptions{Deterministic: true}.Marshal(o.fill(s.charter, fill))
-		if err != nil {
-			panic(err) // a marshal of a message just built
-		}
-		return filling{Charter: out}
-	}).Get(&recorded)
+	err := workflow.SideEffect(ctx, func(workflow.Context) any { return o.filled(s.charter, fill) }).Get(&recorded)
 	if err != nil {
 		return nil, err
 	}
-	if recorded.Panic != "" {
+	switch {
+	case recorded.Panicked:
 		return nil, refuse(prefillType, "the pre-fill failed: "+recorded.Panic)
+	case recorded.Unmarshalable != "":
+		return nil, refuse(prefillType, "the filled Charter cannot be recorded: "+recorded.Unmarshalable)
 	}
 	charter := newMessage[C]()
 	if err := proto.Unmarshal(recorded.Charter, charter); err != nil {

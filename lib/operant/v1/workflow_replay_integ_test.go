@@ -90,6 +90,8 @@ func TestOperant_Record(t *testing.T) {
 		lead bool
 		// offering makes the definition offering("recorded"), beside standIn as Worker.
 		offering bool
+		// messaging makes the definition messaging(), beside standIn as Worker.
+		messaging bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -236,6 +238,18 @@ func TestOperant_Record(t *testing.T) {
 			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			name:      "sub-messaged",
+			messaging: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("s1", "start_worker", `{"scope": "item"}`)),
+				reply("", call("a1", "answer", `{"to": "`+replayID+`/Worker-1", "text": "item 2"}`)),
+				reply("", call("i1", "influence", `{"to": "`+replayID+`/Worker-1", "text": "faster"}`)),
+				reply("", call("e1", "escalate", `{"text": "blocked"}`)),
+				reply("", finish("done")),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -334,6 +348,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.offering {
 				op = offering("recorded")
 			}
+			if tt.messaging {
+				op = messaging()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -354,7 +371,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
-			if tt.lead || tt.offering {
+			if tt.lead || tt.offering || tt.messaging {
 				serveStandIn(operants)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -409,7 +426,7 @@ func TestOperant_Record(t *testing.T) {
 			// or a sub-Operant's workflow id is its operant's with a suffix,
 			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed || tt.lead || tt.offering {
+			if tt.reviewed || tt.lead || tt.offering || tt.messaging {
 				id = replayID
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
