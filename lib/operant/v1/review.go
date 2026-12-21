@@ -181,11 +181,14 @@ func (r *run[C, O]) decline(ctx workflow.Context, declined []*operantv1.Decline)
 }
 
 // disagree records a finding its reviewer held and the Agent declined twice:
-// it appends the "disputed:" line to the pending LeftOut. Sending it to a
-// delegator, without waiting, joins here (#58).
-func (r *run[C, O]) disagree(_ workflow.Context, d *operantv1.Standing) error {
-	r.leftOut = append(r.leftOut, "disputed: "+leftOut(d))
-	return nil
+// it appends the "disputed:" line to the pending LeftOut, and escalates the
+// line to the delegator, if any, without waiting for an answer: the Result is
+// set with the line in LeftOut either way.
+func (r *run[C, O]) disagree(ctx workflow.Context, d *operantv1.Standing) error {
+	line := "disputed: " + leftOut(d)
+	r.leftOut = append(r.leftOut, line)
+	_, err := r.escalate(ctx, line+"\nNot waiting: the Result is set with this line in LeftOut.", d)
+	return err
 }
 
 // leftOut is a finding that left its gate declined, as LeftOut reads it.

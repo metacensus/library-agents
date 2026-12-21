@@ -273,6 +273,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 				}
 				// Read first, so a Message the relet outlasts is told from the one that woke it.
 				r.read()
+				if r.broke != nil {
+					return r.broke
+				}
 				err := r.relet(ctx, cancel)
 				if r.lostDuring(ctx, cutShort) {
 					continue
@@ -526,6 +529,9 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		}
 		if call != nil {
 			ok, why := r.done()
+			if r.broke != nil {
+				return nil, r.broke
+			}
 			stop, err := decodeStop[O](call)
 			if err != nil {
 				return nil, err

@@ -509,6 +509,30 @@ func TestMessaging_EscalationFromASub(t *testing.T) {
 	}
 }
 
+// A held disagreement of a sub reaches an Operant delegator as an escalation
+// before the Result, and holds nothing of the delegator's.
+func TestMessaging_DisagreementFromASub(t *testing.T) {
+	const worker = "Test-1/Worker-1"
+	start := reply("", call("s1", "start_worker", `{"scope": "disputes"}`))
+	got := subsCase{tools: append(offerWorker(prefilledWorker), Messaging), replies: []*agentv1.CallModelOutput{start, quitReply("done")}}.run(t)
+	if got.resume == nil {
+		t.Fatalf("want continue-as-new, got %v", got.err)
+	}
+	if read, want := said(got.resume.GetAgent().GetContext()), "Escalation from "+worker+":\n"+disputedText; !strings.Contains(read, want) {
+		t.Errorf("the Agent read %q, want %q", read, want)
+	}
+	sub := subsHeld(t, got.resume)[worker]
+	if !sub.GetEscalated() || !sub.GetConcluded() || !slices.Equal(sub.GetResult().GetLeftOut(), []string{disputedText}) {
+		t.Errorf("Subs holds %v, want escalated, concluded, with the line in LeftOut", sub)
+	}
+	if !proto.Equal(got.status.GetResult(), &operantv1.Result{Quit: "done"}) {
+		t.Errorf("the delegator's Result is %v, want its quit: an unanswered escalation holds nothing", got.status.GetResult())
+	}
+	if got.status.GetEscalation() != nil {
+		t.Errorf("a sub's escalation is open in Status: %v", got.status.GetEscalation())
+	}
+}
+
 func TestRender(t *testing.T) {
 	result, _ := anypb.New(&operantv1.OperantResult{From: "Lead-1/Worker-1", Result: &operantv1.Result{Quit: "worked", Artifacts: []string{"/work/a.md"}}})
 	failed, _ := anypb.New(&operantv1.OperantResult{From: "Lead-1/Worker-1", Failed: "lease denied"})

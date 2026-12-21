@@ -179,8 +179,15 @@ func (o *signalsSentOutbound) RequestCancelExternalWorkflow(ctx workflow.Context
 }
 
 func (o *signalsSentOutbound) ExecuteChildWorkflow(ctx workflow.Context, childWorkflowType string, args ...any) workflow.ChildWorkflowFuture {
-	o.sent.children = append(o.sent.children, started{workflow.GetChildWorkflowOptions(ctx), args})
-	return o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
+	child := started{workflow.GetChildWorkflowOptions(ctx), args}
+	future := o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
+	// A child counts once its start resolves, before the parent's own Get returns.
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		if future.GetChildWorkflowExecution().Get(ctx, nil) == nil {
+			o.sent.children = append(o.sent.children, child)
+		}
+	})
+	return future
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {

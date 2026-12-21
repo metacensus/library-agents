@@ -51,7 +51,8 @@ func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
 // where its ID ends -done, an end where it ends -broke or its Charter's
 // scope is broke, and otherwise nothing. A scope of asks has it escalate to
-// its root first. It follows every registration.
+// its root first, and one of disputes escalate a disagreement and then signal
+// its Result. It follows every registration.
 func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 	// A sub that has ended takes the cancel as the server would.
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, "").Return(nil).Maybe()
@@ -71,9 +72,16 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 			if charter.GetScope() == "asks" {
 				env.SignalWorkflow(MessageSignalName, escalation(id, "which item?"))
 			}
+			if charter.GetScope() == "disputes" {
+				// A held disagreement: its escalation, then the Result with the line in LeftOut.
+				env.SignalWorkflow(MessageSignalName, escalation(id, disputedText))
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked", LeftOut: []string{disputedText}}})
+			}
 			return nil, nil
 		})
 }
+
+const disputedText = "disputed: reader: /work/notes.md: say beta (declined: one line; still one line)"
 
 // runFan runs fan as a plain workflow, ID Fan-1, beside the fake Worker.
 func runFan[T any](t *testing.T, fan func(workflow.Context) (T, error)) (T, *signalsSent, error) {
@@ -111,6 +119,23 @@ func TestStart_ChildOptions(t *testing.T) {
 	}
 	if len(child.args) != 3 || child.args[1].(*operantv1.Resume) != nil || !proto.Equal(child.args[2].(*operantv1.Origin), &operantv1.Origin{Delegator: fanID, Depth: 1}) {
 		t.Errorf("child input %v, want a Charter, a nil Resume and Origin{%s, 1}", child.args, fanID)
+	}
+}
+
+func TestSub_ResultAfterADisagreement(t *testing.T) {
+	got, _, err := runFan(t, func(ctx workflow.Context) ([]string, error) {
+		sub, err := startWorker(Delegator(ctx), "disputes")
+		if err != nil {
+			return nil, err
+		}
+		res, err := sub.Result(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return res.LeftOut, nil
+	})
+	if err != nil || !slices.Equal(got, []string{disputedText}) {
+		t.Errorf("Result returned LeftOut %q, %v, want the disputed line: the escalation is dropped", got, err)
 	}
 }
 
