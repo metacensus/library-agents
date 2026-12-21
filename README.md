@@ -80,6 +80,21 @@ operant.Register(w, operant.Operant[*Task, *Report]{
 
 A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`. `LeftOut` holds only the lines of the conclusion that set the Result.
 
+An Agent starts another Operant through a tool `operant.Offer` makes. The Agent fills only the Charter fields the offer names; the pre-fill sets the rest from the delegator's Charter and the Agent's fill, and the workflow holds each field to its side, so here the Agent names an item and the pre-fill hands that item down:
+
+```go
+offered := operant.Offered(operant.Offer(worker, func(lead proto.Message, fill *Item) *Item {
+	return itemOf(lead.(*Batch), fill.GetId())
+}, "id")) // the tool start_worker, its input {"id": …}
+
+operant.Register(w, operant.Operant[*Batch, *Summary]{
+	Name:  "lead",
+	Agent: agent.Def{Provider: "anthropic", Model: model, Sandbox: "container", Tools: []agent.Toolset{agent.Command, offered}, Prompt: agent.Prompt{Fixed: lead}},
+})
+```
+
+The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its Results come back as signals.
+
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.

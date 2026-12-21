@@ -174,6 +174,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &r.charter); err != nil {
 		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("charter: %v", err), "BadCharter", nil)
 	}
+	r.scope.charter = r.charter
 	r.reletSleeps = workflow.GetVersion(ctx, reletChange, workflow.DefaultVersion, 1) == 1
 	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 	r.bounds = workflow.GetVersion(ctx, boundChange, workflow.DefaultVersion, 1) == 1

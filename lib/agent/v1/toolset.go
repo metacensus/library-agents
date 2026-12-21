@@ -21,6 +21,9 @@ type Toolset struct {
 	// outside the workflow. A Reviewer's Agent may offer only such toolsets.
 	// The library takes the declaration on its author's word.
 	ReadOnly bool
+	// InWorkflow: its Calls run in the Operant's workflow and need nothing of
+	// the sidecar, so no sandbox type has to serve it.
+	InWorkflow bool
 }
 
 //go:embed toolsets
