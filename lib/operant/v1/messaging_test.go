@@ -300,8 +300,9 @@ func TestRun_Received(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			subs := map[string]*operantv1.Sub{worker: {Name: "Worker"}, "Lead-1/Worker-2": {Name: "Worker", Closed: true}}
 			r := &run[*agentv1.Task, *agentv1.Instructions]{origin: tt.origin, scope: newScope("Test-1", 0, subs), escalation: tt.open}
-			if got := r.received(tt.in); !proto.Equal(got, tt.want) {
-				t.Errorf("entry %v, want %v", got, tt.want)
+			got, err := r.received(tt.in)
+			if err != nil || !proto.Equal(got, tt.want) {
+				t.Errorf("entry %v, %v, want %v", got, err, tt.want)
 			}
 			if r.scope.subs[worker].GetEscalated() != tt.escalated {
 				t.Errorf("Subs[%s].escalated %v, want %v", worker, !tt.escalated, tt.escalated)
@@ -417,7 +418,7 @@ func TestMessaging_Escalate(t *testing.T) {
 		{
 			name:     "success - a delegator is sent it",
 			c:        subsCase{origin: origin},
-			wantOut:  "Sent to your delegator. Its answer arrives as input.",
+			wantOut:  "Sent to your delegator. An Operant delegator answers as input; a plain workflow drops it, and then only a person can answer.",
 			wantSent: told,
 			wantOpen: opened,
 		},

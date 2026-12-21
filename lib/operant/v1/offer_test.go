@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -292,5 +293,29 @@ func TestOffer_RefusedOutsideAnOperant(t *testing.T) {
 	var app *temporal.ApplicationError
 	if !errors.As(err, &app) || app.Type() != NotDelegatorType {
 		t.Errorf("want %s, got %v", NotDelegatorType, err)
+	}
+}
+
+func TestFilling_Refusal(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "success - a Charter", input: `{"Charter":"CgRpdGVt","Panic":""}`},
+		{name: "error - a panic, as recorded since Panicked", input: `{"Charter":null,"Panicked":true,"Panic":""}`, want: "the pre-fill failed: "},
+		{name: "error - a panic, as recorded before Panicked", input: `{"Charter":null,"Panic":"no item"}`, want: "the pre-fill failed: no item"},
+		{name: "error - a Charter that does not marshal", input: `{"Unmarshalable":"invalid UTF-8"}`, want: "the filled Charter cannot be recorded: invalid UTF-8"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var f filling
+			if err := json.Unmarshal([]byte(tt.input), &f); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.refusal(); got != tt.want {
+				t.Errorf("refusal %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

@@ -132,13 +132,24 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 }
 
 // filling is a filled Charter as recorded: its deterministic marshal, or why
-// there is none. Panicked is set where the pre-fill panicked, Panic its value,
-// which may be empty; Unmarshalable is set where the filled Charter would not marshal.
+// there is none. Panicked is separate because a panic value may be empty; a
+// history recorded before it holds Panic alone.
 type filling struct {
 	Charter       []byte
 	Panicked      bool
 	Panic         string
 	Unmarshalable string
+}
+
+// refusal is why the call refuses, or "" where it holds a Charter.
+func (f filling) refusal() string {
+	switch {
+	case f.Panicked || f.Panic != "":
+		return "the pre-fill failed: " + f.Panic
+	case f.Unmarshalable != "":
+		return "the filled Charter cannot be recorded: " + f.Unmarshalable
+	}
+	return ""
 }
 
 // filled runs the pre-fill over the delegator's Charter, recording the Charter
@@ -171,11 +182,8 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case recorded.Panicked:
-		return nil, refuse(prefillType, "the pre-fill failed: "+recorded.Panic)
-	case recorded.Unmarshalable != "":
-		return nil, refuse(prefillType, "the filled Charter cannot be recorded: "+recorded.Unmarshalable)
+	if why := recorded.refusal(); why != "" {
+		return nil, refuse(prefillType, why)
 	}
 	charter := newMessage[C]()
 	if err := proto.Unmarshal(recorded.Charter, charter); err != nil {

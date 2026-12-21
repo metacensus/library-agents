@@ -48,6 +48,7 @@ const (
 	SubLimitType          = "SubLimit"
 	SubDepthType          = "SubDepth"
 	SubMessageKindType    = "SubMessageKind"
+	SubEndedType          = "SubEnded"
 )
 
 type Kind = operantv1.Kind
@@ -276,31 +277,41 @@ func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error {
 	if kind != operantv1.Kind_KIND_ANSWER && kind != operantv1.Kind_KIND_INFLUENCE {
 		return refuse(SubMessageKindType, fmt.Sprintf("a delegator sends %v or %v, not %v", operantv1.Kind_KIND_ANSWER, operantv1.Kind_KIND_INFLUENCE, kind))
 	}
-	return s.scope.message(ctx, s.id, kind, text)
+	ended, err := s.scope.message(ctx, s.id, kind, text)
+	if ended {
+		return refuse(SubEndedType, s.id+" has ended")
+	}
+	return err
 }
 
 // message signals the sub id a kind of Message and records what it changes in
-// subs. A sub that has ended is marked closed, and the signal's error returned.
-func (s *scope) message(ctx workflow.Context, id string, kind Kind, text string) error {
+// subs. A sub that has ended is marked closed, and ended is true.
+func (s *scope) message(ctx workflow.Context, id string, kind Kind, text string) (ended bool, err error) {
 	in := &operantv1.MessageInput{From: s.id, Text: text, Kind: kind}
-	if err := workflow.SignalExternalWorkflow(ctx, id, "", MessageSignalName, in).Get(ctx, nil); err != nil {
-		var ended *temporal.UnknownExternalWorkflowExecutionError
-		if sub := s.subs[id]; sub != nil && errors.As(err, &ended) {
-			sub.Closed = true
-			if err := s.save(); err != nil {
-				return err
-			}
-		}
-		return err
+	if ended, err = signal(ctx, id, in); err != nil {
+		return false, err
 	}
-	if sub := s.subs[id]; sub != nil {
-		if kind == operantv1.Kind_KIND_ANSWER {
-			sub.Escalated = false
-		} else {
-			sub.Concluded = false
-		}
+	sub := s.subs[id]
+	switch {
+	case sub == nil:
+	case ended:
+		sub.Closed = true
+	case kind == operantv1.Kind_KIND_ANSWER:
+		sub.Escalated = false
+	default:
+		sub.Concluded = false
 	}
-	return s.save()
+	return ended, s.save()
+}
+
+// signal sends in as a Message to id. ended is true where no such workflow is running.
+func signal(ctx workflow.Context, id string, in *operantv1.MessageInput) (ended bool, err error) {
+	err = workflow.SignalExternalWorkflow(ctx, id, "", MessageSignalName, in).Get(ctx, nil)
+	var gone *temporal.UnknownExternalWorkflowExecutionError
+	if errors.As(err, &gone) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Close request-cancels the sub, which cancels its own subs and releases its lease.

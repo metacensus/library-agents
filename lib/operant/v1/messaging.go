@@ -1,13 +1,11 @@
 package operant
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -15,30 +13,29 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
-// Messaging is the toolset "messaging": escalate(text) to the delegator, and
-// answer(to, text) and influence(to, text) to a sub-Operant this Operant
-// started. Its Calls run in the Operant's workflow, and refuse outside one.
+// Messaging is the toolset "messaging": escalate, answer and influence.
 var Messaging = agent.Toolset{Name: messagingName, InWorkflow: true, Tools: []agent.Tool{escalateTool, answerTool, influenceTool}}
 
-// Escalate is the toolset "messaging" holding escalate alone, for an Operant
-// that starts no sub-Operant. Both are named alike, so a Def offering both is
-// refused as a toolset listed twice.
+// Escalate is the toolset "messaging" holding escalate alone.
 var Escalate = agent.Toolset{Name: messagingName, InWorkflow: true, Tools: []agent.Tool{escalateTool}}
 
 const messagingName = "messaging"
 
+// toSchema is answer's and influence's: a sub's ID and text.
+const toSchema = `{"additionalProperties":false,"properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["to","text"],"type":"object"}`
+
 var (
 	escalateTool = agent.New("escalate",
-		"Sends text to your delegator; its answer arrives as input. With no delegator nothing is sent: a person must answer.",
+		"Sends text to your delegator. An Operant delegator answers as input; with a plain workflow or none, only a person can.",
 		`{"additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}`,
 		escalate)
 	answerTool = agent.New("answer",
 		"Answers the escalation of a sub-Operant you started. `to` is its ID, as the escalation names it.",
-		`{"additionalProperties":false,"properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["to","text"],"type":"object"}`,
+		toSchema,
 		answer)
 	influenceTool = agent.New("influence",
 		"Sends text to a sub-Operant you started, and owes you a new Result. `to` is its ID.",
-		`{"additionalProperties":false,"properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["to","text"],"type":"object"}`,
+		toSchema,
 		influence)
 )
 
@@ -63,7 +60,7 @@ func escalate(ctx workflow.Context, _ *agent.Session, args *operantv1.EscalateAr
 	if !sent {
 		return &agentv1.ToolOutput{Output: "You have no delegator, so nothing was sent: a person must answer. Their answer arrives as input."}, nil
 	}
-	return &agentv1.ToolOutput{Output: "Sent to your delegator. Its answer arrives as input."}, nil
+	return &agentv1.ToolOutput{Output: "Sent to your delegator. An Operant delegator answers as input; a plain workflow drops it, and then only a person can answer."}, nil
 }
 
 func answer(ctx workflow.Context, _ *agent.Session, args *operantv1.AnswerArgs) (*agentv1.ToolOutput, error) {
@@ -74,9 +71,6 @@ func influence(ctx workflow.Context, _ *agent.Session, args *operantv1.Influence
 	return tell(ctx, args.GetTo(), operantv1.Kind_KIND_INFLUENCE, args.GetText())
 }
 
-// tell sends a sub-Operant this Operant started its ANSWER or INFLUENCE. An
-// address that is not an open sub, an answer to no escalation, and a sub that
-// has ended are the call's error output, and send nothing.
 func tell(ctx workflow.Context, to string, kind Kind, text string) (*agentv1.ToolOutput, error) {
 	s, err := messenger(ctx)
 	if err != nil {
@@ -90,12 +84,12 @@ func tell(ctx workflow.Context, to string, kind Kind, text string) (*agentv1.Too
 	case kind == operantv1.Kind_KIND_ANSWER && !sub.GetEscalated():
 		return &agentv1.ToolOutput{Error: true, Output: to + " has no open escalation to answer. influence sends it text unasked."}, nil
 	}
-	if err := s.message(ctx, to, kind, text); err != nil {
-		var ended *temporal.UnknownExternalWorkflowExecutionError
-		if errors.As(err, &ended) {
-			return &agentv1.ToolOutput{Error: true, Output: to + " has ended, and took nothing."}, nil
-		}
+	ended, err := s.message(ctx, to, kind, text)
+	if err != nil {
 		return nil, err
+	}
+	if ended {
+		return &agentv1.ToolOutput{Error: true, Output: to + " has ended, and took nothing."}, nil
 	}
 	return &agentv1.ToolOutput{Output: "Sent to " + to + "."}, nil
 }
