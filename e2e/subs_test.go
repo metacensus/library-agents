@@ -200,8 +200,8 @@ func TestSubsCancel(t *testing.T) {
 	})
 	sandboxes := map[string]string{lead: run.SandboxID(), first: leased(t, s.Temporal(), first), second: leased(t, s.Temporal(), second)}
 	for id, sandbox := range sandboxes {
-		if held := leasesServed(t, s, sandbox); len(held) != 1 || !strings.HasSuffix(held[0], " "+id) {
-			t.Errorf("before the cancel, %s's sandbox holds leases %q, want its own alone", id, held)
+		if got := holder(t, s, sandbox); got != id {
+			t.Errorf("before the cancel, %s's sandbox is leased to %q, want it", id, got)
 		}
 	}
 
@@ -241,17 +241,18 @@ func closed(t *testing.T, c client.Client, id string) {
 	}
 }
 
-// leasesServed is leases once the sandbox's workflow answers the query, which it
-// does only after it has set up its handlers.
-func leasesServed(t *testing.T, s *harness.Scenario, sandboxID string) []string {
+// holder is the workflow that holds the sandbox's lease.
+func holder(t *testing.T, s *harness.Scenario, sandboxID string) string {
 	t.Helper()
-	for deadline := time.Now().Add(harness.WaitLimit); time.Now().Before(deadline); time.Sleep(time.Second) {
-		if _, err := s.Temporal().QueryWorkflow(t.Context(), "sandbox/"+sandboxID, "", sandboxv1.GetLeasesQueryName); err == nil {
-			return leases(t, s, sandboxID)
-		}
+	value, err := s.Temporal().QueryWorkflow(t.Context(), "sandbox/"+sandboxID, "", sandboxv1.GetLeaseQueryName)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("sandbox %s never answered GetLeases", sandboxID)
-	return nil
+	var out sandboxv1.GetLeaseOutput
+	if err := value.Get(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out.GetLease().GetOwner().GetWorkflowId()
 }
 
 // leased is the sandbox the workflow's first lease grant names.
