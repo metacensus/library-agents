@@ -302,7 +302,7 @@ A turn reads every entry, a blank line between two.
 | Answer | the delegator's answer to an escalation | `Answer from your delegator:`, then its text |
 | Influence | the delegator's message to a sub-Operant it started | `From your delegator:`, then its text |
 
-A `Message` keeps its kind only where the sender fits: Answer and Influence when `from` is the Origin's delegator, Escalation when `from` is a key of `Subs` not closed. Anything else is read as Message with `from` as sent. `from` is a claim, since workers share one namespace: the enforced side is the sender's.
+A `Message` keeps its kind only where the sender fits: Answer and Influence when `from` is the Origin's delegator, Escalation when `from` is a key of `Subs` not closed. Anything else is read as Message with `from` as sent. `from` is a claim, since workers share one namespace: the enforced side is the sender's. An offered sub-Operant's Result is a SubResult entry added after every `Message` pending, so a sub's escalation is read before the Result it sent after it.
 
 ## Sub-Operants
 
@@ -327,7 +327,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | Offered tool | `start_<snake(Name)>` | `start_worker` |
 | Toolsets | `messaging` (from `Messaging` or `Escalate`) and `operants`, each `InWorkflow` | |
 | Session key | `operant.SubsKey` | `operant/subs` |
-| Change ID | `subs-v1` | |
+| Change ID | `subs-v1`, to version 2 | |
 
 - The Origin, `operant.v1.Origin`, is the workflow's third argument: nil at a root, which `cmd/operant` starts, and the delegator's ID and depth plus one in a sub-Operant
 - A sub-Operant is a child workflow with parent-close policy abandon, on its delegator's task queue; its Results come up as `OperantResult` signals, so they reach the delegator's current run through its continue-as-new
@@ -491,5 +491,5 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - A run requests a `ReadWriteSandbox` exactly when its definition holds a `Review` at the request, and records which kind it holds in `Resume.read_write`. With a reviewer, a conclusion releases its write lease and requests a read lease, and requests a write lease again before feedback wakes the Agent; the sandbox's deletion deadline only moves later, so the gap deletes nothing. A read lease is cooperative: nothing stops a holder's write
 - A run never continues as new while Concluding: one that has concluded 20 times continues as new in Working, between two. `Resume.concluding` carries the attempt, the conclusions, the standing and settled findings, the pending `LeftOut` and each reviewer's next finding number
 - A reviewer is a child workflow, ID `<operant id>/review/<name>/<conclusion>`, on the Operant's task queue, parent-close policy request-cancel. It renews its read lease as an Operant does and releases it on every end
-- Each run reads the `subs-v1` version once, first: from it, the run is a delegator, signals its delegator each Result and an end without one, and closes its sub-Operants on its end; a run started before it deployed holds no scope, so `Start` refuses it `NotDelegator`, and signals nothing
+- Each run reads the `subs-v1` version once, first: from it, the run is a delegator, signals its delegator each Result and an end without one, and closes its sub-Operants on its end; a run started before it deployed holds no scope, so `Start` refuses it `NotDelegator`, and signals nothing. From its version 2, an offered sub-Operant's Result reaches the inbox and the run waits on what its subs owe; a run at version 1 concludes over an owed Result until it continues as new, and reads a sub's Result only through `Subs`
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

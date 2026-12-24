@@ -150,6 +150,15 @@ func TestOperant_UnreadableMessage(t *testing.T) {
 		return nil
 	}
 	hear := escalation(bad, "which?")
+	// nap poisons Subs, then sleeps past the Message, so the stop beside it finds the Message pending.
+	nap := agent.New("nap", "Sleeps two hours.", `{"additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}`,
+		func(ctx workflow.Context, _ *agent.Session, _ *operantv1.EscalateArgs) (*agentv1.ToolOutput, error) {
+			if err := poison(ctx); err != nil {
+				return nil, err
+			}
+			return &agentv1.ToolOutput{Output: "slept"}, workflow.Sleep(ctx, 2*time.Hour)
+		})
+	napping := []agent.Toolset{agent.Command, {Name: "nap", InWorkflow: true, Tools: []agent.Tool{nap}}}
 	tests := []struct {
 		name string
 		c    subsCase
@@ -161,6 +170,14 @@ func TestOperant_UnreadableMessage(t *testing.T) {
 			name:        "error - read waking from sleep, no relet starts",
 			c:           subsCase{replies: []*agentv1.CallModelOutput{reply("", finish("done"))}, message: hear, messageAt: time.Hour},
 			wantResults: 2, wantLeases: 1,
+		},
+		{
+			name: "error - read at the stop check, the stop not acted on",
+			c: subsCase{
+				replies: []*agentv1.CallModelOutput{reply("", call("n1", "nap", `{"text": "a while"}`), quitReply("blocked").GetReply().GetToolCalls()[0])},
+				tools:   napping, message: hear, messageAt: time.Hour,
+			},
+			wantResults: 1, wantLeases: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -338,12 +355,16 @@ type subsCase struct {
 	messageAt  time.Duration
 	cancelAt   time.Duration
 	beforeSubs bool
+	// beforeWaits is a run at subs-v1's first version, before an Operant waits on its subs.
+	beforeWaits bool
 	// delegatorGone is a delegator that has ended: a Message to it finds none.
 	delegatorGone bool
 	// tools, where set, is the definition's toolsets.
 	tools []agent.Toolset
-	// message, where set, is what messageAt sends in place of Alice's.
-	message *operantv1.MessageInput
+	// message, where set, is what messageAt sends in place of Alice's, and
+	// subResult an OperantResult it sends in place of a Message.
+	message   *operantv1.MessageInput
+	subResult *operantv1.OperantResult
 	// unreadable is a run whose Subs cannot be marshalled, which Status cannot answer.
 	unreadable bool
 }
@@ -383,7 +404,10 @@ func (c subsCase) run(t *testing.T) subsRun {
 	Register(env, op)
 	fakeWorker(env)
 	if c.beforeSubs {
-		env.OnGetVersion(subsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+		env.OnGetVersion(subsChange, workflow.DefaultVersion, waitsVersion).Return(workflow.DefaultVersion)
+	}
+	if c.beforeWaits {
+		env.OnGetVersion(subsChange, workflow.DefaultVersion, waitsVersion).Return(workflow.Version(1))
 	}
 	for _, r := range c.replies {
 		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Return(r, nil).Once()
@@ -422,6 +446,10 @@ func (c subsCase) run(t *testing.T) subsRun {
 			wake = c.message
 		}
 		env.RegisterDelayedCallback(func() {
+			if c.subResult != nil {
+				env.SignalWorkflow(ResultSignalName, c.subResult)
+				return
+			}
 			env.SignalWorkflow(MessageSignalName, wake)
 		}, c.messageAt)
 	}
@@ -672,4 +700,210 @@ func TestOperant_Subs(t *testing.T) {
 			t.Errorf("signalled %v", got.reports)
 		}
 	})
+}
+
+func TestScope_Owed(t *testing.T) {
+	worked := &operantv1.Result{Quit: "worked"}
+	tests := []struct {
+		name string
+		sub  *operantv1.Sub
+		want bool
+	}{
+		{name: "success - an offered sub with no Result owes one", sub: &operantv1.Sub{Offered: true}, want: true},
+		{name: "success - a Result ends it", sub: &operantv1.Sub{Offered: true, Result: worked, Concluded: true}},
+		{name: "success - a failed signal ends it", sub: &operantv1.Sub{Offered: true, Failed: "lease denied", Closed: true}},
+		{name: "success - a close ends it", sub: &operantv1.Sub{Offered: true, Closed: true}},
+		{name: "success - an Influence after its Result owes another", sub: &operantv1.Sub{Offered: true, Result: worked}, want: true},
+		{name: "success - an escalation holds nothing", sub: &operantv1.Sub{Offered: true, Result: worked, Concluded: true, Escalated: true}},
+		{name: "success - an escalation ends nothing", sub: &operantv1.Sub{Offered: true, Escalated: true}, want: true},
+		{name: "success - a sub workflow code started owes nothing here", sub: &operantv1.Sub{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newScope("Test-1", 0, map[string]*operantv1.Sub{"Test-1/Worker-1": tt.sub})
+			if got := len(s.owed()) == 1; got != tt.want {
+				t.Errorf("owed %v, want %v", s.owed(), tt.want)
+			}
+		})
+	}
+}
+
+// An Operant waits on what its subs owe, and on its own open escalation, by
+// making no model call until an entry arrives; a day of it continues as new.
+func TestOperant_Waits(t *testing.T) {
+	const worker = "Test-1/Worker-1"
+	startIdle := reply("", call("s1", "start_worker", `{"scope": "idle"}`))
+	waitingOn := "waiting on 1 sub-Operants: " + worker
+	worked := &operantv1.OperantResult{From: worker, Result: &operantv1.Result{Quit: "worked"}}
+	tests := []struct {
+		name string
+		c    subsCase
+		// said are what the Agent read, in order, and unsaid what it did not.
+		said, unsaid []string
+		waiting      bool
+		result       *operantv1.Result
+		escalation   *operantv1.Entry
+	}{
+		{
+			name:    "success - a finish while a Result is owed is answered at once, then waits a day and continues as new waiting",
+			c:       subsCase{replies: []*agentv1.CallModelOutput{startIdle, reply("", finish("early"))}},
+			said:    []string{waitingOn},
+			waiting: true,
+		},
+		{
+			name:    "success - a turn with no tool call waits on an owed Result",
+			c:       subsCase{replies: []*agentv1.CallModelOutput{startIdle, reply("thinking")}},
+			unsaid:  []string{reminder},
+			waiting: true,
+		},
+		{
+			name:       "success - a turn with no tool call waits on its own open escalation",
+			c:          subsCase{replies: []*agentv1.CallModelOutput{reply("", call("e1", "escalate", `{"text": "blocked"}`)), reply("thinking")}},
+			unsaid:     []string{reminder},
+			waiting:    true,
+			escalation: &operantv1.Entry{Kind: operantv1.Kind_KIND_ESCALATION, From: workflowID, Text: "blocked"},
+		},
+		{
+			name:   "success - a turn with no tool call is reminded when nothing is outstanding",
+			c:      subsCase{replies: []*agentv1.CallModelOutput{reply("thinking"), quitReply("done")}},
+			said:   []string{reminder},
+			result: &operantv1.Result{Quit: "done"},
+		},
+		{
+			name: "success - a Result ends the wait, and the finish after it concludes",
+			c: subsCase{
+				replies:   []*agentv1.CallModelOutput{startIdle, reply("", finish("early")), reply("", finish("done"))},
+				messageAt: time.Hour, subResult: worked,
+			},
+			said:   []string{waitingOn, "Result from " + worker + ":\n" + `{"quit":"worked"}`},
+			result: finished("done"),
+		},
+		{
+			name: "success - a failed signal ends the wait",
+			c: subsCase{
+				replies:   []*agentv1.CallModelOutput{startIdle, reply("thinking"), reply("", finish("done"))},
+				messageAt: time.Hour, subResult: &operantv1.OperantResult{From: worker, Failed: "lease denied"},
+			},
+			said:   []string{worker + " ended without a Result:\nlease denied"},
+			result: finished("done"),
+		},
+		{
+			name: "success - a close ends it: an influence finds the sub ended",
+			c: subsCase{replies: []*agentv1.CallModelOutput{
+				startIdle, reply("", call("i1", "influence", `{"to": "`+worker+`", "text": "faster"}`)), reply("", finish("done")),
+			}},
+			said:   []string{worker + " has ended, and took nothing."},
+			result: finished("done"),
+		},
+		{
+			name: "success - a quit is not deferred, and a Result after it wakes the Operant",
+			c: subsCase{
+				replies:   []*agentv1.CallModelOutput{startIdle, quitReply("blocked"), quitReply("again")},
+				messageAt: time.Hour, subResult: worked,
+			},
+			said:   []string{"Result from " + worker},
+			result: &operantv1.Result{Quit: "again"},
+		},
+		{
+			name:   "success - a run at subs-v1's first version concludes over an owed Result, as its histories recorded",
+			c:      subsCase{beforeWaits: true, replies: []*agentv1.CallModelOutput{startIdle, reply("", finish("done"))}},
+			unsaid: []string{waitingOn},
+			result: finished("done"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := tt.c
+			c.tools = append(offerWorker(prefilledWorker), Messaging)
+			c.check = func(workflow.Context) error { return nil }
+			got := c.run(t)
+			if got.resume == nil {
+				t.Fatalf("want continue-as-new, got %v", got.err)
+			}
+			read := said(got.resume.GetAgent().GetContext())
+			at := 0
+			for _, want := range tt.said {
+				i := strings.Index(read[at:], want)
+				if i < 0 {
+					t.Fatalf("the Agent read %q, want %q after what came before it", read, want)
+				}
+				at += i + len(want)
+			}
+			for _, unwanted := range tt.unsaid {
+				if strings.Contains(read, unwanted) {
+					t.Errorf("the Agent read %q, holding %q", read, unwanted)
+				}
+			}
+			if !proto.Equal(got.status.GetResult(), tt.result) {
+				t.Errorf("Result %v, want %v", got.status.GetResult(), tt.result)
+			}
+			r := got.resume
+			if got.status.GetWaiting() != tt.waiting || r.GetWaiting() != tt.waiting {
+				t.Errorf("Status waiting %v, Resume waiting %v, want %v", got.status.GetWaiting(), r.GetWaiting(), tt.waiting)
+			}
+			if !proto.Equal(r.GetEscalation(), tt.escalation) || !proto.Equal(got.status.GetEscalation(), tt.escalation) {
+				t.Errorf("Resume holds escalation %v and Status %v, want %v", r.GetEscalation(), got.status.GetEscalation(), tt.escalation)
+			}
+			if n := len(got.status.GetSubs().GetSubs()); n > 0 && len(subsHeld(t, r)) != n {
+				t.Errorf("the Session carries %v, want the %d Subs Status holds", subsHeld(t, r), n)
+			}
+			if !tt.waiting {
+				return
+			}
+			// It continues as new Working, its lease kept, with nothing unread.
+			if r.GetPhase() != operantv1.Phase_PHASE_WORKING || r.GetLease().GetSandboxId() != "sb-1" || len(r.GetEntries()) != 0 {
+				t.Errorf("Resume phase %v, lease %v, entries %v, want Working on sb-1 with none unread", r.GetPhase(), r.GetLease(), r.GetEntries())
+			}
+			if slices.ContainsFunc(got.log, func(l string) bool { return strings.HasPrefix(l, sandboxv1.LeaseReleaseSignalName) }) {
+				t.Errorf("released its lease while waiting: %q", got.log)
+			}
+		})
+	}
+}
+
+// A sub's Result is read after its escalation, though a tool's drain takes
+// the Result before the run reads its Messages, and a failed one closes the sub.
+func TestRun_HearsAResultAfterItsEscalation(t *testing.T) {
+	const worker = "Test-1/Worker-1"
+	tests := []struct {
+		name   string
+		result *operantv1.OperantResult
+	}{
+		{name: "success - a Result", result: &operantv1.OperantResult{From: worker, Result: &operantv1.Result{Quit: "worked"}}},
+		{name: "success - a failed end", result: &operantv1.OperantResult{From: worker, Failed: "lease denied"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) ([]Kind, error) {
+				r := definition().newRun(ctx, nil)
+				r.subsV1 = true
+				r.waitOnSubs()
+				r.scope.save = func() error { return nil }
+				r.scope.subs[worker] = &operantv1.Sub{Name: "Worker", Offered: true}
+				if err := workflow.Await(ctx, func() bool { return r.messages.Len() > 0 && r.scope.results.Len() > 0 }); err != nil {
+					return nil, err
+				}
+				r.scope.drain()
+				var kinds []Kind
+				for _, e := range r.inbox.entries {
+					kinds = append(kinds, e.GetKind())
+				}
+				return kinds, nil
+			}, workflow.RegisterOptions{Name: "Hears"})
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(MessageSignalName, escalation(worker, "which item?"))
+				env.SignalWorkflow(ResultSignalName, tt.result)
+			}, time.Minute)
+			env.ExecuteWorkflow("Hears")
+			var got []Kind
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatal(err)
+			}
+			if want := []Kind{operantv1.Kind_KIND_ESCALATION, operantv1.Kind_KIND_SUB_RESULT}; !slices.Equal(got, want) {
+				t.Errorf("the inbox holds %v, want %v", got, want)
+			}
+		})
+	}
 }

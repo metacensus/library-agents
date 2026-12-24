@@ -24,7 +24,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		set unread
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
-	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub; Sub.Result reads the rest.
+	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub, once the run waits on its subs,
+	# after every Message pending, so a sub's escalation is read before its Result; Sub.Result reads the rest.
 	signal OperantResult(result: OperantResult):
 		sub = subs[result.from]
 		if (sub != null):
@@ -32,7 +33,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
 			sub.closed = sub.closed or result.failed != ""
-			if (sub.offered):
+			if (waits and sub.offered):
 				inbox = inbox + Entry{SubResult, result.from, "", result}
 				set unread
 
@@ -65,9 +66,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start.
 	namesToolsets = workflow.getVersion("toolsets") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. Every command it adds is also
-	# conditioned on state an earlier run cannot hold: no origin, no subs.
-	subsV1 = workflow.getVersion("subs-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 2, read once per run, at its start. Every command version 1 adds is
+	# also conditioned on state an earlier run cannot hold: no origin, no subs. Version 2 adds the waiting on offered subs.
+	subsVersion = workflow.getVersion("subs-v1")
+	subsV1 = subsVersion >= 1
+	waits = subsVersion >= 2
 
 	if (resume == null):
 		# Rendered before any sandbox, so a Charter its template rejects costs none.
@@ -278,7 +281,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							context = context + reply
 
 							if (reply.toolCalls == []):
-								if (subsV1 and (owed(subs) != [] or escalation != null)):
+								if (waits and (owed(subs) != [] or escalation != null)):
 									# A turn with no tool call waits while a Result or the Operant's own escalation is outstanding.
 									waiting = true
 									continue
@@ -371,7 +374,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									context = context + ToolOutput{stopCall.id, "input arrived: read it, then stop again", error: true}
 									stop = null
 								else:
-									if (subsV1 and stopCall.name == "finish" and owed(subs) != []):
+									if (waits and stopCall.name == "finish" and owed(subs) != []):
 										# Answered at once; the workflow then waits on owed Results alone.
 										context = context + ToolOutput{stopCall.id, "waiting on {len(owed(subs))} sub-Operants: {owed(subs)}", error: true}
 										stop = null

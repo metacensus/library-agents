@@ -552,6 +552,68 @@ func TestOperant_Review(t *testing.T) {
 	}
 }
 
+// TestRun_EscalateDisputes sends each disagreement LeftOut holds, in its order, each line once.
+func TestRun_EscalateDisputes(t *testing.T) {
+	standing := func(where string) *operantv1.Standing {
+		return &operantv1.Standing{Finding: &operantv1.Finding{Id: "reader-1", Where: where, Text: "say beta"}, Reviewer: "reader", Held: 1, Reasons: []string{"one line"}}
+	}
+	notes, readme := standing("/work/notes.md"), standing("/work/README.md")
+	told := func(d ...*operantv1.Standing) []*operantv1.MessageInput {
+		var out []*operantv1.MessageInput
+		for _, s := range d {
+			payload, _ := anypb.New(s)
+			out = append(out, &operantv1.MessageInput{From: workflowID, Text: disputed(s) + "\nNot waiting: the Result is set with this line in LeftOut.", Kind: operantv1.Kind_KIND_ESCALATION, Payload: payload})
+		}
+		return out
+	}
+	tests := []struct {
+		name    string
+		settled []*operantv1.Standing
+		leftOut []string
+		told    []*operantv1.MessageInput
+	}{
+		{
+			name:    "success - each in LeftOut's order",
+			settled: []*operantv1.Standing{notes, readme},
+			leftOut: []string{disputed(readme), disputed(notes)},
+			told:    told(readme, notes),
+		},
+		{
+			name:    "success - two identical settled findings are sent once",
+			settled: []*operantv1.Standing{notes, proto.CloneOf(notes)},
+			leftOut: []string{disputed(notes), disputed(notes)},
+			told:    told(notes),
+		},
+		{
+			name:    "success - a line no disagreement left is not sent",
+			settled: []*operantv1.Standing{notes},
+			leftOut: []string{"judge: known gap"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			signals := &signalsSent{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+				r := definition().newRun(ctx, &operantv1.Origin{Delegator: delegatorID, Depth: 1})
+				r.subsV1, r.phase, r.settled, r.leftOut = true, operantv1.Phase_PHASE_CONCLUDING, tt.settled, tt.leftOut
+				return r.escalateDisputes(ctx)
+			}, workflow.RegisterOptions{Name: "Disputes"})
+			signals.on(env, delegatorID, MessageSignalName, func(any) error { return nil }).Maybe()
+			env.ExecuteWorkflow("Disputes")
+			signals.Wait()
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(signals.told[delegatorID], tt.told, sameMessage) {
+				t.Errorf("sent %v, want %v", signals.told[delegatorID], tt.told)
+			}
+		})
+	}
+}
+
 func TestReviewer_Workflow(t *testing.T) {
 	thinking := make([]*agentv1.CallModelOutput, reviewTurns)
 	for i := range thinking {

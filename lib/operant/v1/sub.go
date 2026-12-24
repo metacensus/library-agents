@@ -30,8 +30,10 @@ const (
 	sessionPrefix = "operant/"
 	// SubsKey is the Session key an Operant holds its operantv1.Subs under.
 	SubsKey = sessionPrefix + "subs"
-	// subsChange gates every command sub-Operants add (spec Conventions).
-	subsChange = "subs-v1"
+	// subsChange gates every command sub-Operants add (spec Conventions),
+	// and from waitsVersion an Operant's waiting on its subs too.
+	subsChange   = "subs-v1"
+	waitsVersion = 2
 
 	// The fan-out bounds (spec Sub-Operants).
 	maxLiveSubs = 16
@@ -84,6 +86,12 @@ type scope struct {
 	save func() error
 	// escalate sends an Operant's own escalation, which its messaging tool reaches.
 	escalate func(ctx workflow.Context, text string) (sent bool, err error)
+	// read and inbox are an Operant's, once it waits on its subs: read takes
+	// its pending Messages before a Result changes the sub that sent them, so
+	// a sub's escalation is read first, and inbox takes an offered sub's
+	// OperantResult as an entry.
+	read  func()
+	inbox func(*operantv1.Entry)
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -134,6 +142,9 @@ func (s *scope) drain() {
 
 // take records a sub's Result, or its end; one from a sub not held is dropped.
 func (s *scope) take(in *operantv1.OperantResult) {
+	if s.read != nil {
+		s.read()
+	}
 	sub := s.subs[in.GetFrom()]
 	if sub == nil {
 		return
@@ -147,6 +158,25 @@ func (s *scope) take(in *operantv1.OperantResult) {
 	if err := s.save(); err != nil {
 		panic(err) // a marshal of a message just decoded
 	}
+	if s.inbox != nil && sub.GetOffered() {
+		payload := &anypb.Any{}
+		if err := anypb.MarshalFrom(payload, in, proto.MarshalOptions{Deterministic: true}); err != nil {
+			panic(err) // as above
+		}
+		s.inbox(&operantv1.Entry{Kind: operantv1.Kind_KIND_SUB_RESULT, From: in.GetFrom(), Payload: payload})
+	}
+}
+
+// owed is each offered sub, by ID, that owes a Result: none has arrived since
+// its Charter or its last Influence, and it is not closed, as one that failed is.
+func (s *scope) owed() []string {
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+		if sub := s.subs[id]; sub.GetOffered() && !sub.GetConcluded() && !sub.GetClosed() {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (s *scope) live() int {

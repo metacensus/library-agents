@@ -109,6 +109,8 @@ type run[C, O proto.Message] struct {
 	// subsV1 gates every command sub-Operants add, origin is the third
 	// argument, nil at a root, and scope the sub-Operants this run holds.
 	subsV1 bool
+	// waits gates the waiting on offered sub-Operants.
+	waits  bool
 	origin *operantv1.Origin
 	scope  *scope
 	// owes holds from a start or a wake until a Result is set: an end while
@@ -116,6 +118,8 @@ type run[C, O proto.Message] struct {
 	owes bool
 	// escalation is the Operant's own, open until the next ANSWER, INFLUENCE or MESSAGE it receives.
 	escalation *operantv1.Entry
+	// waiting is Working without model calls, until an entry arrives.
+	waiting bool
 	// broke is why a Message could not be read, which ends the run at its next step.
 	broke error
 }
@@ -154,9 +158,13 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		return nil, err
 	}
 	// Read first, so every command it gates follows its marker.
-	r.subsV1 = workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, 1) == 1
+	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, waitsVersion)
+	r.subsV1 = subs >= 1
 	if r.subsV1 {
 		ctx = workflow.WithValue(ctx, scopeKey{}, r.scope)
+	}
+	if subs >= waitsVersion {
+		r.waitOnSubs()
 	}
 
 	err := r.run(ctx, charter, resume)
@@ -204,7 +212,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
-		r.escalation = resume.GetEscalation()
+		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if err := r.loadSubs(); err != nil {
 			return err
 		}
@@ -253,7 +261,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			if retry {
 				wait = reletBackoff * time.Duration(r.relets)
 			}
-			woke, err := sleep(ctx, wait, func() bool { return r.inbox.unread() || r.messages.Len() > 0 })
+			woke, err := sleep(ctx, wait, r.wakes)
 			if err != nil {
 				return err
 			}
@@ -394,7 +402,7 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 	if lost == nil || ctx.Err() != nil {
 		return false
 	}
-	r.lostWork, r.phase = nil, operantv1.Phase_PHASE_ASLEEP
+	r.lostWork, r.phase, r.waiting = nil, operantv1.Phase_PHASE_ASLEEP, false
 	r.agent.Interrupt("not run: the sandbox closed")
 	if note != "" {
 		r.leave(note + reason(lost))
@@ -506,6 +514,16 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 // turn bound.
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
 	for turns := 1; ; turns++ {
+		if r.waiting && !r.wakes() {
+			woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), r.wakes)
+			if err != nil {
+				return nil, err
+			}
+			if !woke {
+				return nil, r.continueAsNew(ctx, raw)
+			}
+		}
+		r.waiting = false
 		r.read()
 		if r.broke != nil {
 			return nil, r.broke
@@ -525,16 +543,21 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		// A turn taken on a sandbox ends a run of failed relets.
 		r.relets = 0
 		if len(reply.GetToolCalls()) == 0 {
-			r.inbox.add(feedbackEntry(reminder))
+			r.waiting = r.waits && (len(r.scope.owed()) > 0 || r.escalation != nil)
+			if !r.waiting {
+				r.inbox.add(feedbackEntry(reminder))
+			}
 		}
 		if call != nil {
+			// An unreadable Message leaves its entry unread, which refuses the stop; the next read ends the run.
 			ok, why := r.done()
-			if r.broke != nil {
-				return nil, r.broke
-			}
 			stop, err := decodeStop[O](call)
 			if err != nil {
 				return nil, err
+			}
+			if owed := r.scope.owed(); ok && r.waits && stop.quit == "" && len(owed) > 0 {
+				ok, why = false, fmt.Sprintf("waiting on %d sub-Operants: %s", len(owed), strings.Join(owed, ", "))
+				r.waiting = true
 			}
 			// A decline names a standing finding and gives a reason.
 			if err := r.declines(stop.declined); ok && err != nil {
@@ -597,16 +620,41 @@ func (r *run[C, O]) handle() *sandboxv1.Handle {
 	return &sandboxv1.Handle{SandboxId: r.lease.GetSandboxId(), TaskQueue: r.lease.GetTaskQueue()}
 }
 
-// read moves each pending Message into the inbox where the workflow decides
-// on it, so one that lands beside an activity's result is never late.
+// read moves each pending Message, then each OperantResult, into the inbox
+// where the workflow decides on it, so one that lands beside an activity's
+// result is never late.
 func (r *run[C, O]) read() {
+	r.readMessages()
+	r.scope.drain()
+}
+
+func (r *run[C, O]) readMessages() {
 	var in *operantv1.MessageInput
 	for r.broke == nil && r.messages.ReceiveAsync(&in) {
 		entry, err := r.received(in)
 		r.inbox.add(entry)
 		r.broke = err
 	}
-	r.scope.drain()
+}
+
+// waitOnSubs makes the run wait on its offered subs, whose Results reach its
+// inbox after every Message pending.
+func (r *run[C, O]) waitOnSubs() {
+	r.waits = true
+	r.scope.read = r.readMessages
+	r.scope.inbox = func(e *operantv1.Entry) { r.inbox.add(e) }
+}
+
+// wakes holds once an entry is unread or a Message is pending, an offered
+// sub's Result read in where the run waits on its subs.
+func (r *run[C, O]) wakes() bool {
+	if r.messages.Len() > 0 {
+		return true
+	}
+	if r.waits {
+		r.scope.drain()
+	}
+	return r.inbox.unread()
 }
 
 // received is the entry a Message leaves. It keeps its kind only where the
@@ -642,7 +690,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
 		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
-		ReadWrite:  r.readWrite, Escalation: r.escalation,
+		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting,
 	})
 	if err != nil {
 		return err
@@ -659,7 +707,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 }
 
 func (r *run[C, O]) status() (*operantv1.Status, error) {
-	return &operantv1.Status{Phase: r.phase, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation}, nil
+	return &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation}, nil
 }
 
 // report signals the delegator, where the Origin names one. A signal it can
