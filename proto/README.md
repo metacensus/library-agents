@@ -342,6 +342,15 @@ go_name: ToolOutputs</pre></td>
 json_name: description
 go_name: Description</pre></td>
 </tr><tr>
+<td>guarded</td>
+<td>bool</td>
+<td><pre>
+guarded is recorded at run start when a rule of the definition names the
+tool: each of its calls then records a Verdict.<br>
+
+json_name: guarded
+go_name: Guarded</pre></td>
+</tr><tr>
 <td>input_schema</td>
 <td>string</td>
 <td><pre>

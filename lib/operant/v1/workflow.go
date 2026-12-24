@@ -18,6 +18,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/operant/v1/internal/loop"
 )
 
@@ -210,7 +211,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.attempt, r.conclusions = c.GetAttempt(), c.GetConclusions()
 		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
-		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle())
+		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle(), r.guardScope)
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if err := r.loadSubs(); err != nil {
@@ -459,7 +460,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	}
 	state := r.agent.State()
 	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) })
-	r.agent = loop.NewAgent(r.op.Agent, state, r.handle())
+	r.agent = loop.NewAgent(r.op.Agent, state, r.handle(), r.guardScope)
 	note := "This is a new sandbox: the last was released, and what you left in it is gone."
 	if r.op.Prepare != nil {
 		note += " Its preparation has run again."
@@ -505,7 +506,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	r.agent = loop.NewAgent(def, state, r.handle())
+	r.agent = loop.NewAgent(def, state, r.handle(), r.guardScope)
 	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
 	return nil
 }
@@ -614,6 +615,11 @@ func (r *run[C, O]) escalate(ctx workflow.Context, text string, payload proto.Me
 	}
 	r.escalation = cmp.Or(open, r.escalation)
 	return !ended, nil
+}
+
+// guardScope is what a guard reads of a call: the run's recorded state.
+func (r *run[C, O]) guardScope(s *agent.Session) agent.Scope {
+	return agent.NewScope(r.op.Name, r.me.GetWorkflowId(), r.charter, r.lease, s)
 }
 
 func (r *run[C, O]) handle() *sandboxv1.Handle {

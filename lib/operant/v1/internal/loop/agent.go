@@ -9,6 +9,7 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -24,10 +25,12 @@ type Agent struct {
 	def     agent.Def
 	tools   map[string]agent.Tool
 	session *agent.Session
+	scope   func(*agent.Session) agent.Scope
 }
 
-// NewAgent takes state as its own; sandbox is the lease's.
-func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle) *Agent {
+// NewAgent takes state as its own; sandbox is the lease's. scope is what a
+// guard reads of a call; nil, the Agent takes no guard step.
+func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope func(*agent.Session) agent.Scope) *Agent {
 	if state.Context == nil {
 		state.Context = &pb.Context{}
 	}
@@ -40,7 +43,7 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle) *Agent 
 			tools[tool.Name] = tool
 		}
 	}
-	return &Agent{state: state, def: def, tools: tools, session: agent.NewSession(sandbox, state.Session)}
+	return &Agent{state: state, def: def, tools: tools, session: agent.NewSession(sandbox, state.Session), scope: scope}
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -71,7 +74,7 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 			a.Answer(refusal(call, err.Error()))
 		case isStop:
 			stopped = call
-		case !slices.ContainsFunc(a.state.GetTools().GetTools(), func(t *pb.Tool) bool { return t.GetName() == call.GetName() }):
+		case a.recorded(call.GetName()) == nil:
 			a.Answer(refusal(call, fmt.Sprintf("unknown tool %q", call.GetName())))
 		default:
 			out, err := a.answer(ctx, call)
@@ -121,9 +124,19 @@ func refusal(call *pb.ToolCall, output string) *pb.ToolOutput {
 	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: output, Error: true}
 }
 
+// recorded is the tool of name the run recorded, or nil.
+func (a *Agent) recorded(name string) *pb.Tool {
+	tools := a.state.GetTools().GetTools()
+	if i := slices.IndexFunc(tools, func(t *pb.Tool) bool { return t.GetName() == name }); i >= 0 {
+		return tools[i]
+	}
+	return nil
+}
+
 // answer runs one recorded call: a skill from the definition, anything else
-// through the running definition's Tool. A non-retryable failure is the
-// call's error output.
+// through the running definition's Tool, once its guard allows it where the
+// run recorded the tool guarded. A non-retryable failure is the call's error
+// output.
 func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput, error) {
 	if call.GetName() == "skill" {
 		return a.skill(ctx, call)
@@ -136,6 +149,15 @@ func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput,
 	if err != nil {
 		return refusal(call, err.Error()), nil
 	}
+	if a.scope != nil && a.recorded(call.GetName()).GetGuarded() {
+		verdict, err := a.guard(ctx, call, args)
+		if err != nil {
+			return nil, err
+		}
+		if !verdict.GetAllowed() {
+			return refusal(call, fmt.Sprintf("%s refused: %s", call.GetName(), verdict.GetReason())), nil
+		}
+	}
 	out, err := tool.Call(ctx, a.session, args)
 	var refused *temporal.ApplicationError
 	if errors.As(err, &refused) && refused.NonRetryable() {
@@ -145,6 +167,30 @@ func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput,
 		return nil, err
 	}
 	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError()}, nil
+}
+
+// guard records the policy's Verdict on one decoded call, and keeps it in the
+// State, so a rule edited later never changes it. A tool recorded guarded
+// that no rule of the running definition names is refused.
+func (a *Agent) guard(ctx workflow.Context, call *pb.ToolCall, args proto.Message) (*pb.Verdict, error) {
+	var verdict *pb.Verdict
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		v := &pb.Verdict{CallId: call.GetId(), Tool: call.GetName(), Allowed: true}
+		if !slices.ContainsFunc(a.def.Policy, func(r agent.Rule) bool { return r.Tool() == call.GetName() }) {
+			v.Allowed, v.Reason = false, "its guard is no longer served"
+			return v
+		}
+		var refused *temporal.ApplicationError
+		if err := agent.Check(a.def.Policy, a.scope(a.session), call.GetName(), args); errors.As(err, &refused) {
+			v.Allowed, v.Reason = false, refused.Message()
+		}
+		return v
+	}).Get(&verdict)
+	if err != nil {
+		return nil, err
+	}
+	a.state.Verdicts = append(a.state.Verdicts, verdict)
+	return verdict, nil
 }
 
 // skill records its answer, so a new build's skills never reach a run in flight.

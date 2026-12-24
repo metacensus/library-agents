@@ -100,6 +100,8 @@ func TestOperant_Record(t *testing.T) {
 		waiting bool
 		// delegated starts the run as a sub-Operant of a workflow that holds its Messages, as messaging() too.
 		delegated bool
+		// guarded makes the definition guarded("rm -rf /").
+		guarded bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -300,6 +302,14 @@ func TestOperant_Record(t *testing.T) {
 			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			name:    "guarded-allow-then-refuse",
+			guarded: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls"}`)), reply("", call("c2", "run", `{"command": "rm -rf /"}`)), quit("guarded"),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetQuit() == "guarded" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -403,6 +413,9 @@ func TestOperant_Record(t *testing.T) {
 			}
 			if tt.waiting {
 				op = waiting()
+			}
+			if tt.guarded {
+				op = guarded("rm -rf /")
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time

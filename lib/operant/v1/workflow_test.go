@@ -117,8 +117,8 @@ func said(c *agentv1.Context) string {
 }
 
 // signalsSent waits out the mocks of the signals a workflow sends, which the
-// test env runs on goroutines it never joins, counts the toolsets markers it
-// records, and logs each signal and cancel it sends, and each child it starts.
+// test env runs on goroutines it never joins, counts the toolsets markers and
+// SideEffects it records, and logs each signal and cancel it sends, and each child it starts.
 type signalsSent struct {
 	interceptor.WorkerInterceptorBase
 	sync.WaitGroup
@@ -127,6 +127,9 @@ type signalsSent struct {
 	children        []started
 	// told is each Message sent, by the ID it went to.
 	told map[string][]*operantv1.MessageInput
+
+	// sideEffects counts the SideEffects the workflow records.
+	sideEffects int
 }
 
 // started is a child workflow as its parent started it.
@@ -222,6 +225,11 @@ func (e *recordedExecution) Get(ctx workflow.Context, valuePtr any) error {
 		e.start.recorded()
 	}
 	return err
+}
+
+func (o *signalsSentOutbound) SideEffect(ctx workflow.Context, f func(workflow.Context) any) converter.EncodedValue {
+	o.sent.sideEffects++
+	return o.Next.SideEffect(ctx, f)
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
@@ -353,6 +361,9 @@ func TestOperant_Workflow(t *testing.T) {
 		wantLeaseRequests int
 		// wantRelets counts the sandboxes leased after a release.
 		wantRelets int
+		// wantSideEffects, when set, counts the SideEffects recorded: a new
+		// run's brief and offering, and one per guarded call that decoded.
+		wantSideEffects int
 		// wantToolsets, when set, is what each request names, its names
 		// recorded where they differ from the last request's.
 		wantToolsets [][]string
@@ -592,8 +603,78 @@ func TestOperant_Workflow(t *testing.T) {
 				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "rm -rf /"}, Cwd: "/work/lib"})).
 					Return(nil, temporal.NewNonRetryableApplicationError("not here", "CODE_PERMISSION_DENIED", nil)).Once()
 			},
-			wantSaid:   map[int][]string{1: {"not here"}},
-			wantResult: &operantv1.Result{Quit: "refused"},
+			wantSaid:        map[int][]string{1: {"not here"}},
+			wantResult:      &operantv1.Result{Quit: "refused"},
+			wantSideEffects: 2,
+		},
+		{
+			name: "success - a guard sees each call that decodes, a refusal answers in place of its Call, and every verdict is kept through continue-as-new",
+			edit: func(op *testOperant) {
+				op.Agent.Policy = []agent.Rule{agent.Guard("run", func(s agent.Scope, args *sandboxv1.RunArgs) error {
+					steps = append(steps, fmt.Sprintf("guard %q on %s for %s %s over %q", args.GetCommand(), s.Lease.GetSandboxId(), s.Operant, s.WorkflowID, s.Charter.(*agentv1.Task).GetScope()))
+					if args.GetCommand() == "rm -rf /" {
+						return agent.Refuse("not %s", args.GetCommand())
+					}
+					return nil
+				})}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": 5}`), call("c2", "run", `{"command": "rm -rf /"}`), call("c3", "run", `{"command": "ls"}`)),
+				reply("", call("q", "quit", `{"reason": "guarded"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "ls"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Output: "README.md"}, nil).Once()
+			},
+			wantSteps:       []string{`guard "rm -rf /" on sb-1 for Test Test-1 over "fix #7"`, `guard "ls" on sb-1 for Test Test-1 over "fix #7"`, "release sb-1"},
+			wantSideEffects: 4,
+			wantResult:      &operantv1.Result{Quit: "guarded"},
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				outs := toolOutputs(r)
+				if len(outs) < 3 || !outs[0].GetError() || !strings.HasPrefix(outs[0].GetOutput(), "run: ") ||
+					!proto.Equal(outs[1], &agentv1.ToolOutput{ToolCallId: "c2", Output: "run refused: not rm -rf /", Error: true}) ||
+					!proto.Equal(outs[2], &agentv1.ToolOutput{ToolCallId: "c3", Output: "README.md"}) {
+					t.Errorf("tool outputs %v", outs)
+				}
+				wantVerdicts(t, r, &agentv1.Verdict{CallId: "c2", Tool: "run", Reason: "not rm -rf /"}, &agentv1.Verdict{CallId: "c3", Tool: "run", Allowed: true})
+			},
+		},
+		{
+			name: "success - a tool recorded guarded whose rule the running definition dropped is refused",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Tools = guardedRun().Offered()
+				r.Agent.Verdicts = []*agentv1.Verdict{{CallId: "c0", Tool: "run", Allowed: true}}
+				return r
+			}(),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls"}`)),
+				reply("", call("q", "quit", `{"reason": "refused"}`)),
+			},
+			wantSaid:          map[int][]string{1: {"run refused: its guard is no longer served"}},
+			wantSideEffects:   1,
+			wantResult:        &operantv1.Result{Quit: "refused"},
+			wantLeaseRequests: 1,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				wantVerdicts(t, r, &agentv1.Verdict{CallId: "c0", Tool: "run", Allowed: true}, &agentv1.Verdict{CallId: "c1", Tool: "run", Reason: "its guard is no longer served"})
+			},
+		},
+		{
+			name:   "success - a tool recorded unguarded runs unchecked though the running definition has a rule for it",
+			edit:   func(op *testOperant) { op.Agent.Policy = guardedRun().Policy },
+			resume: resumed(agent.Command),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls"}`)),
+				reply("", call("q", "quit", `{"reason": "ran"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "ls"}, Cwd: "/workspace/src"})).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "README.md", Cwd: "/workspace/src"}, nil).Once()
+			},
+			wantSaid:          map[int][]string{1: {"README.md"}},
+			wantResult:        &operantv1.Result{Quit: "ran"},
+			wantLeaseRequests: 1,
+			wantResume:        func(t *testing.T, r *operantv1.Resume) { wantVerdicts(t, r) },
 		},
 		{
 			name:   "success - a run resumed on its lease reads the Session the last run left",
@@ -1721,6 +1802,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantToolsets != nil && !slices.EqualFunc(toolsets, tt.wantToolsets, slices.Equal) {
 				t.Errorf("requests named toolsets %q, want %q", toolsets, tt.wantToolsets)
 			}
+			if tt.wantSideEffects != 0 && signals.sideEffects != tt.wantSideEffects {
+				t.Errorf("recorded %d SideEffects, want %d", signals.sideEffects, tt.wantSideEffects)
+			}
 			if want := len(slices.CompactFunc(slices.Clone(tt.wantToolsets), slices.Equal)); tt.wantToolsets != nil && !tt.beforeToolsets && signals.toolsetsMarkers != want {
 				t.Errorf("recorded toolsets %d times, want %d", signals.toolsetsMarkers, want)
 			}
@@ -1840,6 +1924,21 @@ func TestOperant_Workflow(t *testing.T) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
 			}
 		})
+	}
+}
+
+// guardedRun is a definition whose one rule refuses every run.
+func guardedRun() agent.Def {
+	return agent.Def{Tools: []agent.Toolset{agent.Command}, Policy: []agent.Rule{
+		agent.Guard("run", func(agent.Scope, *sandboxv1.RunArgs) error { return agent.Refuse("no run") }),
+	}}
+}
+
+// wantVerdicts holds a Resume's Agent to want's verdicts, in order.
+func wantVerdicts(t *testing.T, r *operantv1.Resume, want ...*agentv1.Verdict) {
+	t.Helper()
+	if got := r.GetAgent().GetVerdicts(); !slices.EqualFunc(got, want, func(a, b *agentv1.Verdict) bool { return proto.Equal(a, b) }) {
+		t.Errorf("verdicts %v, want %v", got, want)
 	}
 }
 

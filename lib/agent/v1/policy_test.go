@@ -95,6 +95,15 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+func TestGuard_interface(t *testing.T) {
+	defer func() {
+		if got := recover(); got != "guard on write: protoreflect.ProtoMessage is an interface type, not a generated message" {
+			t.Errorf("recovered %v", got)
+		}
+	}()
+	Guard("write", func(Scope, proto.Message) error { return nil })
+}
+
 func TestScope(t *testing.T) {
 	held, _ := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
 	state := map[string]*anypb.Any{CwdKey: held}
