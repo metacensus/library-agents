@@ -5,13 +5,20 @@ package e2e
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	commonpb "go.temporal.io/api/common/v1"
+	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/metacensus/library-agents/e2e/harness"
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -71,4 +78,114 @@ func TestPlugin(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("success - the toolset Rules allow the first call and refuse the next, and the run replays under three guards", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(worker, harness.WaitLimit)
+		defer cancel()
+		run, err := s.Temporal().ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: t.Name(), TaskQueue: queue},
+			"guarded", &agentv1.Task{Scope: "one two\nthree four five"})
+		if err == nil {
+			err = run.Get(ctx, nil)
+		}
+		if cause := context.Cause(ctx); cause != nil {
+			t.Fatal(cause)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		const reason = "guarded has already counted"
+		want := []*agentv1.ToolOutput{{Output: "2 words, 2 so far"}, {Output: "count refused: " + reason, Error: true}}
+		result, err := operant.GetResult[*agentv1.Instructions](ctx, s.Temporal(), run.GetID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := result.Output.GetText(); got != want[0].Output+"\n"+want[1].Output {
+			t.Errorf("the calls printed %q", got)
+		}
+
+		events, calls, outputs, counted := guardedHistory(t, s, run.GetID())
+		if counted != 1 {
+			t.Errorf("the run completed %d CountWords activities, want 1", counted)
+		}
+		if len(calls) != len(want) || len(outputs) != len(want) {
+			t.Fatalf("the model made %d count calls and read %d outputs, want %d of each", len(calls), len(outputs), len(want))
+		}
+		for i, out := range outputs {
+			if out.GetToolCallId() != calls[i].GetId() || out.GetOutput() != want[i].GetOutput() || out.GetError() != want[i].GetError() {
+				t.Errorf("call %q was answered %v, want %v", calls[i].GetId(), out, want[i])
+			}
+		}
+
+		verdicts, err := operant.GetVerdicts(ctx, s.Temporal(), run.GetID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(verdicts) != len(calls) {
+			t.Fatalf("GetVerdicts answered %v, want one verdict per count call", verdicts)
+		}
+		for i, wantAllowed := range []bool{true, false} {
+			v, wantReason := verdicts[i], ""
+			if !wantAllowed {
+				wantReason = reason
+			}
+			if v.GetCallId() != calls[i].GetId() || v.GetTool() != "count" || v.GetAllowed() != wantAllowed || v.GetReason() != wantReason {
+				t.Errorf("verdict %d is %v, want call %q allowed %t with reason %q", i, v, calls[i].GetId(), wantAllowed, wantReason)
+			}
+		}
+
+		file := filepath.Join(t.TempDir(), "history.json")
+		data, err := temporalproto.CustomJSONMarshalOptions{}.Marshal(&historypb.History{Events: events})
+		if err == nil {
+			err = os.WriteFile(file, data, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.CommandContext(ctx, binary, "replay", run.GetID(), file).CombinedOutput(); err != nil {
+			t.Fatalf("replaying the run: %v\n%s", err, out)
+		}
+	})
+}
+
+// guardedHistory is the workflow's history, the count calls the model made,
+// the tool outputs it last read, and how many of the tool's CountWords
+// activities completed.
+func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (events []*historypb.HistoryEvent, calls []*agentv1.ToolCall, outputs []*agentv1.ToolOutput, counted int) {
+	t.Helper()
+	decode := func(payloads *commonpb.Payloads, into proto.Message) {
+		if err := converter.GetDefaultDataConverter().FromPayloads(payloads, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activities := map[int64]string{}
+	last := &agentv1.CallModelInput{}
+	iter := s.Temporal().GetWorkflowHistory(t.Context(), workflowID, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		e, err := iter.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
+		if a := e.GetActivityTaskScheduledEventAttributes(); a != nil {
+			activities[e.GetEventId()] = a.GetActivityType().GetName()
+			if activities[e.GetEventId()] == agentv1.CallModelActivityName {
+				decode(a.GetInput(), last)
+			}
+		} else if a := e.GetActivityTaskCompletedEventAttributes(); a != nil {
+			switch activities[a.GetScheduledEventId()] {
+			case "CountWords":
+				counted++
+			case agentv1.CallModelActivityName:
+				reply := &agentv1.CallModelOutput{}
+				decode(a.GetResult(), reply)
+				for _, call := range reply.GetReply().GetToolCalls() {
+					if call.GetName() == "count" {
+						calls = append(calls, call)
+					}
+				}
+			}
+		}
+	}
+	return events, calls, toolOutputs(last.GetContext()), counted
 }
