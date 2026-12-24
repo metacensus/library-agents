@@ -20,7 +20,7 @@ type Def struct {
 	Model    string // required: no default
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
-	Policy   []Rule // every rule naming a tool guards its calls
+	Policy   []Rule
 	Skills   []Skill
 	Prompt   Prompt
 }

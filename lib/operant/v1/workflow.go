@@ -617,7 +617,6 @@ func (r *run[C, O]) escalate(ctx workflow.Context, text string, payload proto.Me
 	return !ended, nil
 }
 
-// guardScope is what a guard reads of a call: the run's recorded state.
 func (r *run[C, O]) guardScope(s *agent.Session) agent.Scope {
 	return agent.NewScope(r.op.Name, r.me.GetWorkflowId(), r.charter, r.lease, s)
 }

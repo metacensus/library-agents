@@ -320,7 +320,6 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 	if err != nil {
 		return nil, err
 	}
-	// No scope: a reviewer's Agent is not guarded.
 	a := loop.NewAgent(def, state, sandbox, nil)
 	input := []string{in.GetBrief()}
 	if s := section(in.GetStanding(), in.GetSettled()); s != "" {

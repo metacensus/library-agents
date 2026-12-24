@@ -363,7 +363,7 @@ func TestOperant_Workflow(t *testing.T) {
 		wantRelets int
 		// wantSideEffects, when set, counts the SideEffects recorded: a new
 		// run's brief and offering, and one per guarded call that decoded.
-		wantSideEffects int
+		wantSideEffects *int
 		// wantToolsets, when set, is what each request names, its names
 		// recorded where they differ from the last request's.
 		wantToolsets [][]string
@@ -605,7 +605,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			wantSaid:        map[int][]string{1: {"not here"}},
 			wantResult:      &operantv1.Result{Quit: "refused"},
-			wantSideEffects: 2,
+			wantSideEffects: new(2),
 		},
 		{
 			name: "success - a guard sees each call that decodes, a refusal answers in place of its Call, and every verdict is kept through continue-as-new",
@@ -627,7 +627,7 @@ func TestOperant_Workflow(t *testing.T) {
 					Return(&sandboxv1.RunResult{Process: "p1", Output: "README.md"}, nil).Once()
 			},
 			wantSteps:       []string{`guard "rm -rf /" on sb-1 for Test Test-1 over "fix #7"`, `guard "ls" on sb-1 for Test Test-1 over "fix #7"`, "release sb-1"},
-			wantSideEffects: 4,
+			wantSideEffects: new(4),
 			wantResult:      &operantv1.Result{Quit: "guarded"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				outs := toolOutputs(r)
@@ -652,7 +652,7 @@ func TestOperant_Workflow(t *testing.T) {
 				reply("", call("q", "quit", `{"reason": "refused"}`)),
 			},
 			wantSaid:          map[int][]string{1: {"run refused: its guard is no longer served"}},
-			wantSideEffects:   1,
+			wantSideEffects:   new(1),
 			wantResult:        &operantv1.Result{Quit: "refused"},
 			wantLeaseRequests: 1,
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
@@ -672,6 +672,7 @@ func TestOperant_Workflow(t *testing.T) {
 					Return(&sandboxv1.RunResult{Process: "p2", Output: "README.md", Cwd: "/workspace/src"}, nil).Once()
 			},
 			wantSaid:          map[int][]string{1: {"README.md"}},
+			wantSideEffects:   new(0),
 			wantResult:        &operantv1.Result{Quit: "ran"},
 			wantLeaseRequests: 1,
 			wantResume:        func(t *testing.T, r *operantv1.Resume) { wantVerdicts(t, r) },
@@ -1802,8 +1803,8 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantToolsets != nil && !slices.EqualFunc(toolsets, tt.wantToolsets, slices.Equal) {
 				t.Errorf("requests named toolsets %q, want %q", toolsets, tt.wantToolsets)
 			}
-			if tt.wantSideEffects != 0 && signals.sideEffects != tt.wantSideEffects {
-				t.Errorf("recorded %d SideEffects, want %d", signals.sideEffects, tt.wantSideEffects)
+			if tt.wantSideEffects != nil && signals.sideEffects != *tt.wantSideEffects {
+				t.Errorf("recorded %d SideEffects, want %d", signals.sideEffects, *tt.wantSideEffects)
 			}
 			if want := len(slices.CompactFunc(slices.Clone(tt.wantToolsets), slices.Equal)); tt.wantToolsets != nil && !tt.beforeToolsets && signals.toolsetsMarkers != want {
 				t.Errorf("recorded toolsets %d times, want %d", signals.toolsetsMarkers, want)

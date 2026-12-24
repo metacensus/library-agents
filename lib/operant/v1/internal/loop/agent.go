@@ -180,9 +180,11 @@ func (a *Agent) guard(ctx workflow.Context, call *pb.ToolCall, args proto.Messag
 			v.Allowed, v.Reason = false, "its guard is no longer served"
 			return v
 		}
-		var refused *temporal.ApplicationError
-		if err := agent.Check(a.def.Policy, a.scope(a.session), call.GetName(), args); errors.As(err, &refused) {
-			v.Allowed, v.Reason = false, refused.Message()
+		if err := agent.Check(a.def.Policy, a.scope(a.session), call.GetName(), args); err != nil {
+			v.Allowed, v.Reason = false, err.Error()
+			if refused := (*temporal.ApplicationError)(nil); errors.As(err, &refused) {
+				v.Reason = refused.Message()
+			}
 		}
 		return v
 	}).Get(&verdict)
