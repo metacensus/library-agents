@@ -380,7 +380,9 @@ func TestOperant_Workflow(t *testing.T) {
 		// wantLost counts the sandboxes leased then closed, never released.
 		wantLost int
 		// wantWakes is each wake's logged outcome, in order.
-		wantWakes    []string
+		wantWakes []string
+		// wantTimed is whether each wake's line carries sinceRelease.
+		wantTimed    []bool
 		wantSteps    []string
 		wantResume   func(*testing.T, *operantv1.Resume)
 		wantErrType  string
@@ -1389,6 +1391,8 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
 			wantSaid:     map[int][]string{0: {"This is a new sandbox", "Message from alice:\nresumed"}},
+			wantWakes:    []string{"new"},
+			wantTimed:    []bool{false},
 			wantResult:   &operantv1.Result{Quit: "read"},
 			wantRelets:   1,
 			wantToolsets: [][]string{{"command"}},
@@ -1706,6 +1710,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantRelets:   3,
 			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: fmt.Sprintf(gaveUp, "sb-1", maxRelets)},
+			wantWakes:    []string{"lost"},
 			wantSteps:    []string{"release sb-2", "release sb-3", "release sb-4", fmt.Sprintf("after %q at 3m0s: true", fmt.Sprintf(gaveUp, "sb-1", maxRelets))},
 			wantComplete: true,
 		},
@@ -2016,6 +2021,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
+			if tt.wantTimed != nil && !slices.Equal(wakes.timed, tt.wantTimed) {
+				t.Errorf("wakes timed %v, want %v", wakes.timed, tt.wantTimed)
+			}
 			if tt.wantWakes != nil && !slices.Equal(wakes.outcomes, tt.wantWakes) {
 				t.Errorf("wakes %q, want %q", wakes.outcomes, tt.wantWakes)
 			}
@@ -2220,6 +2228,8 @@ func equals[T proto.Message](want T) any {
 type wakeLog struct {
 	mu       sync.Mutex
 	outcomes []string
+	// timed is whether each wake's line carries sinceRelease.
+	timed []bool
 }
 
 func (l *wakeLog) Debug(string, ...any) {}
@@ -2231,9 +2241,14 @@ func (l *wakeLog) Info(msg string, kv ...any) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	timed := false
 	for i := 0; i+1 < len(kv); i += 2 {
-		if kv[i] == "outcome" {
+		switch kv[i] {
+		case "outcome":
 			l.outcomes = append(l.outcomes, kv[i+1].(string))
+		case "sinceRelease":
+			timed = true
 		}
 	}
+	l.timed = append(l.timed, timed)
 }
