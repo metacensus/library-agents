@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 func skillFS(name, description string) fstest.MapFS {
@@ -94,6 +95,30 @@ func TestDef_Validate(t *testing.T) {
 			d.Tools = []Toolset{Command, counts(bad.edit)}
 		})})
 	}
+	allows := func(tool string) Rule { return Guard(tool, func(Scope, *emptypb.Empty) error { return nil }) }
+	byHand := counts(func(t *Tool) { t.arg = "" })
+	for _, rule := range []struct {
+		name, wantErr string
+		tools         []Toolset
+		rule          Rule
+	}{
+		{name: "error - a zero rule", tools: []Toolset{counts(nil)}, wantErr: "rule 0: a rule Guard did not build"},
+		{name: "error - a rule naming skill", tools: []Toolset{counts(nil)}, rule: allows("skill"), wantErr: "rule 0: skill is the Operant's own tool"},
+		{name: "error - a rule naming finish", tools: []Toolset{counts(nil)}, rule: allows("finish"), wantErr: "rule 0: finish is the Operant's own tool"},
+		{name: "error - a rule naming quit", tools: []Toolset{counts(nil)}, rule: allows("quit"), wantErr: "rule 0: quit is the Operant's own tool"},
+		{name: "error - a rule naming a tool no toolset offers", tools: []Toolset{counts(nil)}, rule: allows("write"), wantErr: "rule 0: no toolset offers write"},
+		{
+			name: "error - a rule over another type than New built the tool for", tools: []Toolset{counts(nil)},
+			rule:    Guard("count", func(Scope, *agentv1.Task) error { return nil }),
+			wantErr: "rule 0: count takes google.protobuf.Empty, not agent.v1.Task",
+		},
+		{name: "success - a rule over the type New built the tool for", tools: []Toolset{Command, counts(nil)}, rule: allows("count")},
+		{name: "success - a rule on a tool built by hand, its type checked per call", tools: []Toolset{byHand}, rule: Guard("count", func(Scope, *agentv1.Task) error { return nil })},
+	} {
+		tests = append(tests, testCase{name: rule.name, wantErr: rule.wantErr, def: valid(func(d *Def) {
+			d.Tools, d.Policy = rule.tools, []Rule{rule.rule}
+		})})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.def.Validate()
@@ -121,9 +146,10 @@ func names(tools *agentv1.Tools) []string {
 func TestDef_Offered(t *testing.T) {
 	skills := []Skill{NewSkill(skillFS("a", "does a")), NewSkill(skillFS("b", "does b"))}
 	tests := []struct {
-		name string
-		def  Def
-		want []string
+		name        string
+		def         Def
+		want        []string
+		wantGuarded []string
 	}{
 		{name: "success - nothing", def: Def{}},
 		{name: "success - a toolset", def: Def{Tools: []Toolset{Filesystem}}, want: []string{"read", "list", "search", "write", "edit"}},
@@ -131,12 +157,30 @@ func TestDef_Offered(t *testing.T) {
 		{name: "success - toolsets in order", def: Def{Tools: []Toolset{Filesystem, Command}}, want: []string{"read", "list", "search", "write", "edit", "run", "output", "send", "stop", "processes"}},
 		{name: "success - skills add skill last", def: Def{Tools: []Toolset{Command}, Skills: skills}, want: []string{"run", "output", "send", "stop", "processes", "skill"}},
 		{name: "success - skills alone", def: Def{Skills: skills}, want: []string{"skill"}},
+		{
+			name: "success - each tool a rule names is guarded",
+			def: Def{Tools: []Toolset{Command}, Policy: []Rule{
+				Guard("send", func(Scope, *sandboxv1.SendArgs) error { return nil }),
+				Guard("run", func(Scope, *sandboxv1.RunArgs) error { return nil }),
+				Guard("run", func(Scope, *sandboxv1.RunArgs) error { return nil }),
+			}},
+			want: []string{"run", "output", "send", "stop", "processes"}, wantGuarded: []string{"run", "send"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			offered := tt.def.Offered()
 			if got := names(offered); !slices.Equal(got, tt.want) {
 				t.Fatalf("offered %v, want %v", got, tt.want)
+			}
+			var guarded []string
+			for _, tool := range offered.GetTools() {
+				if tool.GetGuarded() {
+					guarded = append(guarded, tool.GetName())
+				}
+			}
+			if !slices.Equal(guarded, tt.wantGuarded) {
+				t.Errorf("guarded %v, want %v", guarded, tt.wantGuarded)
 			}
 			if _, err := toTools(offered); err != nil {
 				t.Errorf("the model client refuses them: %v", err)

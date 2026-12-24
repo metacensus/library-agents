@@ -62,6 +62,8 @@ func (rv Reviewer[C, O]) validate(round *Round[C, O], brief *template.Template) 
 		return fmt.Errorf("reviewer %s: its Agent sets a Sandbox", rv.Name)
 	case def.Prompt.Charter != "":
 		return fmt.Errorf("reviewer %s: its Agent sets a Charter template", rv.Name)
+	case len(def.Policy) > 0:
+		return fmt.Errorf("reviewer %s: its Agent lists a Policy, and reviewers are not guarded", rv.Name)
 	}
 	for _, set := range def.Tools {
 		if !set.ReadOnly {
@@ -318,7 +320,7 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 	if err != nil {
 		return nil, err
 	}
-	a := loop.NewAgent(def, state, sandbox)
+	a := loop.NewAgent(def, state, sandbox, nil)
 	input := []string{in.GetBrief()}
 	if s := section(in.GetStanding(), in.GetSettled()); s != "" {
 		input = append(input, s)

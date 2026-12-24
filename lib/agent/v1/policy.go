@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
@@ -14,6 +15,7 @@ import (
 // Rule is one check on one tool's calls. Guard builds it.
 type Rule struct {
 	tool  string
+	arg   protoreflect.FullName // the argument type's full name, which Def.Validate holds to its tool's
 	check func(Scope, proto.Message) error
 }
 
@@ -24,11 +26,15 @@ func (r Rule) Tool() string { return r.tool }
 // pointer type. check sees each call's decoded arguments and its Scope, after
 // Decode and before Call. Nil allows. Any other error refuses, and its message
 // is the reason the Agent reads. check answers from scope and args alone: no
-// clock, no randomness, no I/O, no process state.
+// clock, no randomness, no I/O, no process state. Guard panics on an A that is
+// an interface type.
 func Guard[A proto.Message](tool string, check func(Scope, A) error) Rule {
+	if typ := reflect.TypeFor[A](); typ.Kind() == reflect.Interface {
+		panic(fmt.Sprintf("guard on %s: %s is an interface type, not a generated message", tool, typ))
+	}
 	var zero A
 	want := zero.ProtoReflect().Descriptor().FullName()
-	return Rule{tool: tool, check: func(s Scope, args proto.Message) error {
+	return Rule{tool: tool, arg: want, check: func(s Scope, args proto.Message) error {
 		a, ok := args.(A)
 		if !ok {
 			return fmt.Errorf("guard expects %s, got %s", want, nameOf(args))

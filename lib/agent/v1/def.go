@@ -5,6 +5,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -19,6 +20,7 @@ type Def struct {
 	Model    string // required: no default
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
+	Policy   []Rule
 	Skills   []Skill
 	Prompt   Prompt
 }
@@ -60,7 +62,7 @@ func (d Def) Validate() error {
 	if _, err := d.Prompt.parse(); err != nil {
 		return fmt.Errorf("agent: charter template: %w", err)
 	}
-	sets, tools := map[string]bool{}, map[string]bool{}
+	sets, tools := map[string]bool{}, map[string]Tool{}
 	for _, set := range d.Tools {
 		if err := toolset.CheckName(set.Name); err != nil {
 			return fmt.Errorf("agent: %w", err)
@@ -73,10 +75,23 @@ func (d Def) Validate() error {
 			if err := tool.validate(); err != nil {
 				return fmt.Errorf("agent: toolset %s, tool %q: %w", set.Name, tool.Name, err)
 			}
-			if tools[tool.Name] {
+			if _, ok := tools[tool.Name]; ok {
 				return fmt.Errorf("agent: tool %s offered twice", tool.Name)
 			}
-			tools[tool.Name] = true
+			tools[tool.Name] = tool
+		}
+	}
+	for i, rule := range d.Policy {
+		tool, offered := tools[rule.tool]
+		switch {
+		case rule.check == nil:
+			return fmt.Errorf("agent: rule %d: a rule Guard did not build", i)
+		case rule.tool == "skill", rule.tool == "finish", rule.tool == "quit":
+			return fmt.Errorf("agent: rule %d: %s is the Operant's own tool, which no rule guards", i, rule.tool)
+		case !offered:
+			return fmt.Errorf("agent: rule %d: no toolset offers %s", i, rule.tool)
+		case tool.arg != "" && tool.arg != rule.arg:
+			return fmt.Errorf("agent: rule %d: %s takes %s, not %s", i, rule.tool, tool.arg, rule.arg)
 		}
 	}
 	skills := map[string]bool{}
@@ -92,11 +107,14 @@ func (d Def) Validate() error {
 	return nil
 }
 
+// Offered is each toolset's tools, each a rule names marked guarded, then
+// skill when Skills is not empty.
 func (d Def) Offered() *agentv1.Tools {
 	offered := &agentv1.Tools{}
 	for _, set := range d.Tools {
 		for _, tool := range set.Tools {
-			offered.Tools = append(offered.Tools, &agentv1.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema})
+			guarded := slices.ContainsFunc(d.Policy, func(r Rule) bool { return r.tool == tool.Name })
+			offered.Tools = append(offered.Tools, &agentv1.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema, Guarded: guarded})
 		}
 	}
 	if len(d.Skills) > 0 {

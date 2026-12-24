@@ -156,6 +156,7 @@ func TestOffer_Call(t *testing.T) {
 		// want is each call's output: an error's text or a success's ID.
 		want     []string
 		children []*agentv1.Task
+		policy   []agent.Rule
 	}{
 		{
 			name:  "error - a field outside agentFills starts nothing",
@@ -221,6 +222,21 @@ func TestOffer_Call(t *testing.T) {
 			children: []*agentv1.Task{{Scope: "2"}, {Scope: "mine", FinishConditions: "pre-done"}},
 		},
 		{
+			name: "success - a guard on the offered tool sees the Agent's fill alone, and its refusal starts no sub",
+			policy: []agent.Rule{agent.Guard("start_worker", func(_ agent.Scope, fill *agentv1.Task) error {
+				switch {
+				case fill.GetFinishConditions() != "":
+					return agent.Refuse("saw the pre-fill")
+				case fill.GetScope() == "theirs":
+					return agent.Refuse("not %s", fill.GetScope())
+				}
+				return nil
+			})},
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "mine"}`), start("s2", `{"scope": "theirs"}`)}},
+			want:     []string{"Test-1/Worker-1", "error: start_worker refused: not theirs"},
+			children: []*agentv1.Task{{Scope: "mine", FinishConditions: "pre-done"}},
+		},
+		{
 			name:     "success - each key is the ordinal among subs of the name",
 			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "one"}`), start("s2", `{"scope": "two"}`)}},
 			want:     []string{"Test-1/Worker-1", "Test-1/Worker-2"},
@@ -240,6 +256,7 @@ func TestOffer_Call(t *testing.T) {
 			}
 			got := subsCase{
 				tools:   append(offerWorker(prefill), agent.Toolset{Name: "by-hand", Tools: []agent.Tool{byHand}}),
+				policy:  tt.policy,
 				replies: append(replies, quitReply("started")),
 			}.run(t)
 			if got.resume == nil {

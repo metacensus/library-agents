@@ -15,6 +15,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/histories"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -41,7 +42,34 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, offering("replayed"))
 			Register(replayer, messaging())
 			Register(replayer, waiting())
+			Register(replayer, guarded("rm -rf /"))
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A recorded verdict is never derived again: guarded's history replays under
+// any change to the definition's Policy.
+func TestOperant_ReplayGuarded(t *testing.T) {
+	const file = "testdata/replay-1.53/Guarded/guarded-allow-then-refuse.json"
+	unguarded := recorded(false)
+	unguarded.Name = "Guarded"
+	tests := []struct {
+		name string
+		op   testOperant
+	}{
+		{name: "success - the definition that recorded it", op: guarded("rm -rf /")},
+		{name: "success - a guard that answers the opposite", op: guarded("ls")},
+		{name: "success - no Policy at all", op: unguarded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			histories.Read(t, file)
+			replayer := worker.NewWorkflowReplayer()
+			Register(replayer, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -140,6 +168,20 @@ func messaging() testOperant {
 func waiting() testOperant {
 	op := offering("recorded")
 	op.Name, op.After = "Waiting", recorded(false).After
+	return op
+}
+
+// guarded is recorded's, its one rule refusing a run of the command refused
+// and allowing any other; it is named Guarded.
+func guarded(refused string) testOperant {
+	op := recorded(false)
+	op.Name = "Guarded"
+	op.Agent.Policy = []agent.Rule{agent.Guard("run", func(_ agent.Scope, args *sandboxv1.RunArgs) error {
+		if args.GetCommand() == refused {
+			return agent.Refuse("not %s", refused)
+		}
+		return nil
+	})}
 	return op
 }
 

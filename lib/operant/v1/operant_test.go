@@ -136,6 +136,17 @@ func TestRegister(t *testing.T) {
 		{name: "error - a reviewer's Agent with no model", edit: reviewedBy(func(r *testReviewer) { r.Agent.Model = "" }), wantPanic: "reviewer reader: agent: no model"},
 		{name: "error - a reviewer's Agent with no fixed prompt", edit: reviewedBy(func(r *testReviewer) { r.Agent.Prompt.Fixed = "" }), wantPanic: "reviewer reader: agent: no fixed prompt"},
 		{name: "error - a reviewer offering a toolset that is not ReadOnly", edit: reviewedBy(func(r *testReviewer) { r.Agent.Tools = []agent.Toolset{agent.Filesystem} }), wantPanic: "reviewer reader: toolset filesystem is not ReadOnly"},
+		{name: "error - a zero rule", edit: guarding(agent.Rule{}), wantPanic: "agent: rule 0: a rule Guard did not build"},
+		{name: "error - a rule naming finish", edit: guarding(agent.Guard("finish", func(agent.Scope, *agentv1.Instructions) error { return nil })), wantPanic: "agent: rule 0: finish is the Operant's own tool"},
+		{name: "error - a rule naming a tool no toolset offers", edit: guarding(agent.Guard("write", func(agent.Scope, *sandboxv1.WriteArgs) error { return nil })), wantPanic: "agent: rule 0: no toolset offers write"},
+		{name: "error - a rule over another type than its tool's", edit: guarding(agent.Guard("run", func(agent.Scope, *sandboxv1.SendArgs) error { return nil })), wantPanic: "agent: rule 0: run takes sandbox.v1.RunArgs, not sandbox.v1.SendArgs"},
+		{
+			name: "error - a reviewer's Agent listing a Policy",
+			edit: reviewedBy(func(r *testReviewer) {
+				r.Agent.Policy = []agent.Rule{agent.Guard("read", func(agent.Scope, *sandboxv1.ReadArgs) error { return nil })}
+			}),
+			wantPanic: "reviewer reader: its Agent lists a Policy, and reviewers are not guarded",
+		},
 		{name: "error - a brief that does not parse", edit: reviewedBy(func(r *testReviewer) { r.Brief = "{{.Output" }), wantPanic: "gate reader"},
 		{name: "error - a brief naming a field the Output lacks", edit: reviewedBy(func(r *testReviewer) { r.Brief = "{{.Output.Title}}" }), wantPanic: "reviewer reader: brief"},
 	}
@@ -167,6 +178,11 @@ func TestRegister(t *testing.T) {
 			register(r)
 		})
 	}
+}
+
+// guarding sets the Agent's Policy.
+func guarding(rules ...agent.Rule) func(*testOperant) {
+	return func(op *testOperant) { op.Agent.Policy = rules }
 }
 
 // A replayer serves no provider, so MODEL_PROVIDERS does not bind it.
@@ -308,7 +324,7 @@ func TestSchema(t *testing.T) {
 			name:    "success - a repeated message",
 			message: &agentv1.Tools{},
 			want: `{"additionalProperties":false,"properties":{
-				"tools":{"items":{"additionalProperties":false,"properties":{"description":{"type":"string"},"input_schema":{"type":"string"},"name":{"type":"string"}},"type":"object"},"type":"array"}},"type":"object"}`,
+				"tools":{"items":{"additionalProperties":false,"properties":{"description":{"type":"string"},"guarded":{"type":"boolean"},"input_schema":{"type":"string"},"name":{"type":"string"}},"type":"object"},"type":"array"}},"type":"object"}`,
 		},
 		{
 			name:    "success - a type met again on its own path is left open",

@@ -359,8 +359,9 @@ type subsCase struct {
 	beforeWaits bool
 	// delegatorGone is a delegator that has ended: a Message to it finds none.
 	delegatorGone bool
-	// tools, where set, is the definition's toolsets.
-	tools []agent.Toolset
+	// tools, where set, is the definition's toolsets, and policy its Policy.
+	tools  []agent.Toolset
+	policy []agent.Rule
 	// message, where set, is what messageAt sends in place of Alice's, and
 	// subResult an OperantResult it sends in place of a Message.
 	message   *operantv1.MessageInput
@@ -401,6 +402,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.tools != nil {
 		op.Agent.Tools = c.tools
 	}
+	op.Agent.Policy = c.policy
 	Register(env, op)
 	fakeWorker(env)
 	if c.beforeSubs {

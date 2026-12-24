@@ -39,6 +39,23 @@ message Tool {
   string description = 2;
   // input_schema is JSON Schema for the tool's arguments.
   string input_schema = 3;
+  // guarded is recorded at run start when a rule of the definition names the
+  // tool: each of its calls then records a Verdict.
+  bool guarded = 4;
+}
+
+// Verdict is the policy's answer to one call of a guarded tool.
+message Verdict {
+  // call_id is the ToolCall's id.
+  string call_id = 1;
+  string tool = 2;
+  bool allowed = 3;
+  // reason is every refusing rule's, joined by "; ". Empty when allowed.
+  string reason = 4;
+}
+
+message Verdicts {
+  repeated Verdict verdicts = 1;
 }
 
 // State is an Operant's Agent: what it is offered, what it has said, and
@@ -53,6 +70,8 @@ message State {
   string provider = 6;
   // session is keyed by toolset, and cleared on a new sandbox; see agent.Session.
   map<string, google.protobuf.Any> session = 7;
+  // verdicts are in call order, kept through continue-as-new.
+  repeated Verdict verdicts = 8;
 }
 
 message WorkingDirectory {

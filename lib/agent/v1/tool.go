@@ -23,6 +23,9 @@ type Tool struct {
 	// error; a nil output with a nil error is an empty success. The loop sets
 	// each output's tool_call_id.
 	Call func(ctx workflow.Context, s *Session, args proto.Message) (*agentv1.ToolOutput, error)
+	// arg is the full name of the message New decodes to, empty in a Tool
+	// built by hand.
+	arg protoreflect.FullName
 }
 
 // New builds a Tool whose input decodes strictly into A, with each field in
@@ -79,7 +82,7 @@ func newTool[A proto.Message](name, description, schema string, required []proto
 		needs = append(needs, f)
 	}
 	return Tool{
-		Name: name, Description: description, Schema: schema,
+		Name: name, Description: description, Schema: schema, arg: zero.ProtoReflect().Descriptor().FullName(),
 		Decode: func(input string) (proto.Message, error) {
 			args := zero.ProtoReflect().New()
 			if err := protojson.Unmarshal([]byte(input), args.Interface()); err != nil {
