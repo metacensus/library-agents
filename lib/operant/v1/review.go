@@ -180,9 +180,8 @@ func (r *run[C, O]) decline(ctx workflow.Context, declined []*operantv1.Decline)
 	return nil
 }
 
-// disagree records a finding its reviewer held and the Agent declined twice
-// in the next Result's LeftOut; conclude sends it to the delegator, once that
-// Result is about to be set.
+// disagree records a finding its reviewer held and the Agent declined twice,
+// in the next Result's LeftOut.
 func (r *run[C, O]) disagree(_ workflow.Context, d *operantv1.Standing) error {
 	r.leftOut = append(r.leftOut, disputed(d))
 	return nil

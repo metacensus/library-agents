@@ -86,8 +86,11 @@ type scope struct {
 	save func() error
 	// escalate sends an Operant's own escalation, which its messaging tool reaches.
 	escalate func(ctx workflow.Context, text string) (sent bool, err error)
-	// inbox, where set, takes an offered sub's OperantResult as an entry: an
-	// Operant's, once it waits on its subs.
+	// read and inbox are an Operant's, once it waits on its subs: read takes
+	// its pending Messages before a Result changes the sub that sent them, so
+	// a sub's escalation is read first, and inbox takes an offered sub's
+	// OperantResult as an entry.
+	read  func()
 	inbox func(*operantv1.Entry)
 }
 
@@ -139,6 +142,9 @@ func (s *scope) drain() {
 
 // take records a sub's Result, or its end; one from a sub not held is dropped.
 func (s *scope) take(in *operantv1.OperantResult) {
+	if s.read != nil {
+		s.read()
+	}
 	sub := s.subs[in.GetFrom()]
 	if sub == nil {
 		return

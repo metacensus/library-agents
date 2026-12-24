@@ -159,12 +159,12 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 	}
 	// Read first, so every command it gates follows its marker.
 	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, waitsVersion)
-	r.subsV1, r.waits = subs >= 1, subs >= waitsVersion
+	r.subsV1 = subs >= 1
 	if r.subsV1 {
 		ctx = workflow.WithValue(ctx, scopeKey{}, r.scope)
 	}
-	if r.waits {
-		r.scope.inbox = r.hear
+	if subs >= waitsVersion {
+		r.waitOnSubs()
 	}
 
 	err := r.run(ctx, charter, resume)
@@ -514,7 +514,6 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 // turn bound.
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
 	for turns := 1; ; turns++ {
-		// A waiting run makes no model call until an entry arrives, the lease kept.
 		if r.waiting && !r.wakes() {
 			woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), r.wakes)
 			if err != nil {
@@ -544,7 +543,6 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		// A turn taken on a sandbox ends a run of failed relets.
 		r.relets = 0
 		if len(reply.GetToolCalls()) == 0 {
-			// It waits while a Result or its own escalation is outstanding.
 			r.waiting = r.waits && (len(r.scope.owed()) > 0 || r.escalation != nil)
 			if !r.waiting {
 				r.inbox.add(feedbackEntry(reminder))
@@ -557,7 +555,6 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 			if err != nil {
 				return nil, err
 			}
-			// A finish waits on owed Results alone, answered at once; a quit is not deferred.
 			if owed := r.scope.owed(); ok && r.waits && stop.quit == "" && len(owed) > 0 {
 				ok, why = false, fmt.Sprintf("waiting on %d sub-Operants: %s", len(owed), strings.Join(owed, ", "))
 				r.waiting = true
@@ -640,11 +637,12 @@ func (r *run[C, O]) readMessages() {
 	}
 }
 
-// hear adds an offered sub's Result to the inbox after every Message pending,
-// so a sub's escalation is read before the Result it sent after it.
-func (r *run[C, O]) hear(e *operantv1.Entry) {
-	r.readMessages()
-	r.inbox.add(e)
+// waitOnSubs makes the run wait on its offered subs, whose Results reach its
+// inbox after every Message pending.
+func (r *run[C, O]) waitOnSubs() {
+	r.waits = true
+	r.scope.read = r.readMessages
+	r.scope.inbox = func(e *operantv1.Entry) { r.inbox.add(e) }
 }
 
 // wakes holds once an entry is unread or a Message is pending, an offered

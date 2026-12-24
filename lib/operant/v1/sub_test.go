@@ -862,36 +862,48 @@ func TestOperant_Waits(t *testing.T) {
 }
 
 // A sub's Result is read after its escalation, though a tool's drain takes
-// the Result before the run reads its Messages.
+// the Result before the run reads its Messages, and a failed one closes the sub.
 func TestRun_HearsAResultAfterItsEscalation(t *testing.T) {
 	const worker = "Test-1/Worker-1"
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
-	env.RegisterWorkflowWithOptions(func(ctx workflow.Context) ([]Kind, error) {
-		r := definition().newRun(ctx, nil)
-		r.subsV1, r.waits, r.scope.inbox = true, true, r.hear
-		r.scope.save = func() error { return nil }
-		r.scope.subs[worker] = &operantv1.Sub{Name: "Worker", Offered: true}
-		if err := workflow.Await(ctx, func() bool { return r.messages.Len() > 0 && r.scope.results.Len() > 0 }); err != nil {
-			return nil, err
-		}
-		r.scope.drain()
-		var kinds []Kind
-		for _, e := range r.inbox.entries {
-			kinds = append(kinds, e.GetKind())
-		}
-		return kinds, nil
-	}, workflow.RegisterOptions{Name: "Hears"})
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(MessageSignalName, escalation(worker, "which item?"))
-		env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: worker, Result: &operantv1.Result{Quit: "worked"}})
-	}, time.Minute)
-	env.ExecuteWorkflow("Hears")
-	var got []Kind
-	if err := env.GetWorkflowResult(&got); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name   string
+		result *operantv1.OperantResult
+	}{
+		{name: "success - a Result", result: &operantv1.OperantResult{From: worker, Result: &operantv1.Result{Quit: "worked"}}},
+		{name: "success - a failed end", result: &operantv1.OperantResult{From: worker, Failed: "lease denied"}},
 	}
-	if want := []Kind{operantv1.Kind_KIND_ESCALATION, operantv1.Kind_KIND_SUB_RESULT}; !slices.Equal(got, want) {
-		t.Errorf("the inbox holds %v, want %v", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) ([]Kind, error) {
+				r := definition().newRun(ctx, nil)
+				r.subsV1 = true
+				r.waitOnSubs()
+				r.scope.save = func() error { return nil }
+				r.scope.subs[worker] = &operantv1.Sub{Name: "Worker", Offered: true}
+				if err := workflow.Await(ctx, func() bool { return r.messages.Len() > 0 && r.scope.results.Len() > 0 }); err != nil {
+					return nil, err
+				}
+				r.scope.drain()
+				var kinds []Kind
+				for _, e := range r.inbox.entries {
+					kinds = append(kinds, e.GetKind())
+				}
+				return kinds, nil
+			}, workflow.RegisterOptions{Name: "Hears"})
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(MessageSignalName, escalation(worker, "which item?"))
+				env.SignalWorkflow(ResultSignalName, tt.result)
+			}, time.Minute)
+			env.ExecuteWorkflow("Hears")
+			var got []Kind
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatal(err)
+			}
+			if want := []Kind{operantv1.Kind_KIND_ESCALATION, operantv1.Kind_KIND_SUB_RESULT}; !slices.Equal(got, want) {
+				t.Errorf("the inbox holds %v, want %v", got, want)
+			}
+		})
 	}
 }
