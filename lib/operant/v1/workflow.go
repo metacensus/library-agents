@@ -110,8 +110,8 @@ type run[C, O proto.Message] struct {
 	// subsV1 gates every command sub-Operants add, origin is the third
 	// argument, nil at a root, and scope the sub-Operants this run holds.
 	subsV1 bool
-	// namesRun is a sub that names its run in each OperantResult.
-	namesRun bool
+	// echoesStart is a sub that echoes its Origin's start in each OperantResult.
+	echoesStart bool
 	// waits gates the waiting on offered sub-Operants.
 	waits  bool
 	origin *operantv1.Origin
@@ -164,9 +164,9 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		return nil, err
 	}
 	// Read first, so every command it gates follows its marker.
-	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, runIDVersion)
+	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, echoesVersion)
 	r.subsV1 = subs >= 1
-	r.namesRun = subs >= runIDVersion
+	r.echoesStart = subs >= echoesVersion
 	if r.subsV1 {
 		ctx = workflow.WithValue(ctx, scopeKey{}, r.scope)
 	}
@@ -729,10 +729,6 @@ func (r *run[C, O]) status() (*operantv1.Status, error) {
 	return &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation}, nil
 }
 
-// firstRunID is the first run ID of this workflow's chain, a seam because the
-// test environment sets none.
-var firstRunID = func(ctx workflow.Context) string { return workflow.GetInfo(ctx).FirstRunID }
-
 // report signals the delegator, where the Origin names one. A signal it can
 // no longer take, for it has ended, is logged and dropped.
 func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, failed string) {
@@ -741,8 +737,8 @@ func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, faile
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed}
-	if r.namesRun {
-		in.RunId = firstRunID(ctx)
+	if r.echoesStart {
+		in.Start = r.origin.GetStart()
 	}
 	if err := workflow.SignalExternalWorkflow(ctx, r.origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Warn("the delegator took no OperantResult", "delegator", r.origin.GetDelegator(), "error", err)

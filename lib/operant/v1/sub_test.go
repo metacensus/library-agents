@@ -57,7 +57,7 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 	// A sub that has ended takes the cancel as the server would.
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, "").Return(nil).Maybe()
 	env.OnWorkflow("Worker", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
-		func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
+		func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 			id := workflow.GetInfo(ctx).WorkflowExecution.ID
 			charter := &agentv1.Task{}
 			if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
@@ -68,6 +68,11 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
 			case strings.HasSuffix(id, "-broke"), charter.GetScope() == "broke":
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Failed: "lease denied"})
+			}
+			if charter.GetScope() == "restarts" {
+				// A start's Result, after an earlier start's late failed that names its own.
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart() - 1, Failed: "late"})
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart(), Result: &operantv1.Result{Quit: "worked"}})
 			}
 			if charter.GetScope() == "asks" {
 				env.SignalWorkflow(MessageSignalName, escalation(id, "which item?"))
@@ -117,8 +122,8 @@ func TestStart_ChildOptions(t *testing.T) {
 	if o := child.options; o.WorkflowID != fanID+"/Worker-a" || o.TaskQueue != queue || o.ParentClosePolicy != enumspb.PARENT_CLOSE_POLICY_ABANDON {
 		t.Errorf("child options %+v, want ID %s/Worker-a on %s, abandoned", o, fanID, queue)
 	}
-	if len(child.args) != 3 || child.args[1].(*operantv1.Resume) != nil || !proto.Equal(child.args[2].(*operantv1.Origin), &operantv1.Origin{Delegator: fanID, Depth: 1}) {
-		t.Errorf("child input %v, want a Charter, a nil Resume and Origin{%s, 1}", child.args, fanID)
+	if len(child.args) != 3 || child.args[1].(*operantv1.Resume) != nil || !proto.Equal(child.args[2].(*operantv1.Origin), &operantv1.Origin{Delegator: fanID, Depth: 1, Start: 1}) {
+		t.Errorf("child input %v, want a Charter, a nil Resume and Origin{%s, 1, 1}", child.args, fanID)
 	}
 }
 
@@ -357,8 +362,8 @@ type subsCase struct {
 	beforeSubs bool
 	// beforeWaits is a run at subs-v1's first version, before an Operant waits on its subs.
 	beforeWaits bool
-	// beforeRunIDs is a run at subs-v1's second version, before a sub names its run.
-	beforeRunIDs bool
+	// beforeEchoes is a run at subs-v1's second version, before a sub echoes its start.
+	beforeEchoes bool
 	// delegatorGone is a delegator that has ended: a Message to it finds none.
 	delegatorGone bool
 	// tools, where set, is the definition's toolsets, and policy its Policy.
@@ -408,13 +413,13 @@ func (c subsCase) run(t *testing.T) subsRun {
 	Register(env, op)
 	fakeWorker(env)
 	if c.beforeSubs {
-		env.OnGetVersion(subsChange, workflow.DefaultVersion, runIDVersion).Return(workflow.DefaultVersion)
+		env.OnGetVersion(subsChange, workflow.DefaultVersion, echoesVersion).Return(workflow.DefaultVersion)
 	}
 	if c.beforeWaits {
-		env.OnGetVersion(subsChange, workflow.DefaultVersion, runIDVersion).Return(workflow.Version(1))
+		env.OnGetVersion(subsChange, workflow.DefaultVersion, echoesVersion).Return(workflow.Version(1))
 	}
-	if c.beforeRunIDs {
-		env.OnGetVersion(subsChange, workflow.DefaultVersion, runIDVersion).Return(workflow.Version(waitsVersion))
+	if c.beforeEchoes {
+		env.OnGetVersion(subsChange, workflow.DefaultVersion, echoesVersion).Return(workflow.Version(waitsVersion))
 	}
 	for _, r := range c.replies {
 		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Return(r, nil).Once()
@@ -604,9 +609,7 @@ func TestOperant_Subs(t *testing.T) {
 	})
 
 	t.Run("success - an Operant with a delegator signals each Result", func(t *testing.T) {
-		firstRunID = func(workflow.Context) string { return "run-1" }
-		t.Cleanup(func() { firstRunID = func(ctx workflow.Context) string { return workflow.GetInfo(ctx).FirstRunID } })
-		got := subsCase{origin: origin, replies: []*agentv1.CallModelOutput{quitReply("first"), quitReply("second")}, messageAt: time.Hour}.run(t)
+		got := subsCase{origin: &operantv1.Origin{Delegator: delegatorID, Depth: 1, Start: 2}, replies: []*agentv1.CallModelOutput{quitReply("first"), quitReply("second")}, messageAt: time.Hour}.run(t)
 		var quits []string
 		for _, r := range got.reports {
 			quits = append(quits, r.GetResult().GetQuit()+r.GetFailed())
@@ -618,18 +621,16 @@ func TestOperant_Subs(t *testing.T) {
 			t.Errorf("signalled %q, want each quit", quits)
 		}
 		for _, r := range got.reports {
-			if r.GetRunId() != "run-1" {
-				t.Errorf("signalled %v, want the chain's first run ID", r)
+			if r.GetStart() != 2 {
+				t.Errorf("signalled %v, want the Origin's start", r)
 			}
 		}
 	})
 
-	t.Run("success - a run before subs-v1's third version names no run", func(t *testing.T) {
-		firstRunID = func(workflow.Context) string { return "run-1" }
-		t.Cleanup(func() { firstRunID = func(ctx workflow.Context) string { return workflow.GetInfo(ctx).FirstRunID } })
-		got := subsCase{origin: origin, beforeRunIDs: true, replies: []*agentv1.CallModelOutput{quitReply("first")}}.run(t)
-		if len(got.reports) != 1 || got.reports[0].GetRunId() != "" {
-			t.Errorf("signalled %v, want one Result naming no run", got.reports)
+	t.Run("success - a run before subs-v1's third version echoes no start", func(t *testing.T) {
+		got := subsCase{origin: &operantv1.Origin{Delegator: delegatorID, Depth: 1, Start: 2}, beforeEchoes: true, replies: []*agentv1.CallModelOutput{quitReply("first")}}.run(t)
+		if len(got.reports) != 1 || got.reports[0].GetStart() != 0 {
+			t.Errorf("signalled %v, want one Result echoing no start", got.reports)
 		}
 	})
 
@@ -931,28 +932,67 @@ func TestRun_HearsAResultAfterItsEscalation(t *testing.T) {
 	}
 }
 
-func TestStart_RecordsTheRun(t *testing.T) {
-	got, _, err := runFan(t, func(ctx workflow.Context) ([]string, error) {
+func TestStart_CountsTheStarts(t *testing.T) {
+	got, _, err := runFan(t, func(ctx workflow.Context) ([]int32, error) {
 		ctx = Delegator(ctx)
 		s := ctx.Value(scopeKey{}).(*scope)
-		var runs []string
+		var starts []int32
 		for range 2 {
 			sub, err := startWorker(ctx, "a")
 			if err != nil {
 				return nil, err
 			}
-			runs = append(runs, s.subs[sub.ID()].GetRunId())
+			starts = append(starts, s.subs[sub.ID()].GetStart())
 			if err := sub.Close(ctx); err != nil {
 				return nil, err
 			}
 		}
-		return runs, nil
+		return starts, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0] == "" || got[1] == "" || got[0] == got[1] {
-		t.Errorf("recorded runs %q, want a distinct run ID per start", got)
+	if !slices.Equal(got, []int32{1, 2}) {
+		t.Errorf("starts %v, want 1 then 2 under one key", got)
+	}
+}
+
+func TestDelegator_IgnoresAClosedStartsLateFailed(t *testing.T) {
+	type outcome struct {
+		Quit string
+		Sub  *operantv1.Sub
+	}
+	got, _, err := runFan(t, func(ctx workflow.Context) (outcome, error) {
+		ctx = Delegator(ctx)
+		s := ctx.Value(scopeKey{}).(*scope)
+		start := func() (testSub, error) {
+			return Start[*agentv1.Task, *agentv1.Instructions](ctx, "Worker", &agentv1.Task{Scope: "restarts"}, StartOptions{Key: "a"})
+		}
+		first, err := start()
+		if err != nil {
+			return outcome{}, err
+		}
+		if err := first.Close(ctx); err != nil {
+			return outcome{}, err
+		}
+		second, err := start()
+		if err != nil {
+			return outcome{}, err
+		}
+		res, err := second.Result(ctx)
+		if err != nil {
+			return outcome{}, err
+		}
+		return outcome{res.Quit, s.subs[second.ID()]}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Quit != "worked" {
+		t.Errorf("Result %q, want the second start's", got.Quit)
+	}
+	if got.Sub.GetFailed() != "" || got.Sub.GetClosed() {
+		t.Errorf("entry %v, want neither failed nor closed", got.Sub)
 	}
 }
 
@@ -964,20 +1004,25 @@ func TestScope_Take(t *testing.T) {
 		wantFailed string
 		wantHeard  int
 	}{
-		{name: "success - the started run's failure is credited", in: &operantv1.OperantResult{From: id, RunId: "run-2", Failed: "cancelled"}, wantFailed: "cancelled", wantHeard: 1},
-		{name: "success - a signal naming no run is credited", in: &operantv1.OperantResult{From: id, Failed: "cancelled"}, wantFailed: "cancelled", wantHeard: 1},
-		{name: "success - a late failed from the closed run is dropped", in: &operantv1.OperantResult{From: id, RunId: "run-1", Failed: "cancelled"}},
-		{name: "success - a Result from another run is dropped", in: &operantv1.OperantResult{From: id, RunId: "run-1", Result: &operantv1.Result{Quit: "late"}}},
-		{name: "success - a sub not held is dropped", in: &operantv1.OperantResult{From: "Lead-1/Worker-b", RunId: "run-2", Failed: "cancelled"}},
+		{name: "success - the started start's failure is credited", in: &operantv1.OperantResult{From: id, Start: 2, Failed: "cancelled"}, wantFailed: "cancelled", wantHeard: 1},
+		{name: "success - a signal naming no start is credited", in: &operantv1.OperantResult{From: id, Failed: "cancelled"}, wantFailed: "cancelled", wantHeard: 1},
+		{name: "success - a late failed from the closed start is dropped", in: &operantv1.OperantResult{From: id, Start: 1, Failed: "cancelled"}},
+		{name: "success - a sub not held is dropped", in: &operantv1.OperantResult{From: "Lead-1/Worker-b", Start: 2, Failed: "cancelled"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// run-1 was closed and started again under the same key: the entry holds run-2.
-			s := newScope("Lead-1", 0, map[string]*operantv1.Sub{id: {Name: "Worker", RunId: "run-2"}})
+			// The first start was closed and the key started again: the entry holds start 2.
+			s := newScope("Lead-1", 0, map[string]*operantv1.Sub{id: {Name: "Worker", Start: 2}})
 			s.take(tt.in)
 			sub := s.subs[id]
-			if sub.GetFailed() != tt.wantFailed || sub.GetResult() != nil && tt.wantHeard == 0 || s.heard[id] != tt.wantHeard || sub.GetClosed() != (tt.wantFailed != "") {
-				t.Errorf("entry %v, heard %d, want failed %q and heard %d", sub, s.heard[id], tt.wantFailed, tt.wantHeard)
+			if sub.GetFailed() != tt.wantFailed {
+				t.Errorf("failed %q, want %q", sub.GetFailed(), tt.wantFailed)
+			}
+			if sub.GetClosed() != (tt.wantFailed != "") {
+				t.Errorf("closed %v, want %v", sub.GetClosed(), tt.wantFailed != "")
+			}
+			if s.heard[id] != tt.wantHeard {
+				t.Errorf("heard %d, want %d", s.heard[id], tt.wantHeard)
 			}
 		})
 	}

@@ -34,8 +34,8 @@ const (
 	// and from waitsVersion an Operant's waiting on its subs too.
 	subsChange   = "subs-v1"
 	waitsVersion = 2
-	// runIDVersion is where a sub names its run in each OperantResult.
-	runIDVersion = 3
+	// echoesVersion is where a sub echoes its start in each OperantResult.
+	echoesVersion = 3
 
 	// The fan-out bounds (spec Sub-Operants).
 	maxLiveSubs = 16
@@ -82,6 +82,9 @@ type scope struct {
 	// results is an Operant's signal channel, drained wherever it decides;
 	// a plain workflow's goroutine drains its own.
 	results workflow.ReceiveChannel
+	// starts counts the starts under each ID a plain delegator closed, whose
+	// entries are gone; an entry held carries its own.
+	starts map[string]int32
 	// heard counts each sub's OperantResult signals, so a handle knows which it has returned.
 	heard map[string]int
 	// save writes subs where they outlast the run: an Operant's Session.
@@ -100,7 +103,7 @@ func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
 	if subs == nil {
 		subs = map[string]*operantv1.Sub{}
 	}
-	return &scope{id: id, depth: depth, subs: subs, heard: map[string]int{}, save: func() error { return nil }}
+	return &scope{id: id, depth: depth, subs: subs, starts: map[string]int32{}, heard: map[string]int{}, save: func() error { return nil }}
 }
 
 // Delegator makes a plain workflow able to start sub-Operants: it returns a
@@ -142,15 +145,16 @@ func (s *scope) drain() {
 	}
 }
 
-// take records a sub's Result, or its end; one from a sub not held, or from a
-// run other than the one started under its ID, is dropped. A signal naming no
-// run is from a sub that predates the run ID, and is credited.
+// take records a sub's Result, or its end; one from a sub not held, or naming another start, is dropped.
 func (s *scope) take(in *operantv1.OperantResult) {
 	if s.read != nil {
 		s.read()
 	}
 	sub := s.subs[in.GetFrom()]
-	if sub == nil || in.GetRunId() != "" && sub.GetRunId() != "" && in.GetRunId() != sub.GetRunId() {
+	if sub == nil {
+		return
+	}
+	if in.GetStart() != 0 && in.GetStart() != sub.GetStart() {
 		return
 	}
 	s.heard[in.GetFrom()]++
@@ -251,13 +255,13 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 		ParentClosePolicy: enumspb.PARENT_CLOSE_POLICY_ABANDON,
 	})
 	// Held before the start, so a signal the child sends at once finds it.
-	was, heard := s.subs[id], s.heard[id]
-	entry := &operantv1.Sub{Name: name, Charter: held}
-	s.subs[id], s.heard[id] = entry, 0
+	was, heard, starts := s.subs[id], s.heard[id], s.starts[id]
+	s.starts[id] = max(starts, was.GetStart()) + 1
+	s.subs[id], s.heard[id] = &operantv1.Sub{Name: name, Charter: held, Start: s.starts[id]}, 0
 	var resume *operantv1.Resume
-	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1})
-	var execution workflow.Execution
-	if err := started.GetChildWorkflowExecution().Get(ctx, &execution); err != nil {
+	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1, Start: s.starts[id]})
+	if err := started.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+		s.starts[id] = starts
 		if was != nil {
 			s.subs[id], s.heard[id] = was, heard
 		} else {
@@ -269,7 +273,6 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 		}
 		return Sub[O]{}, err
 	}
-	entry.RunId = execution.RunID
 	return Sub[O]{id: id, scope: s, taken: new(int)}, s.save()
 }
 
