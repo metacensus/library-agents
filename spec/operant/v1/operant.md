@@ -480,8 +480,7 @@ func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
 
 ## Possible Additions
 
-- Offering tools by stage or by lease mode
-- `Def.Possible`, a list of tools an Agent may be offered later, which a rule or a stage could grant
+- Offering tools by stage or by lease mode, which `Def.Possible` is named for
 - A verdict that escalates to a person or a delegator
 - A toolset's declarations of what it brings: private data, untrusted content, outside communication
 
