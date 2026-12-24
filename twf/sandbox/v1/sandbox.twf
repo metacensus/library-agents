@@ -104,7 +104,7 @@ workflow Sandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec):
 				if (lease == null or lease.owner == requester or workflow.now() >= lease.expiry):
 					# pseudo-twf: workflow.GetVersion("pod-gone-ends"), read at the first such request; at 1, the pods'
 					# status is read first, and a pod deleted (NotFound), terminating or failed ends the run, as do three
-					# reads in a row that fail; a read that fails grants.
+					# reads in a row that fail; a read that fails grants, and one the cancel cuts short grants nothing.
 					activity kube.Status(ids.pods) -> statuses
 						options:
 							task_queue: "infra"
@@ -184,6 +184,7 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 	grace = 10m
 	leases = []
 	waiting = []
+	gone = null
 
 	# pseudo-twf: a failure through Ready skips the main loop.
 	type = spec
@@ -214,36 +215,49 @@ workflow ReadWriteSandbox(sandboxId: SandboxId, typeName: string, spec: TypeSpec
 	# pseudo-twf: a cancellation ends the main loop, and a request it reaches waits to be denied.
 	for:
 		leases = leases.liveAt(workflow.now())
-		for (waiting != [] and (leases == [] or (waiting.head.mode == Read and leases.head.mode == Read))):
+		for (gone == null and waiting != [] and (leases == [] or (waiting.head.mode == Read and leases.head.mode == Read))):
 			next = waiting.popHead()
+			# pseudo-twf: workflow.GetVersion("pod-gone-ends"), read at the first grant or renewal; at 1, the pods'
+			# status is read before each grant and renewal, as in Sandbox.
+			activity kube.Status(ids.pods) -> statuses
+				options:
+					task_queue: "infra"
+					start_to_close_timeout: 30s
+					schedule_to_close_timeout: 1m
+					retry_policy:
+						maximum_attempts: 1
+			if (statuses.gone != null):
+				signal operant.Operant.SandboxLeaseDeny(statuses.gone, SandboxClosed, sandboxId)
+					id: next.requester.workflowId
+				gone = statuses.gone
+				continue
 			# pseudo-twf: a failed send grants nothing.
 			lease = Lease{sandboxId, owner: next.requester, mode: next.mode, expiry: workflow.now() + leaseDuration, renewBefore}
 			signal operant.Operant.SandboxLeaseGrant(lease)
 				id: next.requester.workflowId
 			leases = leases + lease
 		deadline = max(deadline, leases.latestExpiry + grace)
-		if (workflow.now() >= deadline):
+		if (gone != null or workflow.now() >= deadline):
 			break
 		await one:
 			signal LeaseRequest -> (requester, mode):
-				# pseudo-twf: workflow.GetVersion("pod-gone-ends"), read at the first request; at 1, every request
-				# may come to a grant, so the pods' status is read first, as in Sandbox.
-				activity kube.Status(ids.pods) -> statuses
-					options:
-						task_queue: "infra"
-						start_to_close_timeout: 30s
-						schedule_to_close_timeout: 1m
-						retry_policy:
-							maximum_attempts: 1
-				if (statuses.gone != null):
-					leases = leases.without(requester)
-					signal operant.Operant.SandboxLeaseDeny(statuses.gone, SandboxClosed, sandboxId)
-						id: requester.workflowId
-					break
 				held = leases.of(requester)
 				if (held == null):
 					waiting = waiting + Waiter{requester, mode}
 				else:
+					activity kube.Status(ids.pods) -> statuses
+						options:
+							task_queue: "infra"
+							start_to_close_timeout: 30s
+							schedule_to_close_timeout: 1m
+							retry_policy:
+								maximum_attempts: 1
+					if (statuses.gone != null):
+						leases = leases.without(requester)
+						signal operant.Operant.SandboxLeaseDeny(statuses.gone, SandboxClosed, sandboxId)
+							id: requester.workflowId
+						gone = statuses.gone
+						continue
 					# Renewed even while a write waits.
 					held.expiry = workflow.now() + leaseDuration
 					signal operant.Operant.SandboxLeaseGrant(held)
