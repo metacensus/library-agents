@@ -179,8 +179,49 @@ func (o *signalsSentOutbound) RequestCancelExternalWorkflow(ctx workflow.Context
 }
 
 func (o *signalsSentOutbound) ExecuteChildWorkflow(ctx workflow.Context, childWorkflowType string, args ...any) workflow.ChildWorkflowFuture {
-	o.sent.children = append(o.sent.children, started{workflow.GetChildWorkflowOptions(ctx), args})
-	return o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
+	child := started{workflow.GetChildWorkflowOptions(ctx), args}
+	future := o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
+	// A child counts before the Get of its start returns, so a parent that signals it next finds it counted.
+	return &recordedStart{future, func() { o.sent.children = append(o.sent.children, child) }, false}
+}
+
+// recordedStart records its child when the Get of its start, or of its result, first succeeds.
+type recordedStart struct {
+	workflow.ChildWorkflowFuture
+	record func()
+	done   bool
+}
+
+func (f *recordedStart) Get(ctx workflow.Context, valuePtr any) error {
+	err := f.ChildWorkflowFuture.Get(ctx, valuePtr)
+	if err == nil {
+		f.recorded()
+	}
+	return err
+}
+
+func (f *recordedStart) recorded() {
+	if !f.done {
+		f.done = true
+		f.record()
+	}
+}
+
+func (f *recordedStart) GetChildWorkflowExecution() workflow.Future {
+	return &recordedExecution{f.ChildWorkflowFuture.GetChildWorkflowExecution(), f}
+}
+
+type recordedExecution struct {
+	workflow.Future
+	start *recordedStart
+}
+
+func (e *recordedExecution) Get(ctx workflow.Context, valuePtr any) error {
+	err := e.Future.Get(ctx, valuePtr)
+	if err == nil {
+		e.start.recorded()
+	}
+	return err
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {

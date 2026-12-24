@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -85,6 +86,9 @@ func TestOperant_Record(t *testing.T) {
 		// taking review's turns over its one attempt.
 		reviewed bool
 		review   []*agentv1.CallModelOutput
+		// reviews, where set, is each attempt's reviewer's turns in place of review,
+		// and the run takes that many attempts.
+		reviews [][]*agentv1.CallModelOutput
 
 		// lead makes the definition lead(), beside standIn as Worker.
 		lead bool
@@ -118,6 +122,19 @@ func TestOperant_Record(t *testing.T) {
 			turns:    []*agentv1.CallModelOutput{reply("", finish("done"))},
 			review:   []*agentv1.CallModelOutput{verdict()},
 			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
+			// A held finding declined again is escalated to the delegator, then the Result is signalled.
+			name:      "reviewed-disagreeing-delegated",
+			reviewed:  true,
+			delegated: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", finish("first")), reply("", declining("first", "reader-1", "one line")), reply("", declining("first", "reader-1", "still one line")),
+			},
+			reviews: [][]*agentv1.CallModelOutput{
+				{verdict(sayBeta)}, {verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`)}, {verdict()},
+			},
+			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil && len(r.GetLeftOut()) == 1 },
 		},
 		{
 			// make test fails over two pages, past the text ceiling.
@@ -394,12 +411,19 @@ func TestOperant_Record(t *testing.T) {
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
 			if tt.lead || tt.offering || tt.messaging {
-				serveStandIn(operants)
+				serveStandIn(operants, c)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				turns := tt.turns
-				if strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
+				if id := activity.GetInfo(ctx).WorkflowExecution.ID; strings.Contains(id, "/review/") {
 					turns = tt.review
+					if tt.reviews != nil {
+						attempt, err := strconv.Atoi(id[strings.LastIndex(id, "/")+1:])
+						if err != nil {
+							return nil, err
+						}
+						turns = tt.reviews[attempt-1]
+					}
 				}
 				replies := 0
 				for _, m := range in.GetContext().GetMessages() {
@@ -499,9 +523,15 @@ func TestOperant_Record(t *testing.T) {
 				grant(2, "sb-2")
 			}
 			if tt.reviewed {
-				// The swap to read, then the reviewer's own read lease.
-				grantTo(run, 2, sandboxID, sandboxv1.Mode_MODE_READ)
-				grantTo(child(t, c, id+"/review/reader/1"), 1, sandboxID, sandboxv1.Mode_MODE_READ)
+				// Each attempt: the swap to read, then the reviewer's own read lease,
+				// and, where the attempt does not end the run, the swap back to write.
+				for n := 1; n <= max(len(tt.reviews), 1); n++ {
+					grantTo(run, 2*n, sandboxID, sandboxv1.Mode_MODE_READ)
+					grantTo(child(t, c, fmt.Sprintf("%s/review/reader/%d", id, n)), 1, sandboxID, sandboxv1.Mode_MODE_READ)
+					if n < len(tt.reviews) {
+						grantTo(run, 2*n+1, sandboxID, sandboxv1.Mode_MODE_WRITE)
+					}
+				}
 			}
 			if tt.deniedRelets > 0 {
 				cancelled(t, c, run)
@@ -564,7 +594,7 @@ func TestDelegator_Record(t *testing.T) {
 	c := server.Client()
 	w := worker.New(c, "operant", worker.Options{Identity: replay})
 	w.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
-	serveStandIn(w)
+	serveStandIn(w, c)
 	if err := w.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -579,24 +609,50 @@ func TestDelegator_Record(t *testing.T) {
 	write(t, c, run, file)
 }
 
-// serveStandIn registers standIn as Worker, over the Charter and Output Start checks.
-func serveStandIn(w worker.Worker) {
+// serveStandIn registers standIn as Worker, over the Charter and Output Start
+// checks, reading its delegator's Status through c.
+func serveStandIn(w worker.Worker, c client.Client) {
 	registered.Store("Worker", typesOf[*agentv1.Task, *agentv1.Instructions]())
-	w.RegisterWorkflowWithOptions(standIn, workflow.RegisterOptions{Name: "Worker"})
+	w.RegisterWorkflowWithOptions(standIn(c), workflow.RegisterOptions{Name: "Worker"})
 }
 
 // standIn is a sub-Operant's stand-in: it signals its delegator one Result,
 // a quit of worked, and waits to be closed. Charter scope asks has it
 // escalate first, and wait for the answer.
-func standIn(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+func standIn(c client.Client) func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
+	return func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+		return standingIn(ctx, c, raw, origin)
+	}
+}
+
+func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, origin *operantv1.Origin) (*operantv1.Result, error) {
 	charter := &agentv1.Task{}
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
 		return nil, err
 	}
 	if charter.GetScope() == "asks" {
-		// After its delegator's turns, which have quit and slept by then.
-		if err := workflow.Sleep(ctx, 5*time.Second); err != nil {
-			return nil, err
+		// After its delegator's turns, which have quit and slept by then. This
+		// workflow's own history is not recorded, so the read may be a local activity.
+		asleep := func(ctx context.Context) (bool, error) {
+			value, err := c.QueryWorkflow(ctx, origin.GetDelegator(), "", GetStatusQueryName)
+			if err != nil {
+				return false, err
+			}
+			var status *operantv1.Status
+			if err := value.Get(&status); err != nil {
+				return false, err
+			}
+			return status.GetPhase() == operantv1.Phase_PHASE_ASLEEP, nil
+		}
+		for slept := false; !slept; {
+			if err := workflow.ExecuteLocalActivity(workflow.WithLocalActivityOptions(ctx, workflow.LocalActivityOptions{StartToCloseTimeout: 10 * time.Second}), asleep).Get(ctx, &slept); err != nil {
+				return nil, err
+			}
+			if !slept {
+				if err := workflow.Sleep(ctx, 100*time.Millisecond); err != nil {
+					return nil, err
+				}
+			}
 		}
 		ask := &operantv1.MessageInput{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Text: "which item?", Kind: operantv1.Kind_KIND_ESCALATION}
 		if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", MessageSignalName, ask).Get(ctx, nil); err != nil {

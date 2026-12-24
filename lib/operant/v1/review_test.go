@@ -21,6 +21,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -113,10 +114,13 @@ type childrenOutbound struct {
 }
 
 func (o *childrenOutbound) ExecuteChildWorkflow(ctx workflow.Context, name string, args ...any) workflow.ChildWorkflowFuture {
-	o.c.mu.Lock()
-	o.c.started = append(o.c.started, workflow.GetChildWorkflowOptions(ctx))
-	o.c.mu.Unlock()
-	return o.Next.ExecuteChildWorkflow(ctx, name, args...)
+	options := workflow.GetChildWorkflowOptions(ctx)
+	future := o.Next.ExecuteChildWorkflow(ctx, name, args...)
+	return &recordedStart{future, func() {
+		o.c.mu.Lock()
+		o.c.started = append(o.c.started, options)
+		o.c.mu.Unlock()
+	}, false}
 }
 
 // serveSandbox assigns sb-1 and grants every lease request on it in the mode
@@ -171,6 +175,15 @@ func TestOperant_Review(t *testing.T) {
 	}
 	raised := func(lines ...string) string { return raisedBy("reader", lines...) }
 	judged := []testStage{{Gates: []testGate{Review(judge())}}}
+	const disputedLine = "disputed: reader: /work/notes.md: say beta (declined: one line; still one line)"
+	const notWaiting = "\nNot waiting: the Result is set with this line in LeftOut."
+	disputedStanding, err := anypb.New(&operantv1.Standing{
+		Finding:  &operantv1.Finding{Id: "reader-1", Where: "/work/notes.md", Text: "say beta"},
+		Reviewer: "reader", Declined: true, Reasons: []string{"one line", "still one line"}, Held: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	const tail = "Finish with every finding that stands now. Repeat a finding's id to hold it; leave it out to drop it. A finding with no id is new."
 	tests := []struct {
 		name   string
@@ -193,6 +206,11 @@ func TestOperant_Review(t *testing.T) {
 		wantLeases []string
 		// wantChildren, when set, is each reviewer's workflow ID.
 		wantChildren []string
+		// origin, when set, is the delegator the Operant was started by; wantSent is
+		// the Messages and OperantResults sent to it, in order, and wantTold each Message's content.
+		origin   *operantv1.Origin
+		wantSent []string
+		wantTold []*operantv1.MessageInput
 	}{
 		{
 			name:         "success - a finding the Agent changes the work for and the reviewer drops is gone, each reviewer a child on a read lease",
@@ -238,6 +256,26 @@ func TestOperant_Review(t *testing.T) {
 			reviewer:     []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`), verdict()},
 			wantFeedback: map[int]string{2: raised("- [reader-1] (held against your reason) /work/notes.md: say beta")},
 			wantResult:   result("done"),
+		},
+		{
+			name: "success - a held finding declined again is escalated to the delegator before the Result is signalled, and the Result is set without an answer",
+			agent: []*agentv1.CallModelOutput{
+				reply("", finish("first")), reply("", declining("first", "reader-1", "one line")), reply("", declining("first", "reader-1", "still one line")),
+			},
+			reviewer:   []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "reader-1", "where": "/work/notes.md", "text": "say beta"}`), verdict()},
+			origin:     &operantv1.Origin{Delegator: delegatorID, Depth: 1},
+			wantResult: result("first", disputedLine),
+			wantSent:   []string{MessageSignalName + " to " + delegatorID, ResultSignalName + " to " + delegatorID},
+			wantTold:   []*operantv1.MessageInput{{From: workflowID, Kind: operantv1.Kind_KIND_ESCALATION, Text: disputedLine + notWaiting, Payload: disputedStanding}},
+		},
+		{
+			name:       "success - a judge's held finding under a delegator sends no escalation, only the Result",
+			conclude:   judged,
+			agent:      []*agentv1.CallModelOutput{reply("", finish("first")), reply("", declining("first", "judge-1", "one line"))},
+			reviewer:   []*agentv1.CallModelOutput{verdict(sayBeta), verdict(`{"id": "judge-1", "where": "/work/notes.md", "text": "say beta"}`)},
+			origin:     &operantv1.Origin{Delegator: delegatorID, Depth: 1},
+			wantResult: result("first", "judge: /work/notes.md: say beta (declined: one line)"),
+			wantSent:   []string{ResultSignalName + " to " + delegatorID},
 		},
 		{
 			name: "success - a held finding declined again is one disputed line in LeftOut carrying both reasons, the gate passing and the Result set",
@@ -391,6 +429,9 @@ func TestOperant_Review(t *testing.T) {
 			})
 			var requested []*sandboxv1.RequestInput
 			leases := serveSandbox(t, env, signals, &requested)
+			for _, name := range []string{MessageSignalName, ResultSignalName} {
+				signals.on(env, delegatorID, name, func(any) error { return nil }).Maybe()
+			}
 			var first *operantv1.Result
 			if tt.again > 0 {
 				env.RegisterDelayedCallback(func() {
@@ -412,6 +453,11 @@ func TestOperant_Review(t *testing.T) {
 					t.Fatal(err)
 				}
 				args = append(args, converter.NewRawValue(resume))
+			} else if tt.origin != nil {
+				args = append(args, nil)
+			}
+			if tt.origin != nil {
+				args = append(args, tt.origin)
 			}
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
@@ -464,6 +510,18 @@ func TestOperant_Review(t *testing.T) {
 					t.Errorf("started children %q, want %q", ids, tt.wantChildren)
 				}
 			}
+			var toDelegator []string
+			for _, l := range signals.log {
+				if strings.HasSuffix(l, " to "+delegatorID) {
+					toDelegator = append(toDelegator, l)
+				}
+			}
+			if !slices.Equal(toDelegator, tt.wantSent) {
+				t.Errorf("sent to the delegator %q, want %q", toDelegator, tt.wantSent)
+			}
+			if !slices.EqualFunc(signals.told[delegatorID], tt.wantTold, sameMessage) {
+				t.Errorf("told the delegator %v, want %v", signals.told[delegatorID], tt.wantTold)
+			}
 			if tt.wantFirst != nil && !proto.Equal(first, tt.wantFirst) {
 				t.Errorf("result before the message %v, want %v", first, tt.wantFirst)
 			}
@@ -477,6 +535,18 @@ func TestOperant_Review(t *testing.T) {
 			}
 			if !proto.Equal(got, tt.wantResult) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
+			}
+			// An escalation sent while Concluding is never the Operant's open one.
+			status, err := env.QueryWorkflow(GetStatusQueryName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st *operantv1.Status
+			if err := status.Get(&st); err != nil {
+				t.Fatal(err)
+			}
+			if st.GetEscalation() != nil {
+				t.Errorf("Status.escalation is %v, want none", st.GetEscalation())
 			}
 		})
 	}

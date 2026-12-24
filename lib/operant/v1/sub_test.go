@@ -51,7 +51,8 @@ func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
 // where its ID ends -done, an end where it ends -broke or its Charter's
 // scope is broke, and otherwise nothing. A scope of asks has it escalate to
-// its root first. It follows every registration.
+// its root first, and one of disputes escalate a disagreement and then signal
+// its Result. It follows every registration.
 func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 	// A sub that has ended takes the cancel as the server would.
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, "").Return(nil).Maybe()
@@ -71,9 +72,16 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 			if charter.GetScope() == "asks" {
 				env.SignalWorkflow(MessageSignalName, escalation(id, "which item?"))
 			}
+			if charter.GetScope() == "disputes" {
+				// A held disagreement: its escalation, then the Result with the line in LeftOut.
+				env.SignalWorkflow(MessageSignalName, escalation(id, disputedText))
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked", LeftOut: []string{disputedText}}})
+			}
 			return nil, nil
 		})
 }
+
+const disputedText = "disputed: reader: /work/notes.md: say beta (declined: one line; still one line)"
 
 // runFan runs fan as a plain workflow, ID Fan-1, beside the fake Worker.
 func runFan[T any](t *testing.T, fan func(workflow.Context) (T, error)) (T, *signalsSent, error) {
@@ -111,6 +119,70 @@ func TestStart_ChildOptions(t *testing.T) {
 	}
 	if len(child.args) != 3 || child.args[1].(*operantv1.Resume) != nil || !proto.Equal(child.args[2].(*operantv1.Origin), &operantv1.Origin{Delegator: fanID, Depth: 1}) {
 		t.Errorf("child input %v, want a Charter, a nil Resume and Origin{%s, 1}", child.args, fanID)
+	}
+}
+
+func TestSub_ResultAfterADisagreement(t *testing.T) {
+	got, _, err := runFan(t, func(ctx workflow.Context) ([]string, error) {
+		sub, err := startWorker(Delegator(ctx), "disputes")
+		if err != nil {
+			return nil, err
+		}
+		res, err := sub.Result(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return res.LeftOut, nil
+	})
+	if err != nil || !slices.Equal(got, []string{disputedText}) {
+		t.Errorf("Result returned LeftOut %q, %v, want the disputed line: the escalation is dropped", got, err)
+	}
+}
+
+// A Message that cannot be read, here an ESCALATION that cannot be saved to a
+// Subs holding a name no proto can marshal, ends the run before a relet or a
+// stop is acted on.
+func TestOperant_UnreadableMessage(t *testing.T) {
+	const bad = "Test-1/Worker-bad"
+	origin := &operantv1.Origin{Delegator: delegatorID, Depth: 1}
+	poison := func(ctx workflow.Context) error {
+		ctx.Value(scopeKey{}).(*scope).subs[bad] = &operantv1.Sub{Name: "\xff"}
+		return nil
+	}
+	hear := escalation(bad, "which?")
+	tests := []struct {
+		name string
+		c    subsCase
+		// wantResults is the OperantResults sent: the first finish's and the run's failure, and a quit's too when it is acted on.
+		wantResults int
+		wantLeases  int
+	}{
+		{
+			name:        "error - read waking from sleep, no relet starts",
+			c:           subsCase{replies: []*agentv1.CallModelOutput{reply("", finish("done"))}, message: hear, messageAt: time.Hour},
+			wantResults: 2, wantLeases: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.c.origin, tt.c.check, tt.c.unreadable = origin, poison, true
+			got := tt.c.run(t)
+			if got.err == nil || !strings.Contains(got.err.Error(), "UTF-8") {
+				t.Fatalf("run ended %v, want the unreadable Message's error", got.err)
+			}
+			results, leases := 0, 0
+			for _, l := range got.log {
+				switch {
+				case strings.HasPrefix(l, ResultSignalName):
+					results++
+				case strings.HasPrefix(l, sandboxv1.RequestSignalName):
+					leases++
+				}
+			}
+			if results != tt.wantResults || leases != tt.wantLeases {
+				t.Errorf("sent %d Results and %d sandbox requests, want %d and %d: %q", results, leases, tt.wantResults, tt.wantLeases, got.log)
+			}
+		})
 	}
 }
 
@@ -270,6 +342,10 @@ type subsCase struct {
 	delegatorGone bool
 	// tools, where set, is the definition's toolsets.
 	tools []agent.Toolset
+	// message, where set, is what messageAt sends in place of Alice's.
+	message *operantv1.MessageInput
+	// unreadable is a run whose Subs cannot be marshalled, which Status cannot answer.
+	unreadable bool
 }
 
 type subsRun struct {
@@ -341,8 +417,12 @@ func (c subsCase) run(t *testing.T) subsRun {
 		return nil
 	}).Maybe()
 	if c.messageAt > 0 {
+		wake := &operantv1.MessageInput{From: "alice", Text: "once more"}
+		if c.message != nil {
+			wake = c.message
+		}
 		env.RegisterDelayedCallback(func() {
-			env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"})
+			env.SignalWorkflow(MessageSignalName, wake)
 		}, c.messageAt)
 	}
 	if c.cancelAt > 0 {
@@ -367,6 +447,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 		}
 	}
 	value, err := env.QueryWorkflow(GetStatusQueryName)
+	if err != nil && out.err != nil && c.unreadable {
+		return out // its Subs cannot be marshalled
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

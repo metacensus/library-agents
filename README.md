@@ -78,7 +78,7 @@ operant.Register(w, operant.Operant[*Task, *Report]{
 })
 ```
 
-A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`. `LeftOut` holds only the lines of the conclusion that set the Result.
+A reviewer's findings return to the Agent, which changes the work or declines each with a reason. A judge's finding the Agent declines and the judge holds goes to the Result's `LeftOut` as a known gap, and the Result stands. A finding another reviewer held and the Agent declines again goes there too, as `disputed:`, and also reaches the delegator as an escalation, sent without waiting. `LeftOut` holds only the lines of the conclusion that set the Result.
 
 An Agent starts another Operant through a tool `operant.Offer` makes. The Agent fills only the Charter fields the offer names; the pre-fill sets the rest from the delegator's Charter and the Agent's fill, and the workflow holds each field to its side, so here the Agent names an item and the pre-fill hands that item down:
 
