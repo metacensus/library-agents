@@ -74,6 +74,7 @@ func TestOperant_Record(t *testing.T) {
 		message string // sent once the first Result stands, or the run sleeps on a lost lease
 		lost    bool   // sb-1 is closed while the first run command runs
 		relet   bool   // the message leases sb-2, its lease released
+		warm    bool   // the message leases sb-1 again
 		bounded string // sent while the turn bound's last model call runs
 		asleep  bool   // the sleep timer fires, and the run continues as new
 		want    func(*operantv1.Result) bool
@@ -185,6 +186,13 @@ func TestOperant_Record(t *testing.T) {
 			turns:   []*agentv1.CallModelOutput{reply("", finish("first")), quit("again")},
 			message: "once more",
 			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
+			name:    "released-and-woken-warm",
+			turns:   []*agentv1.CallModelOutput{reply("", finish("first")), quit("again")},
+			message: "once more",
+			warm:    true,
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
 		},
 		{
@@ -548,6 +556,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.relet {
 				assign(2, "sb-2")
 				grant(2, "sb-2")
+			}
+			if tt.warm {
+				grant(2, sandboxID)
 			}
 			if tt.reviewed {
 				// Each attempt: the swap to read, then the reviewer's own read lease,

@@ -456,6 +456,18 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration: 6*time.Minute + leaseDuration + grace,
 		},
 		{
+			name:  "success - a sealed sandbox leased again by its releaser is probed once, before the first lease",
+			spec:  sealed,
+			probe: "dns kubernetes.default.svc.cluster.local: blocked\ntcp 10.43.0.1:443: blocked\ntcp 1.1.1.1:443: blocked\n[exited 0]",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, release: true, requester: requester},
+				{at: 6 * time.Minute, requester: requester},
+			},
+			wantOwners:   []string{requester, requester},
+			wantDuration: 6*time.Minute + leaseDuration + grace,
+		},
+		{
 			name: "success - requester gone leaves the sandbox ownerless",
 			events: []leaseEvent{
 				{at: time.Minute, requester: gone},

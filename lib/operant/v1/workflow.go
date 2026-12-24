@@ -47,9 +47,12 @@ const (
 	boundChange    = "gate-feedback-bounded"
 	toolsetsChange = "toolsets"
 	stagesChange   = "stages-v1"
+	warmChange     = "warm-relet"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
-	cutShort         = "Your sandbox closed and cut short what was running in it: "
+	// warmWait is how long a warm relet waits for its grant before it asks for a new sandbox.
+	warmWait = time.Minute
+	cutShort = "Your sandbox closed and cut short what was running in it: "
 	// stopLost takes the stop tool's name.
 	stopLost = "Your sandbox closed during your %[1]s, so the %[1]s was not taken; make it again: "
 )
@@ -65,6 +68,9 @@ type run[C, O proto.Message] struct {
 	me      *sandboxv1.Identity
 	// sandboxID is set once assigned, so an end before the grant releases too.
 	sandboxID string
+	// released is the sandbox the last release let go, which a warm relet asks for first.
+	released string
+	warms    bool
 	// lease is nil while asleep after a release.
 	lease         *sandboxv1.Lease
 	releases      bool
@@ -193,6 +199,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.hearsLoss = workflow.GetVersion(ctx, lostChange, workflow.DefaultVersion, 1) == 1
 	r.bounds = workflow.GetVersion(ctx, boundChange, workflow.DefaultVersion, 1) == 1
 	r.namesToolsets = workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) == 1
+	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -451,6 +458,15 @@ func reason(err error) string {
 }
 
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	warm, err := r.leaseReleased(ctx)
+	if err != nil {
+		return err
+	}
+	if warm {
+		// Its files, Session and cursors stand, and Prepare has run.
+		r.keep(ctx, cancel)
+		return nil
+	}
 	if err := r.leaseSandbox(ctx); err != nil {
 		return err
 	}

@@ -288,6 +288,8 @@ func (d Def) LoadSkill(input string) (string, error)
 
 A relet's failure holds the inbox until the next `Message`.
 
+A Message that wakes a run after a release is a warm wake: the Operant first requests a lease on the sandbox it released, and on no other. A grant keeps the files, the Session and the cursors, and Prepare does not run again. The Sandbox workflow having closed, a `SANDBOX_CLOSED` deny, or no grant within a minute ends the warm wake, and the relet requests a new sandbox as it would with none released. A sandbox grants a released id to any requester that names it, so only the releasing Operant names it: no id is carried across a continue-as-new, and a run resumed without a lease leases a new sandbox.
+
 ## Inbox
 
 A turn reads every entry, a blank line between two.
@@ -475,6 +477,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - The Result is set once After returns nil; a released sandbox expires on its grace
 - A one-shot Operant completes once its Result is set and its lease, where one is still held, released, its workflow's value that Result. After runs on its quit too, `Quit` set and `Output` and `Artifacts` unset, and the quit stands though After refuses it. A lease lost once the Result is set ends it all the same, and one resumed with its Result and no lease completes at once
 - A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past three relets in a row, none followed by a turn the Agent finished, it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, and whatever error it returns, the workflow completes
+- Each run reads the `warm-relet` version once, at its start: a run started before it deployed requests a new sandbox on every wake. A warm wake adds no notice to the Agent's next input; a sealed sandbox was probed before its first lease, and its re-lease leases that same sandbox
 - On a new sandbox, every Session key clears but those under `operant/`, and the Agent's next input says the sandbox is new and, where Prepare is set, that it has run again
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s

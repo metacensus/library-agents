@@ -322,9 +322,17 @@ func TestOperant_Workflow(t *testing.T) {
 		beforeOneShot bool
 		// beforeToolsets runs as a run started before toolsets.
 		beforeToolsets bool
-		leaseFor       time.Duration                    // each grant's term; 25h, past a day asleep, when unset
-		assign         string                           // the orchestrator's answer: "none", or the sandbox
-		deny           *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
+		// warm runs as a run started with warm-relet.
+		warm bool
+		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
+		goneAt int
+		// extraReleases counts the releases of a sandbox beyond its first.
+		extraReleases int
+		// notSaid is what no model call reads.
+		notSaid  string
+		leaseFor time.Duration                    // each grant's term; 25h, past a day asleep, when unset
+		assign   string                           // the orchestrator's answer: "none", or the sandbox
+		deny     *sandboxv1.SandboxLeaseDenyInput // the orchestrator's answer instead
 		// requestDeniedAt is the request, counted from 1, the orchestrator denies for requestDeniedCause.
 		requestDeniedAt    int
 		requestDeniedCause sandboxv1.DenyCause
@@ -1025,6 +1033,146 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
+			name: "success - a Message after the release leases the released sandbox again: no new sandbox, no Prepare, the Session kept, no new-sandbox notice",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd src"}`)),
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("c2", "run", `{"command": "pwd"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd src"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 3, Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}, Cwd: "/workspace/src"})).
+					Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+						if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-1" {
+							t.Errorf("ran pwd on %q", got)
+						}
+					}).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
+			},
+			after:         time.Hour,
+			notSaid:       "This is a new sandbox",
+			extraReleases: 1,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				want := session(&agentv1.WorkingDirectory{}, &agentv1.Cursors{Cursors: map[string]int64{"p1": 3, "p2": 0}})
+				if got := r.GetAgent().GetSession(); !maps.EqualFunc(got, want, sameAny) || r.GetLease() != nil {
+					t.Errorf("resume carries session %v and lease %v", got, r.GetLease())
+				}
+			},
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantRelets: 0,
+			wantSteps:  []string{"prepare sb-1", "release sb-1", "release sb-1"},
+		},
+		{
+			name: "success - a warm relet whose Sandbox workflow has closed leases a new sandbox, as before",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd src"}`)),
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("c2", "run", `{"command": "pwd"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd src"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 3, Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}})).
+					Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+						if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-2" {
+							t.Errorf("ran pwd on %q", got)
+						}
+					}).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
+			},
+			after:      time.Hour,
+			goneAt:     2,
+			wantSaid:   map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantRelets: 1,
+			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a warm relet denied as SandboxClosed leases a new sandbox, as before",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd src"}`)),
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("c2", "run", `{"command": "pwd"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd src"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 3, Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}})).
+					Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+						if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-2" {
+							t.Errorf("ran pwd on %q", got)
+						}
+					}).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
+			},
+			after:       time.Hour,
+			deniedAt:    2,
+			deniedCause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantSaid:    map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantResult:  &operantv1.Result{Quit: "second"},
+			wantRelets:  1,
+			wantSteps:   []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a warm relet with no grant in a minute releases the old lease and leases a new sandbox, as before",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd src"}`)),
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("c2", "run", `{"command": "pwd"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd src"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 3, Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}})).
+					Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+						if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-2" {
+							t.Errorf("ran pwd on %q", got)
+						}
+					}).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
+			},
+			after:         time.Hour,
+			unansweredAt:  2,
+			extraReleases: 1,
+			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantRelets:    1,
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
 			name: "success - a renewal in flight at the release answers neither the new lease nor a renewal",
 			edit: func(op *testOperant) {
 				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
@@ -1653,6 +1801,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.beforeToolsets {
 				env.OnGetVersion(toolsetsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if !tt.warm {
+				env.OnGetVersion(warmChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -1714,6 +1865,8 @@ func TestOperant_Workflow(t *testing.T) {
 				signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseRequestSignalName, func(any) error {
 					leased[id] = true
 					switch leaseRequests++; {
+					case leaseRequests == tt.goneAt:
+						return &temporal.UnknownExternalWorkflowExecutionError{}
 					case leaseRequests == tt.unansweredAt:
 						return nil
 					case leaseRequests == tt.deniedAt, tt.deniedFrom > 0 && leaseRequests >= tt.deniedFrom:
@@ -1814,7 +1967,7 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantKept {
 				wantReleases--
 			}
-			wantReleases -= tt.wantLost
+			wantReleases += tt.extraReleases - tt.wantLost
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
@@ -1829,6 +1982,13 @@ func TestOperant_Workflow(t *testing.T) {
 			for i, in := range heard {
 				if in.GetProvider() != provider {
 					t.Errorf("model call %d names provider %q, want %q", i, in.GetProvider(), provider)
+				}
+			}
+			if tt.notSaid != "" {
+				for i, in := range heard {
+					if strings.Contains(said(in.GetContext()), tt.notSaid) {
+						t.Errorf("model call %d reads %q, want none to hold %q", i, said(in.GetContext()), tt.notSaid)
+					}
 				}
 			}
 			for i, want := range tt.wantSaid {

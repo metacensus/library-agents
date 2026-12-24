@@ -2,6 +2,7 @@ package operant
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"time"
 
@@ -87,7 +88,50 @@ func (r *run[C, O]) release(ctx workflow.Context) {
 		r.unkeep()
 	}
 	r.sendRelease(ctx)
-	r.sandboxID, r.lease = "", nil
+	r.released, r.sandboxID, r.lease = r.sandboxID, "", nil
+}
+
+// leaseReleased asks the sandbox the last release let go for a lease on it,
+// and only on it, and reports whether it was granted. The sandbox having
+// closed, a deny, or no grant in warmWait leave the run without a sandbox,
+// and the relet asks for a new one.
+func (r *run[C, O]) leaseReleased(ctx workflow.Context) (bool, error) {
+	id := r.released
+	r.released = ""
+	if !r.warms || id == "" {
+		return false, nil
+	}
+	for r.deny.ReceiveAsync(nil) {
+	}
+	for r.grant.ReceiveAsync(nil) {
+	}
+	r.sandboxID = id
+	err := r.requestLease(ctx, id, sandboxv1.Mode_MODE_UNSPECIFIED)
+	var gone *temporal.UnknownExternalWorkflowExecutionError
+	if errors.As(err, &gone) {
+		r.sandboxID = ""
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	deadline := workflow.Now(ctx).Add(warmWait)
+	for r.lease == nil && err == nil {
+		err = r.await(ctx, r.grant, deadline, "no answer to the lease request", r.granted)
+	}
+	if err == nil {
+		return true, nil
+	}
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || app.Type() != leaseTimeoutType && app.Type() != LeaseDeniedType {
+		return false, err
+	}
+	if app.Type() == leaseTimeoutType {
+		// A grant that comes late is not this run's.
+		r.sendRelease(ctx)
+	}
+	r.sandboxID = ""
+	return false, nil
 }
 
 // A sandbox that is gone holds nothing to release, and one that never granted
