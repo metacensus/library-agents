@@ -47,8 +47,9 @@ const replay = "replay"
 //
 // configured-type's holder leases a type the replayer does not serve,
 // sealed's a type on chart sealed, its probe answered blocked by a Run worker
-// on the new sandbox's queue, and cancelled-holder's holds its lease while the
-// Sandbox is cancelled, recording the Sandbox alone. toolset-denied's other
+// on the new sandbox's queue, cancelled-holder's holds its lease while the
+// Sandbox is cancelled, and pod-gone's renews once its pod reads deleted, each
+// of the last two recording the Sandbox alone. toolset-denied's other
 // names a toolset its type lacks, in a run whose first Request named none, and
 // specless-toolsets' is served the same one by a run begun before specChange;
 // each records the orchestrator alone. replay-1.34/Sandbox/sealed.json
@@ -60,13 +61,16 @@ func TestSandboxes_Record(t *testing.T) {
 	for name, tt := range map[string]struct {
 		typeName string
 		cancel   bool
+		gone     bool
 		toolsets []string // the other's, which asks for a container instead
 		specless bool
 	}{
-		"holder-signals": {}, "configured-type": {typeName: "app"}, "sealed": {typeName: "sealed"}, "cancelled-holder": {cancel: true},
+		"holder-signals": {}, "configured-type": {typeName: "app"}, "sealed": {typeName: "sealed"}, "cancelled-holder": {cancel: true}, "pod-gone": {gone: true},
 		"toolset-denied": {toolsets: []string{"command", "count"}}, "specless-toolsets": {toolsets: []string{"command", "count"}, specless: true},
 	} {
-		t.Run(name, func(t *testing.T) { recordSandboxes(t, name, tt.typeName, tt.cancel, tt.toolsets, tt.specless) })
+		t.Run(name, func(t *testing.T) {
+			recordSandboxes(t, name, tt.typeName, tt.cancel, tt.gone, tt.toolsets, tt.specless)
+		})
 	}
 }
 
@@ -99,7 +103,7 @@ func (o *speclessOutbound) GetVersion(ctx workflow.Context, change string, minSu
 	return o.Next.GetVersion(ctx, change, minSupported, maxSupported)
 }
 
-func recordSandboxes(t *testing.T, name, typeName string, cancel bool, toolsets []string, beforeSpec bool) {
+func recordSandboxes(t *testing.T, name, typeName string, cancel, gone bool, toolsets []string, beforeSpec bool) {
 	dir := cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53")
 	orchestratorFile := filepath.Join(dir, "SandboxOrchestrator", name+".json")
 	sandboxFile := filepath.Join(dir, "Sandbox", name+".json")
@@ -110,7 +114,8 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool, toolsets 
 	}
 	_, orchestratorErr := os.Stat(orchestratorFile)
 	_, sandboxErr := os.Stat(sandboxFile)
-	if (cancel || orchestratorErr == nil) && (toolsets != nil || sandboxErr == nil) {
+	sandboxAlone := cancel || gone
+	if (sandboxAlone || orchestratorErr == nil) && (toolsets != nil || sandboxErr == nil) {
 		t.Skipf("%s and %s are recorded", orchestratorFile, sandboxFile)
 	}
 
@@ -137,8 +142,18 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool, toolsets 
 		return &helmv1.RenderChartOutput{Resources: []*kubev1.Resource{{Id: "pod"}}}, nil
 	})
 	infra := worker.New(c, infraQueue, options)
+	pod := &kubev1.ResourceIdentifier{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-pod"}
 	kubev1.RegisterCreateActivity(infra, func(context.Context, *kubev1.CreateInput) (*kubev1.CreateOutput, error) {
-		return &kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil
+		return &kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{pod}}, nil
+	})
+	// The pod reads deleted from its second read on, where the scenario's goes.
+	reads := 0
+	kubev1.RegisterStatusActivity(infra, func(context.Context, *kubev1.StatusInput) (*kubev1.StatusOutput, error) {
+		condition := kubev1.Condition_CONDITION_CURRENT
+		if reads++; gone && reads > 1 {
+			condition = kubev1.Condition_CONDITION_NOT_FOUND
+		}
+		return &kubev1.StatusOutput{Resources: []*kubev1.ResourceStatus{{Id: pod.GetId(), Condition: condition}}}, nil
 	})
 	kubev1.RegisterReadyActivity(infra, func(context.Context, *kubev1.ReadyInput) (*kubev1.ReadyOutput, error) {
 		return &kubev1.ReadyOutput{}, nil
@@ -194,7 +209,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool, toolsets 
 		t.Fatal(err)
 	}
 	received(t, c, other.GetWorkflowId(), answered)
-	if !cancel {
+	if !sandboxAlone {
 		record(t, c, orchestrator.ID(), answered, orchestratorFile)
 	}
 	if toolsets != nil {
@@ -213,6 +228,15 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel bool, toolsets 
 		received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
 		if err := c.GetWorkflow(ctx, sandbox, "").Get(ctx, nil); !temporal.IsCanceledError(err) {
 			t.Fatalf("want cancelled, got %v", err)
+		}
+		record(t, c, sandbox, pb.SandboxLeaseDenySignalName, sandboxFile)
+		return
+	}
+	if gone {
+		signal(sandbox, pb.LeaseRequestSignalName, &pb.LeaseRequestInput{Requester: holder})
+		received(t, c, holder.GetWorkflowId(), pb.SandboxLeaseDenySignalName)
+		if err := c.GetWorkflow(ctx, sandbox, "").Get(ctx, nil); err != nil {
+			t.Fatal(err)
 		}
 		record(t, c, sandbox, pb.SandboxLeaseDenySignalName, sandboxFile)
 		return

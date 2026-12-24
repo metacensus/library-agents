@@ -310,6 +310,36 @@ type leaseEvent struct {
 	mode      pb.Mode
 }
 
+// podRead is one answer of the pods' status read, or the run's cancel during it.
+type podRead struct {
+	condition kubev1.Condition
+	message   string
+	err       error
+	cancel    bool
+}
+
+// readPods answers each Status call with the next of reads, then CURRENT,
+// counting the calls in n.
+func readPods(t *testing.T, env *testsuite.TestWorkflowEnvironment, kube *kubemocks.MockKubernetesActivities, pods []*kubev1.ResourceIdentifier, reads []podRead, n *int) {
+	kube.EXPECT().Status(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *kubev1.StatusInput) (*kubev1.StatusOutput, error) {
+		if q := activity.GetInfo(ctx).TaskQueue; q != infraQueue || !proto.Equal(in, &kubev1.StatusInput{Resources: pods}) {
+			t.Errorf("read %v on queue %q, want the pods on %q", in, q, infraQueue)
+		}
+		read := podRead{condition: kubev1.Condition_CONDITION_CURRENT}
+		if *n < len(reads) {
+			read = reads[*n]
+		}
+		*n++
+		if read.cancel {
+			env.CancelWorkflow()
+		}
+		if read.err != nil {
+			return nil, read.err
+		}
+		return &kubev1.StatusOutput{Resources: []*kubev1.ResourceStatus{{Id: pods[0].GetId(), Condition: read.condition, Message: read.message}}}, nil
+	}).Maybe()
+}
+
 func deliver(env *testsuite.TestWorkflowEnvironment, events []leaseEvent) {
 	for _, ev := range events {
 		env.RegisterDelayedCallback(func() {
@@ -357,6 +387,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		beforeTeardown      bool
 		beforeCancel        bool
 		beforeHolders       bool
+		beforeGone          bool
+		reads               []podRead
 		probe               string
 		probeExit           int32
 		probeErr            error
@@ -365,6 +397,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 		wantDenied          []string
 		wantTold            []string     // each denied before the pod's delete runs
 		wantCause           pb.DenyCause // the cause every denial in wantDenied carries
+		wantReason          string       // in every denial's reason, where set
 		wantDuration        time.Duration
 		wantStuckWarn       bool
 		wantErr             bool
@@ -463,6 +496,126 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			},
 			wantOwners:   []string{requester},
 			wantDuration: 2*time.Minute + leaseDuration + grace,
+		},
+		{
+			name: "success - a renewal finding the pod deleted is denied as closed by it, as is a queued request and one during teardown",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+				{at: 5 * time.Minute, requester: "agent-2"},
+			},
+			reads:               []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_NOT_FOUND}},
+			requestDuringDelete: true,
+			wantOwners:          []string{requester},
+			wantDenied:          []string{requester, "agent-2", late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:          "pod sandbox-sb-1 is deleted",
+			wantDuration:        5 * time.Minute,
+		},
+		{
+			name: "success - a renewal finding the pod terminating is denied as closed by it, as is a queued request and one during teardown",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+				{at: 5 * time.Minute, requester: "agent-2"},
+			},
+			reads:               []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_TERMINATING}},
+			requestDuringDelete: true,
+			wantOwners:          []string{requester},
+			wantDenied:          []string{requester, "agent-2", late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:          "pod sandbox-sb-1 is terminating",
+			wantDuration:        5 * time.Minute,
+		},
+		{
+			name: "success - a renewal finding the pod failed is denied as closed by it, as is a queued request and one during teardown",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+				{at: 5 * time.Minute, requester: "agent-2"},
+			},
+			reads:               []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_FAILED, message: "Evicted"}},
+			requestDuringDelete: true,
+			wantOwners:          []string{requester},
+			wantDenied:          []string{requester, "agent-2", late},
+			wantCause:           pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:          "pod sandbox-sb-1 is failed: Evicted",
+			wantDuration:        5 * time.Minute,
+		},
+		{
+			name: "success - a renewal finding a container crash-looping is denied as closed by it",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_FAILED, message: "Containers in CrashLoop state: sidecar"}},
+			wantOwners:   []string{requester},
+			wantDenied:   []string{requester},
+			wantCause:    pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:   "pod sandbox-sb-1 is failed: Containers in CrashLoop state: sidecar",
+			wantDuration: 5 * time.Minute,
+		},
+		{
+			name: "success - a pod still starting keeps serving",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_IN_PROGRESS}, {condition: kubev1.Condition_CONDITION_IN_PROGRESS}},
+			wantOwners:   []string{requester, requester},
+			wantDuration: 5*time.Minute + leaseDuration + grace,
+		},
+		{
+			name: "error - a read the cancel cuts short grants nothing, the renewal denied as closed with the holder",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_CURRENT, cancel: true}},
+			wantOwners:   []string{requester},
+			wantDenied:   []string{requester, requester},
+			wantTold:     []string{requester},
+			wantCause:    pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:   "sandbox closed",
+			wantErr:      true,
+			wantCanceled: true,
+		},
+		{
+			name: "success - two failed reads, a good one, and two more keep serving",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 3 * time.Minute, requester: requester},
+				{at: 6 * time.Minute, requester: requester},
+				{at: 9 * time.Minute, requester: requester},
+				{at: 12 * time.Minute, requester: requester},
+			},
+			reads:        []podRead{{err: errCluster}, {condition: kubev1.Condition_CONDITION_UNSPECIFIED}, {condition: kubev1.Condition_CONDITION_CURRENT}, {err: errCluster}, {err: errCluster}},
+			wantOwners:   []string{requester, requester, requester, requester, requester},
+			wantDuration: 12*time.Minute + leaseDuration + grace,
+		},
+		{
+			name: "success - a third failed read in a row is denied as closed, unreadable",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 3 * time.Minute, requester: requester},
+				{at: 6 * time.Minute, requester: requester},
+			},
+			reads:        []podRead{{err: errCluster}, {condition: kubev1.Condition_CONDITION_UNSPECIFIED}, {err: errCluster}},
+			wantOwners:   []string{requester, requester},
+			wantDenied:   []string{requester},
+			wantCause:    pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			wantReason:   "pod sandbox-sb-1 status unreadable: ",
+			wantDuration: 6 * time.Minute,
+		},
+		{
+			name: "success - a run begun before goneChange reads no status",
+			events: []leaseEvent{
+				{requester: requester},
+				{at: 5 * time.Minute, requester: requester},
+			},
+			beforeGone:   true,
+			wantOwners:   []string{requester, requester},
+			wantDuration: 5*time.Minute + leaseDuration + grace,
 		},
 		{
 			name:                "success - request during pod deletion denied",
@@ -677,6 +830,12 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			if tt.beforeHolders {
 				env.OnGetVersion(holdersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			var reads int
+			if tt.beforeGone {
+				env.OnGetVersion(goneChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			} else if tt.renderErr == nil && tt.createErr == nil {
+				readPods(t, env, kube, created[1:], tt.reads, &reads)
+			}
 
 			input, name, typ := &pb.SandboxInput{SandboxId: "sb-1"}, defaultType, builtinTypes["container"]
 			if tt.spec != nil {
@@ -803,8 +962,8 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				})
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || in.GetCause() != tt.wantCause || in.GetSandboxId() != "sb-1" {
-						t.Errorf("denied %v, want cause %v and a reason for sb-1", in, tt.wantCause)
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetReason() == "" || !strings.Contains(in.GetReason(), tt.wantReason) || in.GetCause() != tt.wantCause || in.GetSandboxId() != "sb-1" {
+						t.Errorf("denied %v, want cause %v and a reason for sb-1 holding %q", in, tt.wantCause, tt.wantReason)
 					}
 					meet(deniedSent, deleteStarted)
 					deniedMu.Lock()
@@ -841,6 +1000,9 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 			}
 			if strings.Join(denied, ",") != strings.Join(tt.wantDenied, ",") {
 				t.Errorf("denials went to %v, want %v", denied, tt.wantDenied)
+			}
+			if reads < len(tt.reads) {
+				t.Errorf("read the pods %d times, want at least %d", reads, len(tt.reads))
 			}
 			for _, h := range tt.wantTold {
 				if !slices.Contains(told, h) {
@@ -879,10 +1041,12 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 		spec          *pb.TypeSpec
 		events        []leaseEvent
 		beforeHolders bool
+		reads         []podRead
 		queryAt       time.Duration
 		wantLeases    []string
 		wantGrants    []grant
 		wantDenied    []string // each denied as closed, in sorted order
+		wantReason    string   // in every denial's reason, where set
 		wantDuration  time.Duration
 		wantCanceled  bool
 	}{
@@ -1015,6 +1179,97 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			wantDuration: 3*time.Minute + leaseDuration + grace,
 		},
 		{
+			name: "success - a renewal finding the pod deleted is denied as closed by it, as are the other reader and the waiting write",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, requester: "agent-3", mode: write},
+				{at: 5 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_NOT_FOUND}},
+			wantGrants:   []grant{{0, "agent-1", read}, {time.Minute, "agent-2", read}},
+			wantDenied:   []string{"agent-1", "agent-2", "agent-3"},
+			wantReason:   "pod sandbox-sb-1 is deleted",
+			wantDuration: 5 * time.Minute,
+		},
+		{
+			name: "success - a renewal finding the pod terminating is denied as closed by it, as are the other reader and the waiting write",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, requester: "agent-3", mode: write},
+				{at: 5 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_TERMINATING}},
+			wantGrants:   []grant{{0, "agent-1", read}, {time.Minute, "agent-2", read}},
+			wantDenied:   []string{"agent-1", "agent-2", "agent-3"},
+			wantReason:   "pod sandbox-sb-1 is terminating",
+			wantDuration: 5 * time.Minute,
+		},
+		{
+			name: "success - a renewal finding the pod failed is denied as closed by it, as are the other reader and the waiting write",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 2 * time.Minute, requester: "agent-3", mode: write},
+				{at: 5 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_FAILED, message: "Evicted"}},
+			wantGrants:   []grant{{0, "agent-1", read}, {time.Minute, "agent-2", read}},
+			wantDenied:   []string{"agent-1", "agent-2", "agent-3"},
+			wantReason:   "pod sandbox-sb-1 is failed: Evicted",
+			wantDuration: 5 * time.Minute,
+		},
+		{
+			name: "success - a waiter's grant finding the pod deleted denies it as closed by it",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: write},
+				{at: time.Minute, requester: "agent-2", mode: read},
+				{at: 3 * time.Minute, release: true, requester: "agent-1"},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_CURRENT}, {condition: kubev1.Condition_CONDITION_NOT_FOUND}},
+			wantGrants:   []grant{{0, "agent-1", write}},
+			wantDenied:   []string{"agent-2"},
+			wantReason:   "pod sandbox-sb-1 is deleted",
+			wantDuration: 3 * time.Minute,
+		},
+		{
+			name: "success - a pod still starting keeps serving",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: 5 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{condition: kubev1.Condition_CONDITION_IN_PROGRESS}, {condition: kubev1.Condition_CONDITION_IN_PROGRESS}},
+			wantGrants:   []grant{{0, "agent-1", read}, {5 * time.Minute, "agent-1", read}},
+			wantDuration: 5*time.Minute + leaseDuration + grace,
+		},
+		{
+			name: "success - two failed reads, a good one, and two more keep serving",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: 3 * time.Minute, requester: "agent-1", mode: read},
+				{at: 6 * time.Minute, requester: "agent-1", mode: read},
+				{at: 9 * time.Minute, requester: "agent-1", mode: read},
+				{at: 12 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{err: errCluster}, {condition: kubev1.Condition_CONDITION_UNSPECIFIED}, {condition: kubev1.Condition_CONDITION_CURRENT}, {err: errCluster}, {err: errCluster}},
+			wantGrants:   []grant{{0, "agent-1", read}, {3 * time.Minute, "agent-1", read}, {6 * time.Minute, "agent-1", read}, {9 * time.Minute, "agent-1", read}, {12 * time.Minute, "agent-1", read}},
+			wantDuration: 12*time.Minute + leaseDuration + grace,
+		},
+		{
+			name: "success - a third failed read in a row is denied as closed, unreadable",
+			events: []leaseEvent{
+				{requester: "agent-1", mode: read},
+				{at: 3 * time.Minute, requester: "agent-1", mode: read},
+				{at: 6 * time.Minute, requester: "agent-1", mode: read},
+			},
+			reads:        []podRead{{err: errCluster}, {condition: kubev1.Condition_CONDITION_UNSPECIFIED}, {err: errCluster}},
+			wantGrants:   []grant{{0, "agent-1", read}, {3 * time.Minute, "agent-1", read}},
+			wantDenied:   []string{"agent-1"},
+			wantReason:   "pod sandbox-sb-1 status unreadable: ",
+			wantDuration: 6 * time.Minute,
+		},
+		{
 			name: "error - cancelled while a read waits, the holder and the waiter are denied as closed and the pod torn down",
 			events: []leaseEvent{
 				{requester: "agent-1", mode: write},
@@ -1070,9 +1325,12 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 				env.OnGetVersion(holdersChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			render.EXPECT().RenderChart(mock.Anything, mock.Anything).Return(&helmv1.RenderChartOutput{}, nil).Once()
-			kube.EXPECT().Create(mock.Anything, mock.Anything).Return(&kubev1.CreateOutput{Resources: []*kubev1.ResourceIdentifier{{Id: "pod"}}}, nil).Once()
+			pods := []*kubev1.ResourceIdentifier{{Id: "pod", ApiVersion: "v1", Kind: "Pod", Name: "sandbox-sb-1", Namespace: "ns-1"}}
+			kube.EXPECT().Create(mock.Anything, mock.Anything).Return(&kubev1.CreateOutput{Resources: pods}, nil).Once()
 			kube.EXPECT().Ready(mock.Anything, mock.Anything).Return(&kubev1.ReadyOutput{}, nil).Once()
 			kube.EXPECT().Delete(mock.Anything, mock.Anything).Return(&kubev1.DeleteOutput{}, nil).Once()
+			var reads int
+			readPods(t, env, kube, pods, tt.reads, &reads)
 			probed := tt.spec == nil
 			if !probed {
 				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *pb.RunInput) bool { return in.GetArgs().GetCommand() == sealProbe })).
@@ -1098,8 +1356,8 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			var denied []string
 			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, pb.SandboxLeaseDenySignalName, mock.Anything).
 				Return(func(_, workflowID, _, _ string, arg any) error {
-					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED || in.GetSandboxId() != "sb-1" {
-						t.Errorf("denied %v, want sb-1 closed", in)
+					if in := arg.(*pb.SandboxLeaseDenyInput); in.GetCause() != pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED || in.GetSandboxId() != "sb-1" || !strings.Contains(in.GetReason(), tt.wantReason) {
+						t.Errorf("denied %v, want sb-1 closed holding %q", in, tt.wantReason)
 					}
 					deniedMu.Lock()
 					denied = append(denied, workflowID)
@@ -1133,6 +1391,9 @@ func TestReadWriteSandboxWorkflow_Execute(t *testing.T) {
 			}
 			if slices.Sort(denied); !slices.Equal(denied, tt.wantDenied) {
 				t.Errorf("denied %v, want %v", denied, tt.wantDenied)
+			}
+			if reads < len(tt.reads) {
+				t.Errorf("read the pods %d times, want at least %d", reads, len(tt.reads))
 			}
 			if !slices.Equal(leases, tt.wantLeases) {
 				t.Errorf("GetLeases listed %v at %v, want %v", leases, tt.queryAt, tt.wantLeases)
