@@ -40,6 +40,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, lead())
 			Register(replayer, offering("replayed"))
 			Register(replayer, messaging())
+			Register(replayer, waiting())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -131,6 +132,14 @@ func messaging() testOperant {
 	op := offering("recorded")
 	op.Name = "Messaging"
 	op.Agent.Tools = append(op.Agent.Tools, Messaging)
+	return op
+}
+
+// waiting is offering("recorded")'s with recorded's After, so its sub's
+// Charter is any scope; it is named Waiting.
+func waiting() testOperant {
+	op := offering("recorded")
+	op.Name, op.After = "Waiting", recorded(false).After
 	return op
 }
 

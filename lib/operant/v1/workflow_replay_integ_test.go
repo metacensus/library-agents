@@ -96,6 +96,8 @@ func TestOperant_Record(t *testing.T) {
 		offering bool
 		// messaging makes the definition messaging(), beside standIn as Worker.
 		messaging bool
+		// waiting makes the definition waiting(), beside standIn as Worker.
+		waiting bool
 		// delegated starts the run as a sub-Operant of a workflow that holds its Messages, as messaging() too.
 		delegated bool
 	}{
@@ -289,6 +291,15 @@ func TestOperant_Record(t *testing.T) {
 			want:      func(r *operantv1.Result) bool { return r.GetQuit() == "asked" },
 		},
 		{
+			// standIn sends its Result once the delegator waits on it.
+			name:    "sub-waited",
+			waiting: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("s1", "start_worker", `{"scope": "late"}`)), reply("", finish("early")), reply("", finish("done")),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -390,6 +401,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.messaging {
 				op = messaging()
 			}
+			if tt.waiting {
+				op = waiting()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -410,7 +424,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
-			if tt.lead || tt.offering || tt.messaging {
+			if tt.lead || tt.offering || tt.messaging || tt.waiting {
 				serveStandIn(operants, c)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -472,7 +486,7 @@ func TestOperant_Record(t *testing.T) {
 			// or a sub-Operant's workflow id is its operant's with a suffix,
 			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed || tt.lead || tt.offering || tt.messaging {
+			if tt.reviewed || tt.lead || tt.offering || tt.messaging || tt.waiting {
 				id = replayID
 			}
 			if tt.delegated {
@@ -618,7 +632,8 @@ func serveStandIn(w worker.Worker, c client.Client) {
 
 // standIn is a sub-Operant's stand-in: it signals its delegator one Result,
 // a quit of worked, and waits to be closed. Charter scope asks has it
-// escalate first, and wait for the answer.
+// escalate first, and wait for the answer; late has it wait until its
+// delegator waits on it.
 func standIn(c client.Client) func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 	return func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 		return standingIn(ctx, c, raw, origin)
@@ -630,29 +645,16 @@ func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, o
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
 		return nil, err
 	}
-	if charter.GetScope() == "asks" {
-		// After its delegator's turns, which have quit and slept by then. This
-		// workflow's own history is not recorded, so the read may be a local activity.
-		asleep := func(ctx context.Context) (bool, error) {
-			value, err := c.QueryWorkflow(ctx, origin.GetDelegator(), "", GetStatusQueryName)
-			if err != nil {
-				return false, err
-			}
-			var status *operantv1.Status
-			if err := value.Get(&status); err != nil {
-				return false, err
-			}
-			return status.GetPhase() == operantv1.Phase_PHASE_ASLEEP, nil
+	if charter.GetScope() == "late" {
+		if err := awaitStatus(ctx, c, origin.GetDelegator(), (*operantv1.Status).GetWaiting); err != nil {
+			return nil, err
 		}
-		for slept := false; !slept; {
-			if err := workflow.ExecuteLocalActivity(workflow.WithLocalActivityOptions(ctx, workflow.LocalActivityOptions{StartToCloseTimeout: 10 * time.Second}), asleep).Get(ctx, &slept); err != nil {
-				return nil, err
-			}
-			if !slept {
-				if err := workflow.Sleep(ctx, 100*time.Millisecond); err != nil {
-					return nil, err
-				}
-			}
+	}
+	if charter.GetScope() == "asks" {
+		// After its delegator's turns, which have quit and slept by then.
+		asleep := func(s *operantv1.Status) bool { return s.GetPhase() == operantv1.Phase_PHASE_ASLEEP }
+		if err := awaitStatus(ctx, c, origin.GetDelegator(), asleep); err != nil {
+			return nil, err
 		}
 		ask := &operantv1.MessageInput{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Text: "which item?", Kind: operantv1.Kind_KIND_ESCALATION}
 		if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", MessageSignalName, ask).Get(ctx, nil); err != nil {
@@ -665,6 +667,33 @@ func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, o
 		return nil, err
 	}
 	return nil, workflow.Await(ctx, func() bool { return false })
+}
+
+// awaitStatus polls id's Status until holds. A stand-in's own history is not
+// recorded, so the read may be a local activity.
+func awaitStatus(ctx workflow.Context, c client.Client, id string, holds func(*operantv1.Status) bool) error {
+	read := func(ctx context.Context) (bool, error) {
+		value, err := c.QueryWorkflow(ctx, id, "", GetStatusQueryName)
+		if err != nil {
+			return false, err
+		}
+		var status *operantv1.Status
+		if err := value.Get(&status); err != nil {
+			return false, err
+		}
+		return holds(status), nil
+	}
+	for held := false; !held; {
+		if err := workflow.ExecuteLocalActivity(workflow.WithLocalActivityOptions(ctx, workflow.LocalActivityOptions{StartToCloseTimeout: 10 * time.Second}), read).Get(ctx, &held); err != nil {
+			return err
+		}
+		if !held {
+			if err := workflow.Sleep(ctx, 100*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // write writes run's history to file, as `temporal workflow show --output
