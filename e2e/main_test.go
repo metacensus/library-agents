@@ -23,6 +23,8 @@ func TestMain(m *testing.M) {
 			operant.Register(w, afterOperant())
 			operant.Register(w, reviewOperant("review", false))
 			operant.Register(w, reviewOperant("review-judge", true))
+			operant.Register(w, subsLead())
+			operant.Register(w, subsWorker())
 		},
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started

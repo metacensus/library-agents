@@ -23,7 +23,13 @@ type Reply struct {
 	tool  string
 	input map[string]any
 	next  bool
+	idle  bool
 	pause *Pause
+}
+
+// Idle is a reply with no tool call: the Agent ends its turn.
+func Idle() Reply {
+	return Reply{idle: true}
 }
 
 // With sets key in the call's input; on Done, in finish's, beside its Output.
@@ -92,6 +98,9 @@ func stepText(step int) string {
 }
 
 func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, error) {
+	if r.idle {
+		return &agentv1.CallModelOutput{Reply: &agentv1.Message{Role: "assistant", Content: "Nothing to do until more arrives."}}, nil
+	}
 	if r.tool == "" {
 		input := map[string]any{"output": map[string]any{"text": stepText(step)}}
 		maps.Copy(input, r.input)
@@ -188,7 +197,7 @@ func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModel
 	}
 	step := 0
 	for _, r := range script[:replies] {
-		if r.tool == "" {
+		if r.tool == "" && !r.idle {
 			step++
 		}
 	}
