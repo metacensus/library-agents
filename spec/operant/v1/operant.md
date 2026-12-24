@@ -184,7 +184,7 @@ var Escalate agent.Toolset
 
 A messaging call runs in the Operant's workflow, refused as `NotDelegator` in any other. `answer` and `influence` take `to`, a sub's ID: an ID that is not a key of `Subs`, or names a closed sub, is the call's error output listing the addresses that are open, and nothing is sent. `answer` is refused unless that sub is `escalated`, and clears the mark; `influence` needs no escalation and sets `concluded` false, since a new Result is owed. A sub that has ended takes nothing, and is marked closed. `escalate` sends `Message{kind: ESCALATION}` to the delegator; with none, or one that has ended, it sends nothing and its output says a person must answer; a plain-workflow delegator drops it, so only a person answers. Either way the escalation stays in the Operant's `Status` until the next ANSWER, INFLUENCE or MESSAGE it receives, unless the run sent it while Concluding.
 
-`Register` panics on a definition its workflow cannot run: a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
+`Register` panics on a definition its workflow cannot run: an Agent whose `Def.Validate` refuses, each rule check among its refusals; a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`, or lists a `Policy`. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
 ```go
 package agent // lib/agent/v1
@@ -194,6 +194,7 @@ type Def struct {
 	Model    string // required: no default
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
+	Policy   []Rule // every rule naming a tool guards its calls
 	Skills   []Skill
 	Prompt   Prompt
 }
@@ -267,10 +268,13 @@ func NewSkill(fsys fs.FS) Skill
 // Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
 // template that does not parse, a skill without a name or description,
 // an empty or duplicate toolset name, a Tool with no name, schema, Decode or
-// Call, a tool or skill named twice, and a tool named skill, finish or quit.
+// Call, a tool or skill named twice, a tool named skill, finish or quit, and a
+// rule that is zero, names skill, finish or quit or a tool no toolset offers,
+// or takes another argument type than its tool's.
 func (d Def) Validate() error
 
-// Offered is each toolset's tools, then skill when Skills is not empty.
+// Offered is each toolset's tools, each a rule names marked guarded, then
+// skill when Skills is not empty.
 func (d Def) Offered() *agentv1.Tools
 
 // LoadSkill answers a skill call's input; its error is the call's error output.
@@ -471,7 +475,15 @@ func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
 ```
 
 - A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
-- A `Scope` has no setter, and a guard is never a security boundary: whatever must hold is enforced where the authority is, in the activity that holds the credential, the sandbox's user and mounts, and network policy
+- A `Scope` has no setter
+- What a guard is not is the README's [threat model](../../../README.md#threat-model)
+
+## Possible Additions
+
+- Offering tools by stage or by lease mode
+- `Def.Possible`
+- A verdict that escalates to a person or a delegator
+- A toolset's declarations of what it brings: private data, untrusted content, outside communication
 
 ## Conventions
 

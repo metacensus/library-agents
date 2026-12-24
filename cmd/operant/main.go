@@ -1,8 +1,8 @@
 // Command operant starts an Operant from a Charter file, messages it, reads
 // its Result and its guard Verdicts, prints the tree of it and its
 // sub-Operants, and closes it. The Charter goes as the file's JSON, which the
-// Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE, by default
-// localhost:7233 and namespace default.
+// Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in
+// TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default.
 package main
 
 import (

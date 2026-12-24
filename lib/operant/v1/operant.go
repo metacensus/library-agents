@@ -29,8 +29,7 @@ const (
 	MessageSignalName = "Message"
 	// GetResultQueryName answers an operantv1.Result.
 	GetResultQueryName = "GetResult"
-	// GetVerdictsQueryName answers an agentv1.Verdicts: one Verdict per guarded
-	// call since the Operant started, in call order.
+	// GetVerdictsQueryName answers an agentv1.Verdicts.
 	GetVerdictsQueryName = "GetVerdicts"
 )
 
@@ -211,8 +210,7 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 	return resultOf[O](res)
 }
 
-// GetVerdicts reads every Verdict the Operant's Agent has recorded, in call
-// order, through continue-as-new; none before the Agent exists.
+// GetVerdicts reads every Verdict the Operant's Agent has recorded.
 func GetVerdicts(ctx context.Context, c client.Client, workflowID string) ([]*agentv1.Verdict, error) {
 	value, err := c.QueryWorkflow(ctx, workflowID, "", GetVerdictsQueryName)
 	if err != nil {

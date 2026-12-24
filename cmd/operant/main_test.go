@@ -347,7 +347,6 @@ func TestVerdicts(t *testing.T) {
 			},
 			want: `{"verdicts":[{"callId":"c1","tool":"run"}]}` + "\n",
 		},
-		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

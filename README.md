@@ -140,6 +140,80 @@ A type's `SANDBOX_TYPE_<NAME>_SIDECAR_IMAGE` names that image, and its `SANDBOX_
 
 An Operant names its Def's toolsets each time it asks for a sandbox. One its type does not list is denied with cause `DENY_CAUSE_TOOLSET_NOT_SERVED` and the message `toolset not served: <name>`. The list is trusted: a toolset listed but missing from the image fails at its first call.
 
+## Writing a guard
+
+A guard is a check on one tool's calls, written in Go and listed in `Def.Policy`. The workflow runs it on each call the Agent chose, after the arguments decode and before the call runs. A refusal is the call's error output, and the Operant goes on. This guard, on the library's `write` tool, refuses a path outside the working directory the Session recorded:
+
+```go
+var Rules = []agent.Rule{
+	agent.Guard("write", func(s agent.Scope, a *sandboxv1.WriteArgs) error {
+		var cwd agentv1.WorkingDirectory
+		if !s.Load(agent.CwdKey, &cwd) {
+			return agent.Refuse("no working directory recorded")
+		}
+		if !strings.HasPrefix(path.Clean(a.GetPath()), cwd.GetPath()+"/") {
+			return agent.Refuse("write only under %s", cwd.GetPath())
+		}
+		return nil
+	}),
+}
+
+// in the Def
+Agent: agent.Def{
+	Tools:  []agent.Toolset{agent.Command, agent.Filesystem},
+	Policy: Rules,
+	// Provider, Model, Sandbox and Prompt as before
+},
+```
+
+A table test runs the rules with `agent.Check` over a scope from `agent.NewScope`, with no Operant and no Temporal:
+
+```go
+func TestRules(t *testing.T) {
+	session := agent.NewSession(nil, map[string]*anypb.Any{})
+	if err := session.Save(agent.CwdKey, &agentv1.WorkingDirectory{Path: "/work"}); err != nil {
+		t.Fatal(err)
+	}
+	scope := agent.NewScope("author", "wf-1", nil, nil, session)
+	for _, tt := range []struct {
+		name, path string
+		refused    bool
+	}{
+		{"success - under the working directory", "/work/main.go", false},
+		{"error - dot-dot out of it", "/work/../etc/passwd", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := agent.Check(Rules, scope, "write", &sandboxv1.WriteArgs{Path: tt.path})
+			if (err != nil) != tt.refused {
+				t.Fatalf("got %v, want refused %v", err, tt.refused)
+			}
+		})
+	}
+}
+```
+
+- Rules live in the application's package, or in a toolset's package as an exported `Rules` the application lists in `Def.Policy`, as in `Policy: slices.Concat(plugin.Rules, Rules)`. A `Toolset` carries none, so a rule runs only where the Def lists it. `Def.Validate`, which `operant.Register` runs, refuses a rule naming a tool no listed toolset offers, naming `skill`, `finish` or `quit`, or built over another argument type than its tool's, and `Register` refuses a reviewer whose Def lists a `Policy`.
+- A guard answers from its `Scope` and its arguments alone: the Operant's name and workflow ID, copies of its Charter and Lease, and the Session's keys, read with `Scope.Load`. It has no clock, no randomness, no I/O and no process state, and no way to write.
+- A reason is read by the model and recorded in the workflow's history, so it is one sentence and holds no secret.
+- A guard that cannot load what it needs refuses, as the one above does: `Load` answers false for a key that is missing or of another type, and a guard that allows then is a guard that is off.
+- Any error from a guard refuses, and so does a panic; every rule naming the tool runs, each over its own copies, and the reasons join in `Policy`'s order.
+
+Each call to a guarded tool records one verdict, which stays the call's answer however the rules change later. `operant verdicts <ID>` prints them, in call order, as JSON: an allowed one has `"allowed": true`, a refusal omits it and holds its `reason`. An allowed call and a refused one read:
+
+```json
+{"verdicts":[{"callId":"c1","tool":"write","allowed":true},{"callId":"c2","tool":"write","reason":"write only under /work"}]}
+```
+
+A run records which tools are guarded when it starts. What a later build's rules do to a run in flight:
+
+| The new build | A run in flight |
+|---|---|
+| edits a guard on a tool recorded guarded | new calls get the new answer; recorded verdicts stand |
+| adds a guard on a tool recorded unguarded | not evaluated: the rule guards runs started after the deploy |
+| drops every guard on a tool recorded guarded | each new call is refused: "its guard is no longer served" |
+
+A guard is a checker and not a boundary; [the threat model](#threat-model) says what that means for the rules an application writes.
+
 ## What an image promises
 
 - In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
@@ -200,6 +274,7 @@ The sandbox runs commands a model chose, so it is treated as hostile.
 - **What a sandbox may reach.** Its pod mounts no service account token, and its container runs as uid 1000 on a read-only root, without privilege escalation. In chart `sandbox` it shares its pod with the sidecar: execd answers only the sidecar's uid on their shared socket, and the sandbox reaches whatever network the sidecar can. In chart `microvm` it runs in a microVM pod of its own, whose policy admits only pods carrying its sidecar's two labels, on execd's port. That holds only where the cluster's network plugin enforces NetworkPolicy, since over tcp execd checks no peer. Neither of those charts limits egress. In chart `sealed` it runs in a pod of its own with no egress at all, DNS included; [Chart `sealed`](#chart-sealed) holds the policies.
 - **What holds credentials.** The workers, never the sandbox: the operant worker reads each model provider's key from its file, and the infra worker the cluster's credentials. The library puts no credential in a sandbox pod.
 - **What an application must supply.** Each model provider's key file and the cluster's credentials, to those workers; Temporal's address and namespace, and access control on it; a network plugin that enforces NetworkPolicy; and the network policy that limits what its sandboxes reach.
+- **What a guard is.** A rule in `Def.Policy` checks one tool call the Agent chose, in the workflow, before the call runs. It is a checker, not a boundary. It sees the call's decoded arguments and recorded state, never what the call will do: it cannot read what a shell command means, follow a symlink, or see what a later call does with an earlier call's output, and a tool with no rule is not checked at all. Whatever must hold against a hostile sandbox or a mistaken model is enforced where the authority is: in the activity that holds the credential, in the sandbox's user and mounts, and in network policy. A guard answers sooner and gives a reason. Removing every guard must leave nothing unsafe within reach.
 
 ## Building
 
