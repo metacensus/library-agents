@@ -141,6 +141,7 @@ func (s Stage[C, O]) run(ctx workflow.Context, r *run[C, O], round *Round[C, O])
 // giveUp ends a one-shot run whose relets ran out as if its Agent had quit.
 // After runs with no sandbox, and whatever error it returns, the run ends.
 func (r *run[C, O]) giveUp(ctx workflow.Context) error {
+	logWake(ctx, "lost", "", r.lostSandbox, 0, false)
 	if err := r.setResult(ctx, &operantv1.Result{Quit: fmt.Sprintf(gaveUp, r.lostSandbox, maxRelets)}); err != nil {
 		return err
 	}

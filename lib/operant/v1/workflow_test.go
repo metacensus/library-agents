@@ -378,7 +378,11 @@ func TestOperant_Workflow(t *testing.T) {
 		// wantKept is a run continued as new with its lease held.
 		wantKept bool
 		// wantLost counts the sandboxes leased then closed, never released.
-		wantLost     int
+		wantLost int
+		// wantWakes is each wake's logged outcome, in order.
+		wantWakes []string
+		// wantTimed is whether each wake's line carries sinceRelease.
+		wantTimed    []bool
 		wantSteps    []string
 		wantResume   func(*testing.T, *operantv1.Resume)
 		wantErrType  string
@@ -783,7 +787,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", finish("again"))},
 			gateExits:  map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
 			after:      time.Hour,
-			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
 			wantRelets: 1,
 			wantResult: finished("again"),
 		},
@@ -792,7 +796,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", finish("first")), reply("", call("f-again", "finish", `{"output": {"text": "again"}}`))},
 			gateExits:  map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
 			after:      time.Hour,
-			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
 			wantRelets: 1,
 			wantResult: finished("again"),
 		},
@@ -802,7 +806,7 @@ func TestOperant_Workflow(t *testing.T) {
 				reply("", call("f-again", "finish", `{"output": {"text": "again"}, "artifacts": []}`))},
 			gateExits:  map[string][]int32{"make test": {0, 0}, "make lint": {0, 0}},
 			after:      time.Hour,
-			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone.\n\nMessage from alice:\nonce more"}},
 			wantRelets: 1,
 			wantResult: &operantv1.Result{Output: finished("again").GetOutput()},
 		},
@@ -880,7 +884,7 @@ func TestOperant_Workflow(t *testing.T) {
 				"Task: fix #7",
 				"Gate test failed:\nmake test: exited 1",
 				"Your finish was refused:\nnotes.md is empty",
-				"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more",
+				"This is a new sandbox: the last was released, or had closed, and what you left in it is gone.\n\nMessage from alice:\nonce more",
 			},
 			wantRelets: 1,
 			wantResult: &operantv1.Result{Quit: "read"},
@@ -1020,7 +1024,7 @@ func TestOperant_Workflow(t *testing.T) {
 					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
 			},
 			after:        time.Hour,
-			wantSaid:     map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again.\n\nMessage from alice:\nonce more"}},
+			wantSaid:     map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again.\n\nMessage from alice:\nonce more"}},
 			wantResult:   &operantv1.Result{Quit: "second"},
 			wantRelets:   1,
 			wantToolsets: [][]string{{"command"}, {"command"}},
@@ -1033,7 +1037,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
-			name: "success - a Message after the release leases the released sandbox again: no new sandbox, no Prepare, the Session kept, no new-sandbox notice",
+			name: "success - a Message after the release leases the released sandbox again: no new sandbox, no Prepare, the Session kept, told it is the same sandbox",
 			warm: true,
 			edit: func(op *testOperant) {
 				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
@@ -1059,6 +1063,8 @@ func TestOperant_Workflow(t *testing.T) {
 					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
 			},
 			after:         time.Hour,
+			wantSaid:      map[int][]string{2: {"This is the same sandbox you left: your files and working directory stand.\n\nMessage from alice:\nonce more"}},
+			wantWakes:     []string{"warm"},
 			notSaid:       "This is a new sandbox",
 			extraReleases: 1,
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
@@ -1099,7 +1105,8 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			after:      time.Hour,
 			goneAt:     2,
-			wantSaid:   map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantSaid:   map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again."}},
+			wantWakes:  []string{"new"},
 			wantResult: &operantv1.Result{Quit: "second"},
 			wantRelets: 1,
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
@@ -1133,7 +1140,7 @@ func TestOperant_Workflow(t *testing.T) {
 			after:       time.Hour,
 			deniedAt:    2,
 			deniedCause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
-			wantSaid:    map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantSaid:    map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again."}},
 			wantResult:  &operantv1.Result{Quit: "second"},
 			wantRelets:  1,
 			wantSteps:   []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
@@ -1167,7 +1174,7 @@ func TestOperant_Workflow(t *testing.T) {
 			after:         time.Hour,
 			unansweredAt:  2,
 			extraReleases: 1,
-			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again."}},
 			wantResult:    &operantv1.Result{Quit: "second"},
 			wantRelets:    1,
 			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
@@ -1202,7 +1209,7 @@ func TestOperant_Workflow(t *testing.T) {
 			assignAfter:   map[int]time.Duration{2: 3 * time.Minute},
 			grantAfter:    map[int]time.Duration{2: 90 * time.Second},
 			extraReleases: 2,
-			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again."}},
 			wantResult:    &operantv1.Result{Quit: "second"},
 			wantRelets:    1,
 			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
@@ -1262,7 +1269,7 @@ func TestOperant_Workflow(t *testing.T) {
 			after:      time.Hour,
 			deniedAt:   2,
 			again:      2 * time.Hour,
-			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, and what you left in it is gone.\n\nMessage from alice:\nonce more\n\n" + slept("sandbox lease denied: denied") + "\n\nMessage from alice:\nagain"}},
+			wantSaid:   map[int][]string{1: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone.\n\nMessage from alice:\nonce more\n\n" + slept("sandbox lease denied: denied") + "\n\nMessage from alice:\nagain"}},
 			wantRelets: 2,
 			wantResult: &operantv1.Result{Quit: "again"},
 		},
@@ -1282,7 +1289,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			after:      time.Hour,
 			again:      2 * time.Hour,
-			wantSaid:   map[int][]string{1: {slept("clone failed"), "Its preparation has run again."}},
+			wantSaid:   map[int][]string{1: {slept("clone failed"), "Prepare ran again."}},
 			wantRelets: 2,
 			wantResult: &operantv1.Result{Quit: "second"},
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
@@ -1384,6 +1391,8 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "read"}`))},
 			wantSaid:     map[int][]string{0: {"This is a new sandbox", "Message from alice:\nresumed"}},
+			wantWakes:    []string{"new"},
+			wantTimed:    []bool{false},
 			wantResult:   &operantv1.Result{Quit: "read"},
 			wantRelets:   1,
 			wantToolsets: [][]string{{"command"}},
@@ -1642,6 +1651,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			after:      time.Hour,
 			wantSaid:   map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
+			wantWakes:  []string{"lost"},
 			wantRelets: 1,
 			wantLost:   1,
 			wantResult: &operantv1.Result{Quit: "second"},
@@ -1655,6 +1665,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			toolsMock:    closesOnBuild(1),
 			wantSaid:     map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed"}},
+			wantWakes:    []string{"lost"},
 			wantRelets:   1,
 			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: "second"},
@@ -1699,6 +1710,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantRelets:   3,
 			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: fmt.Sprintf(gaveUp, "sb-1", maxRelets)},
+			wantWakes:    []string{"lost"},
 			wantSteps:    []string{"release sb-2", "release sb-3", "release sb-4", fmt.Sprintf("after %q at 3m0s: true", fmt.Sprintf(gaveUp, "sb-1", maxRelets))},
 			wantComplete: true,
 		},
@@ -1802,7 +1814,10 @@ func TestOperant_Workflow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			steps = nil
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			wakes := &wakeLog{}
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(wakes)
+			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartTime(start)
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
@@ -2006,6 +2021,12 @@ func TestOperant_Workflow(t *testing.T) {
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
+			if tt.wantTimed != nil && !slices.Equal(wakes.timed, tt.wantTimed) {
+				t.Errorf("wakes timed %v, want %v", wakes.timed, tt.wantTimed)
+			}
+			if tt.wantWakes != nil && !slices.Equal(wakes.outcomes, tt.wantWakes) {
+				t.Errorf("wakes %q, want %q", wakes.outcomes, tt.wantWakes)
+			}
 			if tt.wantSteps != nil && !slices.Equal(steps, tt.wantSteps) {
 				t.Errorf("steps %q, want %q", steps, tt.wantSteps)
 			}
@@ -2179,7 +2200,12 @@ func message(text string) *operantv1.Entry {
 
 func sameEntry(a, b *operantv1.Entry) bool { return proto.Equal(a, b) }
 
-func sameAny(a, b *anypb.Any) bool { return proto.Equal(a, b) }
+// sameAny compares what the Anys hold: the bytes of a message with a map field come in any order.
+func sameAny(a, b *anypb.Any) bool {
+	x, err1 := a.UnmarshalNew()
+	y, err2 := b.UnmarshalNew()
+	return err1 == nil && err2 == nil && proto.Equal(x, y)
+}
 
 func preparesFor(d time.Duration) func(*testOperant) {
 	return func(op *testOperant) {
@@ -2196,4 +2222,33 @@ func slept(failure string) string {
 
 func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
+}
+
+// wakeLog records the outcome of each wake the workflow logs.
+type wakeLog struct {
+	mu       sync.Mutex
+	outcomes []string
+	// timed is whether each wake's line carries sinceRelease.
+	timed []bool
+}
+
+func (l *wakeLog) Debug(string, ...any) {}
+func (l *wakeLog) Warn(string, ...any)  {}
+func (l *wakeLog) Error(string, ...any) {}
+func (l *wakeLog) Info(msg string, kv ...any) {
+	if msg != "the Operant woke" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	timed := false
+	for i := 0; i+1 < len(kv); i += 2 {
+		switch kv[i] {
+		case "outcome":
+			l.outcomes = append(l.outcomes, kv[i+1].(string))
+		case "sinceRelease":
+			timed = true
+		}
+	}
+	l.timed = append(l.timed, timed)
 }

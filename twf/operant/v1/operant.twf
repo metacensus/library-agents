@@ -233,9 +233,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							unset unread
 							# pseudo-twf: workflow.GetVersion "warm-relet", DefaultVersion to 1, read once per run, at its start. From it, a relet
 							# that follows a release first requests a lease on the sandbox the release let go, and on no other. A grant within
-							# 1m holds the lease again: the files, session and cursors stand, Prepare does not run, and no NewSandbox entry is
-							# added. The Sandbox workflow having closed, a SandboxClosed deny, or no grant in 1m (the late grant then released)
-							# falls through to what follows, exactly as before.
+							# 1m holds the lease again: the files, session and cursors stand, Prepare does not run, and the Feedback entry
+							# SameSandbox is added in place of NewSandbox. The Sandbox workflow having closed, a SandboxClosed deny, or no grant in 1m (the late grant then released)
+							# falls through to what follows, exactly as before. Each relet that leases logs one line: outcome warm, new, or lost where the
+							# lease was lost, the sandbox id, and the time since the release or the loss, held in memory: a wake after continue-as-new
+							# logs new with no time. The give-up path logs one lost line. The notices are text, in no command's shape.
 							# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
 							# dropped and a deny naming another sandbox ignored, of definition.kind with readWrite set from
 							# definition.reviews, then prepared; on a failure, it

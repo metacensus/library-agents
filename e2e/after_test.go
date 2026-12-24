@@ -95,6 +95,13 @@ func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesTheReleasedSandboxAga
 		t.Errorf("After got %q, want HELLO each finish", second.got)
 	}
 	afterNotTold(t, run)
+	var told bool
+	for _, m := range run.Context().GetMessages() {
+		told = told || strings.Contains(m.GetContent(), "This is the same sandbox you left: your files and working directory stand.")
+	}
+	if !told {
+		t.Error("the Agent was not told its sandbox is the same")
+	}
 }
 
 func TestAfter_AMessageAfterTheReleasedSandboxClosedLeasesANewSandbox(t *testing.T) {
