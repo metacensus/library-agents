@@ -81,8 +81,49 @@ func afterOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 	}
 }
 
-func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesANewSandbox(t *testing.T) {
+func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesTheReleasedSandboxAgain(t *testing.T) {
 	t.Parallel()
+	_, run, first := afterReleased(t)
+
+	run.Message("once more")
+	run.Result()
+	second := recorded(t.Name())
+	if !slices.Equal(second.prepared, first.prepared) {
+		t.Fatalf("Prepare ran on %q, want it to have run once, on the released sandbox", second.prepared)
+	}
+	if !slices.Equal(second.got, []string{"HELLO", "HELLO"}) {
+		t.Errorf("After got %q, want HELLO each finish", second.got)
+	}
+	afterNotTold(t, run)
+}
+
+func TestAfter_AMessageAfterTheReleasedSandboxClosedLeasesANewSandbox(t *testing.T) {
+	t.Parallel()
+	s, run, first := afterReleased(t)
+	if err := s.Temporal().CancelWorkflow(t.Context(), "sandbox/"+first.prepared[0], ""); err != nil {
+		t.Fatal(err)
+	}
+
+	run.Message("once more")
+	run.Result()
+	second := recorded(t.Name())
+	if len(second.prepared) != 2 || second.prepared[1] == second.prepared[0] {
+		t.Fatalf("Prepare ran on %q, want a second, different sandbox", second.prepared)
+	}
+	if !slices.Equal(second.got, []string{"HELLO", "HELLO"}) {
+		t.Errorf("After got %q, want HELLO each finish", second.got)
+	}
+	var told bool
+	for _, m := range run.Context().GetMessages() {
+		told = told || strings.Contains(m.GetContent(), "This is a new sandbox")
+	}
+	if !told {
+		t.Error("the Agent was not told its sandbox is new")
+	}
+}
+
+// afterReleased runs an after Operant to its first Result and the release that follows.
+func afterReleased(t *testing.T) (*harness.Scenario, harness.Run, afterRun) {
 	s := harness.New(t)
 	finish := harness.Done().With("artifacts", []string{afterOutput})
 	upcase := harness.Sh("tr a-z A-Z < " + afterInput + " > " + afterOutput)
@@ -97,22 +138,14 @@ func TestAfter_GetsTheArtifactThenReleasesAndAMessageLeasesANewSandbox(t *testin
 	if asleep := harness.Asleep[*agentv1.Instructions](run); !slices.Equal(asleep.Artifacts, []string{afterOutput}) {
 		t.Fatalf("the Operant sleeps holding artifacts %q, want %q", asleep.Artifacts, afterOutput)
 	}
+	return s, run, first
+}
 
-	run.Message("once more")
-	run.Result()
-	second := recorded(t.Name())
-	if len(second.prepared) != 2 || second.prepared[1] == second.prepared[0] {
-		t.Fatalf("Prepare ran on %q, want a second, different sandbox", second.prepared)
-	}
-	if !slices.Equal(second.got, []string{"HELLO", "HELLO"}) {
-		t.Errorf("After got %q, want HELLO each finish", second.got)
-	}
-	s.Await(second.prepared[1], "release "+t.Name())
-	var told bool
+// afterNotTold fails where the Agent was told its sandbox is new.
+func afterNotTold(t *testing.T, run harness.Run) {
 	for _, m := range run.Context().GetMessages() {
-		told = told || strings.Contains(m.GetContent(), "This is a new sandbox")
-	}
-	if !told {
-		t.Error("the Agent was not told its sandbox is new")
+		if strings.Contains(m.GetContent(), "This is a new sandbox") {
+			t.Error("the Agent was told its sandbox is new")
+		}
 	}
 }
