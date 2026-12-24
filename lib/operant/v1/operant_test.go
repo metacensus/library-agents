@@ -395,3 +395,33 @@ func TestGetResult(t *testing.T) {
 		})
 	}
 }
+
+func TestGetVerdicts(t *testing.T) {
+	recorded := []*agentv1.Verdict{{CallId: "c1", Tool: "run", Allowed: true}, {CallId: "c2", Tool: "run", Reason: "no run"}}
+	tests := []struct {
+		name string
+		held *agentv1.Verdicts
+		want []*agentv1.Verdict
+	}{
+		{name: "success - none before the Agent exists", held: &agentv1.Verdicts{}},
+		{name: "success - every verdict, in call order", held: &agentv1.Verdicts{Verdicts: recorded}, want: recorded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			value := &mocks.Value{}
+			value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+				*args.Get(0).(**agentv1.Verdicts) = tt.held
+			}).Return(nil)
+			c := mocks.NewClient(t)
+			c.On("QueryWorkflow", mock.Anything, workflowID, "", GetVerdictsQueryName).Return(value, nil)
+
+			got, err := GetVerdicts(context.Background(), c, workflowID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(got, tt.want, func(a, b *agentv1.Verdict) bool { return proto.Equal(a, b) }) {
+				t.Errorf("GetVerdicts = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

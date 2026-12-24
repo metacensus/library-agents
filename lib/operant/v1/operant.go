@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
@@ -28,6 +29,9 @@ const (
 	MessageSignalName = "Message"
 	// GetResultQueryName answers an operantv1.Result.
 	GetResultQueryName = "GetResult"
+	// GetVerdictsQueryName answers an agentv1.Verdicts: one Verdict per guarded
+	// call since the Operant started, in call order.
+	GetVerdictsQueryName = "GetVerdicts"
 )
 
 type Operant[C, O proto.Message] struct {
@@ -205,6 +209,20 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 		return nil, err
 	}
 	return resultOf[O](res)
+}
+
+// GetVerdicts reads every Verdict the Operant's Agent has recorded, in call
+// order, through continue-as-new; none before the Agent exists.
+func GetVerdicts(ctx context.Context, c client.Client, workflowID string) ([]*agentv1.Verdict, error) {
+	value, err := c.QueryWorkflow(ctx, workflowID, "", GetVerdictsQueryName)
+	if err != nil {
+		return nil, err
+	}
+	var res *agentv1.Verdicts
+	if err := value.Get(&res); err != nil {
+		return nil, err
+	}
+	return res.GetVerdicts(), nil
 }
 
 func newMessage[M proto.Message]() M {
