@@ -43,6 +43,9 @@ const (
 	stuckChange    = "stuck-pod-warn"
 	cancelChange   = "teardown-disconnected"
 	holdersChange  = "tell-holders"
+	goneChange     = "pod-gone-ends"
+	// unreadLimit is how many status reads in a row may fail before the run ends.
+	unreadLimit = 3
 	// sealProbe tries cluster DNS, the kube API and a public address from the
 	// sandbox, printing "<attempt>: out", "<attempt>: blocked" or "<attempt>: error <err>".
 	sealProbe        = sealedExecd + " -seal-probe"
@@ -194,6 +197,8 @@ type pod struct {
 	requests *pb.LeaseRequestSignal
 	releases *pb.LeaseReleaseSignal
 	pods     Pods
+	gone     string // why the pod is gone, once a read finds it so
+	unread   int    // status reads failed in a row
 }
 
 func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSignal, releases *pb.LeaseReleaseSignal) (pod, error) {
@@ -215,13 +220,17 @@ func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSigna
 	return pod{input: input, typeName: name, typ: typ, requests: requests, releases: releases, pods: w.pods}, nil
 }
 
-// Only a cancelled run leaves any waiting or live holders.
-func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, holders []*pb.Identity)) error {
+// Only a cancelled run, or one whose pod is gone, leaves any waiting or live
+// holders; a gone pod's reason is every denial's.
+func (p pod) run(ctx workflow.Context, serve func(workflow.Context, []*kubev1.ResourceIdentifier) (waiting, holders []*pb.Identity, gone string)) error {
 	cause, reason := pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, "sandbox closed"
 	resources, err := p.createPod(ctx)
 	var waiting, holders []*pb.Identity
+	var gone string
 	if err == nil {
-		waiting, holders = serve(ctx)
+		pods, _ := splitPods(resources)
+		waiting, holders, gone = serve(ctx, pods)
+		reason = cmp.Or(gone, reason)
 	} else {
 		cause, reason = pb.DenyCause_DENY_CAUSE_START_FAILED, err.Error()
 		var app *temporal.ApplicationError
@@ -243,7 +252,7 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, ho
 		return cmp.Or(err, cancelled())
 	}
 
-	if len(holders) > 0 && cancelled() != nil && workflow.GetVersion(ctx, holdersChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+	if len(holders) > 0 && (cancelled() != nil || gone != "") && workflow.GetVersion(ctx, holdersChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
 		told := make([]workflow.Future, len(holders))
 		for i, h := range holders {
 			told[i] = answerAsync(ctx, h.GetWorkflowId(), pb.SandboxLeaseDenySignalName, &pb.SandboxLeaseDenyInput{SandboxId: p.input.GetSandboxId(), Reason: reason, Cause: cause})
@@ -255,12 +264,12 @@ func (p pod) run(ctx workflow.Context, serve func(workflow.Context) (waiting, ho
 		}
 	}
 
-	// Unless the run was cancelled, nothing is in flight by now: any lease has
-	// been expired for the whole grace period. Its pods' termination grace
-	// period covers the sidecar. The pods go first, and the rest, its policies
-	// among them, only once they are gone, so a sealed sandbox stays sealed
-	// while it stops. A run that deleted before teardownChange deletes all at
-	// once.
+	// Unless the run was cancelled or its pod is gone, nothing is in flight by
+	// now: any lease has been expired for the whole grace period. Its pods'
+	// termination grace period covers the sidecar. The pods go first, and the
+	// rest, its policies among them, only once they are gone, so a sealed
+	// sandbox stays sealed while it stops. A run that deleted before
+	// teardownChange deletes all at once.
 	first, rest := splitPods(resources)
 	if len(first) == 0 || len(rest) == 0 || workflow.GetVersion(ctx, teardownChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		first, rest = resources, nil
@@ -390,6 +399,45 @@ func probeSeal(ctx workflow.Context, id string) error {
 	return nil
 }
 
+// podGone reads the pods' status before a grant and says why the run must
+// end: a pod deleted, terminating or failed, or unreadLimit reads in a row
+// failing. A read that fails grants; a run begun before goneChange reads none.
+func (p *pod) podGone(ctx workflow.Context, pods []*kubev1.ResourceIdentifier) string {
+	if len(pods) == 0 || workflow.GetVersion(ctx, goneChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return ""
+	}
+	out, err := kubev1.Status(ctx, &kubev1.StatusInput{Resources: pods},
+		kubev1.NewStatusActivityOptions().WithTaskQueue(infraQueue).
+			WithStartToCloseTimeout(30*time.Second).WithScheduleToCloseTimeout(time.Minute).
+			WithRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1}))
+	statuses := out.GetResources()
+	if err == nil && len(statuses) != len(pods) {
+		err, statuses = fmt.Errorf("%d statuses for %d pods", len(statuses), len(pods)), nil
+	}
+	for i, s := range statuses {
+		name := pods[i].GetName()
+		switch s.GetCondition() {
+		case kubev1.Condition_CONDITION_NOT_FOUND:
+			return "pod " + name + " is deleted"
+		case kubev1.Condition_CONDITION_TERMINATING:
+			return "pod " + name + " is terminating"
+		case kubev1.Condition_CONDITION_FAILED:
+			return "pod " + name + " is failed: " + s.GetMessage()
+		case kubev1.Condition_CONDITION_UNSPECIFIED:
+			err = fmt.Errorf("pod %s has no condition", name)
+		}
+	}
+	if err == nil {
+		p.unread = 0
+		return ""
+	}
+	if p.unread++; p.unread >= unreadLimit {
+		return fmt.Sprintf("pod %s status unreadable: %v", pods[0].GetName(), err)
+	}
+	workflow.GetLogger(ctx).Warn("pod status unreadable; granting", "sandbox", p.input.GetSandboxId(), "unread", p.unread, "error", err)
+	return ""
+}
+
 func (p pod) denyQueued(ctx workflow.Context, cause pb.DenyCause, reason string) {
 	for r := p.requests.ReceiveAsync(); r != nil; r = p.requests.ReceiveAsync() {
 		deny(ctx, r.GetRequester(), p.input.GetSandboxId(), cause, reason)
@@ -451,9 +499,9 @@ func (s *sandbox) GetLease() (*pb.GetLeaseOutput, error) {
 	return &pb.GetLeaseOutput{Lease: s.lease}, nil
 }
 
-func (s *sandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
+func (s *sandbox) serve(ctx workflow.Context, pods []*kubev1.ResourceIdentifier) (waiting, holders []*pb.Identity, gone string) {
 	deadline := workflow.Now(ctx).Add(grace)
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && s.gone == "" {
 		if s.lease != nil {
 			deadline = s.lease.GetExpiry().AsTime().Add(grace)
 		}
@@ -463,7 +511,7 @@ func (s *sandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) 
 		}
 		timerCtx, cancelTimer := workflow.WithCancel(ctx)
 		sel := workflow.NewSelector(ctx)
-		s.requests.Select(sel, func(r *pb.LeaseRequestInput) { s.request(ctx, r.GetRequester()) })
+		s.requests.Select(sel, func(r *pb.LeaseRequestInput) { s.request(ctx, r.GetRequester(), pods) })
 		s.releases.Select(sel, func(r *pb.LeaseReleaseInput) {
 			if owns(s.lease, r.GetRequester()) {
 				s.lease = nil
@@ -476,16 +524,21 @@ func (s *sandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) 
 	if s.lease != nil && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
 		holders = []*pb.Identity{s.lease.GetOwner()}
 	}
-	return s.waiting, holders
+	return s.waiting, holders, s.gone
 }
 
-func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity) {
+func (s *sandbox) request(ctx workflow.Context, requester *pb.Identity, pods []*kubev1.ResourceIdentifier) {
 	if ctx.Err() != nil {
 		s.waiting = append(s.waiting, requester)
 		return
 	}
 	if s.lease != nil && !owns(s.lease, requester) && workflow.Now(ctx).Before(s.lease.GetExpiry().AsTime()) {
 		deny(ctx, requester, s.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_LEASED, "leased to another holder")
+		return
+	}
+	if s.gone = s.podGone(ctx, pods); s.gone != "" {
+		s.lease = nil
+		deny(ctx, requester, s.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, s.gone)
 		return
 	}
 	if lease := s.grant(ctx, requester, pb.Mode_MODE_WRITE); lease != nil {
@@ -507,9 +560,9 @@ func (r *readWriteSandbox) GetLeases() (*pb.GetLeasesOutput, error) {
 	return &pb.GetLeasesOutput{Leases: r.leases}, nil
 }
 
-func (r *readWriteSandbox) serve(ctx workflow.Context) (waiting, holders []*pb.Identity) {
+func (r *readWriteSandbox) serve(ctx workflow.Context, pods []*kubev1.ResourceIdentifier) (waiting, holders []*pb.Identity, gone string) {
 	deadline := workflow.Now(ctx).Add(grace)
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && r.gone == "" {
 		r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return !workflow.Now(ctx).Before(l.GetExpiry().AsTime()) })
 		r.grantWaiting(ctx)
 		wake := deadline
@@ -525,7 +578,7 @@ func (r *readWriteSandbox) serve(ctx workflow.Context) (waiting, holders []*pb.I
 		}
 		timerCtx, cancelTimer := workflow.WithCancel(ctx)
 		sel := workflow.NewSelector(ctx)
-		r.requests.Select(sel, func(req *pb.LeaseRequestInput) { r.request(ctx, req) })
+		r.requests.Select(sel, func(req *pb.LeaseRequestInput) { r.request(ctx, req, pods) })
 		r.releases.Select(sel, func(req *pb.LeaseReleaseInput) {
 			r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
 		})
@@ -541,7 +594,7 @@ func (r *readWriteSandbox) serve(ctx workflow.Context) (waiting, holders []*pb.I
 			holders = append(holders, l.GetOwner())
 		}
 	}
-	return waiting, holders
+	return waiting, holders, r.gone
 }
 
 func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
@@ -554,7 +607,15 @@ func (r *readWriteSandbox) grantWaiting(ctx workflow.Context) {
 	}
 }
 
-func (r *readWriteSandbox) request(ctx workflow.Context, req *pb.LeaseRequestInput) {
+// Every request may come to a grant, so each reads the pods' status first.
+func (r *readWriteSandbox) request(ctx workflow.Context, req *pb.LeaseRequestInput, pods []*kubev1.ResourceIdentifier) {
+	if ctx.Err() == nil {
+		if r.gone = r.podGone(ctx, pods); r.gone != "" {
+			r.leases = slices.DeleteFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
+			deny(ctx, req.GetRequester(), r.input.GetSandboxId(), pb.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, r.gone)
+			return
+		}
+	}
 	held := slices.IndexFunc(r.leases, func(l *pb.Lease) bool { return owns(l, req.GetRequester()) })
 	if held < 0 || ctx.Err() != nil {
 		req.Mode = cmp.Or(req.GetMode(), pb.Mode_MODE_WRITE)
