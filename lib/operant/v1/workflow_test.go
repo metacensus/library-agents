@@ -2180,7 +2180,12 @@ func message(text string) *operantv1.Entry {
 
 func sameEntry(a, b *operantv1.Entry) bool { return proto.Equal(a, b) }
 
-func sameAny(a, b *anypb.Any) bool { return proto.Equal(a, b) }
+// sameAny compares what the Anys hold: the bytes of a message with a map field come in any order.
+func sameAny(a, b *anypb.Any) bool {
+	x, err1 := a.UnmarshalNew()
+	y, err2 := b.UnmarshalNew()
+	return err1 == nil && err2 == nil && proto.Equal(x, y)
+}
 
 func preparesFor(d time.Duration) func(*testOperant) {
 	return func(op *testOperant) {
