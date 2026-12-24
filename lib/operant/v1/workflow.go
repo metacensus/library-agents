@@ -110,6 +110,8 @@ type run[C, O proto.Message] struct {
 	// subsV1 gates every command sub-Operants add, origin is the third
 	// argument, nil at a root, and scope the sub-Operants this run holds.
 	subsV1 bool
+	// echoesStart is a sub that echoes its Origin's start in each OperantResult.
+	echoesStart bool
 	// waits gates the waiting on offered sub-Operants.
 	waits  bool
 	origin *operantv1.Origin
@@ -162,8 +164,9 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		return nil, err
 	}
 	// Read first, so every command it gates follows its marker.
-	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, waitsVersion)
+	subs := workflow.GetVersion(ctx, subsChange, workflow.DefaultVersion, echoesVersion)
 	r.subsV1 = subs >= 1
+	r.echoesStart = subs >= echoesVersion
 	if r.subsV1 {
 		ctx = workflow.WithValue(ctx, scopeKey{}, r.scope)
 	}
@@ -734,6 +737,9 @@ func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, faile
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed}
+	if r.echoesStart {
+		in.Start = r.origin.GetStart()
+	}
 	if err := workflow.SignalExternalWorkflow(ctx, r.origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Warn("the delegator took no OperantResult", "delegator", r.origin.GetDelegator(), "error", err)
 	}

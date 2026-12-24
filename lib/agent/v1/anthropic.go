@@ -103,12 +103,19 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	}
 }
 
+// spendLimitCode is error.details.error_code of the 429 the API answers when
+// the organization's spend cap is reached. The SDK exposes no accessor for it.
+const spendLimitCode = "enforced_spend_limit_reached"
+
 // requestError decides by status, as a proxy's 5xx may carry no Anthropic error type.
+// A spent budget does not recover by retrying, so it fails at once under a type of its own.
 func requestError(err error) error {
 	var apiErr *anthropic.Error
 	switch {
 	case !errors.As(err, &apiErr):
 		return err
+	case apiErr.StatusCode == http.StatusTooManyRequests && errorCode(apiErr) == spendLimitCode:
+		return temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", err)
 	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
 		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After"))
 		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
@@ -117,6 +124,18 @@ func requestError(err error) error {
 	default:
 		return temporal.NewNonRetryableApplicationError("request rejected", "Rejected", err)
 	}
+}
+
+func errorCode(apiErr *anthropic.Error) string {
+	var body struct {
+		Error struct {
+			Details struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body)
+	return body.Error.Details.ErrorCode
 }
 
 // toMessages maps the agent's context onto API turns: the system message to

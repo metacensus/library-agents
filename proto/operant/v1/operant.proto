@@ -52,6 +52,9 @@ message OperantResult {
   Result result = 2;
   // failed is why the sub ended without a Result, and is unset otherwise.
   string failed = 3;
+  // start is the Origin.start the sub was started under, echoed. It is unset
+  // from a sub that predates it.
+  int32 start = 4;
 }
 
 // Origin is the third workflow argument: unset at a root.
@@ -59,6 +62,10 @@ message Origin {
   string delegator = 1;
   // depth is the delegator's plus one.
   int32 depth = 2;
+  // start is the count of the delegator's starts under this sub's ID, this one
+  // included, which the sub echoes in each OperantResult. It is unset from a
+  // delegator that predates it.
+  int32 start = 3;
 }
 
 // Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
@@ -86,6 +93,9 @@ message Sub {
   bool offered = 7;
   // escalated is set while it holds an escalation not yet answered.
   bool escalated = 8;
+  // start is the count of starts under this entry's ID, which it started
+  // under: a signal naming another start is not credited.
+  int32 start = 9;
 }
 
 // Status is what the GetStatus query answers.

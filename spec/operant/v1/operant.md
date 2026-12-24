@@ -337,11 +337,12 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | Offered tool | `start_<snake(Name)>` | `start_worker` |
 | Toolsets | `messaging` (from `Messaging` or `Escalate`) and `operants`, each `InWorkflow` | |
 | Session key | `operant.SubsKey` | `operant/subs` |
-| Change ID | `subs-v1`, to version 2 | |
+| Change ID | `subs-v1`, to version 3 | |
 
 - The Origin, `operant.v1.Origin`, is the workflow's third argument: nil at a root, which `cmd/operant` starts, and the delegator's ID and depth plus one in a sub-Operant
 - A sub-Operant is a child workflow with parent-close policy abandon, on its delegator's task queue; its Results come up as `OperantResult` signals, so they reach the delegator's current run through its continue-as-new
 - A sub-Operant reports its own end: its last step request-cancels each sub it holds not closed, then signals `OperantResult{failed}` on a cancel, asleep or working, or where it holds no Result for that end. An operator's terminate or timeout sends no signal
+- A delegator names each start under a sub's ID with a count, `Origin.start`, held in `Sub.start`; the sub echoes it in each `OperantResult.start`, and the delegator drops a signal naming another start, such as a late `failed` of a closed sub started again under the same key. A signal naming no start is credited: a sub started before version 3 is credited as before
 - An Operant starts its sub-Operants from its Agent's tools, a check or `After`, not from `Prepare`, which runs once per sandbox
 - A plain workflow's `Delegator` takes its `OperantResult` and `Message` signals and drops every `Message`. A plain delegator `Close`s each sub before it returns; an Operant's end closes its own
 - A held disagreement does not hold the conclusion: it goes to `LeftOut`, the Result is set, and the same line also goes to the delegator as an escalation, sent without waiting

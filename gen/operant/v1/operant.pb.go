@@ -285,7 +285,10 @@ type OperantResult struct {
 	From   string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
 	Result *Result                `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
 	// failed is why the sub ended without a Result, and is unset otherwise.
-	Failed        string `protobuf:"bytes,3,opt,name=failed,proto3" json:"failed,omitempty"`
+	Failed string `protobuf:"bytes,3,opt,name=failed,proto3" json:"failed,omitempty"`
+	// start is the Origin.start the sub was started under, echoed. It is unset
+	// from a sub that predates it.
+	Start         int32 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -341,12 +344,23 @@ func (x *OperantResult) GetFailed() string {
 	return ""
 }
 
+func (x *OperantResult) GetStart() int32 {
+	if x != nil {
+		return x.Start
+	}
+	return 0
+}
+
 // Origin is the third workflow argument: unset at a root.
 type Origin struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Delegator string                 `protobuf:"bytes,1,opt,name=delegator,proto3" json:"delegator,omitempty"`
 	// depth is the delegator's plus one.
-	Depth         int32 `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
+	Depth int32 `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
+	// start is the count of the delegator's starts under this sub's ID, this one
+	// included, which the sub echoes in each OperantResult. It is unset from a
+	// delegator that predates it.
+	Start         int32 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -391,6 +405,13 @@ func (x *Origin) GetDelegator() string {
 func (x *Origin) GetDepth() int32 {
 	if x != nil {
 		return x.Depth
+	}
+	return 0
+}
+
+func (x *Origin) GetStart() int32 {
+	if x != nil {
+		return x.Start
 	}
 	return 0
 }
@@ -460,7 +481,10 @@ type Sub struct {
 	// the inbox, and the Operant concludes only after them.
 	Offered bool `protobuf:"varint,7,opt,name=offered,proto3" json:"offered,omitempty"`
 	// escalated is set while it holds an escalation not yet answered.
-	Escalated     bool `protobuf:"varint,8,opt,name=escalated,proto3" json:"escalated,omitempty"`
+	Escalated bool `protobuf:"varint,8,opt,name=escalated,proto3" json:"escalated,omitempty"`
+	// start is the count of starts under this entry's ID, which it started
+	// under: a signal naming another start is not credited.
+	Start         int32 `protobuf:"varint,9,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -549,6 +573,13 @@ func (x *Sub) GetEscalated() bool {
 		return x.Escalated
 	}
 	return false
+}
+
+func (x *Sub) GetStart() int32 {
+	if x != nil {
+		return x.Start
+	}
+	return 0
 }
 
 // Status is what the GetStatus query answers.
@@ -1454,19 +1485,21 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\x0e2\x10.operant.v1.KindR\x04kind\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12.\n" +
-	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"g\n" +
+	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"}\n" +
 	"\rOperantResult\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12*\n" +
 	"\x06result\x18\x02 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x16\n" +
-	"\x06failed\x18\x03 \x01(\tR\x06failed\"<\n" +
+	"\x06failed\x18\x03 \x01(\tR\x06failed\x12\x14\n" +
+	"\x05start\x18\x04 \x01(\x05R\x05start\"R\n" +
 	"\x06Origin\x12\x1c\n" +
 	"\tdelegator\x18\x01 \x01(\tR\tdelegator\x12\x14\n" +
-	"\x05depth\x18\x02 \x01(\x05R\x05depth\"\x80\x01\n" +
+	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12\x14\n" +
+	"\x05start\x18\x03 \x01(\x05R\x05start\"\x80\x01\n" +
 	"\x04Subs\x12.\n" +
 	"\x04subs\x18\x01 \x03(\v2\x1a.operant.v1.Subs.SubsEntryR\x04subs\x1aH\n" +
 	"\tSubsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12%\n" +
-	"\x05value\x18\x02 \x01(\v2\x0f.operant.v1.SubR\x05value:\x028\x01\"\xfb\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x0f.operant.v1.SubR\x05value:\x028\x01\"\x91\x02\n" +
 	"\x03Sub\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
 	"\acharter\x18\x02 \x01(\v2\x14.google.protobuf.AnyR\acharter\x12*\n" +
@@ -1475,7 +1508,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x06failed\x18\x05 \x01(\tR\x06failed\x12\x16\n" +
 	"\x06closed\x18\x06 \x01(\bR\x06closed\x12\x18\n" +
 	"\aoffered\x18\a \x01(\bR\aoffered\x12\x1c\n" +
-	"\tescalated\x18\b \x01(\bR\tescalated\"\xee\x01\n" +
+	"\tescalated\x18\b \x01(\bR\tescalated\x12\x14\n" +
+	"\x05start\x18\t \x01(\x05R\x05start\"\xee\x01\n" +
 	"\x06Status\x12'\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x11.operant.v1.PhaseR\x05phase\x12\x18\n" +
 	"\awaiting\x18\x02 \x01(\bR\awaiting\x12\x1c\n" +
