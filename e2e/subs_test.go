@@ -200,7 +200,7 @@ func TestSubsCancel(t *testing.T) {
 	})
 	sandboxes := map[string]string{lead: run.SandboxID(), first: leased(t, s.Temporal(), first), second: leased(t, s.Temporal(), second)}
 	for id, sandbox := range sandboxes {
-		if held := leases(t, s, sandbox); len(held) != 1 || !strings.HasSuffix(held[0], " "+id) {
+		if held := leasesServed(t, s, sandbox); len(held) != 1 || !strings.HasSuffix(held[0], " "+id) {
 			t.Errorf("before the cancel, %s's sandbox holds leases %q, want its own alone", id, held)
 		}
 	}
@@ -239,6 +239,19 @@ func closed(t *testing.T, c client.Client, id string) {
 	if got != enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED {
 		t.Errorf("%s closed as %s, want cancelled", id, got)
 	}
+}
+
+// leasesServed is leases once the sandbox's workflow answers the query, which it
+// does only after it has set up its handlers.
+func leasesServed(t *testing.T, s *harness.Scenario, sandboxID string) []string {
+	t.Helper()
+	for deadline := time.Now().Add(harness.WaitLimit); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if _, err := s.Temporal().QueryWorkflow(t.Context(), "sandbox/"+sandboxID, "", sandboxv1.GetLeasesQueryName); err == nil {
+			return leases(t, s, sandboxID)
+		}
+	}
+	t.Fatalf("sandbox %s never answered GetLeases", sandboxID)
+	return nil
 }
 
 // leased is the sandbox the workflow's first lease grant names.
