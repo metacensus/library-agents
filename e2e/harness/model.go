@@ -27,7 +27,6 @@ type Reply struct {
 	pause *Pause
 }
 
-// Idle is a reply with no tool call: the Agent ends its turn.
 func Idle() Reply {
 	return Reply{idle: true}
 }

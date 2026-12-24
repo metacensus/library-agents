@@ -30,14 +30,12 @@ var (
 	gateRuns = map[string]int{}
 )
 
-// gatesRun is how many times the lead's gate has run, by its workflow ID.
 func gatesRun(id string) int {
 	gatesMu.Lock()
 	defer gatesMu.Unlock()
 	return gateRuns[id]
 }
 
-// subsWorker escalates alone: it starts no sub-Operant.
 func subsWorker() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 	return operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: "worker",
@@ -89,13 +87,13 @@ func TestSubs(t *testing.T) {
 	s := harness.New(t)
 	lead, first, second := t.Name(), t.Name()+"/worker-1", t.Name()+"/worker-2"
 	const question, answer = "which of these do you mean?", "the second one"
-	early, firstDone, escalating, leadReads := harness.NewPause(t), harness.NewPause(t), harness.NewPause(t), harness.NewPause(t)
+	early, firstDone, escalating, leadReads, leadIdles, secondDone := harness.NewPause(t), harness.NewPause(t), harness.NewPause(t), harness.NewPause(t), harness.NewPause(t), harness.NewPause(t)
 
 	s.Script(first, harness.Done().At(firstDone))
 	secondScript := s.Script(second,
 		harness.Call("escalate").With("text", question).At(escalating),
 		harness.Idle(),
-		harness.Done(),
+		harness.Done().At(secondDone),
 	)
 	run := s.Operant("lead", &agentv1.Task{Scope: lead},
 		harness.Call("start_worker").With("finish_conditions", "item one"),
@@ -103,7 +101,7 @@ func TestSubs(t *testing.T) {
 		harness.Done().At(early),
 		harness.Idle().At(leadReads),
 		harness.Call("answer").With("to", second).With("text", answer),
-		harness.Idle(),
+		harness.Idle().At(leadIdles),
 		harness.Done(),
 	)
 
@@ -122,6 +120,9 @@ func TestSubs(t *testing.T) {
 	escalating.Reached(t)
 	escalating.Resume()
 	leadReads.Resume()
+	leadIdles.Reached(t)
+	secondDone.Resume()
+	leadIdles.Resume()
 
 	result := harness.Asleep[*agentv1.Instructions](run)
 	if result.Output.GetText() != "step 1" {
@@ -170,9 +171,40 @@ func TestSubs(t *testing.T) {
 			t.Errorf("%s was started on %v, want %v", id, &charter, want)
 		}
 	}
+	if err := s.Temporal().CancelWorkflow(t.Context(), lead, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{lead, first, second} {
+		closed(t, s.Temporal(), id)
+	}
+}
 
-	// Closing the lead closes both workers and releases the three leases.
+func TestSubsCancel(t *testing.T) {
+	t.Parallel()
+	s := harness.New(t)
+	lead, first, second := t.Name(), t.Name()+"/worker-1", t.Name()+"/worker-2"
+	firstHeld, secondHeld := harness.NewPause(t), harness.NewPause(t)
+
+	s.Script(first, harness.Done().At(firstHeld))
+	s.Script(second, harness.Done().At(secondHeld))
+	run := s.Operant("lead", &agentv1.Task{Scope: lead},
+		harness.Call("start_worker").With("finish_conditions", "item one"),
+		harness.Call("start_worker").With("finish_conditions", "item two"),
+		harness.Done(),
+	)
+
+	firstHeld.Reached(t)
+	secondHeld.Reached(t)
+	status(t, s, lead, "waiting on two subs", func(st *operantv1.Status) bool {
+		return st.GetWaiting() && len(st.GetSubs().GetSubs()) == 2
+	})
 	sandboxes := map[string]string{lead: run.SandboxID(), first: leased(t, s.Temporal(), first), second: leased(t, s.Temporal(), second)}
+	for id, sandbox := range sandboxes {
+		if held := leases(t, s, sandbox); len(held) != 1 || !strings.HasSuffix(held[0], " "+id) {
+			t.Errorf("before the cancel, %s's sandbox holds leases %q, want its own alone", id, held)
+		}
+	}
+
 	if err := s.Temporal().CancelWorkflow(t.Context(), lead, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +214,6 @@ func TestSubs(t *testing.T) {
 	}
 }
 
-// status waits until the Operant's Status satisfies held.
 func status(t *testing.T, s *harness.Scenario, id, what string, held func(*operantv1.Status) bool) {
 	t.Helper()
 	for deadline := time.Now().Add(harness.WaitLimit); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
@@ -193,7 +224,6 @@ func status(t *testing.T, s *harness.Scenario, id, what string, held func(*opera
 	t.Fatalf("%s: never %s", id, what)
 }
 
-// closed waits until the workflow has closed as cancelled.
 func closed(t *testing.T, c client.Client, id string) {
 	t.Helper()
 	var got enumspb.WorkflowExecutionStatus
