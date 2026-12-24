@@ -155,6 +155,9 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 	if err := workflow.SetQueryHandler(ctx, GetResultQueryName, func() (*operantv1.Result, error) { return r.result, nil }); err != nil {
 		return nil, err
 	}
+	if err := workflow.SetQueryHandler(ctx, GetVerdictsQueryName, r.verdicts); err != nil {
+		return nil, err
+	}
 	if err := workflow.SetQueryHandler(ctx, GetStatusQueryName, r.status); err != nil {
 		return nil, err
 	}
@@ -709,6 +712,14 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 		args = append(args, converter.NewRawValue(origin))
 	}
 	return workflow.NewContinueAsNewError(ctx, r.op.Name, args...)
+}
+
+// verdicts is the Agent's recorded Verdicts, none before the Agent exists.
+func (r *run[C, O]) verdicts() (*agentv1.Verdicts, error) {
+	if r.agent == nil {
+		return &agentv1.Verdicts{}, nil
+	}
+	return &agentv1.Verdicts{Verdicts: r.agent.State().GetVerdicts()}, nil
 }
 
 func (r *run[C, O]) status() (*operantv1.Status, error) {

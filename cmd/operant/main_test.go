@@ -117,6 +117,7 @@ func TestRun(t *testing.T) {
 		{name: "error - a missing file starts nothing", args: []string{"start", "Author", "nope.json"}, wantErr: "no such file"},
 		{name: "error - no command", wantErr: "usage"},
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},
+		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -321,6 +322,49 @@ func TestTree(t *testing.T) {
 			}
 			if out.String() != tt.want {
 				t.Errorf("printed\n%s\nwant\n%s", out.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestVerdicts(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		setup   func(*mocks.Client)
+		want    string
+		wantErr string
+	}{
+		{
+			name: "success - verdicts prints the Verdicts as the worker encoded them",
+			args: []string{"verdicts", "author-7"},
+			setup: func(c *mocks.Client) {
+				value := &mocks.Value{}
+				value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+					*args.Get(0).(*converter.RawValue) = converter.NewRawValue(&commonpb.Payload{Data: []byte(`{"verdicts":[{"callId":"c1","tool":"run"}]}`)})
+				}).Return(nil)
+				c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetVerdicts").Return(value, nil).Once()
+			},
+			want: `{"verdicts":[{"callId":"c1","tool":"run"}]}` + "\n",
+		},
+		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mocks.NewClient(t)
+			if tt.setup != nil {
+				tt.setup(c)
+			}
+			var out strings.Builder
+			err := run(context.Background(), c, "alice", tt.args, &out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("got error %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || out.String() != tt.want {
+				t.Errorf("got %q and %v, want %q", out.String(), err, tt.want)
 			}
 		})
 	}

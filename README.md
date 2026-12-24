@@ -97,7 +97,7 @@ The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its 
 
 ## Reading and stopping Operants
 
-`cmd/operant` starts an Operant with `operant start <Name> <charter.json>`, prints its Result with `operant result <ID>` and messages it with `operant send <ID> <text>`. `operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
+`cmd/operant` starts an Operant with `operant start <Name> <charter.json>`, prints its Result with `operant result <ID>`, its guard Verdicts with `operant verdicts <ID>` and messages it with `operant send <ID> <text>`. `operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
 
 ## Reaching a sandbox
 
