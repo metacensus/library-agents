@@ -271,6 +271,23 @@ func TestAnthropic_CallModel(t *testing.T) {
 			wantDelay:  30 * time.Second,
 		},
 		{
+			name:    "error - a spent budget fails at once under its own type",
+			req:     everyRole(),
+			status:  http.StatusTooManyRequests,
+			reply:   `{"type": "error", "error": {"type": "rate_limit_error", "message": "You have reached your API usage limits", "details": {"error_code": "enforced_spend_limit_reached"}}}`,
+			wantErr: "SpendLimit",
+		},
+		{
+			name:       "error - a rate limit with another error code retries after the API's retry-after",
+			req:        everyRole(),
+			status:     http.StatusTooManyRequests,
+			retryAfter: "7",
+			reply:      `{"type": "error", "error": {"type": "rate_limit_error", "message": "slow down", "details": {"error_code": "schema_compilation_rate_limit_exceeded"}}}`,
+			wantErr:    "Unavailable",
+			wantRetry:  true,
+			wantDelay:  7 * time.Second,
+		},
+		{
 			name:      "error - an overload retries on the policy's backoff",
 			req:       everyRole(),
 			status:    529,
