@@ -288,7 +288,7 @@ func (d Def) LoadSkill(input string) (string, error)
 
 A relet's failure holds the inbox until the next `Message`.
 
-A Message that wakes a run after a release is a warm wake: the Operant first requests a lease on the sandbox it released, and on no other. A grant keeps the files, the Session and the cursors, and Prepare does not run again. The Sandbox workflow having closed, a `SANDBOX_CLOSED` deny, or no grant within a minute ends the warm wake, and the relet requests a new sandbox as it would with none released. A sandbox grants a released id to any requester that names it, so only the releasing Operant names it: no id is carried across a continue-as-new, and a run resumed without a lease leases a new sandbox.
+A Message that wakes a run after a release is a warm wake: the Operant first requests a lease on the sandbox it released, and on no other. A grant keeps the files, the Session and the cursors, and Prepare does not run again. The Sandbox workflow having closed, a deny, or no grant within a minute ends the warm wake, and the relet requests a new sandbox as it would with none released; a grant that still arrives after the minute is released when the Operant next reads its grants. A sandbox grants a released id to any requester that names it, so only the releasing Operant names it: no id is carried across a continue-as-new, and a run resumed without a lease leases a new sandbox.
 
 ## Inbox
 

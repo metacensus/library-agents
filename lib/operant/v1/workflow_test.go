@@ -1173,6 +1173,41 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 		},
 		{
+			name: "success - a warm relet's grant that comes after the minute is released when read, and a new sandbox is leased",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cd src"}`)),
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("c2", "run", `{"command": "pwd"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd src"}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Cursor: 3, Cwd: "/workspace/src"}, nil).Once()
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "pwd"}})).
+					Run(func(ctx context.Context, _ *sandboxv1.RunInput) {
+						if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-2" {
+							t.Errorf("ran pwd on %q", got)
+						}
+					}).
+					Return(&sandboxv1.RunResult{Process: "p2", Output: "/workspace"}, nil).Once()
+			},
+			after:         time.Hour,
+			assignAfter:   map[int]time.Duration{2: 3 * time.Minute},
+			grantAfter:    map[int]time.Duration{2: 90 * time.Second},
+			extraReleases: 2,
+			wantSaid:      map[int][]string{2: {"This is a new sandbox: the last was released, and what you left in it is gone. Its preparation has run again."}},
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantRelets:    1,
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
 			name: "success - a renewal in flight at the release answers neither the new lease nor a renewal",
 			edit: func(op *testOperant) {
 				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {

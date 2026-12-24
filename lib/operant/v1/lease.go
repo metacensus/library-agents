@@ -127,8 +127,9 @@ func (r *run[C, O]) leaseReleased(ctx workflow.Context) (bool, error) {
 		return false, err
 	}
 	if app.Type() == leaseTimeoutType {
-		// A grant that comes late is not this run's.
+		// The sandbox may still grant the request it kept waiting: that grant is released when it is read.
 		r.sendRelease(ctx)
+		r.late = id
 	}
 	r.sandboxID = ""
 	return false, nil
@@ -137,8 +138,12 @@ func (r *run[C, O]) leaseReleased(ctx workflow.Context) (bool, error) {
 // A sandbox that is gone holds nothing to release, and one that never granted
 // ignores it.
 func (r *run[C, O]) sendRelease(ctx workflow.Context) {
+	r.sendReleaseTo(ctx, r.sandboxID)
+}
+
+func (r *run[C, O]) sendReleaseTo(ctx workflow.Context, sandboxID string) {
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(r.sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
+	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
 }
 
 // swap changes the lease's mode, through the lease coroutine, and returns
@@ -273,6 +278,10 @@ func (r *run[C, O]) await(ctx workflow.Context, ch workflow.ReceiveChannel, dead
 		}
 	})
 	sel.Select(ctx)
+	if r.lateGranted {
+		r.lateGranted = false
+		r.sendReleaseTo(ctx, r.late)
+	}
 	return err
 }
 
@@ -281,12 +290,16 @@ func leaseDenied(in *sandboxv1.SandboxLeaseDenyInput) error {
 }
 
 // granted takes a grant only from the run's own sandbox: one from a sandbox
-// it released is not this lease's answer.
+// it released is not this lease's answer, and one a warm relet gave up on is released.
 func (r *run[C, O]) granted(c workflow.ReceiveChannel) {
 	var in *sandboxv1.SandboxLeaseGrantInput
 	c.ReceiveAsync(&in)
-	if in.GetLease().GetSandboxId() == r.sandboxID {
+	switch id := in.GetLease().GetSandboxId(); {
+	case id == r.sandboxID:
 		r.lease = in.GetLease()
+	case r.late != "" && id == r.late:
+		// A warm relet's request, granted after the run asked for a new sandbox: nobody renews it.
+		r.lateGranted = true
 	}
 }
 

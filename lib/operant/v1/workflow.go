@@ -71,6 +71,9 @@ type run[C, O proto.Message] struct {
 	// released is the sandbox the last release let go, which a warm relet asks for first.
 	released string
 	warms    bool
+	// late is a sandbox a warm relet gave up on after no grant, and lateGranted is set where it granted.
+	late        string
+	lateGranted bool
 	// lease is nil while asleep after a release.
 	lease         *sandboxv1.Lease
 	releases      bool
