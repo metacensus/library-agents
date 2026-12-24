@@ -476,13 +476,12 @@ func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
 ```
 
 - A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
-- A `Scope` has no setter
 - What a guard is not is the README's [threat model](../../../README.md#threat-model)
 
 ## Possible Additions
 
 - Offering tools by stage or by lease mode
-- `Def.Possible`
+- `Def.Possible`, a list of tools an Agent may be offered later, which a rule or a stage could grant
 - A verdict that escalates to a person or a delegator
 - A toolset's declarations of what it brings: private data, untrusted content, outside communication
 
