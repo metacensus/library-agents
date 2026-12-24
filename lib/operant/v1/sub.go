@@ -34,6 +34,8 @@ const (
 	// and from waitsVersion an Operant's waiting on its subs too.
 	subsChange   = "subs-v1"
 	waitsVersion = 2
+	// runIDVersion is where a sub names its run in each OperantResult.
+	runIDVersion = 3
 
 	// The fan-out bounds (spec Sub-Operants).
 	maxLiveSubs = 16
@@ -140,13 +142,15 @@ func (s *scope) drain() {
 	}
 }
 
-// take records a sub's Result, or its end; one from a sub not held is dropped.
+// take records a sub's Result, or its end; one from a sub not held, or from a
+// run other than the one started under its ID, is dropped. A signal naming no
+// run is from a sub that predates the run ID, and is credited.
 func (s *scope) take(in *operantv1.OperantResult) {
 	if s.read != nil {
 		s.read()
 	}
 	sub := s.subs[in.GetFrom()]
-	if sub == nil {
+	if sub == nil || in.GetRunId() != "" && sub.GetRunId() != "" && in.GetRunId() != sub.GetRunId() {
 		return
 	}
 	s.heard[in.GetFrom()]++
@@ -248,10 +252,12 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	})
 	// Held before the start, so a signal the child sends at once finds it.
 	was, heard := s.subs[id], s.heard[id]
-	s.subs[id], s.heard[id] = &operantv1.Sub{Name: name, Charter: held}, 0
+	entry := &operantv1.Sub{Name: name, Charter: held}
+	s.subs[id], s.heard[id] = entry, 0
 	var resume *operantv1.Resume
 	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1})
-	if err := started.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+	var execution workflow.Execution
+	if err := started.GetChildWorkflowExecution().Get(ctx, &execution); err != nil {
 		if was != nil {
 			s.subs[id], s.heard[id] = was, heard
 		} else {
@@ -263,6 +269,7 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 		}
 		return Sub[O]{}, err
 	}
+	entry.RunId = execution.RunID
 	return Sub[O]{id: id, scope: s, taken: new(int)}, s.save()
 }
 

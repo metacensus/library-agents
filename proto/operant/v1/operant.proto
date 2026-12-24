@@ -52,6 +52,9 @@ message OperantResult {
   Result result = 2;
   // failed is why the sub ended without a Result, and is unset otherwise.
   string failed = 3;
+  // run_id is the first run ID of the sending sub-Operant's chain, which a
+  // continue-as-new keeps. It is unset from a run that predates it.
+  string run_id = 4;
 }
 
 // Origin is the third workflow argument: unset at a root.
@@ -86,6 +89,9 @@ message Sub {
   bool offered = 7;
   // escalated is set while it holds an escalation not yet answered.
   bool escalated = 8;
+  // run_id is the first run ID of the chain the delegator started, which a
+  // continue-as-new of the sub keeps: only its OperantResult signals are credited.
+  string run_id = 9;
 }
 
 // Status is what the GetStatus query answers.
