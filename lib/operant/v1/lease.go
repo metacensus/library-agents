@@ -88,7 +88,7 @@ func (r *run[C, O]) release(ctx workflow.Context) {
 		r.unkeep()
 	}
 	r.sendRelease(ctx)
-	r.released, r.sandboxID, r.lease = r.sandboxID, "", nil
+	r.released, r.sandboxID, r.lease, r.leftAt, r.lostLast = r.sandboxID, "", nil, workflow.Now(ctx), false
 }
 
 // leaseReleased asks the sandbox the last release let go for a lease on it,
@@ -173,7 +173,7 @@ func (r *run[C, O]) keep(ctx workflow.Context, cancel workflow.CancelFunc) {
 		case r.swapped != nil:
 			// The swap returns it, and the run fails.
 		case r.hearsLoss:
-			r.drop(err)
+			r.drop(ctx, err)
 		default:
 			r.lost = err
 			cancel()

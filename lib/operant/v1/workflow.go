@@ -51,8 +51,10 @@ const (
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	// warmWait is how long a warm relet waits for its grant before it asks for a new sandbox.
-	warmWait = time.Minute
-	cutShort = "Your sandbox closed and cut short what was running in it: "
+	warmWait    = time.Minute
+	sameSandbox = "This is the same sandbox you left: your files and working directory stand."
+	newSandbox  = "This is a new sandbox: the last was released, or had closed, and what you left in it is gone."
+	cutShort    = "Your sandbox closed and cut short what was running in it: "
 	// stopLost takes the stop tool's name.
 	stopLost = "Your sandbox closed during your %[1]s, so the %[1]s was not taken; make it again: "
 )
@@ -70,6 +72,9 @@ type run[C, O proto.Message] struct {
 	sandboxID string
 	// released is the sandbox the last release let go, which a warm relet asks for first.
 	released string
+	// leftAt is when the sandbox was released or lost, and lostLast is set where it was lost, for the line each wake logs.
+	leftAt   time.Time
+	lostLast bool
 	warms    bool
 	// late is a sandbox a warm relet gave up on after no grant, and lateGranted is set where it granted.
 	late        string
@@ -401,8 +406,8 @@ func (r *run[C, O]) working(ctx workflow.Context) workflow.Context {
 }
 
 // drop lets a lost lease go, cancelling the step in flight on it.
-func (r *run[C, O]) drop(denied error) {
-	r.lostSandbox = r.sandboxID
+func (r *run[C, O]) drop(ctx workflow.Context, denied error) {
+	r.lostSandbox, r.leftAt, r.lostLast = r.sandboxID, workflow.Now(ctx), true
 	r.lease, r.sandboxID = nil, ""
 	if r.unwork != nil {
 		r.lostWork = denied
@@ -467,6 +472,12 @@ func reason(err error) string {
 }
 
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	previous, since := r.released, workflow.Now(ctx).Sub(r.leftAt)
+	if r.leftAt.IsZero() {
+		since = 0
+	}
+	lost := r.lostLast
+	r.leftAt, r.lostLast = time.Time{}, false
 	warm, err := r.leaseReleased(ctx)
 	if err != nil {
 		return err
@@ -474,6 +485,8 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	if warm {
 		// Its files, Session and cursors stand, and Prepare has run.
 		r.keep(ctx, cancel)
+		r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(sameSandbox)}, r.inbox.entries...)
+		workflow.GetLogger(ctx).Info("the Operant woke", "outcome", "warm", "sandbox", r.sandboxID, "sinceRelease", since)
 		return nil
 	}
 	if err := r.leaseSandbox(ctx); err != nil {
@@ -486,10 +499,15 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	state := r.agent.State()
 	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) })
 	r.agent = loop.NewAgent(r.op.Agent, state, r.handle(), r.guardScope)
-	note := "This is a new sandbox: the last was released, and what you left in it is gone."
+	note := newSandbox
 	if r.op.Prepare != nil {
-		note += " Its preparation has run again."
+		note += " Prepare ran again."
 	}
+	outcome := "new"
+	if lost {
+		outcome, previous = "lost", r.lostSandbox
+	}
+	workflow.GetLogger(ctx).Info("the Operant woke", "outcome", outcome, "sandbox", r.sandboxID, "previous", previous, "sinceRelease", since)
 	r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(note)}, r.inbox.entries...)
 	return nil
 }
