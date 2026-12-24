@@ -378,7 +378,9 @@ func TestOperant_Workflow(t *testing.T) {
 		// wantKept is a run continued as new with its lease held.
 		wantKept bool
 		// wantLost counts the sandboxes leased then closed, never released.
-		wantLost     int
+		wantLost int
+		// wantWakes is each wake's logged outcome, in order.
+		wantWakes    []string
 		wantSteps    []string
 		wantResume   func(*testing.T, *operantv1.Resume)
 		wantErrType  string
@@ -1060,6 +1062,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			after:         time.Hour,
 			wantSaid:      map[int][]string{2: {"This is the same sandbox you left: your files and working directory stand.\n\nMessage from alice:\nonce more"}},
+			wantWakes:     []string{"warm"},
 			notSaid:       "This is a new sandbox",
 			extraReleases: 1,
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
@@ -1101,6 +1104,7 @@ func TestOperant_Workflow(t *testing.T) {
 			after:      time.Hour,
 			goneAt:     2,
 			wantSaid:   map[int][]string{2: {"This is a new sandbox: the last was released, or had closed, and what you left in it is gone. Prepare ran again."}},
+			wantWakes:  []string{"new"},
 			wantResult: &operantv1.Result{Quit: "second"},
 			wantRelets: 1,
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
@@ -1643,6 +1647,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			after:      time.Hour,
 			wantSaid:   map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
+			wantWakes:  []string{"lost"},
 			wantRelets: 1,
 			wantLost:   1,
 			wantResult: &operantv1.Result{Quit: "second"},
@@ -1656,6 +1661,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			toolsMock:    closesOnBuild(1),
 			wantSaid:     map[int][]string{1: {"not run: the sandbox closed", "This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed"}},
+			wantWakes:    []string{"lost"},
 			wantRelets:   1,
 			wantLost:     1,
 			wantResult:   &operantv1.Result{Quit: "second"},
@@ -1803,7 +1809,10 @@ func TestOperant_Workflow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			steps = nil
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			wakes := &wakeLog{}
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(wakes)
+			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartTime(start)
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
@@ -2007,6 +2016,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if releases != wantReleases {
 				t.Errorf("released %d times, want %d", releases, wantReleases)
 			}
+			if tt.wantWakes != nil && !slices.Equal(wakes.outcomes, tt.wantWakes) {
+				t.Errorf("wakes %q, want %q", wakes.outcomes, tt.wantWakes)
+			}
 			if tt.wantSteps != nil && !slices.Equal(steps, tt.wantSteps) {
 				t.Errorf("steps %q, want %q", steps, tt.wantSteps)
 			}
@@ -2202,4 +2214,26 @@ func slept(failure string) string {
 
 func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
+}
+
+// wakeLog records the outcome of each wake the workflow logs.
+type wakeLog struct {
+	mu       sync.Mutex
+	outcomes []string
+}
+
+func (l *wakeLog) Debug(string, ...any) {}
+func (l *wakeLog) Warn(string, ...any)  {}
+func (l *wakeLog) Error(string, ...any) {}
+func (l *wakeLog) Info(msg string, kv ...any) {
+	if msg != "the Operant woke" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i] == "outcome" {
+			l.outcomes = append(l.outcomes, kv[i+1].(string))
+		}
+	}
 }

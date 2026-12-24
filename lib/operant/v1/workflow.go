@@ -471,11 +471,19 @@ func reason(err error) string {
 	return err.Error()
 }
 
+// logWake logs the one line a wake leaves. The release time lives in memory, so a run that continued as new
+// since, or resumed without a lease, reports the wake as new and omits sinceRelease.
+func logWake(ctx workflow.Context, outcome, sandbox, previous string, since time.Duration, known bool) {
+	args := []any{"outcome", outcome, "sandbox", sandbox, "previous", previous}
+	if known {
+		args = append(args, "sinceRelease", since)
+	}
+	workflow.GetLogger(ctx).Info("the Operant woke", args...)
+}
+
 func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	previous, since := r.released, workflow.Now(ctx).Sub(r.leftAt)
-	if r.leftAt.IsZero() {
-		since = 0
-	}
+	known := !r.leftAt.IsZero()
 	lost := r.lostLast
 	r.leftAt, r.lostLast = time.Time{}, false
 	warm, err := r.leaseReleased(ctx)
@@ -486,7 +494,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		// Its files, Session and cursors stand, and Prepare has run.
 		r.keep(ctx, cancel)
 		r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(sameSandbox)}, r.inbox.entries...)
-		workflow.GetLogger(ctx).Info("the Operant woke", "outcome", "warm", "sandbox", r.sandboxID, "sinceRelease", since)
+		logWake(ctx, "warm", r.sandboxID, previous, since, known)
 		return nil
 	}
 	if err := r.leaseSandbox(ctx); err != nil {
@@ -507,7 +515,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	if lost {
 		outcome, previous = "lost", r.lostSandbox
 	}
-	workflow.GetLogger(ctx).Info("the Operant woke", "outcome", outcome, "sandbox", r.sandboxID, "previous", previous, "sinceRelease", since)
+	logWake(ctx, outcome, r.sandboxID, previous, since, known)
 	r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(note)}, r.inbox.entries...)
 	return nil
 }
