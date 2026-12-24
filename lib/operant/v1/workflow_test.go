@@ -1885,6 +1885,9 @@ func TestOperant_Workflow(t *testing.T) {
 				if denied != tt.wantDenied {
 					t.Errorf("got details %+v, want %+v", denied, tt.wantDenied)
 				}
+				if got := queryVerdicts(t, env); len(got) != 0 {
+					t.Errorf("verdicts %v, want none", got)
+				}
 				return
 			case tt.wantCancel:
 				if !temporal.IsCanceledError(err) {
@@ -1911,6 +1914,10 @@ func TestOperant_Workflow(t *testing.T) {
 				if tt.wantResume != nil {
 					tt.wantResume(t, resume)
 				}
+				// The query answers what the next run resumes with.
+				if got := queryVerdicts(t, env); !slices.EqualFunc(got, resume.GetAgent().GetVerdicts(), func(a, b *agentv1.Verdict) bool { return proto.Equal(a, b) }) {
+					t.Errorf("GetVerdicts %v, want %v", got, resume.GetAgent().GetVerdicts())
+				}
 			}
 
 			value, err := env.QueryWorkflow(GetResultQueryName)
@@ -1933,6 +1940,20 @@ func guardedRun() agent.Def {
 	return agent.Def{Tools: []agent.Toolset{agent.Command}, Policy: []agent.Rule{
 		agent.Guard("run", func(agent.Scope, *sandboxv1.RunArgs) error { return agent.Refuse("no run") }),
 	}}
+}
+
+// queryVerdicts reads GetVerdicts from the workflow under test.
+func queryVerdicts(t *testing.T, env *testsuite.TestWorkflowEnvironment) []*agentv1.Verdict {
+	t.Helper()
+	value, err := env.QueryWorkflow(GetVerdictsQueryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *agentv1.Verdicts
+	if err := value.Get(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got.GetVerdicts()
 }
 
 // wantVerdicts holds a Resume's Agent to want's verdicts, in order.

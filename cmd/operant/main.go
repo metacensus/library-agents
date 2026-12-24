@@ -1,7 +1,7 @@
 // Command operant starts an Operant from a Charter file, messages it, reads
-// its Result, prints the tree of it and its sub-Operants, and closes it. The
-// Charter goes as the file's JSON, which the Operant's workflow decodes
-// strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE, by default
+// its Result and its guard Verdicts, prints the tree of it and its
+// sub-Operants, and closes it. The Charter goes as the file's JSON, which the
+// Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in TEMPORAL_NAMESPACE, by default
 // localhost:7233 and namespace default.
 package main
 
@@ -37,7 +37,7 @@ import (
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant tree <ID> [-json] | operant close <ID>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant tree <ID> [-json] | operant close <ID>")
 
 func main() {
 	log.SetFlags(0)
@@ -83,6 +83,8 @@ func run(ctx context.Context, c client.Client, from string, args []string, out i
 		return send(ctx, c, args[1], from, args[2])
 	case len(args) == 2 && args[0] == "result":
 		return result(ctx, c, args[1], out)
+	case len(args) == 2 && args[0] == "verdicts":
+		return verdicts(ctx, c, args[1], out)
 	case len(args) >= 2 && args[0] == "tree":
 		flags := flag.NewFlagSet("tree", flag.ContinueOnError)
 		asJSON := flags.Bool("json", false, "print nested JSON")
@@ -213,6 +215,20 @@ func read(ctx context.Context, c client.Client, id, failed string) *node {
 // result prints the Result as the worker encoded it, so it needs no Output type.
 func result(ctx context.Context, c client.Client, id string, out io.Writer) error {
 	value, err := c.QueryWorkflow(ctx, id, "", operant.GetResultQueryName)
+	if err != nil {
+		return err
+	}
+	var raw converter.RawValue
+	if err := value.Get(&raw); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s\n", raw.Payload().GetData())
+	return err
+}
+
+// verdicts prints every Verdict the Agent recorded, as the worker encoded them.
+func verdicts(ctx context.Context, c client.Client, id string, out io.Writer) error {
+	value, err := c.QueryWorkflow(ctx, id, "", operant.GetVerdictsQueryName)
 	if err != nil {
 		return err
 	}

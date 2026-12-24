@@ -133,6 +133,11 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O])
 // history holds with no worker running.
 func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID string) (*Result[O], error)
 
+// GetVerdicts reads every Verdict the Operant's own Agent recorded, in call
+// order, through continue-as-new; none before the Agent exists. A reviewer
+// records none.
+func GetVerdicts(ctx context.Context, c client.Client, workflowID string) ([]*agentv1.Verdict, error)
+
 func Delegator(ctx workflow.Context) workflow.Context
 
 type StartOptions struct{ Key string }
@@ -313,6 +318,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | `Message` | `MessageInput{ANSWER or INFLUENCE}` | delegator → a sub it started |
 | `OperantResult` | `OperantResult` | sub → its delegator: every Result, and once more with `failed` set if it ends without one |
 | `GetResult` query | `Result` | a person or `cmd/operant` |
+| `GetVerdicts` query | `agent.v1.Verdicts` | a person or `cmd/operant verdicts` |
 | `GetStatus` query | `Status` | `cmd/operant tree`, `operant.GetStatus`; closed runs included |
 | request-cancel | none | delegator → each sub by ID: `Sub.Close`, and any end of the delegator but continue-as-new |
 
