@@ -139,6 +139,53 @@ func TestSub_ResultAfterADisagreement(t *testing.T) {
 	}
 }
 
+// A Message that cannot be read, here an ESCALATION that cannot be saved to a
+// Subs holding a name no proto can marshal, ends the run before a relet or a
+// stop is acted on.
+func TestOperant_UnreadableMessage(t *testing.T) {
+	const bad = "Test-1/Worker-bad"
+	origin := &operantv1.Origin{Delegator: delegatorID, Depth: 1}
+	poison := func(ctx workflow.Context) error {
+		ctx.Value(scopeKey{}).(*scope).subs[bad] = &operantv1.Sub{Name: "\xff"}
+		return nil
+	}
+	hear := escalation(bad, "which?")
+	tests := []struct {
+		name string
+		c    subsCase
+		// wantResults is the OperantResults sent: the first finish's and the run's failure, and a quit's too when it is acted on.
+		wantResults int
+		wantLeases  int
+	}{
+		{
+			name:        "error - read waking from sleep, no relet starts",
+			c:           subsCase{replies: []*agentv1.CallModelOutput{reply("", finish("done"))}, message: hear, messageAt: time.Hour},
+			wantResults: 2, wantLeases: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.c.origin, tt.c.check, tt.c.unreadable = origin, poison, true
+			got := tt.c.run(t)
+			if got.err == nil || !strings.Contains(got.err.Error(), "UTF-8") {
+				t.Fatalf("run ended %v, want the unreadable Message's error", got.err)
+			}
+			results, leases := 0, 0
+			for _, l := range got.log {
+				switch {
+				case strings.HasPrefix(l, ResultSignalName):
+					results++
+				case strings.HasPrefix(l, sandboxv1.RequestSignalName):
+					leases++
+				}
+			}
+			if results != tt.wantResults || leases != tt.wantLeases {
+				t.Errorf("sent %d Results and %d sandbox requests, want %d and %d: %q", results, leases, tt.wantResults, tt.wantLeases, got.log)
+			}
+		})
+	}
+}
+
 func TestStart_Refusals(t *testing.T) {
 	closed := map[string]*operantv1.Sub{}
 	for i := range maxSubs {
@@ -295,6 +342,10 @@ type subsCase struct {
 	delegatorGone bool
 	// tools, where set, is the definition's toolsets.
 	tools []agent.Toolset
+	// message, where set, is what messageAt sends in place of Alice's.
+	message *operantv1.MessageInput
+	// unreadable is a run whose Subs cannot be marshalled, which Status cannot answer.
+	unreadable bool
 }
 
 type subsRun struct {
@@ -366,8 +417,12 @@ func (c subsCase) run(t *testing.T) subsRun {
 		return nil
 	}).Maybe()
 	if c.messageAt > 0 {
+		wake := &operantv1.MessageInput{From: "alice", Text: "once more"}
+		if c.message != nil {
+			wake = c.message
+		}
 		env.RegisterDelayedCallback(func() {
-			env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"})
+			env.SignalWorkflow(MessageSignalName, wake)
 		}, c.messageAt)
 	}
 	if c.cancelAt > 0 {
@@ -392,6 +447,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 		}
 	}
 	value, err := env.QueryWorkflow(GetStatusQueryName)
+	if err != nil && out.err != nil && c.unreadable {
+		return out // its Subs cannot be marshalled
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -85,6 +85,9 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	if err := anypb.MarshalFrom(output, round.Output, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return false, err
 	}
+	if err := r.escalateDisputes(ctx); err != nil {
+		return false, err
+	}
 	return true, r.setResult(ctx, &operantv1.Result{Output: output, LeftOut: r.leftOut, Artifacts: artifacts})
 }
 

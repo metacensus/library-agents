@@ -432,10 +432,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									# Held once and declined again: a disagreement, which no gate settles alone.
 									# pseudo-twf: disagree appends the "disputed:" line.
 									leftOut = leftOut + Disagreement{finding, decline.reason}
-									# Also sent to the delegator, without waiting and not recorded as this Operant's open escalation.
-									if (subsV1 and delegator != null):
-										signal Delegator.Message(Message{workflow.id, leftOut.last, Escalation, Disagreement{finding, decline.reason}})
-											id: delegator
 									settled = settled + finding
 									standing = standing.without(decline.findingId)
 								else:
@@ -534,6 +530,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								set unread
 								phase = Asleep
 								continue
+							# Each disagreement of this conclusion goes to the delegator, without waiting and not recorded as this Operant's open escalation, before the Result's signal.
+							if (subsV1 and delegator != null):
+								for (finding in settled where leftOut contains Disagreement{finding}):
+									signal Delegator.Message(Message{workflow.id, Disagreement{finding}, Escalation, finding})
+										id: delegator
 							# leftOut: a judge's findings its Agent declined and it held, and each disagreement.
 							stopped = Result{output: round.output, leftOut: leftOut, artifacts: artifacts}
 							attempt = 0

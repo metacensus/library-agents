@@ -116,15 +116,11 @@ type childrenOutbound struct {
 func (o *childrenOutbound) ExecuteChildWorkflow(ctx workflow.Context, name string, args ...any) workflow.ChildWorkflowFuture {
 	options := workflow.GetChildWorkflowOptions(ctx)
 	future := o.Next.ExecuteChildWorkflow(ctx, name, args...)
-	// A child counts once its start resolves.
-	workflow.Go(ctx, func(ctx workflow.Context) {
-		if future.GetChildWorkflowExecution().Get(ctx, nil) == nil {
-			o.c.mu.Lock()
-			o.c.started = append(o.c.started, options)
-			o.c.mu.Unlock()
-		}
-	})
-	return future
+	return &recordedStart{future, func() {
+		o.c.mu.Lock()
+		o.c.started = append(o.c.started, options)
+		o.c.mu.Unlock()
+	}, false}
 }
 
 // serveSandbox assigns sb-1 and grants every lease request on it in the mode

@@ -180,15 +180,31 @@ func (r *run[C, O]) decline(ctx workflow.Context, declined []*operantv1.Decline)
 	return nil
 }
 
-// disagree records a finding its reviewer held and the Agent declined twice:
-// it appends the "disputed:" line to the pending LeftOut, and escalates the
-// line to the delegator, if any, without waiting for an answer: the Result is
-// set with the line in LeftOut either way.
-func (r *run[C, O]) disagree(ctx workflow.Context, d *operantv1.Standing) error {
-	line := "disputed: " + leftOut(d)
-	r.leftOut = append(r.leftOut, line)
-	_, err := r.escalate(ctx, line+"\nNot waiting: the Result is set with this line in LeftOut.", d)
-	return err
+// disagree records a finding its reviewer held and the Agent declined twice,
+// and sends it to the delegator without waiting.
+func (r *run[C, O]) disagree(_ workflow.Context, d *operantv1.Standing) error {
+	r.leftOut = append(r.leftOut, disputed(d))
+	return nil
+}
+
+func disputed(d *operantv1.Standing) string { return "disputed: " + leftOut(d) }
+
+// escalateDisputes sends the delegator each disagreement of the conclusion
+// that is about to set the Result, in the order they arose, on a context the
+// loss of a lease does not cancel. The settled findings carry across
+// continue-as-new, so a disagreement of an earlier attempt is sent too.
+func (r *run[C, O]) escalateDisputes(ctx workflow.Context) error {
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	for _, line := range r.leftOut {
+		for _, d := range r.settled {
+			if line == disputed(d) {
+				if _, err := r.escalate(ctx, line+"\nNot waiting: the Result is set with this line in LeftOut.", d); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // leftOut is a finding that left its gate declined, as LeftOut reads it.

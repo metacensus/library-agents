@@ -418,7 +418,10 @@ func TestOperant_Record(t *testing.T) {
 				if id := activity.GetInfo(ctx).WorkflowExecution.ID; strings.Contains(id, "/review/") {
 					turns = tt.review
 					if tt.reviews != nil {
-						attempt, _ := strconv.Atoi(id[strings.LastIndex(id, "/")+1:])
+						attempt, err := strconv.Atoi(id[strings.LastIndex(id, "/")+1:])
+						if err != nil {
+							return nil, err
+						}
 						turns = tt.reviews[attempt-1]
 					}
 				}
