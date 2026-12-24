@@ -736,7 +736,7 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	return workflow.NewContinueAsNewError(ctx, r.op.Name, args...)
 }
 
-// verdicts is the Agent's recorded Verdicts, none before the Agent exists.
+// verdicts is the Agent's recorded Verdicts.
 func (r *run[C, O]) verdicts() (*agentv1.Verdicts, error) {
 	if r.agent == nil {
 		return &agentv1.Verdicts{}, nil
