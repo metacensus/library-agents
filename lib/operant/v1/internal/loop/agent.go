@@ -43,7 +43,9 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope f
 			tools[tool.Name] = tool
 		}
 	}
-	return &Agent{state: state, def: def, tools: tools, session: agent.NewSession(sandbox, state.Session), scope: scope}
+	session := agent.NewSession(sandbox, state.Session)
+	session.Provider, session.Model, session.Context = state.GetProvider(), state.GetModel(), state.Context
+	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope}
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -166,7 +168,7 @@ func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput,
 	if err != nil {
 		return nil, err
 	}
-	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError()}, nil
+	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError(), Image: out.GetImage()}, nil
 }
 
 // guard records the policy's Verdict on one decoded call, and keeps it in the

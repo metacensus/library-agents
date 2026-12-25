@@ -1,16 +1,18 @@
 package agent
 
 import (
+	"encoding/base64"
 	"fmt"
 	"slices"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// Filesystem reads and edits the sandbox's text files
+// Filesystem reads the sandbox's files and edits its text files
 // (spec/sandbox/v1/filesystem-toolset.md), relative to the working directory
 // under CwdKey.
 var Filesystem = load(filesystemName, map[string]binding{
@@ -45,13 +47,48 @@ func pick(set Toolset, names ...string) []Tool {
 
 const filesystemName = "filesystem"
 
+// imageBudget is the base64 bytes of every image one context holds.
+const imageBudget = 491520
+
+// read refuses an image that would take the images in s.Context past
+// imageBudget; the context is the count, so it survives continue-as-new and
+// a new sandbox.
 func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) {
 	cwd, err := workingDirectory(s)
 	if err != nil {
 		return nil, err
 	}
-	r, err := sandboxv1.Read(ctx, &sandboxv1.ReadInput{Args: args, Cwd: cwd}, sandboxv1.NewReadActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
-	return &agentv1.ToolOutput{Output: r.GetOutput()}, err
+	in := &sandboxv1.ReadInput{Args: args, Cwd: cwd, ImageLimits: imageLimits(s.Provider, s.Model)}
+	r, err := sandboxv1.Read(ctx, in, sandboxv1.NewReadActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+	if err != nil {
+		return nil, err
+	}
+	img := r.GetImage()
+	if img == nil {
+		return &agentv1.ToolOutput{Output: r.GetOutput()}, nil
+	}
+	held, adds := imageBytes(s.Context), base64.StdEncoding.EncodedLen(len(img.GetData()))
+	if held+adds > imageBudget {
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"image budget exceeded: this context holds %d of %d base64 bytes of images and this one adds %d; read the text with run instead (pdftotext for a PDF)",
+			held, imageBudget, adds), "CODE_FAILED_PRECONDITION", nil)
+	}
+	return &agentv1.ToolOutput{Output: r.GetOutput(), Image: &agentv1.Image{
+		MediaType: img.GetMediaType(), Width: img.GetWidth(), Height: img.GetHeight(), Data: img.GetData(),
+	}}, nil
+}
+
+// imageBytes is the base64 length of every image c holds.
+func imageBytes(c *agentv1.Context) int {
+	n := 0
+	for _, m := range c.GetMessages() {
+		for _, out := range m.GetToolOutputs() {
+			if img := out.GetImage(); img != nil {
+				n += base64.StdEncoding.EncodedLen(len(img.GetData()))
+			}
+		}
+	}
+	return n
 }
 
 func list(ctx workflow.Context, s *Session, args *sandboxv1.ListArgs) (*agentv1.ToolOutput, error) {
