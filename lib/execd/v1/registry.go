@@ -67,7 +67,6 @@ type record struct {
 	out            []byte
 	end            int64
 	state          *pb.State
-	fault          error // what execd failed to observe, if anything
 	changed        chan struct{}
 }
 
@@ -83,27 +82,26 @@ func (r *record) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// exit ends the record as s, or as faulted where fault is set.
+// exit ends the record as s, the leader's end as observed, if any; where fault
+// is set, it ends faulted, keeping what s observed. The end never changes after.
 func (r *record) exit(s *pb.State, fault error) {
 	r.reg.mu.Lock()
 	defer r.reg.mu.Unlock()
 	r.ended = r.reg.now()
+	if s == nil {
+		s = &pb.State{}
+	}
 	if fault != nil {
-		r.fail(fault)
-		return
+		r.log(fault)
+		s.Status = pb.Status_STATUS_FAULTED
 	}
 	s.Reason = r.state.GetReason()
 	r.state = s
 	r.notify()
 }
 
-// fail records fault and reports the record faulted from then on. Callers hold mu.
-func (r *record) fail(fault error) {
-	log.Printf("execd: process %s: %v", r.id, fault)
-	r.fault = errors.Join(r.fault, fault)
-	r.state = &pb.State{Status: pb.Status_STATUS_FAULTED, Reason: r.state.GetReason()}
-	r.notify()
-}
+// log logs what execd failed to observe of r.
+func (r *record) log(err error) { log.Printf("execd: process %s: %v", r.id, err) }
 
 func (r *record) notify() {
 	close(r.changed)
@@ -147,12 +145,12 @@ func (g *registry) add(holder, label string) (*record, error) {
 	if len(g.records) >= maxProcesses {
 		var first *record
 		for _, r := range g.records {
-			if !r.ended.IsZero() && (first == nil || r.ended.Before(first.ended)) {
+			if r.done() && (first == nil || r.ended.Before(first.ended)) {
 				first = r
 			}
 		}
 		if first == nil {
-			return nil, refuse(pb.Code_CODE_RESOURCE_EXHAUSTED, "all %d processes run", maxProcesses)
+			return nil, refuse(pb.Code_CODE_RESOURCE_EXHAUSTED, "all %d processes or their groups run", maxProcesses)
 		}
 		g.drop(first)
 	}
@@ -168,11 +166,14 @@ func (g *registry) retire() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, r := range g.records {
-		if !r.ended.IsZero() && g.now().Sub(r.ended) > retention {
+		if r.done() && g.now().Sub(r.ended) > retention {
 			g.drop(r)
 		}
 	}
 }
+
+// done is whether r has ended and holds no group that may still run. Callers hold mu.
+func (r *record) done() bool { return !r.ended.IsZero() && r.pgid == 0 }
 
 func (g *registry) drop(r *record) {
 	delete(g.records, r.id)
@@ -222,7 +223,7 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 	var copyErr error
 	go func() {
 		_, err := g.copy(r, out)
-		copyErr = copyFault(err)
+		copyErr = copyFault(err, req.GetStdin() == pb.Stdin_STDIN_PTY)
 		close(copied)
 	}()
 	go func() {
@@ -240,32 +241,28 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 		g.holdGroup(r, cmd.Process.Pid)
 		stop()
 		if err := g.wait(cmd); err != nil && !errors.As(err, new(*exec.ExitError)) {
-			g.mu.Lock()
-			r.fail(fmt.Errorf("reap: %w", err))
-			g.mu.Unlock()
+			r.log(fmt.Errorf("reap: %w", err))
 		}
 	}()
 	return &pb.SpawnReply{Process: r.id, Created: true}, nil
 }
 
 // copyFault is err unless it ends a copy as output ends: at EOF, at the close
-// after drain, or with EIO from a terminal whose every holder has closed it.
-func copyFault(err error) error {
-	if err == nil || errors.Is(err, os.ErrClosed) || errors.Is(err, syscall.EIO) {
+// after drain, or, from a terminal, with EIO once its every holder has closed it.
+func copyFault(err error, tty bool) error {
+	if err == nil || errors.Is(err, os.ErrClosed) || tty && errors.Is(err, syscall.EIO) {
 		return nil
 	}
 	return fmt.Errorf("copy output: %w", err)
 }
 
 // holdGroup keeps r's group to signal while any member of it may run: a group
-// execd cannot read is held as running.
+// execd cannot read is held as running, and the failed read logged.
 func (g *registry) holdGroup(r *record, pgid int) {
 	for failing := false; ; time.Sleep(time.Second) {
 		runs, err := g.groupRuns(pgid)
 		if err != nil && !failing {
-			g.mu.Lock()
-			r.fail(fmt.Errorf("read the process table: %w", err))
-			g.mu.Unlock()
+			r.log(fmt.Errorf("read the process table: %w", err))
 		}
 		failing = err != nil
 		if !runs && !failing {

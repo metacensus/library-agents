@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -390,6 +391,7 @@ func TestClient_SpawnRetires(t *testing.T) {
 		name     string
 		running  int             // records held running
 		ended    []time.Duration // records held, each ended this long before the spawn
+		grouped  []int           // indexes into ended whose group may still run
 		wantCode pb.Code
 		wantLost []int // indexes into ended
 	}{
@@ -407,6 +409,18 @@ func TestClient_SpawnRetires(t *testing.T) {
 			running:  maxProcesses - 2,
 			ended:    []time.Duration{time.Minute, 2 * time.Minute},
 			wantLost: []int{1},
+		},
+		{
+			name:    "success - a record an hour past its end stays while its group may run",
+			ended:   []time.Duration{retention + time.Second},
+			grouped: []int{0},
+		},
+		{
+			name:     "error - at the process count, a record whose group may run stays",
+			running:  maxProcesses - 1,
+			ended:    []time.Duration{time.Minute},
+			grouped:  []int{0},
+			wantCode: pb.Code_CODE_RESOURCE_EXHAUSTED,
 		},
 		{
 			name:     "error - at the process count with every record running",
@@ -429,6 +443,9 @@ func TestClient_SpawnRetires(t *testing.T) {
 				clock = now.Add(-ago)
 				ended[i] = fed(t, g)
 				ended[i].exit(exited(0), nil)
+			}
+			for _, i := range tt.grouped {
+				ended[i].pgid = math.MaxInt32 // a group held, which this test never signals
 			}
 			clock = now
 			c := serving(t, os.Getuid(), g)

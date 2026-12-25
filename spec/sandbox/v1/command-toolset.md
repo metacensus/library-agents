@@ -26,7 +26,7 @@ Notation: as in Filesystem Toolset. `duration` = seconds. Class `exec`: effect i
 #### run
 
 ```
-run(command: string, wait?: duration, background?: bool, cwd?: Path, env?: map, interactive?: bool, tty?: bool, timeout?: duration) -> {process: string, status: running|exited|signaled|lost, exit?: int, signal?: string, reason?: stop|timeout, output: string, cursor: cursor, truncated: bool, cwd: Path}
+run(command: string, wait?: duration, background?: bool, cwd?: Path, env?: map, interactive?: bool, tty?: bool, timeout?: duration) -> {process: string, status: running|exited|signaled|faulted|lost, exit?: int, signal?: string, reason?: stop|timeout, output: string, cursor: cursor, truncated: bool, cwd: Path}
 ```
 
 - **What:** run a shell command; wait up to `wait`; if still running, return a handle
@@ -64,7 +64,7 @@ Shared with Terminal Toolset.
 #### output
 
 ```
-output(process: string, since?: cursor, tail?: int, wait?: duration) -> {output: string, cursor: cursor, status: running|exited|signaled|lost, exit?: int, signal?: string, truncated: bool}
+output(process: string, since?: cursor, tail?: int, wait?: duration) -> {output: string, cursor: cursor, status: running|exited|signaled|faulted|lost, exit?: int, signal?: string, truncated: bool}
 ```
 
 - **What:** read a process's output; optionally block for more or for exit
@@ -167,6 +167,7 @@ Process = {process, command, status, started, owner}
 - `stop` idempotent; `output`, `processes` safe to retry
 - Output buffers and registry live in the sandbox daemon; executor holds ids
 - State in the Session (`spec/operant/v1/operant.md`): the persisted cwd under `"cwd"`, loaded and saved by `run`; the cursors, by process, under `"command"`, saved by `run`, `output` and `send`, and passed explicitly on every `output` and `send`
+- `faulted`: daemon could not observe the process's end or output; reported, not retried
 - `lost`: daemon no longer knows the process (restart, sandbox replaced); reported, not retried
 - Long waits heartbeat; `wait` bounded below the activity timeout
 

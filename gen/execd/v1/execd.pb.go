@@ -86,10 +86,10 @@ const (
 	// STATUS_LOST is any process execd does not hold: forgotten, or spawned
 	// before it restarted.
 	Status_STATUS_LOST Status = 4
-	// STATUS_FAULTED is a process whose end execd could not observe: a wait for
-	// its leader, a copy of its output, a read of the process table or the reap
-	// failed. execd logs what failed; while any member of the group may run, a
-	// signal still reaches it.
+	// STATUS_FAULTED is a process whose end or output execd could not observe:
+	// the wait for its leader or the copy of its output failed. The fault is
+	// execd's, not the process's: a process a signal ended is SIGNALED. execd
+	// logs what failed.
 	Status_STATUS_FAULTED Status = 5
 )
 
@@ -198,7 +198,7 @@ const (
 	Code_CODE_INVALID_ARGUMENT Code = 1
 	// CODE_OUT_OF_RANGE: a cursor below 0 or past end.
 	Code_CODE_OUT_OF_RANGE Code = 2
-	// CODE_RESOURCE_EXHAUSTED: spawn while every process held runs.
+	// CODE_RESOURCE_EXHAUSTED: spawn while every process held, or its group, runs.
 	Code_CODE_RESOURCE_EXHAUSTED Code = 3
 	// CODE_FAILED_PRECONDITION: a signal to a process with no group, or a write
 	// to a process not running or without stdin.
@@ -258,7 +258,7 @@ func (Code) EnumDescriptor() ([]byte, []int) {
 // Reply is the one execd sends back: the same operation, or an Error.
 // execd holds at most 64 processes and keeps the last 1 MiB of each one's
 // output. It forgets a process an hour after it ends, or sooner, earliest
-// ended first, when a spawn needs the room.
+// ended first, when a spawn needs the room; never while its group may run.
 type Request struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Operation:
@@ -1231,9 +1231,11 @@ func (x *Process) GetEnded() *timestamppb.Timestamp {
 type State struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=execd.v1.Status" json:"status,omitempty"`
-	// exit is the exit code of an exited process.
+	// exit is the exit code of an exited process, or of a faulted one where
+	// execd observed it.
 	Exit int32 `protobuf:"varint,2,opt,name=exit,proto3" json:"exit,omitempty"`
-	// signal names the signal that ended a signaled process.
+	// signal names the signal that ended a signaled process, or a faulted one
+	// where execd observed it.
 	Signal string `protobuf:"bytes,3,opt,name=signal,proto3" json:"signal,omitempty"`
 	// reason is why execd signalled the process group before the process
 	// ended, if it did: STOP for a SignalRequest, TIMEOUT for spawn's timeout.
