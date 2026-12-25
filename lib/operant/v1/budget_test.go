@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -460,8 +461,11 @@ func TestOperant_FundsSubs(t *testing.T) {
 		version workflow.Version
 		replies []*agentv1.CallModelOutput
 		// check, where set, is the definition's one gate, which starts subs by hand.
-		check   func(ctx workflow.Context) error
-		signals []timed
+		check func(ctx workflow.Context) error
+		// oneShotWorker registers Worker one-shot, and resume, where set, resumes the run.
+		oneShotWorker bool
+		resume        *operantv1.Resume
+		signals       []timed
 		// wantBudgets is each sub's Origin.budget, wantAt the Spend at two
 		// hours, and wantSpend the Spend the next run resumes with.
 		wantBudgets  []*operantv1.Budget
@@ -529,9 +533,10 @@ func TestOperant_FundsSubs(t *testing.T) {
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
 			signals:     []timed{request(w1)},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
-			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID}},
-			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+			// What it has drawn: its slices to its subs.
+			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget}},
+			wantAt:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
 		},
 		{
 			name:        "success - a closed sub returns its slice, and what it spent is charged",
@@ -556,6 +561,66 @@ func TestOperant_FundsSubs(t *testing.T) {
 			signals:     []timed{request(workflowID + "/Worker-9")},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+		},
+		{
+			name:        "success - a request past its slice is granted what it drew past it too",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half + 503}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			// 503 drawn past its slice, and 880 of what remains, 2640, over the two live subs and the delegator.
+			wantGranted: map[string][]uint64{w1: {1383}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 1383, Slices: slices(half+1383, third)},
+		},
+		{
+			name:        "success - a request the remainder cannot lift past zero waits, granted nothing",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half + 3001}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third), Requested: true},
+		},
+		{
+			name:        "success - a delegator at zero reads a sub's end, whose slice funds its next turn",
+			origin:      root,
+			slice:       all,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Failed: "cancelled", Spent: charged}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Slices: map[string]uint64{w2: 0}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Slices: map[string]uint64{w2: 0}},
+		},
+		{
+			name:          "success - a one-shot sub's Result ends it, returning its slice and charging what it spent",
+			origin:        root,
+			oneShotWorker: true,
+			replies:       []*agentv1.CallModelOutput{starts, reply(""), reply("")},
+			signals:       []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Result: &operantv1.Result{Quit: "worked"}, Spent: charged}}},
+			wantBudgets:   []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:     &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Reserved: third, Slices: map[string]uint64{w2: third}},
+		},
+		{
+			name:        "success - a Result of a sub that is not one-shot keeps its slice",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply(""), reply("")},
+			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Result: &operantv1.Result{Quit: "worked"}, Spent: charged}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+		},
+		{
+			name:          "success - a resumed delegator still ends a one-shot sub on its Result",
+			origin:        root,
+			oneShotWorker: true,
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}},
+					Session: map[string]*anypb.Any{SubsKey: wrapped(&operantv1.Subs{Subs: map[string]*operantv1.Sub{w1: {Name: "Worker", Start: 1, Offered: true}}})}},
+				Spend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}},
+			},
+			replies:   []*agentv1.CallModelOutput{quitReply("read")},
+			signals:   []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Result: &operantv1.Result{Quit: "worked"}, Spent: charged}}},
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Slices: map[string]uint64{}},
 		},
 		{
 			name:   "success - a key started again before its end is reported charges the earlier slice whole",
@@ -595,7 +660,9 @@ func TestOperant_FundsSubs(t *testing.T) {
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			agentv1.RegisterAgentsActivities(env, agents)
-			registerWorker(env)
+			worker := workerOperant()
+			worker.OneShot = tt.oneShotWorker
+			Register(env, worker)
 			op := definition()
 			op.Conclude = nil
 			op.Agent.Tools = offerWorker(Fixed(&agentv1.Task{}))
@@ -634,7 +701,13 @@ func TestOperant_FundsSubs(t *testing.T) {
 			var at *operantv1.Status
 			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, 2*time.Hour)
 			args := []any{charter(charterJSON)}
-			if tt.origin != nil {
+			if tt.resume != nil {
+				raw, err := converter.GetDefaultDataConverter().ToPayload(tt.resume)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, converter.NewRawValue(raw), tt.origin)
+			} else if tt.origin != nil {
 				args = append(args, nil, tt.origin)
 			}
 			env.ExecuteWorkflow("Test", args...)
@@ -682,7 +755,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			if tt.wantReported != 0 && (len(reported) == 0 || reported[len(reported)-1].GetSpent() != tt.wantReported) {
 				t.Errorf("reported %v, want spent %d", reported, tt.wantReported)
 			}
-			assertNoFigure(t, heard, resume, half, third, half+third, 880, 1980, charged, budget+granted+budget)
+			assertNoFigure(t, heard, resume, half, third, half+third, 880, 1383, 1980, charged, budget+granted+budget)
 		})
 	}
 }

@@ -79,7 +79,14 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 		return nil
 	}
 	r.waitsAtZero(true)
-	woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), func() bool { r.readGrants(ctx); return r.funded() })
+	woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), func() bool {
+		if r.funds {
+			// A sub's end, read after the Messages pending, returns its slice while the run waits.
+			r.read()
+		}
+		r.readGrants(ctx)
+		return r.funded()
+	})
 	if err == nil && !woke {
 		// Still waiting: the next run resumes with requested set.
 		return r.continueAsNew(ctx, raw)
@@ -97,58 +104,104 @@ func (r *run[C, O]) slice(ctx workflow.Context, live int) (uint64, error) {
 	return n, err
 }
 
+// funding is what a sub's start records: its slice, and whether it is
+// one-shot, so it ends on its Result.
+type funding struct {
+	Slice   uint64
+	OneShot bool
+}
+
+// oneShot is whether name is registered on this worker as a one-shot Operant.
+func oneShot(name string) bool {
+	held, ok := oneShots.Load(name)
+	return ok && held.(bool)
+}
+
 // reserve is the scope's fund: it reserves a slice of the remainder for the
 // sub id about to start, nil where this run is unlimited. A slice still held
 // under id, from a start whose end is not yet reported, is charged whole, as
 // that report names another start and is dropped.
-func (r *run[C, O]) reserve(ctx workflow.Context, id string) (*operantv1.Budget, func(), error) {
+func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.Budget, func(), error) {
 	if r.spend.GetBudget() == nil {
 		return nil, func() {}, nil
 	}
 	held, had := r.spend.GetSlices()[id]
+	pending, ends := r.pending, r.ends[id]
 	if had {
 		r.spend.Reserved -= held
 		r.spend.Spent += held
-		r.pending = slices.DeleteFunc(r.pending, func(p string) bool { return p == id })
+		r.pending = slices.DeleteFunc(slices.Clone(r.pending), func(p request) bool { return p.id == id })
 	}
-	// The sub about to start is not yet held as live.
-	n, err := r.slice(ctx, r.scope.live()+1)
+	// The sub about to start is not yet held as live. Recorded, so a new
+	// policy or definition never reaches a run in flight.
+	remainder, live := r.remainder(), r.scope.live()+1
+	var f funding
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		return funding{Slice: min(r.op.slice(remainder, live), remainder), OneShot: oneShot(name)}
+	}).Get(&f)
 	if err != nil {
 		return nil, nil, err
 	}
 	if r.spend.Slices == nil {
 		r.spend.Slices = map[string]uint64{}
 	}
-	r.spend.Slices[id] = n
-	r.spend.Reserved += n
+	r.spend.Slices[id] = f.Slice
+	r.spend.Reserved += f.Slice
+	r.ends[id] = f.OneShot
 	undo := func() {
-		r.spend.Reserved -= n
+		r.spend.Reserved -= f.Slice
 		delete(r.spend.Slices, id)
+		r.pending, r.ends[id] = pending, ends
 		if had {
 			r.spend.Slices[id] = held
 			r.spend.Reserved += held
 			r.spend.Spent -= held
 		}
 	}
-	return &operantv1.Budget{Tokens: n}, undo, nil
+	return &operantv1.Budget{Tokens: f.Slice}, undo, nil
 }
 
-// settle is the scope's: a closed sub's slice returns to the remainder, and
-// what it reports spent is charged.
-func (r *run[C, O]) settle(id string, spent uint64) {
+// learnEnds records, for each sub holding a slice when a run resumes, whether
+// it is one-shot, which the run that started it knew in memory alone.
+func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
+	if len(r.spend.GetSlices()) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	//workflowcheck:ignore each entry is written once, so the map comes out the same in any order
+	for id := range r.spend.GetSlices() {
+		names[id] = r.scope.subs[id].GetName()
+	}
+	return workflow.SideEffect(ctx, func(workflow.Context) any {
+		ends := map[string]bool{}
+		//workflowcheck:ignore as above, inside a SideEffect
+		for id, name := range names {
+			ends[id] = oneShot(name)
+		}
+		return ends
+	}).Get(&r.ends)
+}
+
+// settle is the scope's: a sub's slice returns to the remainder at the
+// report that ends it, a failed one or a one-shot sub's Result, and what it
+// reports spent is charged.
+func (r *run[C, O]) settle(in *operantv1.OperantResult) {
+	id := in.GetFrom()
 	held, ok := r.spend.GetSlices()[id]
-	if !ok {
+	ends := in.GetFailed() != "" || r.ends[id] && in.GetResult() != nil
+	if !ok || !ends {
 		return
 	}
 	delete(r.spend.Slices, id)
+	delete(r.ends, id)
 	r.spend.Reserved -= held
-	r.spend.Spent += spent
-	r.pending = slices.DeleteFunc(r.pending, func(p string) bool { return p == id })
+	r.spend.Spent += in.GetSpent()
+	r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 	r.dirty = true
 }
 
 // serve, from slicesVersion, answers the run's budget signals whatever the
-// run is doing: it funds each sub's request from the remainder where it can,
+// run is doing, until its context is cancelled: it funds each sub's request from the remainder where it can,
 // and sends its own BudgetRequest to its delegator each time a wait on a
 // grant begins, at zero or for a sub it cannot fund, and after each grant
 // that leaves it waiting. At a root the wait is Status.spend.requested, for a
@@ -167,7 +220,6 @@ func (r *run[C, O]) serve(ctx workflow.Context) {
 			r.dirty = false
 			if err := r.fundPending(ctx); err != nil {
 				workflow.GetLogger(ctx).Warn("a sub's request went unanswered", "error", err)
-				return
 			}
 		}
 		if !r.need() {
@@ -178,45 +230,60 @@ func (r *run[C, O]) serve(ctx workflow.Context) {
 			r.asked = true
 			if err := r.ask(ctx); err != nil {
 				workflow.GetLogger(ctx).Warn("the delegator took no BudgetRequest", "delegator", r.origin.GetDelegator(), "error", err)
-				return
 			}
 		}
 	}
 }
 
+// request is a sub's BudgetRequest the run holds, with what the sub reported drawn.
+type request struct {
+	id    string
+	drawn uint64
+}
+
 // readRequests holds each pending BudgetRequest from a sub this run funds and
-// has not closed; any other is dropped.
+// has not closed, the latest of a sub's replacing its earlier; any other is dropped.
 func (r *run[C, O]) readRequests() {
 	var in *operantv1.BudgetRequest
 	for r.requests.ReceiveAsync(&in) {
 		id := in.GetFrom()
 		_, funded := r.spend.GetSlices()[id]
-		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() || !funded || slices.Contains(r.pending, id) {
+		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() || !funded {
 			continue
 		}
-		r.pending = append(r.pending, id)
+		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
+		r.pending = append(r.pending, request{id, in.GetSpent()})
 		r.dirty = true
 	}
 }
 
-// fundPending grants each pending sub, in the order it asked, the slice the
-// remainder funds, until one funds nothing.
+// fundPending grants each pending sub, in the order it asked, what it drew
+// past its slice plus the slice the remainder funds, capped at the remainder,
+// until one the remainder cannot lift past zero.
 func (r *run[C, O]) fundPending(ctx workflow.Context) error {
 	for len(r.pending) > 0 {
-		id := r.pending[0]
-		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() {
+		p := r.pending[0]
+		if sub := r.scope.subs[p.id]; sub == nil || sub.GetClosed() {
 			r.pending = r.pending[1:]
 			continue
 		}
+		var deficit uint64
+		if held := r.spend.GetSlices()[p.id]; p.drawn > held {
+			deficit = p.drawn - held
+		}
 		n, err := r.slice(ctx, r.scope.live())
-		if err != nil || n == 0 {
+		if err != nil {
 			return err
 		}
+		n = min(deficit+n, r.remainder())
+		if n <= deficit {
+			return nil
+		}
 		// Reserved before the signal, so a sub that has ended returns it with its slice.
-		r.spend.Slices[id] += n
+		r.spend.Slices[p.id] += n
 		r.spend.Reserved += n
 		r.pending = r.pending[1:]
-		if _, err := signal(ctx, id, BudgetGrantSignalName, &operantv1.BudgetGrant{From: r.me.GetWorkflowId(), Tokens: n}); err != nil {
+		if _, err := signal(ctx, p.id, BudgetGrantSignalName, &operantv1.BudgetGrant{From: r.me.GetWorkflowId(), Tokens: n}); err != nil {
 			return err
 		}
 	}
@@ -228,7 +295,7 @@ func (r *run[C, O]) ask(ctx workflow.Context) error {
 	if !r.subsV1 || r.origin.GetDelegator() == "" {
 		return nil
 	}
-	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.spend.GetSpent()})
+	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.spend.GetSpent() + r.spend.GetReserved()})
 	if ended {
 		workflow.GetLogger(ctx).Warn("the delegator has ended and took no BudgetRequest", "delegator", r.origin.GetDelegator())
 	}

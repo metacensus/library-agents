@@ -86,6 +86,7 @@ message Spend {
 // wait on a grant begins.
 message BudgetRequest {
   string from = 1;
+  // As `OperantResult.spent`.
   uint64 spent = 2;
 }
 

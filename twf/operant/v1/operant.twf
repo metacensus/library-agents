@@ -39,10 +39,12 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
 	signal BudgetRequest(request: BudgetRequest):
 		if (funds and request.from in subs and not subs[request.from].closed and request.from in spend.slices and request.from not in pending):
-			pending = pending + [request.from]
+			pending = pending.without(request.from) + [request.from]
+			drawn[request.from] = request.spent
 			set funding
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
+	# pseudo-twf: read where the run decides (spec Sub-Operants), and, from budget-v1's version 2, in its wait at zero.
 	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub, once the run waits on its subs,
 	# after every Message pending, so a sub's escalation is read before its Result; Sub.Result reads the rest.
 	signal OperantResult(result: OperantResult):
@@ -52,13 +54,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
 			sub.closed = sub.closed or result.failed != ""
-			# A closed sub's slice returns to the remainder, and what it reports spent is charged.
-			if (result.failed != "" and result.from in spend.slices):
+			# The report that ends a sub, failed or a one-shot sub's Result, returns its slice, and what it reports spent is charged.
+			if ((result.failed != "" or ends[result.from] and result.result != null) and result.from in spend.slices):
 				spend.reserved = spend.reserved - spend.slices[result.from]
 				spend.spent = spend.spent + result.spent
 				spend.slices = spend.slices.without(result.from)
 				pending = pending.without(result.from)
+				ends = ends.without(result.from)
 				set funding
+				# A run waiting at zero checks its budget again.
+				set granted
 			if (waits and sub.offered):
 				inbox = inbox + Entry{SubResult, result.from, "", result}
 				set unread
@@ -107,6 +112,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
+	drawn = {}
+	# ends is whether each funded sub is one-shot, which its Result ends; a resumed run records it again for each slice it holds.
+	ends = {}
+	if (funds and resume != null and spend.slices != {}):
+		ends = workflow.sideEffect(definition.oneShots(subs, spend.slices))
 	atZero = false
 	asked = false
 	transcript = null
@@ -448,7 +458,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											# pseudo-twf: Start does the same; a slice still held under id, its end not yet reported, is charged whole.
 											slice = null
 											if (funds and spend.budget != null):
-												slice = workflow.sideEffect(min(definition.slice(remainder(spend), live(subs) + 1), remainder(spend)))
+												funding = workflow.sideEffect(Funding{min(definition.slice(remainder(spend), live(subs) + 1), remainder(spend)), offer.oneShot})
+												slice = funding.slice
+												ends[id] = funding.oneShot
 												spend.slices[id] = slice
 												spend.reserved = spend.reserved + slice
 											workflow Operant(filled, null, Origin{workflow.id, depth + 1, budget: Budget{slice} if slice != null else null})
@@ -663,12 +675,15 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			for (funds):
 				await funding
 				unset funding
-				# Each pending sub, in the order it asked, is granted the slice the remainder funds, until one funds nothing.
-				slice = 1
-				for (pending != [] and slice > 0):
+				# Each pending sub, in the order it asked, is granted what it drew past its slice plus the slice the remainder funds,
+				# capped at the remainder, until one the remainder cannot lift past zero.
+				lifts = true
+				for (pending != [] and lifts):
 					id = pending[0]
-					slice = workflow.sideEffect(min(definition.slice(remainder(spend), live(subs)), remainder(spend)))
-					if (slice > 0):
+					deficit = max(drawn[id] - spend.slices[id], 0)
+					slice = min(deficit + workflow.sideEffect(min(definition.slice(remainder(spend), live(subs)), remainder(spend))), remainder(spend))
+					lifts = slice > deficit
+					if (lifts):
 						spend.slices[id] = spend.slices[id] + slice
 						spend.reserved = spend.reserved + slice
 						pending = pending.without(id)
@@ -678,7 +693,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 				# A wait on a grant asks the delegator as it begins, and again after each grant that leaves it waiting;
 				# a root waits for a person, who reads Status.spend.requested.
 				if (spend.requested and not asked and delegator != null):
-					signal Operant.BudgetRequest(BudgetRequest{workflow.id, spend.spent})
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, spend.spent + spend.reserved})
 						id: delegator
 				asked = spend.requested
 		await all:

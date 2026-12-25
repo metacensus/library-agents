@@ -494,9 +494,10 @@ func (x *Spend) GetRequested() bool {
 // BudgetRequest is the signal a sub-Operant sends its delegator each time a
 // wait on a grant begins.
 type BudgetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	Spent         uint64                 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	From  string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// As `OperantResult.spent`.
+	Spent         uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

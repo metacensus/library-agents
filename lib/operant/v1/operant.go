@@ -106,6 +106,7 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 		}
 	}
 	registered.Store(op.Name, typesOf[C, O]())
+	oneShots.Store(op.Name, op.OneShot)
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
 	for _, rv := range op.reviewers() {
 		w.RegisterWorkflowWithOptions(rv.workflow, workflow.RegisterOptions{Name: reviewWorkflow(op.Name, rv.Name)})

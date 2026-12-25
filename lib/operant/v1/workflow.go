@@ -155,9 +155,11 @@ type run[C, O proto.Message] struct {
 	// pending each sub whose request waits, in run memory alone; atZero holds
 	// while the run waits on a grant itself, asked once its BudgetRequest for
 	// the wait went up, and dirty once the remainder may fund a request.
+	// ends is whether each funded sub is one-shot, so its Result ends it.
 	funds                bool
 	requests             workflow.ReceiveChannel
-	pending              []string
+	pending              []request
+	ends                 map[string]bool
 	atZero, asked, dirty bool
 }
 
@@ -271,6 +273,12 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 	}
 	if r.funds {
+		r.ends = map[string]bool{}
+		if resume != nil {
+			if err := r.learnEnds(ctx); err != nil {
+				return err
+			}
+		}
 		r.scope.fund, r.scope.settle = r.reserve, r.settle
 		workflow.Go(ctx, r.serve)
 	}

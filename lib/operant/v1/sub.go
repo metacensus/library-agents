@@ -62,6 +62,9 @@ var subKey = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // registered is each Operant's Charter and Output type, by name, as Register records them.
 var registered sync.Map
 
+// oneShots is each Operant's OneShot, by name, as Register records them.
+var oneShots sync.Map
+
 type types struct{ charter, output string }
 
 func typesOf[C, O proto.Message]() types {
@@ -98,11 +101,11 @@ type scope struct {
 	read  func()
 	inbox func(*operantv1.Entry)
 	// fund and settle are an Operant's, from budget-v1 version 2: fund
-	// reserves the slice the sub id starts with, nil where it is unlimited,
-	// and undo gives it back if the start fails; settle returns a closed
-	// sub's slice, charging what it reports spent.
-	fund   func(ctx workflow.Context, id string) (budget *operantv1.Budget, undo func(), err error)
-	settle func(id string, spent uint64)
+	// reserves the slice the sub id of Operant name starts with, nil where it is unlimited,
+	// and undo gives it back if the start fails; settle returns a
+	// sub's slice at the report that ends it, charging what it reports spent.
+	fund   func(ctx workflow.Context, id, name string) (budget *operantv1.Budget, undo func(), err error)
+	settle func(*operantv1.OperantResult)
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -169,8 +172,8 @@ func (s *scope) take(in *operantv1.OperantResult) {
 	}
 	sub.Concluded, sub.Failed = in.GetFailed() == "", in.GetFailed()
 	sub.Closed = sub.Closed || in.GetFailed() != ""
-	if in.GetFailed() != "" && s.settle != nil {
-		s.settle(in.GetFrom(), in.GetSpent())
+	if s.settle != nil {
+		s.settle(in)
 	}
 	if err := s.save(); err != nil {
 		panic(err) // a marshal of a message just decoded
@@ -261,7 +264,7 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	var budget *operantv1.Budget
 	undo := func() {}
 	if s.fund != nil {
-		if budget, undo, err = s.fund(ctx, id); err != nil {
+		if budget, undo, err = s.fund(ctx, id, name); err != nil {
 			return Sub[O]{}, err
 		}
 	}
