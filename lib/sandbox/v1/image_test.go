@@ -201,6 +201,10 @@ func TestActivities_ReadImage(t *testing.T) {
 			limits: standard, wantMedia: "image/png", wantW: -1, wantH: -1,
 		},
 		{
+			name: "error - offset on a PDF is invalid", file: "d.pdf", data: []byte("%PDF-1.4\n"), args: &pb.ReadArgs{Path: "d.pdf", Offset: 1},
+			wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "is a PDF; offset and limit read text, so call read with page",
+		},
+		{
 			name: "error - a page on an image is invalid", file: "s.png", data: encodePNG(t, 8, 8), args: &pb.ReadArgs{Path: "s.png", Page: 1},
 			wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "is an image; offset, limit and page read other kinds, so call read with the path alone",
 		},
@@ -322,7 +326,8 @@ func pngHeader(w, h uint32) []byte {
 }
 
 func TestSize_BudgetFit(t *testing.T) {
-	noise := noisePNG(t, 800, 600)
+	const w, h = 800, 600
+	noise := noisePNG(t, w, h)
 	got, err := size("image/png", noise, highRes)
 	if err != nil {
 		t.Fatal(err)
@@ -330,20 +335,22 @@ func TestSize_BudgetFit(t *testing.T) {
 	if n := base64Len(len(got.data)); n > imageBudget {
 		t.Errorf("got %d base64 bytes, over %d", n, imageBudget)
 	}
+	// The height is the width's, floored to a whole pixel: the aspect is kept.
+	if got.height != got.width*h/w {
+		t.Errorf("got %dx%d, want a height of %d for the aspect %dx%d", got.width, got.height, got.width*h/w, w, h)
+	}
 	// One more pixel on the long edge passes the budget: the size is the largest.
 	src, _, err := image.Decode(bytes.NewReader(noise))
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := scalePNG(src, got.width+1, max(got.height*(got.width+1)/got.width, 1))
+	nw, nh := got.width+1, (got.width+1)*h/w
+	next, err := scalePNG(src, nw, nh)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.width*600 != got.height*800 && got.height*800 > got.width*600+800 {
-		t.Errorf("aspect lost: %dx%d", got.width, got.height)
-	}
 	if n := base64Len(len(next)); n <= imageBudget {
-		t.Errorf("%dx%d fits (%d base64 bytes), so %dx%d is not the largest", got.width+1, got.height, n, got.width, got.height)
+		t.Errorf("%dx%d fits (%d base64 bytes), so %dx%d is not the largest", nw, nh, n, got.width, got.height)
 	}
 }
 

@@ -31,6 +31,8 @@ jobs:
         with:
           path: .bin
           key: tools-${{ runner.os }}-${{ hashFiles('go.mod', 'tools/go.sum', 'tools/go.mod', 'Makefile') }}
+      - name: Install Poppler, which the PDF page tests render with
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: make check
       - name: No changed or untracked files
         run: git status --porcelain | tee /dev/stderr | test -z "$(cat)"
@@ -52,6 +54,8 @@ jobs:
             ~/go/pkg/mod
           key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ github.job }}-${{ runner.os }}-
+      - name: Install Poppler, which the PDF page tests render with
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: make test-race
 
   integration:

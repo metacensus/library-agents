@@ -37,6 +37,9 @@ func (a *Activities) Read(ctx context.Context, input *pb.ReadInput) (*pb.ReadRes
 	mediaType, pdf := kindOf(first)
 	switch {
 	case pdf:
+		if args := input.GetArgs(); args.GetOffset() != 0 || args.GetLimit() != 0 {
+			return nil, refuse("CODE_INVALID_ARGUMENT", "%s is a PDF; offset and limit read text, so call read with page", abs)
+		}
 		return a.readPDF(ctx, abs, input.GetArgs().GetPage(), input.GetImageLimits())
 	case mediaType != "":
 		if args := input.GetArgs(); args.GetPage() != 0 || args.GetOffset() != 0 || args.GetLimit() != 0 {

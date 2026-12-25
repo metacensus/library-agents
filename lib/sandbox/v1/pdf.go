@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
@@ -12,15 +13,15 @@ import (
 // at $p.
 const pdfPages = `command -v pdfinfo >/dev/null && command -v pdftoppm >/dev/null || exit 20
 out=$(pdfinfo "$p" 2>/dev/null) || exit 21
-printf '%s' "$out" | awk '/^Pages:/ { printf "%s", $2 }'`
+printf '%s' "$out" | awk '/^Pages:/ { n = $2 } END { printf "%s", n }'`
 
 // pdfRender renders page $2 of the PDF at $p to a PNG in a new directory, and
 // prints that directory, a field, then the PNG's name and its size.
 const pdfRender = `d=$(mktemp -d) || exit 1
-pdftoppm -f "$2" -l "$2" -png "$p" "$d/page" 2>/dev/null || { rm -rf "$d"; exit 21; }
-f=$(ls "$d")
-printf '%s\0%s\0' "$d" "$f"
-printf '%s' "$(($(wc -c < "$d/$f")))"`
+trap '[ $? = 0 ] || rm -rf "$d"' EXIT
+pdftoppm -f "$2" -l "$2" -png "$p" "$d/page" 2>/dev/null || exit 21
+f=$(ls "$d") && n=$(wc -c < "$d/$f") || exit 1
+printf '%s\0%s\0%s' "$d" "$f" "$((n))"`
 
 // readPDF reads page of the PDF at abs as an image scaled to limits.
 func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limits *pb.ImageLimits) (*pb.ReadResult, error) {
@@ -44,7 +45,12 @@ func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limit
 	}
 	dir, rest := field(out)
 	name, count := field(rest)
-	defer func() { _, _, _ = a.Exec(ctx, "read/remove", "", nil, "rm", "-rf", dir) }()
+	defer func() {
+		// The call's context may have ended; the directory goes all the same.
+		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _, _ = a.Exec(rm, "read/remove", "", nil, "rm", "-rf", dir)
+	}()
 	total, err := strconv.Atoi(string(count))
 	if err != nil {
 		return nil, internal("read sized page %d of %s at %q", page, abs, count)

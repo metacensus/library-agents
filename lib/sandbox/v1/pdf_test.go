@@ -31,8 +31,8 @@ func poppler(t *testing.T) {
 }
 
 // testPDF is a PDF of pages pages, each w x h points, drawn with rects random
-// colored rectangles and lines of 8-point text down its height.
-func testPDF(pages int, w, h float64, rects int) []byte {
+// colored rectangles and lines of 8-point text down its height, titled title.
+func testPDF(pages int, w, h float64, rects int, title string) []byte {
 	rng := rand.New(rand.NewPCG(1, 2))
 	var objs []string
 	objs = append(objs, "<< /Type /Catalog /Pages 2 0 R >>")
@@ -62,6 +62,7 @@ func testPDF(pages int, w, h float64, rects int) []byte {
 			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", s.Len(), s.String()))
 	}
 	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	objs = append(objs, fmt.Sprintf("<< /Title (%s) >>", title))
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
 	offsets := make([]int, len(objs))
@@ -74,7 +75,7 @@ func testPDF(pages int, w, h float64, rects int) []byte {
 	for _, o := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", o)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, len(objs), xref)
 	return b.Bytes()
 }
 
@@ -96,7 +97,9 @@ func withoutPoppler(t *testing.T) {
 
 func TestActivities_ReadPDF(t *testing.T) {
 	poppler(t)
-	letter := testPDF(3, 612, 792, 50)
+	letter := testPDF(3, 612, 792, 50, "Letter")
+	// A title holding a line that reads as a Pages field.
+	pretender := testPDF(3, 612, 792, 0, `a\nPages: 5`)
 	tests := []struct {
 		name        string
 		data        []byte
@@ -116,6 +119,10 @@ func TestActivities_ReadPDF(t *testing.T) {
 			name: "success - the last page names no next call", data: letter, args: &pb.ReadArgs{Path: "d.pdf", Page: 3},
 			wantOutput: "[page 3 of 3; image image/png 952x1233, scaled from 1275x1650, ",
 			wantTail:   "",
+		},
+		{
+			name: "error - a title's Pages line does not count the pages", data: pretender, args: &pb.ReadArgs{Path: "d.pdf", Page: 4},
+			wantErrType: "CODE_OUT_OF_RANGE", wantMessage: "page 4 is past the last of 3 pages",
 		},
 		{
 			name: "error - no page names the page count and the call", data: letter, args: &pb.ReadArgs{Path: "d.pdf"},
@@ -184,7 +191,7 @@ func TestActivities_ReadPDF_HighResolution(t *testing.T) {
 	poppler(t)
 	dir := workspace(t)
 	t.Chdir(dir)
-	if err := os.WriteFile("big.pdf", testPDF(1, 1224, 1584, 1500), 0o644); err != nil {
+	if err := os.WriteFile("big.pdf", testPDF(1, 1224, 1584, 1500, "Plan"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a := newExecd(t)
