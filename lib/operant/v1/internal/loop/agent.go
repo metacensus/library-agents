@@ -11,10 +11,22 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
+)
+
+const (
+	// transcriptChange sends CallModel the transcript and the turn's increment
+	// in place of the whole context.
+	transcriptChange = "transcript-v1"
+	// imagesKey is the Session key of the base64 bytes of the images the
+	// transcript holds. Under operant/, it survives a new sandbox, as the
+	// context does.
+	imagesKey = "operant/images"
 )
 
 // Agent is one unbroken LLM context, an object inside its Operant's workflow.
@@ -28,11 +40,15 @@ type Agent struct {
 	scope   func(*agent.Session) agent.Scope
 	// used is what the last turn's model call spent.
 	used *pb.Usage
+	// transcribes holds from transcript-v1: CallModel takes the transcript
+	// and the messages since its last call.
+	transcribes bool
 }
 
 // NewAgent takes state as its own; sandbox is the lease's. scope is what a
-// guard reads of a call; nil, the Agent takes no guard step.
-func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope func(*agent.Session) agent.Scope) *Agent {
+// guard reads of a call; nil, the Agent takes no guard step. It reads
+// transcript-v1 once per Agent, so the Operant's run and each reviewer read it.
+func NewAgent(ctx workflow.Context, def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope func(*agent.Session) agent.Scope) (*Agent, error) {
 	if state.Context == nil {
 		state.Context = &pb.Context{}
 	}
@@ -47,7 +63,13 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope f
 	}
 	session := agent.NewSession(sandbox, state.Session)
 	session.Provider, session.Model, session.Context = state.GetProvider(), state.GetModel(), state.Context
-	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope}
+	images := &wrapperspb.Int64Value{}
+	if err := session.Load(imagesKey, images); err != nil {
+		return nil, err
+	}
+	session.Transcribed = int(images.GetValue())
+	transcribes := workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == 1
+	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes}, nil
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -59,15 +81,12 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	if len(input) > 0 {
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
-	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
-	out, err := pb.CallModel(ctx, &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Context: a.state.GetContext(), Tools: a.state.GetTools()},
-		pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName))
+	out, err := a.call(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	reply := out.GetReply()
 	a.used = out.GetUsage()
-	a.add(reply)
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
 		if stopped != nil {
@@ -93,14 +112,66 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	return reply, stopped, nil
 }
 
+// call calls the model once. From transcript-v1 it sends the transcript and
+// the context, the messages since the last call, then holds the reply apart
+// and empties the context; before, it sends the whole context, and the reply
+// joins it.
+func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
+	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
+	options := pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
+	in := &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Tools: a.state.GetTools()}
+	if !a.transcribes {
+		in.Context = a.state.GetContext()
+		out, err := pb.CallModel(ctx, in, options)
+		if err == nil {
+			a.add(out.GetReply())
+		}
+		return out, err
+	}
+	in.Transcript, in.Append = a.state.GetTranscript(), a.state.GetContext().GetMessages()
+	if in.Transcript == nil {
+		info := workflow.GetInfo(ctx)
+		in.Transcript = transcript.FirstRef(info.WorkflowExecution.ID, info.FirstRunID)
+	}
+	out, err := pb.CallModel(ctx, in, options)
+	if err != nil {
+		return nil, err
+	}
+	if adds := agent.ImageBytes(a.state.GetContext()); adds > 0 {
+		a.session.Transcribed += adds
+		if err := a.session.Save(imagesKey, wrapperspb.Int64(int64(a.session.Transcribed))); err != nil {
+			return nil, err
+		}
+	}
+	a.state.Transcript, a.state.Reply = out.GetTranscript(), out.GetReply()
+	a.state.Context.Messages = nil
+	return out, nil
+}
+
 // Answer adds one tool output: the stop's, once its Operant has judged it.
 func (a *Agent) Answer(out *pb.ToolOutput) {
 	a.add(&pb.Message{Role: "tool", ToolOutputs: []*pb.ToolOutput{out}})
 }
 
 // Interrupt answers each call of the last reply still unanswered with output.
+// From the Agent's first transcribed call, the reply is held apart and every
+// answer since is in the context; before it, both are in the context.
 func (a *Agent) Interrupt(output string) {
 	messages := a.state.GetContext().GetMessages()
+	if reply := a.state.GetReply(); reply != nil {
+		answered := map[string]bool{}
+		for _, m := range messages {
+			for _, out := range m.GetToolOutputs() {
+				answered[out.GetToolCallId()] = true
+			}
+		}
+		for _, call := range reply.GetToolCalls() {
+			if !answered[call.GetId()] {
+				a.Answer(refusal(call, output))
+			}
+		}
+		return
+	}
 	answered := map[string]bool{}
 	for i := len(messages) - 1; i >= 0 && messages[i].GetRole() == "tool"; i-- {
 		for _, out := range messages[i].GetToolOutputs() {

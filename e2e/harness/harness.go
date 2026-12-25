@@ -260,6 +260,10 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"SANDBOX_STORE_ADDRESS":            storeIP + ":9000",
 		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
+		"TRANSCRIPT_ENDPOINT":              objects.Endpoint,
+		"TRANSCRIPT_BUCKET":                "transcripts",
+		"AWS_ACCESS_KEY_ID":                objects.AccessKeyID,
+		"AWS_SECRET_ACCESS_KEY":            objects.SecretAccessKey,
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			return 1, err

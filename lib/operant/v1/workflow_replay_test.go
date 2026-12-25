@@ -15,6 +15,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/histories"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -31,6 +32,9 @@ func TestOperant_Replay(t *testing.T) {
 			}
 			if strings.Contains(file, "/Staged/") {
 				checkStaged(t, h)
+			}
+			if strings.Contains(file, "/transcribed-") {
+				checkTranscribed(t, h)
 			}
 			replayer := histories.Replayer(t)
 			Register(replayer, recorded(false))
@@ -218,6 +222,30 @@ func checkStaged(t *testing.T, h *historypb.History) {
 	}
 	if markers != 1 {
 		t.Fatalf("the history records %s %d times, want once", stagesChange, markers)
+	}
+}
+
+// checkTranscribed fails unless every model call in h sends a transcript and
+// its increment, never the whole context.
+func checkTranscribed(t *testing.T, h *historypb.History) {
+	t.Helper()
+	calls := 0
+	for _, e := range h.GetEvents() {
+		a := e.GetActivityTaskScheduledEventAttributes()
+		if a.GetActivityType().GetName() != agentv1.CallModelActivityName {
+			continue
+		}
+		calls++
+		in := &agentv1.CallModelInput{}
+		if err := codec.Converter().FromPayloads(a.GetInput(), in); err != nil {
+			t.Fatal(err)
+		}
+		if in.GetTranscript() == nil || in.GetContext() != nil || len(in.GetAppend()) == 0 {
+			t.Fatalf("model call %d sends transcript %v, %d appended and context %v; want a transcript and its increment", calls, in.GetTranscript(), len(in.GetAppend()), in.GetContext())
+		}
+	}
+	if calls == 0 {
+		t.Fatal("the history holds no model call")
 	}
 }
 

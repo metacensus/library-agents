@@ -78,7 +78,7 @@ func TestOperant_Budget(t *testing.T) {
 		// limit, which takes no reply, and liftAt sends the delegator's grant of no tokens.
 		limitedAt map[int]bool
 		liftAt    time.Duration
-		// wantAgain is each model call that sends the call before it again, its context unchanged.
+		// wantAgain is each model call that sends the call before it again, its input unchanged.
 		wantAgain []int
 		// wantFailed is the type the run fails with, where it does not continue as new.
 		wantFailed string
@@ -322,7 +322,7 @@ func TestOperant_Budget(t *testing.T) {
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			if tt.closes {
 				commands := sandboxmocks.NewMockCommandsActivities(t)
 				sandboxv1.RegisterCommandsActivities(env, commands)
@@ -477,8 +477,9 @@ func TestOperant_Budget(t *testing.T) {
 				}
 			}
 			for _, i := range tt.wantAgain {
-				if !proto.Equal(heard[i].GetContext(), heard[i-1].GetContext()) {
-					t.Errorf("model call %d sends %v, want the context of the call before it, %v", i, heard[i].GetContext(), heard[i-1].GetContext())
+				// Whole: the context, or the transcript's ref and the increment it appends.
+				if !proto.Equal(heard[i], heard[i-1]) {
+					t.Errorf("model call %d sends %v, want the input of the call before it, %v", i, heard[i], heard[i-1])
 				}
 			}
 			if tt.wantReported != 0 && (len(reported) == 0 || reported[len(reported)-1].GetSpent() != tt.wantReported) {
@@ -867,7 +868,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			worker := workerOperant()
 			worker.OneShot = tt.oneShotWorker
 			Register(env, worker)

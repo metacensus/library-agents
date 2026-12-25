@@ -33,7 +33,7 @@ func offerWorker(prefill func(proto.Message, *agentv1.Task) *agentv1.Task) []age
 // toolOutputs is each tool output a Resume's context holds, in order.
 func toolOutputs(r *operantv1.Resume) []*agentv1.ToolOutput {
 	var outs []*agentv1.ToolOutput
-	for _, m := range r.GetAgent().GetContext().GetMessages() {
+	for _, m := range conversation(r.GetAgent()).GetMessages() {
 		outs = append(outs, m.GetToolOutputs()...)
 	}
 	return outs

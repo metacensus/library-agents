@@ -398,7 +398,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	signals := &signalsSent{}
 	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 	agents := agentmocks.NewMockAgentsActivities(t)
-	agentv1.RegisterAgentsActivities(env, agents)
+	registerModel(env, agents)
 	sandboxv1.RegisterCommandsActivities(env, sandboxmocks.NewMockCommandsActivities(t))
 	t.Setenv("MODEL_PROVIDERS", "")
 	registerWorker(env)
@@ -844,7 +844,7 @@ func TestOperant_Waits(t *testing.T) {
 			if got.resume == nil {
 				t.Fatalf("want continue-as-new, got %v", got.err)
 			}
-			read := said(got.resume.GetAgent().GetContext())
+			read := said(conversation(got.resume.GetAgent()))
 			at := 0
 			for _, want := range tt.said {
 				i := strings.Index(read[at:], want)

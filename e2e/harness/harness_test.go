@@ -4,6 +4,9 @@ package harness
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,6 +65,17 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 	}
 	t.Setenv("MODEL_PROVIDERS", model.Name())
 	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	// An empty bucket, which the worker lists at start.
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>transcripts</Name><IsTruncated>false</IsTruncated></ListBucketResult>`) //nolint:errcheck // the client reads what arrives
+	}))
+	defer bucket.Close()
+	for key, value := range map[string]string{
+		"TRANSCRIPT_ENDPOINT": bucket.URL, "TRANSCRIPT_BUCKET": "transcripts", "TRANSCRIPT_REGION": "us-east-1",
+		"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+	} {
+		t.Setenv(key, value)
+	}
 	app := App{
 		Operants: func(worker.WorkflowRegistry) {},
 		Activities: func(r worker.ActivityRegistry) {
