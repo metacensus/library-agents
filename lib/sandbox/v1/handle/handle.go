@@ -16,7 +16,8 @@ import (
 
 // MaxFileBytes caps a file Put or Get moves, under Temporal's 2 MiB payload.
 // Each file moved enters the workflow's history, so many large files in one run
-// near its history and workflow-task limits.
+// near its history and workflow-task limits; Fetch and Deposit move a larger
+// one by URL, and keep its bytes out of history.
 const MaxFileBytes = 1 << 20
 
 // TimeoutType is the type of the ApplicationError Run returns past its timeout.

@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.temporal.io/sdk/worker"
@@ -32,11 +35,53 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	if pods.SidecarImage == "" {
 		return Workflows{}, errors.New("SANDBOX_SIDECAR_IMAGE is required")
 	}
+	// The sandbox NetworkPolicy admits Temporal only at this port, so it must parse.
+	if _, _, err := hostPort("SANDBOX_TEMPORAL_ADDRESS", pods.TemporalAddress); err != nil {
+		return Workflows{}, err
+	}
+	var err error
+	if pods.StoreCIDR, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
+		return Workflows{}, err
+	}
 	types, err := parseTypes(cmp.Or(os.Getenv("SANDBOX_TYPES"), defaultType))
 	if err != nil {
 		return Workflows{}, err
 	}
 	return Workflows{pods: pods, types: types}, nil
+}
+
+// parseStore reads host:port, the host an IP or a CIDR, as NetworkPolicy
+// matches addresses and no names; empty is no store.
+func parseStore(address string) (string, int, error) {
+	if address == "" {
+		return "", 0, nil
+	}
+	host, port, err := hostPort("SANDBOX_STORE_ADDRESS", address)
+	if err != nil {
+		return "", 0, err
+	}
+	prefix, err := netip.ParsePrefix(host)
+	if err != nil {
+		ip, ipErr := netip.ParseAddr(host)
+		if ipErr != nil {
+			return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+		}
+		prefix = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	return prefix.Masked().String(), port, nil
+}
+
+// hostPort splits the address variable name holds, its port 1 to 65535.
+func hostPort(name, address string) (string, int, error) {
+	host, rawPort, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s: %w", name, err)
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || port == 0 {
+		return "", 0, fmt.Errorf("%s: port %q is not 1 to 65535", name, rawPort)
+	}
+	return host, int(port), nil
 }
 
 // PodNamespace is where sandbox pods run.

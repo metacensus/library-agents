@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -16,7 +17,7 @@ mkdir -p -- "$(dirname -- "$p")" && cat > "$p" || exit 15`
 
 func (a *Activities) Write(ctx context.Context, input *pb.WriteInput) (*pb.WriteResult, error) {
 	content := []byte(input.GetArgs().GetContent())
-	abs, out, err := a.script(ctx, "write", input.GetCwd(), input.GetArgs().GetPath(), content, writeFile)
+	abs, out, err := a.script(ctx, "write", input.GetCwd(), input.GetArgs().GetPath(), bytes.NewReader(content), writeFile)
 	if err != nil {
 		return nil, err
 	}
