@@ -115,7 +115,7 @@ edit(path: Path, old: string, new: string, all?: bool) -> {output: string, path:
 - Status line: final text line of every result; carries range or count, truncation, and names the continuing call
 - Ordering: paths in byte order, then line
 - Prune set: `.git`, `node_modules`, `.venv`, `__pycache__`; `list` and `search` enter none below `path`, but serve a `path` that is or lies in one
-- Ceilings, constants not config: 32 KiB of text per result, as Command's output; 512 bytes per search line; `imageBudget`, 491,520 bytes (480 KiB) of base64, 368,640 raw, for every image one context holds, across continue-as-new
+- Ceilings, constants not config: 32 KiB of text per result, as Command's output; 512 bytes per search line; `imageBudget`, 491,520 bytes (480 KiB) of base64, 368,640 raw, for every image one context holds, across continue-as-new; 32 MiB per image file, and 64 megapixels per image, judged from its header before it is decoded
 - Image formats: the head judges PNG (`89 50 4E 47 0D 0A 1A 0A`), JPEG (`FF D8 FF`), GIF (`GIF87a` or `GIF89a`) and WebP (`RIFF`, then `WEBP` at byte 8), with media types `image/png`, `image/jpeg`, `image/gif` and `image/webp`; a PDF begins `%PDF-`
 - Image limits: `ReadInput.imageLimits` holds a long edge in pixels and visual tokens, `ceil(width/28) x ceil(height/28)`; a zero field is the standard tier's, 1,568 for each; the high-resolution tier is 2,576 and 4,784, which the Agent's provider supplies for its model
 - Scaling: an image over either limit is scaled, aspect kept, by the largest factor at which both limits hold, each edge floored to whole pixels, and re-encoded as PNG, a GIF scaled to its first frame; an image within them keeps its bytes and format, and reports its own size. After scaling, the sidecar refuses with `FAILED_PRECONDITION` an image whose base64 would pass `imageBudget`, naming the budget, the base64 bytes held and the text route (`run`, with `pdftotext` for a PDF), so no payload past the budget reaches the Agent. A 1075x1520 page scales to 924x1307
@@ -127,7 +127,7 @@ edit(path: Path, old: string, new: string, all?: bool) -> {output: string, path:
 | Code | When |
 |---|---|
 | `NOT_FOUND` | no such path |
-| `FAILED_PRECONDITION` | a directory read or written, an unreadable, unwritable or non-text file, a file changed under `edit`, no match, several matches; a PDF page read with `pdftoppm` or `pdfinfo` missing, or without `page`; an image over `imageBudget` after scaling, or one that would take the context's images past it |
+| `FAILED_PRECONDITION` | a directory read or written, an unreadable, unwritable or non-text file, a file changed under `edit`, no match, several matches; a PDF page read with `pdftoppm` or `pdfinfo` missing, or without `page`; an image file over 32 MiB or 64 megapixels, one that cannot be decoded, an image over `imageBudget` after scaling, or one that would take the context's images past it |
 | `OUT_OF_RANGE` | `offset` past the last line; `page` past the last page |
 | `INVALID_ARGUMENT` | arguments that change nothing, or a `pattern` that is not PCRE |
 | `INTERNAL` | a process that ends unexpectedly; the fix is to call again |
