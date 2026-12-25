@@ -82,9 +82,11 @@ func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
 	def := agent.Def{Model: "claude-sonnet-5-5", Tools: []agent.Toolset{agent.FilesystemRead}}
 	state := &pb.State{Model: def.Model, Tools: def.Offered()}
 	offered := proto.Clone(state.GetTools())
+	var used *pb.Usage
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		ag := NewAgent(def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
 		_, _, err := ag.Turn(ctx, []string{"hi"}, func(*pb.ToolCall) (bool, error) { return false, nil })
+		used = ag.Used()
 		return err
 	})
 	if err := env.GetWorkflowError(); err != nil {
@@ -97,6 +99,9 @@ func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
 	}
 	if got, want := messages[2].GetToolOutputs(), []*pb.ToolOutput{{ToolCallId: "c1", Output: "[a]"}}; len(got) != 1 || !proto.Equal(got[0], want[0]) {
 		t.Errorf("the tool result is %v, want %v", got, want)
+	}
+	if want := (&pb.Usage{InputTokens: 987651, CacheCreationInputTokens: 987652, CacheReadInputTokens: 987653, OutputTokens: 987654}); !proto.Equal(used, want) {
+		t.Errorf("Used is %v, want %v", used, want)
 	}
 	if !proto.Equal(state.GetTools(), offered) {
 		t.Error("the tools changed")

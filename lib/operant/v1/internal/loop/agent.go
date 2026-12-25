@@ -26,6 +26,8 @@ type Agent struct {
 	tools   map[string]agent.Tool
 	session *agent.Session
 	scope   func(*agent.Session) agent.Scope
+	// used is what the last turn's model call spent.
+	used *pb.Usage
 }
 
 // NewAgent takes state as its own; sandbox is the lease's. scope is what a
@@ -53,6 +55,7 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope f
 // left unanswered and returned; an error is that call's error output.
 // Calls after the stop answer "not run: a stop came first".
 func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCall) (bool, error)) (*pb.Message, *pb.ToolCall, error) {
+	a.used = nil
 	if len(input) > 0 {
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
@@ -63,6 +66,7 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 		return nil, nil, err
 	}
 	reply := out.GetReply()
+	a.used = out.GetUsage()
 	a.add(reply)
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
@@ -112,6 +116,12 @@ func (a *Agent) Interrupt(output string) {
 			a.Answer(refusal(call, output))
 		}
 	}
+}
+
+// Used is what the last turn's model call spent, nil where it failed, and
+// kept where a call it answered failed after. The Agent never reads it.
+func (a *Agent) Used() *pb.Usage {
+	return a.used
 }
 
 func (a *Agent) State() *pb.State {
