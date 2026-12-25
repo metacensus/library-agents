@@ -139,7 +139,7 @@ func (o offer[C, O]) description() string {
 
 // schema is finish's schema of C, cut to the fields the Agent fills, each required.
 func (o offer[C, O]) schema(md protoreflect.MessageDescriptor) string {
-	out, _ := json.Marshal(cut(md, o.fills))
+	out, _ := json.Marshal(cut(md, o.fills)) //nolint:errcheck // cut builds maps of strings, slices and maps, which always marshal
 	return string(out)
 }
 
@@ -174,7 +174,8 @@ func only(input json.RawMessage, paths []fillPath, path string) error {
 		return err
 	}
 	order, rest := heads(paths)
-	for _, key := range slices.Sorted(maps.Keys(keys)) {
+	names := slices.Sorted(maps.Keys(keys)) //workflowcheck:ignore the keys are sorted, so every replay checks them in one order
+	for _, key := range names {
 		if !slices.ContainsFunc(order, func(f protoreflect.FieldDescriptor) bool { return key == string(f.Name()) || key == f.JSONName() }) {
 			return fmt.Errorf("%s%s is not yours to fill", path, key)
 		}
@@ -294,7 +295,8 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return nil, err
 	}
-	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+	subs := slices.Sorted(maps.Keys(s.subs)) //workflowcheck:ignore the keys are sorted, so every replay checks them in one order
+	for _, id := range subs {
 		if sub := s.subs[id]; sub.GetName() == o.name && !sub.GetClosed() && proto.Equal(sub.GetCharter(), held) {
 			return nil, refuse(SubAlreadyStartedType, id+" is started on this Charter and not closed")
 		}
@@ -312,7 +314,7 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	if err := s.save(); err != nil {
 		return nil, err
 	}
-	id, _ := json.Marshal(map[string]string{"id": sub.ID()})
+	id, _ := json.Marshal(map[string]string{"id": sub.ID()}) //nolint:errcheck // a map of strings always marshals
 	return &agentv1.ToolOutput{Output: string(id) + "\nIts Result arrives as input. End your turn to wait for it."}, nil
 }
 

@@ -54,7 +54,7 @@ func load(name string, calls map[string]binding) Toolset {
 			panic(fmt.Sprintf("toolset %s: no call for %s", name, t.Name))
 		}
 		var schema bytes.Buffer
-		_ = json.Compact(&schema, t.InputSchema) // Unmarshal checked it
+		_ = json.Compact(&schema, t.InputSchema) //nolint:errcheck // Unmarshal checked it
 		set.Tools = append(set.Tools, bind(t.Name, t.Description, schema.String()))
 	}
 	return set

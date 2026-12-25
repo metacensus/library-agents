@@ -12,12 +12,12 @@ func openTerminal() (ours, theirs *os.File, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = ptmx.Close() }()
+	defer func() { _ = ptmx.Close() }() //nolint:errcheck // ours duplicates it, and holds the terminal open
 	if err = pty.Setsize(ptmx, &pty.Winsize{Rows: 24, Cols: 80}); err == nil {
 		ours, err = nonblocking(ptmx)
 	}
 	if err != nil {
-		_ = theirs.Close()
+		_ = theirs.Close() //nolint:errcheck // the error returned is the one that ended the open
 		return nil, nil, err
 	}
 	return ours, theirs, nil
@@ -31,7 +31,7 @@ func nonblocking(f *os.File) (*os.File, error) {
 		return nil, err
 	}
 	if err := unix.SetNonblock(fd, true); err != nil {
-		_ = unix.Close(fd)
+		_ = unix.Close(fd) //nolint:errcheck // the error returned is the one that ended the duplicate
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), f.Name()), nil

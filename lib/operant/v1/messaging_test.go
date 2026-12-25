@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -231,7 +230,7 @@ func TestRun_Received(t *testing.T) {
 		worker    = "Lead-1/Worker-1"
 	)
 	asked := &operantv1.Entry{Kind: operantv1.Kind_KIND_ESCALATION, From: "Test-1", Text: "stuck"}
-	finding, _ := anypb.New(&operantv1.Finding{Id: "f-1"})
+	finding := wrapped(&operantv1.Finding{Id: "f-1"})
 	tests := []struct {
 		name   string
 		origin *operantv1.Origin
@@ -324,7 +323,7 @@ func TestRun_Escalate(t *testing.T) {
 	const delegator = "Lead-1"
 	origin := &operantv1.Origin{Delegator: delegator, Depth: 1}
 	finding := &operantv1.Finding{Id: "f-1", Text: "disputed"}
-	held, _ := anypb.New(finding)
+	held := wrapped(finding)
 	opened := &operantv1.Entry{Kind: operantv1.Kind_KIND_ESCALATION, From: workflowID, Text: "blocked"}
 	told := []*operantv1.MessageInput{{From: workflowID, Text: "blocked", Kind: operantv1.Kind_KIND_ESCALATION}}
 	tests := []struct {
@@ -534,8 +533,8 @@ func TestMessaging_DisagreementFromASub(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	result, _ := anypb.New(&operantv1.OperantResult{From: "Lead-1/Worker-1", Result: &operantv1.Result{Quit: "worked", Artifacts: []string{"/work/a.md"}}})
-	failed, _ := anypb.New(&operantv1.OperantResult{From: "Lead-1/Worker-1", Failed: "lease denied"})
+	result := wrapped(&operantv1.OperantResult{From: "Lead-1/Worker-1", Result: &operantv1.Result{Quit: "worked", Artifacts: []string{"/work/a.md"}}})
+	failed := wrapped(&operantv1.OperantResult{From: "Lead-1/Worker-1", Failed: "lease denied"})
 	tests := []struct {
 		name  string
 		entry *operantv1.Entry

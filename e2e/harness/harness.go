@@ -201,7 +201,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = os.RemoveAll(dir) }() //nolint:errcheck // a scratch directory left behind is the temp dir's to clear
 	kubeconfigPath := filepath.Join(dir, "kubeconfig")
 	if err := os.WriteFile(kubeconfigPath, kubeconfig, 0o600); err != nil {
 		return 1, err
@@ -259,7 +259,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		if err != nil {
 			return 1, err
 		}
-		defer func() { _ = running.Stop(context.Background()) }()
+		defer func() { _ = running.Stop(context.Background()) }() //nolint:errcheck // the run is over; a worker that stops uncleanly ends with the process
 	}
 
 	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace})
@@ -366,7 +366,7 @@ func stop(c testcontainers.Container, code *int) {
 	if *code != 0 && !reflect.ValueOf(c).IsNil() {
 		printLogs(c)
 	}
-	_ = testcontainers.TerminateContainer(c)
+	_ = testcontainers.TerminateContainer(c) //nolint:errcheck // a container left running is reaped with the test session
 }
 
 func printLogs(c testcontainers.Container) {
@@ -374,7 +374,7 @@ func printLogs(c testcontainers.Container) {
 	if err != nil {
 		return
 	}
-	defer func() { _ = logs.Close() }()
-	out, _ := io.ReadAll(logs)
+	defer func() { _ = logs.Close() }() //nolint:errcheck // the logs are read or abandoned; nothing they hold is lost
+	out, _ := io.ReadAll(logs)          //nolint:errcheck // the logs print as far as they read
 	fmt.Fprintf(os.Stderr, "%s logs, last 16 KiB:\n%s\n", c.GetContainerID(), out[max(0, len(out)-16*1024):])
 }

@@ -1347,7 +1347,9 @@ func execute(t *testing.T, a *Activities, held string, res proto.Message, name s
 	var heard atomic.Value
 	env.SetOnActivityHeartbeatListener(func(_ *activity.Info, details converter.EncodedValues) {
 		var process string
-		_ = details.Get(&process)
+		if err := details.Get(&process); err != nil {
+			t.Error(err)
+		}
 		heard.Store(process)
 	})
 	val, err := env.ExecuteActivity(name, args...)

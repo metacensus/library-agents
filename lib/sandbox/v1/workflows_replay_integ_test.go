@@ -128,7 +128,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel, gone bool, too
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = server.Stop() }()
+	defer func() { _ = server.Stop() }() //nolint:errcheck // the dev server is the test's own, and goes with it
 	c := server.Client()
 	ctx := t.Context()
 

@@ -137,7 +137,7 @@ func probeSeal(w io.Writer, attempts []attempt, timeout time.Duration) {
 	}
 	wg.Wait()
 	for i, a := range attempts {
-		_, _ = fmt.Fprintf(w, "%s: %s\n", a.name, verdicts[i])
+		_, _ = fmt.Fprintf(w, "%s: %s\n", a.name, verdicts[i]) //nolint:errcheck // the report goes to stdout; a failed write leaves no one to tell
 	}
 }
 

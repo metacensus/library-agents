@@ -123,7 +123,7 @@ func requestError(err error) error {
 	case apiErr.StatusCode == http.StatusTooManyRequests && errorCode(apiErr) == spendLimitCode:
 		return temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", err)
 	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
-		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After"))
+		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After")) //nolint:errcheck // a Retry-After that is absent or not seconds gives no hint, zero
 		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
 			Cause: err, NextRetryDelay: time.Duration(seconds) * time.Second,
 		})
@@ -140,7 +140,7 @@ func errorCode(apiErr *anthropic.Error) string {
 			} `json:"details"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body)
+	_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body) //nolint:errcheck // a body not of this shape holds no error code
 	return body.Error.Details.ErrorCode
 }
 

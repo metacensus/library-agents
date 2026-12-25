@@ -139,7 +139,7 @@ func answering(rcode byte) func(t *testing.T) string {
 				// The query, echoed as a response: QR set, RA set, and rcode.
 				b[2] |= 0x80
 				b[3] = 0x80 | rcode
-				_, _ = conn.WriteTo(b[:n], from)
+				_, _ = conn.WriteTo(b[:n], from) //nolint:errcheck // a reply lost fails the lookup under test, which reports it
 			}
 		}()
 		return conn.LocalAddr().String()

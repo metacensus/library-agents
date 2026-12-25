@@ -32,7 +32,11 @@ func socketPath(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	return filepath.Join(dir, "sock")
 }
 
@@ -48,7 +52,7 @@ func servingAt(t *testing.T, address string, clientUID int, g *registry) Client 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() { _ = serve(ln, uint32(clientUID), g) }()
+	go func() { _ = serve(ln, uint32(clientUID), g) }() //nolint:errcheck // serve returns once the cleanup closes its listener
 	return Client(ln.Addr().Network() + ":" + ln.Addr().String())
 }
 
@@ -67,7 +71,7 @@ func hostile(t *testing.T, reply *pb.Reply) Client {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		_, _ = protodelim.MarshalTo(conn, reply)
+		_, _ = protodelim.MarshalTo(conn, reply) //nolint:errcheck // a reply lost fails the client call under test
 	}()
 	return Client("unix:" + socket)
 }
@@ -224,7 +228,7 @@ func TestServe_RefusesUncheckedConn(t *testing.T) {
 	go func() {
 		_, err := protodelim.MarshalTo(client, &pb.Request{Operation: &pb.Request_List{List: &pb.ListRequest{}}})
 		sent <- err
-		_, _ = io.Copy(io.Discard, client)
+		_, _ = io.Copy(io.Discard, client) //nolint:errcheck // drains until the server hangs up; what it reads is discarded
 	}()
 	err := answer(server, uint32(os.Getuid()), newRegistry())
 	_ = server.Close()
@@ -713,7 +717,7 @@ func TestClient_Write(t *testing.T) {
 			c := serving(t, os.Getuid(), g)
 			for _, req := range tt.before {
 				req.Process = r.id
-				_, _ = c.Write(ctx, req)
+				_, _ = c.Write(ctx, req) //nolint:errcheck // one after an eof is refused; the test reads what each left
 			}
 			if tt.ended != nil {
 				r.exit(tt.ended, nil)
@@ -737,7 +741,7 @@ func TestClient_WriteRetry(t *testing.T) {
 	g := newRegistry()
 	r := fed(t, g)
 	unread, stdin := io.Pipe()
-	t.Cleanup(func() { _ = unread.Close() })
+	t.Cleanup(func() { _ = unread.Close() }) //nolint:errcheck // a PipeReader's Close always returns nil
 	r.stdin = stdin
 	c := serving(t, os.Getuid(), g)
 	req := &pb.WriteRequest{Process: r.id, Key: "wf/run/1", Bytes: []byte("ab")}

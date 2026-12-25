@@ -18,14 +18,18 @@ func newExecd(t *testing.T) *Activities {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	address := "unix:" + filepath.Join(dir, "sock")
 	ln, err := execd.Listen(address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() { _ = execd.Serve(ln, uint32(os.Getuid())) }()
+	go func() { _ = execd.Serve(ln, uint32(os.Getuid())) }() //nolint:errcheck // Serve returns once the cleanup closes its listener
 	return &Activities{address: address}
 }
 

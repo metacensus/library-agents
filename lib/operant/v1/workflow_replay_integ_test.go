@@ -338,7 +338,7 @@ func TestOperant_Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = server.Stop() }()
+	defer func() { _ = server.Stop() }() //nolint:errcheck // the dev server is the test's own, and goes with it
 	c := server.Client()
 	ctx := t.Context()
 
@@ -628,7 +628,7 @@ func TestDelegator_Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = server.Stop() }()
+	defer func() { _ = server.Stop() }() //nolint:errcheck // the dev server is the test's own, and goes with it
 	c := server.Client()
 	w := worker.New(c, "operant", worker.Options{Identity: replay})
 	w.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})

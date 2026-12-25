@@ -143,7 +143,7 @@ func (r *run[C, O]) sendRelease(ctx workflow.Context) {
 
 func (r *run[C, O]) sendReleaseTo(ctx workflow.Context, sandboxID string) {
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me})
+	_ = sandboxv1.LeaseReleaseExternal(ctx, sandboxWorkflowID(sandboxID), "", &sandboxv1.LeaseReleaseInput{Requester: r.me}) //nolint:errcheck // a sandbox that is gone holds nothing to release
 }
 
 // swap changes the lease's mode, through the lease coroutine, and returns

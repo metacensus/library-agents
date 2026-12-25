@@ -98,10 +98,18 @@ func finish(text string) *agentv1.ToolCall {
 	return call("f-"+text, "finish", `{"output": {"text": "`+text+`"}, "artifacts": ["/work/notes.md"]}`)
 }
 
+// wrapped is m in an Any, which a literal message always marshals to.
+func wrapped(m proto.Message) *anypb.Any {
+	out, err := anypb.New(m)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // finished is the Result of finish(text) once the gates pass.
 func finished(text string) *operantv1.Result {
-	out, _ := anypb.New(&agentv1.Instructions{Text: text})
-	return &operantv1.Result{Output: out, Artifacts: []string{"/work/notes.md"}}
+	return &operantv1.Result{Output: wrapped(&agentv1.Instructions{Text: text}), Artifacts: []string{"/work/notes.md"}}
 }
 
 // said flattens a context into what the model reads.
@@ -942,7 +950,7 @@ func TestOperant_Workflow(t *testing.T) {
 			edit: func(op *testOperant) {
 				op.OneShot = true
 				op.After = func(ctx workflow.Context, _ *agentv1.Task, _ *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
-					_ = workflow.Sleep(ctx, 2*time.Hour)
+					_ = workflow.Sleep(ctx, 2*time.Hour) //nolint:errcheck // a cancelled sleep ends this After the same as a finished one
 					steps = append(steps, "after")
 					return nil
 				}
@@ -2345,9 +2353,7 @@ func offers(count func(workflow.Context, *agent.Session, *emptypb.Empty) (*agent
 }
 
 func session(cwd *agentv1.WorkingDirectory, cursors *agentv1.Cursors) map[string]*anypb.Any {
-	heldCwd, _ := anypb.New(cwd)
-	heldCursors, _ := anypb.New(cursors)
-	return map[string]*anypb.Any{agent.CwdKey: heldCwd, "command": heldCursors}
+	return map[string]*anypb.Any{agent.CwdKey: wrapped(cwd), "command": wrapped(cursors)}
 }
 
 // message is the entry a Message from alice leaves.

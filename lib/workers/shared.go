@@ -71,7 +71,7 @@ func newWorker(c client.Client, cfg *config.Config, s fx.Shutdowner) worker.Work
 func fatal(s fx.Shutdowner) func(error) {
 	return func(err error) {
 		log.Println("fatal:", err)
-		_ = s.Shutdown(fx.ExitCode(1))
+		_ = s.Shutdown(fx.ExitCode(1)) //nolint:errcheck // the fault is logged above; a refused Shutdown has nothing to add
 	}
 }
 
