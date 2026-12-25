@@ -17,11 +17,23 @@ concurrency:
   cancel-in-progress: false
 
 # A Go module publishes by tag alone, so this runs after the tag is public: it
-# re-runs the gate at the tagged commit, pushes the images, and checks that the
-# proxy serves the module.
+# checks that Main's CI passed at the tagged commit, pushes the images, and
+# checks that the proxy serves the module. Main's run is the gate; a commit
+# whose merge skipped CI has none, and the gate runs build.yml here instead.
 jobs:
   verify:
     name: Verify
+    permissions:
+      actions: read
+      contents: read
+    uses: metacensus/skills/.github/workflows/verify-main-ci.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
+    with:
+      workflow: main.yml
+
+  gate:
+    name: Gate
+    needs: verify
+    if: needs.verify.outputs.found == 'false'
     uses: ./.github/workflows/build.yml
 
   base-tag:
@@ -41,7 +53,8 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.image }}
-    needs: verify
+    needs: [verify, gate]
+    if: always() && needs.verify.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -77,6 +90,8 @@ jobs:
           DOCKERHUB_OIDC_CONNECTIONID: e747db42-af3f-4764-8f93-53199af93e1a
         with:
           username: metacensus
+      - id: day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
       # Every image takes the git tag, once, so a re-run reads back and attests
       # the digest already there; `latest` goes only to the highest release.
       - id: tags
@@ -114,6 +129,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
+          # Main's image builds write this scope, so a release on the merge's day reuses their layers; a release writes none.
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ steps.day.outputs.day }}
           sbom: true
           provenance: mode=max
           tags: ${{ steps.meta.outputs.tags }}
@@ -141,8 +158,8 @@ jobs:
   # only sandbox-base's leg, so it runs when another leg fails.
   base:
     name: Tag sandbox-base ${{ needs.base-tag.outputs.tag }}
-    needs: [base-tag, publish]
-    if: ${{ !cancelled() && needs.base-tag.result == 'success' }}
+    needs: [base-tag, verify, gate, publish]
+    if: ${{ !cancelled() && needs.base-tag.result == 'success' && needs.verify.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -188,7 +205,8 @@ jobs:
 
   module:
     name: Module
-    needs: verify
+    needs: [verify, gate]
+    if: always() && needs.verify.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
