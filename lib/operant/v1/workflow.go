@@ -145,6 +145,11 @@ type run[C, O proto.Message] struct {
 	waiting bool
 	// broke is why a Message could not be read, which ends the run at its next step.
 	broke error
+	// budgets gates the spend counted and the wait at zero; spend is what the
+	// run holds of its budget, and grants its BudgetGrant signals.
+	budgets bool
+	spend   *operantv1.Spend
+	grants  workflow.ReceiveChannel
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -161,6 +166,7 @@ func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *
 		grant:    workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseGrantSignalName),
 		deny:     workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseDenySignalName),
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
+		grants:   workflow.GetSignalChannel(ctx, BudgetGrantSignalName),
 	}
 	r.scope.results = workflow.GetSignalChannel(ctx, ResultSignalName)
 	r.scope.save = r.saveSubs
@@ -222,6 +228,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
 	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
+	r.budgets = workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, 1) == 1
+	// A copy, so grants never reach the Origin the next run starts under.
+	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -243,6 +252,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle(), r.guardScope)
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
+		if resume.GetSpend() != nil {
+			r.spend = resume.GetSpend()
+		}
 		if err := r.loadSubs(); err != nil {
 			return err
 		}
@@ -595,6 +607,9 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 			}
 		}
 		r.waiting = false
+		if err := r.fund(ctx, raw); err != nil {
+			return nil, err
+		}
 		r.read()
 		if r.broke != nil {
 			return nil, r.broke
@@ -610,6 +625,9 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		})
 		if err != nil {
 			return nil, err
+		}
+		if r.budgets {
+			r.spend.Spent += tokens(r.agent.Used())
 		}
 		// A turn taken on a sandbox ends a run of failed relets.
 		r.relets = 0
@@ -761,11 +779,12 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 	if r.read(); r.broke != nil {
 		return r.broke
 	}
+	r.readGrants(ctx)
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
 		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
-		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting,
+		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting, Spend: r.recordedSpend(),
 	})
 	if err != nil {
 		return err
@@ -790,7 +809,15 @@ func (r *run[C, O]) verdicts() (*agentv1.Verdicts, error) {
 }
 
 func (r *run[C, O]) status() (*operantv1.Status, error) {
-	return &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation}, nil
+	return &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation, Spend: r.recordedSpend()}, nil
+}
+
+// recordedSpend is the run's Spend, unset in a run before budget-v1.
+func (r *run[C, O]) recordedSpend() *operantv1.Spend {
+	if !r.budgets {
+		return nil
+	}
+	return r.spend
 }
 
 // report signals the delegator, where the Origin names one. A signal it can
@@ -800,7 +827,7 @@ func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, faile
 		return
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed}
+	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed, Spent: r.recordedSpend().GetSpent()}
 	if r.echoesStart {
 		in.Start = r.origin.GetStart()
 	}

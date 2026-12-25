@@ -55,9 +55,44 @@ message OperantResult {
   // start is the Origin.start the sub was started under, echoed. It is unset
   // from a sub that predates it.
   int32 start = 4;
+  // spent is the tokens the sub's own model calls have spent.
+  uint64 spent = 5;
 }
 
-// Origin is the third workflow argument: unset at a root.
+// Budget is tokens: the four counts of agent.v1.Usage summed, unweighted.
+message Budget {
+  uint64 tokens = 1;
+}
+
+// Spend is what an Operant's workflow holds of its budget. The Agent never
+// reads any of it.
+message Spend {
+  // budget is as started, plus every grant; unset, spend is unlimited.
+  Budget budget = 1;
+  uint64 spent = 2;
+  // reserved is the slices held by live sub-Operants.
+  uint64 reserved = 3;
+  // slices is each live sub-Operant's slice, by its workflow ID.
+  map<string, uint64> slices = 4;
+  // requested is set while the run waits on a grant, no model call made.
+  bool requested = 5;
+}
+
+// BudgetRequest is the signal a sub-Operant at zero sends its delegator.
+message BudgetRequest {
+  string from = 1;
+  uint64 spent = 2;
+}
+
+// BudgetGrant is the signal that raises an Operant's budget, on its
+// workflow and never through its inbox.
+message BudgetGrant {
+  string from = 1;
+  uint64 tokens = 2;
+}
+
+// Origin is the third workflow argument: unset at a root, or holding only
+// budget there.
 message Origin {
   string delegator = 1;
   // depth is the delegator's plus one.
@@ -66,6 +101,8 @@ message Origin {
   // included, which the sub echoes in each OperantResult. It is unset from a
   // delegator that predates it.
   int32 start = 3;
+  // budget is what the run starts with; unset, its spend is unlimited.
+  Budget budget = 4;
 }
 
 // Subs is the sub-Operants an Operant started, keyed by workflow ID, held in
@@ -110,6 +147,8 @@ message Status {
   Entry escalation = 6;
   // transcript is unset in a run recorded before transcript-v1.
   agent.v1.TranscriptRef transcript = 7;
+  // spend is unset in a run recorded before budget-v1.
+  Spend spend = 8;
 }
 
 // EscalateArgs is the input of the escalate tool.
@@ -232,4 +271,5 @@ message Resume {
   // Unset, as in recorded histories, it is Asleep; any other fails the run
   // as BadResume.
   Phase phase = 13;
+  Spend spend = 14;
 }

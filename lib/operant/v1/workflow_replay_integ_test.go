@@ -103,6 +103,8 @@ func TestOperant_Record(t *testing.T) {
 		delegated bool
 		// guarded makes the definition guarded("rm -rf /").
 		guarded bool
+		// budgeted starts the run at a root with a budget its first turn spends, and grants more once it waits.
+		budgeted bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -167,6 +169,12 @@ func TestOperant_Record(t *testing.T) {
 			message: "once more",
 			relet:   true,
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "second" },
+		},
+		{
+			name:     "budget-granted",
+			budgeted: true,
+			turns:    []*agentv1.CallModelOutput{spending(reply("", call("c1", "skill", `{"name": "review"}`)), overspent), spending(quit("granted"), spentAgain)},
+			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "granted" },
 		},
 		{
 			name: "skill-call",
@@ -518,6 +526,9 @@ func TestOperant_Record(t *testing.T) {
 				}
 				args = append(args, (*operantv1.Resume)(nil), &operantv1.Origin{Delegator: delegator, Depth: 1})
 			}
+			if tt.budgeted {
+				args = append(args, (*operantv1.Resume)(nil), &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}})
+			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
 			if err != nil {
 				t.Fatal(err)
@@ -543,6 +554,12 @@ func TestOperant_Record(t *testing.T) {
 				assign(1, sandboxID)
 			}
 			grant(1, sandboxID)
+			if tt.budgeted {
+				requested(t, c, run)
+				if err := c.SignalWorkflow(ctx, run.GetID(), "", BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tt.message != "" {
 				if tt.lost {
 					cancelled(t, c, run)
@@ -809,6 +826,21 @@ func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
 }
 
 // resulted waits until the latest run's Result holds, past any continue-as-new.
+// requested waits until run waits on a grant.
+func requested(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		status, err := GetStatus(t.Context(), c, run.GetID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.GetSpend().GetRequested() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func resulted(t *testing.T, c client.Client, run client.WorkflowRun, holds func(*operantv1.Result) bool) {
 	t.Helper()
 	for {
