@@ -845,7 +845,12 @@ func (r *run[C, O]) verdicts() (*agentv1.Verdicts, error) {
 }
 
 func (r *run[C, O]) status() (*operantv1.Status, error) {
-	return &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation, Spend: r.recordedSpend()}, nil
+	st := &operantv1.Status{Phase: r.phase, Waiting: r.waiting, Delegator: r.origin.GetDelegator(), Result: r.result, Subs: &operantv1.Subs{Subs: r.scope.subs}, Escalation: r.escalation, Spend: r.recordedSpend()}
+	// The Agent's state holds the ref of its latest call; a query reads state only, never the store.
+	if r.agent != nil {
+		st.Transcript = r.agent.State().GetTranscript()
+	}
+	return st, nil
 }
 
 // recordedSpend is the run's Spend, unset in a run before budget-v1.

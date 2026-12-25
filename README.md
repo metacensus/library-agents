@@ -51,6 +51,7 @@ A Def names its provider and model; the operant worker calls them.
 The operant worker keeps each Agent's conversation as a transcript in an S3-compatible bucket, and each model call sends only what its turn added ([spec](spec/operant/v1/operant.md#conventions)).
 
 - `TRANSCRIPT_ENDPOINT`, a scheme and host such as `https://s3.us-east-1.amazonaws.com`, and `TRANSCRIPT_BUCKET` are required; `TRANSCRIPT_REGION` is optional. The worker refuses to start without the two, or where it cannot list the bucket.
+- `operant transcript <ID>` prints the conversation of an Operant's Agent as of its latest model call, one block per message by role, with tool calls and outputs, from the same `TRANSCRIPT_*` variables; it needs get and list on the bucket. A run recorded before `transcript-v1` has no transcript, and the command says so. Outside the CLI, `transcript.ReadAll(ctx, store, ref)` in `lib/transcript/v1` returns the whole conversation a `Status.transcript` ref names.
 - Credentials are the ambient chain's: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`, then IAM. The operant worker alone writes; it needs put, get and list on the bucket, and nothing deletes a page.
 
 ## Chart `sealed`

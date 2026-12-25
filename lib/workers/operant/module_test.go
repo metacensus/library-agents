@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.temporal.io/sdk/activity"
@@ -75,10 +76,14 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 }
 
 // bucket serves an empty bucket at TRANSCRIPT_ENDPOINT, every listing answered
-// with status, under credentials from env.
-func bucket(t *testing.T, status int) {
+// with status, under credentials from env. It returns the prefix the last
+// listing named.
+func bucket(t *testing.T, status int) func() string {
 	t.Helper()
+	var prefix atomic.Value
+	prefix.Store("")
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prefix.Store(r.URL.Query().Get("prefix"))
 		w.WriteHeader(status)
 		if status == http.StatusOK {
 			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>transcripts</Name><IsTruncated>false</IsTruncated></ListBucketResult>`) //nolint:errcheck // the client reads what arrives
@@ -90,6 +95,31 @@ func bucket(t *testing.T, status int) {
 	t.Setenv("TRANSCRIPT_REGION", "us-east-1")
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	return func() string { return prefix.Load().(string) }
+}
+
+func TestModule_ProbesUnderAPrefixHoldingNoKeys(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODEL_PROVIDERS", "scripted")
+	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	listed := bucket(t, http.StatusOK)
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
+		Module,
+		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
+	)
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Stop(context.Background()) }) //nolint:errcheck // the test is over
+	if got := listed(); got != probePrefix {
+		t.Errorf("the start listed under %q, want %q", got, probePrefix)
+	}
 }
 
 func TestModule_RefusesToStartOnAStoreItCannotList(t *testing.T) {

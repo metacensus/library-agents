@@ -240,3 +240,50 @@ func TestReadStopsFetchingOnceCancelled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.LessOrEqual(t, c.gets.Load(), int32(8), "no fetch starts after the cancel")
 }
+
+func TestReadAll(t *testing.T) {
+	ctx := context.Background()
+	store := transcript.NewMemory()
+	writer := transcript.New(store)
+	ref := transcript.FirstRef("run-1", "first")
+	first := []*pb.Message{{Role: "user", Content: "one"}}
+	second := []*pb.Message{{Role: "assistant", Content: "two"}, {Role: "user", Content: "three"}}
+	var err error
+	if ref, err = writer.Append(ctx, ref, first); err != nil {
+		t.Fatal(err)
+	}
+	mid := ref
+	if ref, err = writer.Append(ctx, ref, second); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tt := range map[string]struct {
+		ref  *pb.TranscriptRef
+		want []string
+	}{
+		"success - the whole conversation, in order":  {ref, []string{"one", "two", "three"}},
+		"success - an earlier ref reads its prefix":   {mid, []string{"one"}},
+		"success - an empty transcript reads nothing": {transcript.FirstRef("run-1", "first"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := transcript.ReadAll(ctx, store, tt.ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var texts []string
+			for _, m := range got {
+				texts = append(texts, m.GetContent())
+			}
+			if strings.Join(texts, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("read %q, want %q", texts, tt.want)
+			}
+		})
+	}
+
+	t.Run("error - a page the store lacks", func(t *testing.T) {
+		_, err := transcript.ReadAll(ctx, transcript.NewMemory(), ref)
+		if !errors.Is(err, transcript.ErrMissing) {
+			t.Errorf("got %v, want ErrMissing", err)
+		}
+	})
+}
