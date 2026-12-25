@@ -74,19 +74,18 @@ message State {
   map<string, google.protobuf.Any> session = 7;
   // verdicts are in call order, kept through continue-as-new.
   repeated Verdict verdicts = 8;
-  // transcript holds the conversation through reply; unset in a run recorded
-  // before transcript-v1.
+  // transcript is unset in a run recorded before transcript-v1.
   TranscriptRef transcript = 9;
-  // reply is the latest reply, held in transcript. Unset before the first
-  // call of a run resumed from a whole context.
+  // reply is the latest reply, held in transcript so the workflow reads its
+  // open calls without touching the store. Unset before the first call of a
+  // run resumed from a whole context.
   Message reply = 10;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,
 // kept in the transcript store.
 message TranscriptRef {
-  // id is the Agent's workflow id escaped into one segment, then the first
-  // run id of its chain.
+  // id names one Agent's transcript.
   string id = 1;
   // length is the count of messages in the prefix.
   uint32 length = 2;
@@ -95,8 +94,7 @@ message TranscriptRef {
   string head = 3;
 }
 
-// Page is the unit a transcript stores: one call's append, then its reply.
-// It is kept under <id>/<start>-<sha256 of the Page>.
+// Page is one call's append, then its reply.
 message Page {
   // prev is the sha256 of the Page before. Empty at start 0.
   string prev = 1;
@@ -161,6 +159,6 @@ message CallModelOutput {
   reserved 2;
   reserved "done";
   Message reply = 1;
-  // transcript is the ref through reply, set when the input held one.
+  // transcript is the ref through reply.
   TranscriptRef transcript = 3;
 }

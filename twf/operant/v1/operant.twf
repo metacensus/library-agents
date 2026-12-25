@@ -71,12 +71,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	subsVersion = workflow.getVersion("subs-v1")
 	subsV1 = subsVersion >= 1
 	waits = subsVersion >= 2
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent, which takes the workflow context:
-	# the Operant's run and its reviewer children each read it. The fields below are declared; no workflow sets them yet.
-	# From version 2 the Agent sends CallModel the transcript and the messages not yet appended, and holds the latest reply;
-	# at the DefaultVersion it sends context whole, as recorded, and transcript stays null.
-	transcriptV1 = workflow.getVersion("transcript-v1") >= 2
-	# The ref the Agent's last CallModel returned; the first, {id, 0, ""}, is built from the escaped workflow id and workflow.GetInfo(ctx).FirstRunID.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
+	transcriptV1 = workflow.getVersion("transcript-v1") == 1
 	transcript = null
 	# The Agent's latest reply, held in the transcript; Interrupt reads its open calls here, and the answered ids from context.
 	reply = null
