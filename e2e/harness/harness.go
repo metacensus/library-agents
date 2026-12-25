@@ -106,6 +106,13 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if app.Operants == nil {
 		return 1, errors.New("App.Operants is required")
 	}
+	if v := os.Getenv("E2E_WAIT_LIMIT"); v != "" {
+		limit, err := time.ParseDuration(v)
+		if err != nil || limit <= 0 {
+			return 1, fmt.Errorf("E2E_WAIT_LIMIT %q is not a positive Go duration such as 2m", v)
+		}
+		WaitLimit = limit
+	}
 	sidecarImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("NODE_IMAGE")
 	if sidecarImage == "" || nodeImage == "" {
 		return 1, errors.New("SIDECAR_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
@@ -194,6 +201,12 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err != nil {
 		return 1, err
 	}
+	// Pods reach the store at its own address too.
+	storeIP, err := store.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	objects.PodEndpoint = "http://" + storeIP + ":9000"
 	kubeconfig, err := cluster.GetKubeConfig(ctx)
 	if err != nil {
 		return 1, err
@@ -244,6 +257,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
 		"SANDBOX_NAMESPACE":                sandboxNamespace,
 		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_STORE_ADDRESS":            storeIP + ":9000",
 		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
 		"TRANSCRIPT_ENDPOINT":              objects.Endpoint,

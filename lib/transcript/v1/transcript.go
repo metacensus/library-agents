@@ -253,7 +253,9 @@ func (t *Transcript) fetchAll(ctx context.Context, id string, length uint32) (*f
 			return nil
 		})
 	}
-	_ = g.Wait() //nolint:errcheck // each fetch keeps its error in got.failed and returns nil
+	if err := g.Wait(); err != nil {
+		return nil, fmt.Errorf("transcript: read pages: %w", err)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("transcript: read pages: %w", err)
 	}

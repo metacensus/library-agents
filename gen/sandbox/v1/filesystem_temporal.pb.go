@@ -1587,12 +1587,21 @@ func (o *WriteLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *Wr
 
 // sandbox.v1.FileTransfers activity names
 const (
+	DepositActivityName = "sandbox.v1.Deposit"
+	FetchActivityName   = "sandbox.v1.Fetch"
 	GetFileActivityName = "sandbox.v1.GetFile"
 	PutFileActivityName = "sandbox.v1.PutFile"
 )
 
 // FileTransfersActivities describes available worker activities
 type FileTransfersActivities interface {
+	// Deposit uploads path whole to url.
+	Deposit(ctx context.Context, req *DepositInput) (*DepositResult, error)
+
+	// Fetch streams the object at url to a file beside path, and renames it
+	// over path once its size and sha256 match, making path's parents.
+	Fetch(ctx context.Context, req *FetchInput) (*FetchResult, error)
+
 	// GetFile reads path whole.
 	GetFile(ctx context.Context, req *GetFileInput) (*GetFileResult, error)
 
@@ -1602,8 +1611,630 @@ type FileTransfersActivities interface {
 
 // RegisterFileTransfersActivities registers activities with a worker
 func RegisterFileTransfersActivities(r worker.ActivityRegistry, activities FileTransfersActivities) {
+	RegisterDepositActivity(r, activities.Deposit)
+	RegisterFetchActivity(r, activities.Fetch)
 	RegisterGetFileActivity(r, activities.GetFile)
 	RegisterPutFileActivity(r, activities.PutFile)
+}
+
+// RegisterDepositActivity registers a sandbox.v1.Deposit activity
+func RegisterDepositActivity(r worker.ActivityRegistry, fn func(context.Context, *DepositInput) (*DepositResult, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: DepositActivityName,
+	})
+}
+
+// DepositFuture describes a(n) sandbox.v1.Deposit activity execution
+type DepositFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *DepositFuture) Get(ctx workflow.Context) (*DepositResult, error) {
+	var resp DepositResult
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *DepositFuture) Select(sel workflow.Selector, fn func(*DepositFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// Deposit uploads path whole to url.
+func Deposit(ctx workflow.Context, req *DepositInput, options ...*DepositActivityOptions) (*DepositResult, error) {
+	return DepositAsync(ctx, req, options...).Get(ctx)
+}
+
+// Deposit uploads path whole to url.
+func DepositAsync(ctx workflow.Context, req *DepositInput, options ...*DepositActivityOptions) *DepositFuture {
+	var o *DepositActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewDepositActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &DepositFuture{Future: errF}
+	}
+	activity := DepositActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &DepositFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// Deposit uploads path whole to url.
+func DepositLocal(ctx workflow.Context, req *DepositInput, options ...*DepositLocalActivityOptions) (*DepositResult, error) {
+	return DepositLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// Deposit uploads path whole to url.
+func DepositLocalAsync(ctx workflow.Context, req *DepositInput, options ...*DepositLocalActivityOptions) *DepositFuture {
+	var o *DepositLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewDepositLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &DepositFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = DepositActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &DepositFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// DepositActivityOptions provides configuration for a(n) sandbox.v1.Deposit activity
+type DepositActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
+	waitForCancellation    *bool
+}
+
+// NewDepositActivityOptions initializes a new DepositActivityOptions value
+func NewDepositActivityOptions() *DepositActivityOptions {
+	return &DepositActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *DepositActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	} else if opts.HeartbeatTimeout == 0 {
+		opts.HeartbeatTimeout = 30000000000 // 30 seconds
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	} else if opts.ScheduleToStartTimeout == 0 {
+		opts.ScheduleToStartTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 600000000000 // 10 minutes
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = workflow.GetInfo(ctx).TaskQueueName
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *DepositActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *DepositActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *DepositActivityOptions) WithDataConverter(dc converter.DataConverter) *DepositActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *DepositActivityOptions) WithHeartbeatTimeout(d time.Duration) *DepositActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *DepositActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *DepositActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *DepositActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *DepositActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *DepositActivityOptions) WithScheduleToStartTimeout(d time.Duration) *DepositActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *DepositActivityOptions) WithStartToCloseTimeout(d time.Duration) *DepositActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *DepositActivityOptions) WithPriority(p temporal.Priority) *DepositActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *DepositActivityOptions) WithPriorityKey(priorityKey int) *DepositActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *DepositActivityOptions) WithFairnessKey(fairnessKey string) *DepositActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *DepositActivityOptions) WithFairnessWeight(fairnessWeight float32) *DepositActivityOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *DepositActivityOptions) WithTaskQueue(tq string) *DepositActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *DepositActivityOptions) WithWaitForCancellation(wait bool) *DepositActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// DepositLocalActivityOptions provides configuration for a(n) sandbox.v1.Deposit activity
+type DepositLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *DepositInput) (*DepositResult, error)
+}
+
+// NewDepositLocalActivityOptions initializes a new DepositLocalActivityOptions value
+func NewDepositLocalActivityOptions() *DepositLocalActivityOptions {
+	return &DepositLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *DepositLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 600000000000 // 10 minutes
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom sandbox.v1.Deposit implementation
+func (o *DepositLocalActivityOptions) Local(fn func(context.Context, *DepositInput) (*DepositResult, error)) *DepositLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *DepositLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *DepositLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *DepositLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *DepositLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *DepositLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *DepositLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *DepositLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *DepositLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *DepositLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *DepositLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// RegisterFetchActivity registers a sandbox.v1.Fetch activity
+func RegisterFetchActivity(r worker.ActivityRegistry, fn func(context.Context, *FetchInput) (*FetchResult, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: FetchActivityName,
+	})
+}
+
+// FetchFuture describes a(n) sandbox.v1.Fetch activity execution
+type FetchFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *FetchFuture) Get(ctx workflow.Context) (*FetchResult, error) {
+	var resp FetchResult
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *FetchFuture) Select(sel workflow.Selector, fn func(*FetchFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// Fetch streams the object at url to a file beside path, and renames it
+// over path once its size and sha256 match, making path's parents.
+func Fetch(ctx workflow.Context, req *FetchInput, options ...*FetchActivityOptions) (*FetchResult, error) {
+	return FetchAsync(ctx, req, options...).Get(ctx)
+}
+
+// Fetch streams the object at url to a file beside path, and renames it
+// over path once its size and sha256 match, making path's parents.
+func FetchAsync(ctx workflow.Context, req *FetchInput, options ...*FetchActivityOptions) *FetchFuture {
+	var o *FetchActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewFetchActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &FetchFuture{Future: errF}
+	}
+	activity := FetchActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &FetchFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// Fetch streams the object at url to a file beside path, and renames it
+// over path once its size and sha256 match, making path's parents.
+func FetchLocal(ctx workflow.Context, req *FetchInput, options ...*FetchLocalActivityOptions) (*FetchResult, error) {
+	return FetchLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// Fetch streams the object at url to a file beside path, and renames it
+// over path once its size and sha256 match, making path's parents.
+func FetchLocalAsync(ctx workflow.Context, req *FetchInput, options ...*FetchLocalActivityOptions) *FetchFuture {
+	var o *FetchLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewFetchLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &FetchFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = FetchActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &FetchFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// FetchActivityOptions provides configuration for a(n) sandbox.v1.Fetch activity
+type FetchActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
+	waitForCancellation    *bool
+}
+
+// NewFetchActivityOptions initializes a new FetchActivityOptions value
+func NewFetchActivityOptions() *FetchActivityOptions {
+	return &FetchActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *FetchActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	} else if opts.HeartbeatTimeout == 0 {
+		opts.HeartbeatTimeout = 30000000000 // 30 seconds
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	} else if opts.ScheduleToStartTimeout == 0 {
+		opts.ScheduleToStartTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 600000000000 // 10 minutes
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = workflow.GetInfo(ctx).TaskQueueName
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *FetchActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *FetchActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *FetchActivityOptions) WithDataConverter(dc converter.DataConverter) *FetchActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *FetchActivityOptions) WithHeartbeatTimeout(d time.Duration) *FetchActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *FetchActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *FetchActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *FetchActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *FetchActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *FetchActivityOptions) WithScheduleToStartTimeout(d time.Duration) *FetchActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *FetchActivityOptions) WithStartToCloseTimeout(d time.Duration) *FetchActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *FetchActivityOptions) WithPriority(p temporal.Priority) *FetchActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *FetchActivityOptions) WithPriorityKey(priorityKey int) *FetchActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *FetchActivityOptions) WithFairnessKey(fairnessKey string) *FetchActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *FetchActivityOptions) WithFairnessWeight(fairnessWeight float32) *FetchActivityOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *FetchActivityOptions) WithTaskQueue(tq string) *FetchActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *FetchActivityOptions) WithWaitForCancellation(wait bool) *FetchActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// FetchLocalActivityOptions provides configuration for a(n) sandbox.v1.Fetch activity
+type FetchLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *FetchInput) (*FetchResult, error)
+}
+
+// NewFetchLocalActivityOptions initializes a new FetchLocalActivityOptions value
+func NewFetchLocalActivityOptions() *FetchLocalActivityOptions {
+	return &FetchLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *FetchLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 600000000000 // 10 minutes
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom sandbox.v1.Fetch implementation
+func (o *FetchLocalActivityOptions) Local(fn func(context.Context, *FetchInput) (*FetchResult, error)) *FetchLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *FetchLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *FetchLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *FetchLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *FetchLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *FetchLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *FetchLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *FetchLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *FetchLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *FetchLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *FetchLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
 }
 
 // RegisterGetFileActivity registers a sandbox.v1.GetFile activity
@@ -2214,6 +2845,328 @@ func (o *PutFileLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration
 
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *PutFileLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *PutFileLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// sandbox.v1.Grants activity names
+const (
+	GrantActivityName = "sandbox.v1.Grant"
+)
+
+// GrantsActivities describes available worker activities
+type GrantsActivities interface {
+	// Grant returns a URL for key alone, at access alone, valid 5 minutes.
+	Grant(ctx context.Context, req *GrantInput) (*GrantResult, error)
+}
+
+// RegisterGrantsActivities registers activities with a worker
+func RegisterGrantsActivities(r worker.ActivityRegistry, activities GrantsActivities) {
+	RegisterGrantActivity(r, activities.Grant)
+}
+
+// RegisterGrantActivity registers a sandbox.v1.Grant activity
+func RegisterGrantActivity(r worker.ActivityRegistry, fn func(context.Context, *GrantInput) (*GrantResult, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: GrantActivityName,
+	})
+}
+
+// GrantFuture describes a(n) sandbox.v1.Grant activity execution
+type GrantFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *GrantFuture) Get(ctx workflow.Context) (*GrantResult, error) {
+	var resp GrantResult
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *GrantFuture) Select(sel workflow.Selector, fn func(*GrantFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
+func Grant(ctx workflow.Context, req *GrantInput, options ...*GrantActivityOptions) (*GrantResult, error) {
+	return GrantAsync(ctx, req, options...).Get(ctx)
+}
+
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
+func GrantAsync(ctx workflow.Context, req *GrantInput, options ...*GrantActivityOptions) *GrantFuture {
+	var o *GrantActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewGrantActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &GrantFuture{Future: errF}
+	}
+	activity := GrantActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &GrantFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
+func GrantLocal(ctx workflow.Context, req *GrantInput, options ...*GrantLocalActivityOptions) (*GrantResult, error) {
+	return GrantLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
+func GrantLocalAsync(ctx workflow.Context, req *GrantInput, options ...*GrantLocalActivityOptions) *GrantFuture {
+	var o *GrantLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewGrantLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &GrantFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = GrantActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &GrantFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// GrantActivityOptions provides configuration for a(n) sandbox.v1.Grant activity
+type GrantActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
+	waitForCancellation    *bool
+}
+
+// NewGrantActivityOptions initializes a new GrantActivityOptions value
+func NewGrantActivityOptions() *GrantActivityOptions {
+	return &GrantActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *GrantActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	} else if opts.ScheduleToStartTimeout == 0 {
+		opts.ScheduleToStartTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 30000000000 // 30 seconds
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = workflow.GetInfo(ctx).TaskQueueName
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *GrantActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *GrantActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *GrantActivityOptions) WithDataConverter(dc converter.DataConverter) *GrantActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *GrantActivityOptions) WithHeartbeatTimeout(d time.Duration) *GrantActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *GrantActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *GrantActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *GrantActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *GrantActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *GrantActivityOptions) WithScheduleToStartTimeout(d time.Duration) *GrantActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *GrantActivityOptions) WithStartToCloseTimeout(d time.Duration) *GrantActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *GrantActivityOptions) WithPriority(p temporal.Priority) *GrantActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *GrantActivityOptions) WithPriorityKey(priorityKey int) *GrantActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *GrantActivityOptions) WithFairnessKey(fairnessKey string) *GrantActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *GrantActivityOptions) WithFairnessWeight(fairnessWeight float32) *GrantActivityOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *GrantActivityOptions) WithTaskQueue(tq string) *GrantActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *GrantActivityOptions) WithWaitForCancellation(wait bool) *GrantActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// GrantLocalActivityOptions provides configuration for a(n) sandbox.v1.Grant activity
+type GrantLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *GrantInput) (*GrantResult, error)
+}
+
+// NewGrantLocalActivityOptions initializes a new GrantLocalActivityOptions value
+func NewGrantLocalActivityOptions() *GrantLocalActivityOptions {
+	return &GrantLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *GrantLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	} else if opts.RetryPolicy == nil {
+		opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: int32(3)}
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 30000000000 // 30 seconds
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom sandbox.v1.Grant implementation
+func (o *GrantLocalActivityOptions) Local(fn func(context.Context, *GrantInput) (*GrantResult, error)) *GrantLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *GrantLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *GrantLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *GrantLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *GrantLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *GrantLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *GrantLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *GrantLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *GrantLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *GrantLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *GrantLocalActivityOptions {
 	o.startToCloseTimeout = &d
 	return o
 }

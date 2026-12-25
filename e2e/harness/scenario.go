@@ -31,8 +31,9 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
 
-// WaitLimit bounds each wait on the cluster or Temporal.
-const WaitLimit = 5 * time.Minute
+// WaitLimit bounds each wait on the cluster or Temporal: five minutes, or the
+// Go duration in E2E_WAIT_LIMIT, which runTests reads once before any test runs.
+var WaitLimit = 5 * time.Minute
 
 // definition is the Operant the harness registers for typ, named after it.
 func definition(typ string) operant.Operant[*agentv1.Task, *agentv1.Instructions] {
@@ -74,11 +75,12 @@ func (s *Scenario) Temporal() client.Client {
 }
 
 // ObjectStore is the S3-compatible store the suite runs, its Buckets created.
-// The endpoint is the port published to this host, which the in-process
-// workers reach.
+// Endpoint is the port published to this host, which the in-process workers
+// reach, and PodEndpoint the store's own address, which pods reach and a
+// sealed sidecar's policy admits.
 type ObjectStore struct {
-	// Endpoint is a URL, http://host:port.
-	Endpoint                     string
+	// Endpoint and PodEndpoint are URLs, http://host:port.
+	Endpoint, PodEndpoint        string
 	AccessKeyID, SecretAccessKey string
 	Buckets                      []string
 
