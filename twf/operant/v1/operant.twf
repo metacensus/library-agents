@@ -11,6 +11,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		condition unread
 		condition leased
 		condition granted
+		condition funding
 
 	signal Message(message: Message):
 		kind = Message
@@ -30,8 +31,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		if (spend.budget != null):
 			spend.budget.tokens = spend.budget.tokens + grant.tokens
 			set granted
+			# A grant that leaves the run waiting asks again.
+			asked = false
+			set funding
+
+	# From a sub this run funds and has not closed, each time a wait on a grant begins. Held in run memory alone:
+	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
+	signal BudgetRequest(request: BudgetRequest):
+		if (funds and request.from in subs and not subs[request.from].closed and request.from in spend.slices):
+			pending = pending.without(request.from) + [request.from]
+			drawn[request.from] = request.spent
+			set funding
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
+	# pseudo-twf: read where the run decides (spec Sub-Operants), and, from budget-v1's version 2, in its wait at zero.
 	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub, once the run waits on its subs,
 	# after every Message pending, so a sub's escalation is read before its Result; Sub.Result reads the rest.
 	signal OperantResult(result: OperantResult):
@@ -41,6 +54,18 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
 			sub.closed = sub.closed or result.failed != ""
+			# The report that ends a sub, failed or a one-shot sub's Result, returns its slice, and what it reports spent is charged.
+			if ((result.failed != "" or ends[result.from] and result.result != null) and result.from in spend.slices):
+				spend.reserved = spend.reserved - spend.slices[result.from]
+				spend.spent = spend.spent + result.spent
+				spend.slices = spend.slices.without(result.from)
+				pending = pending.without(result.from)
+				# A one-shot sub's Result ends it, so it is closed.
+				sub.closed = sub.closed or result.failed == ""
+				ends = ends.without(result.from)
+				set funding
+				# A run waiting at zero checks its budget again.
+				set granted
 			if (waits and sub.offered):
 				inbox = inbox + Entry{SubResult, result.from, "", result}
 				set unread
@@ -81,8 +106,21 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	waits = subsVersion >= 2
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. Before it, spend is null: no call is checked or counted.
-	budgets = workflow.getVersion("budget-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 2, read once per run, at its start. Before it, spend is null: no call is checked or counted.
+	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator.
+	budgetVersion = workflow.getVersion("budget-v1")
+	budgets = budgetVersion >= 1
+	funds = budgetVersion >= 2 and subsV1
+	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
+	# and asked once its BudgetRequest for the wait went up.
+	pending = []
+	drawn = {}
+	# ends is whether each funded sub is one-shot, which its Result ends; a resumed run records it again for each slice it holds.
+	ends = {}
+	if (funds and resume != null and spend.slices != {}):
+		ends = workflow.sideEffect(definition.oneShots(subs, spend.slices))
+	atZero = false
+	asked = false
 	transcript = null
 	# The latest reply, held in the transcript.
 	reply = null
@@ -231,7 +269,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								# pseudo-twf: lostSandbox is the sandbox the last loss named.
 								result = Result{quit: GaveUp{lostSandbox, relets}}
 								if (subsV1 and delegator != null):
-									signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent})
+									signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent + spend.reserved})
 										id: delegator
 								if (definition.after != null):
 									definition.after(charter, result, Handle{})
@@ -306,13 +344,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							# a call in flight finishes, so a run overshoots by at most one call. A resume carries spend, requested included.
 							if (budgets and spend.budget != null):
 								for (spend.spent + spend.reserved >= spend.budget.tokens):
+									atZero = true
 									spend.requested = true
+									set funding
 									unset granted
 									await one:
 										granted:
 										timer(1d):
 											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
-								spend.requested = false
+								atZero = false
+								spend.requested = pending != []
 							if (unread):
 								context = context + inbox
 								inbox = []
@@ -414,7 +455,17 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											# pseudo-twf: the start's workflow ID, which no id_scheme can state; an offered key is the ordinal among this delegator's subs of the name.
 											id = "{workflow.id}/{name}-{len(subs.named(name)) + 1}"
 											filled = workflow.sideEffect(offer.fill(charter, args))
-											workflow Operant(filled, null, Origin{workflow.id, depth + 1})
+											# A delegator with a budget funds the sub with a slice of its remainder, sized by the definition's
+											# Slice over the subs not closed, the new one included; nil divides the remainder by them plus one.
+											# pseudo-twf: Start does the same; a slice still held under id, its end not yet reported, is charged whole.
+											slice = null
+											if (funds and spend.budget != null):
+												funding = workflow.sideEffect(Funding{min(definition.slice(remainder(spend), live(subs) + 1), remainder(spend)), offer.oneShot})
+												slice = funding.slice
+												ends[id] = funding.oneShot
+												spend.slices[id] = slice
+												spend.reserved = spend.reserved + slice
+											workflow Operant(filled, null, Origin{workflow.id, depth + 1, budget: Budget{slice} if slice != null else null})
 												options:
 													parent_close_policy: ABANDON
 											subs[id] = Sub{name, filled, null, false, "", false, true, false}
@@ -458,7 +509,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							result = Result{quit: stop.reason}
 							# pseudo-twf: setResult, as in Concluding.
 							if (subsV1 and delegator != null):
-								signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent})
+								signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent + spend.reserved})
 									id: delegator
 							# The sandbox expires on its grace; a Message leases a new one.
 							if (releases):
@@ -609,7 +660,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						result = stopped
 						# A signal the delegator can no longer take, for it has ended, is logged and dropped.
 						if (subsV1 and delegator != null):
-							signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent})
+							signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent + spend.reserved})
 								id: delegator
 
 						if (releases):
@@ -621,6 +672,32 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						if (oneShot):
 							close complete(result)
 						phase = Asleep
+		await all:
+			# From budget-v1's version 2, the run's budget signals are answered whatever it is doing. No Agent reads any of it.
+			for (funds):
+				await funding
+				unset funding
+				# Each pending sub, in the order it asked, is granted what it drew past its slice plus the slice the remainder funds,
+				# capped at the remainder, until one the remainder cannot lift past zero.
+				lifts = true
+				for (pending != [] and lifts):
+					id = pending[0]
+					deficit = max(drawn[id] - spend.slices[id], 0)
+					slice = min(deficit + workflow.sideEffect(min(definition.slice(remainder(spend), live(subs)), remainder(spend))), remainder(spend))
+					lifts = slice > deficit
+					if (lifts):
+						spend.slices[id] = spend.slices[id] + slice
+						spend.reserved = spend.reserved + slice
+						pending = pending.without(id)
+						signal Operant.BudgetGrant(BudgetGrant{workflow.id, slice})
+							id: id
+				spend.requested = atZero or pending != []
+				# A wait on a grant asks the delegator as it begins, and again after each grant that leaves it waiting;
+				# a root waits for a person, who reads Status.spend.requested.
+				if (spend.requested and not asked and delegator != null):
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, spend.spent + spend.reserved})
+						id: delegator
+				asked = spend.requested
 		await all:
 			for:
 				await leased
@@ -672,7 +749,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			if (not subs[id].closed):
 				cancel workflow id
 		if (delegator != null and (cancelled or not resultSet)):
-			signal Delegator.OperantResult(OperantResult{workflow.id, null, reasonOfEnd, spent: spend.spent})
+			signal Delegator.OperantResult(OperantResult{workflow.id, null, reasonOfEnd, spent: spend.spent + spend.reserved})
 				id: delegator
 	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)

@@ -55,6 +55,12 @@ type Operant[C, O proto.Message] struct {
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result (spec/operant/v1/operant.md).
 	OneShot bool
+	// Slice sizes what a sub-Operant is funded with from the remainder of
+	// this Operant's budget, at its start and at each request it makes: live
+	// counts the sub-Operants not closed, the one funded included. nil
+	// divides the remainder by live plus one, this Operant's own share. A
+	// slice past the remainder is the remainder; one of 0 funds nothing.
+	Slice func(remainder uint64, live int) uint64
 
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
@@ -100,10 +106,19 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 		}
 	}
 	registered.Store(op.Name, typesOf[C, O]())
+	oneShots.Store(op.Name, op.OneShot)
 	w.RegisterWorkflowWithOptions(op.workflow, workflow.RegisterOptions{Name: op.Name})
 	for _, rv := range op.reviewers() {
 		w.RegisterWorkflowWithOptions(rv.workflow, workflow.RegisterOptions{Name: reviewWorkflow(op.Name, rv.Name)})
 	}
+}
+
+// slice is Slice, or its default.
+func (op Operant[C, O]) slice(remainder uint64, live int) uint64 {
+	if op.Slice != nil {
+		return op.Slice(remainder, live)
+	}
+	return remainder / uint64(live+1)
 }
 
 // reviewers is the Reviewer of each Review gate, in the order Conclude lists them.

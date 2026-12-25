@@ -289,7 +289,8 @@ type OperantResult struct {
 	// start is the Origin.start the sub was started under, echoed. It is unset
 	// from a sub that predates it.
 	Start int32 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
-	// spent is the tokens the sub's own model calls have spent.
+	// spent is the sub's Spend.spent plus its Spend.reserved: what it has
+	// drawn on its budget, the slices its open sub-Operants hold included.
 	Spent         uint64 `protobuf:"varint,5,opt,name=spent,proto3" json:"spent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -411,12 +412,15 @@ type Spend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// budget is as started, plus every grant; unset, spend is unlimited.
 	Budget *Budget `protobuf:"bytes,1,opt,name=budget,proto3" json:"budget,omitempty"`
-	Spent  uint64  `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	// spent is the tokens the run's own model calls spent, plus what each
+	// closed sub-Operant reported spent.
+	Spent uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
 	// reserved is the slices held by live sub-Operants.
 	Reserved uint64 `protobuf:"varint,3,opt,name=reserved,proto3" json:"reserved,omitempty"`
 	// slices is each live sub-Operant's slice, by its workflow ID.
 	Slices map[string]uint64 `protobuf:"bytes,4,rep,name=slices,proto3" json:"slices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// requested is set while the run waits on a grant, no model call made.
+	// requested is set while the run waits on a grant: its own, no model
+	// call made, or one a sub-Operant asked for that its remainder cannot fund.
 	Requested     bool `protobuf:"varint,5,opt,name=requested,proto3" json:"requested,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -487,11 +491,13 @@ func (x *Spend) GetRequested() bool {
 	return false
 }
 
-// BudgetRequest is the signal a sub-Operant at zero sends its delegator.
+// BudgetRequest is the signal a sub-Operant sends its delegator each time a
+// wait on a grant begins.
 type BudgetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	Spent         uint64                 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	From  string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// As `OperantResult.spent`.
+	Spent         uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -541,7 +547,8 @@ func (x *BudgetRequest) GetSpent() uint64 {
 }
 
 // BudgetGrant is the signal that raises an Operant's budget, on its
-// workflow and never through its inbox.
+// workflow and never through its inbox: from a person, or from a delegator
+// answering a BudgetRequest.
 type BudgetGrant struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -605,7 +612,8 @@ type Origin struct {
 	// included, which the sub echoes in each OperantResult. It is unset from a
 	// delegator that predates it.
 	Start int32 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
-	// budget is what the run starts with; unset, its spend is unlimited.
+	// budget is what the run starts with, a sub-Operant's its slice of its
+	// delegator's remainder; unset, its spend is unlimited.
 	Budget        *Budget `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -150,6 +150,17 @@ type run[C, O proto.Message] struct {
 	budgets bool
 	spend   *operantv1.Spend
 	grants  workflow.ReceiveChannel
+	// funds gates, from slicesVersion, a delegator's funding of its subs and
+	// a run's BudgetRequest. requests is its BudgetRequest signals, and
+	// pending each sub whose request waits, in run memory alone; atZero holds
+	// while the run waits on a grant itself, asked once its BudgetRequest for
+	// the wait went up, and dirty once the remainder may fund a request.
+	// ends is whether each funded sub is one-shot, so its Result ends it.
+	funds                bool
+	requests             workflow.ReceiveChannel
+	pending              []request
+	ends                 map[string]bool
+	atZero, asked, dirty bool
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -167,6 +178,7 @@ func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *
 		deny:     workflow.GetSignalChannel(ctx, sandboxv1.SandboxLeaseDenySignalName),
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
 		grants:   workflow.GetSignalChannel(ctx, BudgetGrantSignalName),
+		requests: workflow.GetSignalChannel(ctx, BudgetRequestSignalName),
 	}
 	r.scope.results = workflow.GetSignalChannel(ctx, ResultSignalName)
 	r.scope.save = r.saveSubs
@@ -228,7 +240,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
 	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
-	r.budgets = workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, 1) == 1
+	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, slicesVersion)
+	r.budgets, r.funds = budgets >= 1, budgets >= slicesVersion && r.subsV1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -258,6 +271,16 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if err := r.loadSubs(); err != nil {
 			return err
 		}
+	}
+	if r.funds {
+		r.ends = map[string]bool{}
+		if resume != nil {
+			if err := r.learnEnds(ctx); err != nil {
+				return err
+			}
+		}
+		r.scope.fund, r.scope.settle = r.reserve, r.settle
+		workflow.Go(ctx, r.serve)
 	}
 
 	r.releases = workflow.GetVersion(ctx, releaseChange, workflow.DefaultVersion, 1) == 1
@@ -695,7 +718,7 @@ func (r *run[C, O]) escalate(ctx workflow.Context, text string, payload proto.Me
 			return false, err
 		}
 	}
-	ended, err := signal(ctx, r.origin.GetDelegator(), in)
+	ended, err := signal(ctx, r.origin.GetDelegator(), MessageSignalName, in)
 	if err != nil {
 		return false, err
 	}
@@ -828,7 +851,7 @@ func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, faile
 		return
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed, Spent: r.recordedSpend().GetSpent()}
+	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed, Spent: r.recordedSpend().GetSpent() + r.recordedSpend().GetReserved()}
 	if r.echoesStart {
 		in.Start = r.origin.GetStart()
 	}
