@@ -548,7 +548,7 @@ func TestActivities_FetchRetry(t *testing.T) {
 		statuses []int
 		wantErr  bool
 	}{
-		{name: "success - an attempt whose GET fails still closes the attempt before it", statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, wantErr: true},
+		{name: "error - an attempt whose GET fails still closes the attempt before it", statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, wantErr: true},
 		{name: "success - an attempt whose GET succeeds closes the attempt before it, and lands the object", statuses: []int{http.StatusServiceUnavailable, http.StatusOK}},
 	}
 	for _, tt := range tests {
@@ -590,7 +590,7 @@ func TestActivities_FetchRetry(t *testing.T) {
 				return err
 			})
 			if err := env.GetWorkflowError(); (err != nil) != tt.wantErr {
-				t.Fatalf("workflow error %v, want one: %v", err, tt.wantErr)
+				t.Fatalf("workflow error %v, want error %v", err, tt.wantErr)
 			}
 			// Bounded, so a process left running fails the test rather than hangs it.
 			ended, cancel := context.WithTimeout(t.Context(), 10*time.Second)

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,7 +58,11 @@ func reapWhileServing() {
 		}
 		log.Printf("server %s; restarting", status.Signal())
 		for {
-			for _, pid := range descendants(parents()) {
+			ppids, err := parents("/proc")
+			if err != nil {
+				log.Fatalf("find the server's descendants: %v", err) // ending PID 1 ends them all
+			}
+			for _, pid := range descendants(ppids) {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 			pid, _, err := reap(0)
@@ -92,23 +98,30 @@ func reap(options int) (int, syscall.WaitStatus, error) {
 	}
 }
 
-func parents() map[int]int {
+// parents reads each process's ppid from proc, skipping one that exits mid-read.
+func parents(proc string) (map[int]int, error) {
+	entries, err := os.ReadDir(proc)
+	if err != nil {
+		return nil, err
+	}
 	ppids := map[int]int{}
-	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
-		stat, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
+		stat, err := os.ReadFile(filepath.Join(proc, e.Name(), "stat"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		if ppid, ok := parent(stat); ok {
 			ppids[pid] = ppid
 		}
 	}
-	return ppids
+	return ppids, nil
 }
 
 // parent reads the ppid from a /proc/<pid>/stat, "pid (comm) state ppid ...".

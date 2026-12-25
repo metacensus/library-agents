@@ -303,6 +303,8 @@ func statePart(s *execdv1.State, p *execdv1.Process, now time.Time) string {
 		part = fmt.Sprintf("exited %d", s.GetExit())
 	case execdv1.Status_STATUS_SIGNALED:
 		part = "signaled " + s.GetSignal()
+	case execdv1.Status_STATUS_FAULTED:
+		part = "faulted"
 	default:
 		return "lost"
 	}

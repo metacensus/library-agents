@@ -10,7 +10,20 @@ import (
 
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/api/temporalproto"
+	"go.temporal.io/sdk/worker"
+
+	"github.com/metacensus/library-agents/lib/codec/v1"
 )
+
+// Replayer is a replayer reading through the converter every client and worker installs.
+func Replayer(t *testing.T) worker.WorkflowReplayer {
+	t.Helper()
+	replayer, err := worker.NewWorkflowReplayerWithOptions(worker.WorkflowReplayerOptions{DataConverter: codec.Converter()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return replayer
+}
 
 // Files are the files of every testdata/replay-<version> directory under dir.
 func Files(t *testing.T, dir string) []string {

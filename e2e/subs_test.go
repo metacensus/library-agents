@@ -11,7 +11,6 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -20,6 +19,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
@@ -268,7 +268,7 @@ func leased(t *testing.T, c client.Client, id string) string {
 		}
 		if a := e.GetWorkflowExecutionSignaledEventAttributes(); a.GetSignalName() == sandboxv1.SandboxLeaseGrantSignalName {
 			var in sandboxv1.SandboxLeaseGrantInput
-			if err := converter.GetDefaultDataConverter().FromPayloads(a.GetInput(), &in); err != nil {
+			if err := codec.Converter().FromPayloads(a.GetInput(), &in); err != nil {
 				t.Fatal(err)
 			}
 			return in.GetLease().GetSandboxId()

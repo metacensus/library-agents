@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	"github.com/metacensus/library-agents/lib/workers/config"
@@ -111,47 +113,75 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	temporal, err := testcontainers.Run(ctx, temporalImage,
-		testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
-		testcontainers.WithExposedPorts("7233/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
+	// Temporal, the object store and the cluster start side by side, each in
+	// its own goroutine; the first failure cancels the others' starts and the
+	// first error is returned. Every
+	// container Run returned, a typed nil included, is stopped on return.
+	var (
+		temporal *testcontainers.DockerContainer
+		store    *testcontainers.DockerContainer
+		cluster  *k3s.K3sContainer
 	)
-	defer stop(temporal, &code)
-	if err != nil {
-		return 1, err
-	}
-	store, err := testcontainers.Run(ctx, objectStoreImage,
-		testcontainers.WithCmd("silo", "server", "/data"),
-		testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": objectStoreUser, "MINIO_ROOT_PASSWORD": objectStorePassword}),
-		testcontainers.WithExposedPorts("9000/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp")),
-	)
-	defer stop(store, &code)
-	if err != nil {
-		return 1, err
-	}
-	endpoint, err := store.PortEndpoint(ctx, "9000/tcp", "http")
-	if err != nil {
-		return 1, err
-	}
-	storeIP, err := store.ContainerIP(ctx)
-	if err != nil {
-		return 1, err
-	}
-	objects = ObjectStore{Endpoint: endpoint, PodEndpoint: "http://" + storeIP + ":9000", AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
-	if _, err := objects.MC(ctx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
-		return 1, err
-	}
-	if _, err := objects.MC(ctx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...); err != nil {
-		return 1, err
-	}
+	defer func() { stop(temporal, &code) }()
+	defer func() { stop(store, &code) }()
+	defer func() { stop(cluster, &code) }()
 	var kata []testcontainers.ContainerCustomizer
 	kata, whyNoKataFC = kataFC()
 	wiring := append([]testcontainers.ContainerCustomizer{kubeletConfig()}, kata...)
-	cluster, err := k3s.Run(ctx, nodeImage, wiring...)
-	defer stop(cluster, &code)
-	if err != nil {
-		return 1, err
+
+	startCtx, abort := context.WithCancel(ctx)
+	defer abort()
+	var (
+		wg    sync.WaitGroup
+		first sync.Once
+		fail  error
+	)
+	start := func(run func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := run(); err != nil {
+				first.Do(func() { fail = err })
+				abort()
+			}
+		}()
+	}
+	start(func() (err error) {
+		temporal, err = testcontainers.Run(startCtx, temporalImage,
+			testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
+			testcontainers.WithExposedPorts("7233/tcp"),
+			testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
+		)
+		return err
+	})
+	start(func() (err error) {
+		store, err = testcontainers.Run(startCtx, objectStoreImage,
+			testcontainers.WithCmd("silo", "server", "/data"),
+			testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": objectStoreUser, "MINIO_ROOT_PASSWORD": objectStorePassword}),
+			testcontainers.WithExposedPorts("9000/tcp"),
+			testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp")),
+		)
+		if err != nil {
+			return err
+		}
+		endpoint, err := store.PortEndpoint(startCtx, "9000/tcp", "http")
+		if err != nil {
+			return err
+		}
+		objects = ObjectStore{Endpoint: endpoint, AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
+		if _, err := objects.MC(startCtx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
+			return err
+		}
+		_, err = objects.MC(startCtx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...)
+		return err
+	})
+	start(func() (err error) {
+		cluster, err = k3s.Run(startCtx, nodeImage, wiring...)
+		return err
+	})
+	wg.Wait()
+	if fail != nil {
+		return 1, fail
 	}
 
 	address, err = temporal.PortEndpoint(ctx, "7233/tcp", "")
@@ -164,6 +194,12 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err != nil {
 		return 1, err
 	}
+	// Pods reach the store at its own address too.
+	storeIP, err := store.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	objects.PodEndpoint = "http://" + storeIP + ":9000"
 	kubeconfig, err := cluster.GetKubeConfig(ctx)
 	if err != nil {
 		return 1, err
@@ -234,7 +270,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		defer func() { _ = running.Stop(context.Background()) }()
 	}
 
-	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace})
+	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace, DataConverter: codec.Converter()})
 	if err != nil {
 		return 1, err
 	}

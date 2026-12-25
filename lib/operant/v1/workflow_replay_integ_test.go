@@ -34,6 +34,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 )
 
 // TestOperant_Record records the histories the replay directory lacks, on the
@@ -334,7 +335,7 @@ func TestOperant_Record(t *testing.T) {
 	// Every identity reads replay, as the recorded histories do.
 	const replay = "replay"
 	options := worker.Options{Identity: replay}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay, DataConverter: codec.Converter()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +625,7 @@ func TestDelegator_Record(t *testing.T) {
 		t.Fatal(err)
 	}
 	const replay = "replay"
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay, DataConverter: codec.Converter()}})
 	if err != nil {
 		t.Fatal(err)
 	}
