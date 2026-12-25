@@ -23,7 +23,7 @@ jobs:
       issues: write
       packages: read
       id-token: write
-    uses: metacensus/skills/.github/workflows/image-scan.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
+    uses: metacensus/skills/.github/workflows/image-scan.yml@9b746af9178185b6d625a5d3aebb6f4d1cedc74d # main
     with:
       image: docker.io/metacensus/${{ matrix.image }}:latest
       report-issue: true
@@ -61,7 +61,7 @@ jobs:
       issues: write
       packages: read
       id-token: write
-    uses: metacensus/skills/.github/workflows/image-scan.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
+    uses: metacensus/skills/.github/workflows/image-scan.yml@9b746af9178185b6d625a5d3aebb6f4d1cedc74d # main
     with:
       image: ${{ matrix.image }}
       report-issue: true

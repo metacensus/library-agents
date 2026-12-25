@@ -10,11 +10,11 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actions-audit:
     permissions:
       contents: read
-    uses: metacensus/skills/.github/workflows/actions-audit.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
+    uses: metacensus/skills/.github/workflows/actions-audit.yml@9b746af9178185b6d625a5d3aebb6f4d1cedc74d # main
