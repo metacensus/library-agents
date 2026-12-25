@@ -584,6 +584,10 @@ func TestOperant_Subs(t *testing.T) {
 		if s := got.status; s.GetDelegator() != delegatorID || !proto.Equal(s.GetResult(), finished("done")) || len(s.GetSubs().GetSubs()) != 3 || s.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
 			t.Errorf("GetStatus %v", s)
 		}
+		held, err := transcripts.Read(t.Context(), got.status.GetTranscript())
+		if err != nil || len(held) == 0 || held[len(held)-1].GetRole() != "assistant" {
+			t.Errorf("GetStatus holds a transcript of %v (%v), want one ending in the Agent's reply", held, err)
+		}
 	})
 
 	t.Run("success - Subs outlast a new sandbox", func(t *testing.T) {

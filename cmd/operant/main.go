@@ -2,7 +2,10 @@
 // its Result and its guard Verdicts, prints the tree of it and its
 // sub-Operants, and closes it. The Charter goes as the file's JSON, which the
 // Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in
-// TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default.
+// TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default. The
+// transcript command reads the store the worker writes, named by
+// TRANSCRIPT_ENDPOINT, TRANSCRIPT_BUCKET and TRANSCRIPT_REGION, with the
+// ambient credentials.
 package main
 
 import (
@@ -33,12 +36,15 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
+	"github.com/metacensus/library-agents/lib/transcript/v1/s3store"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant tree <ID> [-json] | operant close <ID>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
 
 func main() {
 	log.SetFlags(0)
@@ -50,7 +56,7 @@ func main() {
 	if me, err := user.Current(); err == nil {
 		from = me.Username
 	}
-	err = run(context.Background(), c, from, os.Args[1:], os.Stdout)
+	err = run(context.Background(), c, from, openStore, os.Args[1:], os.Stdout)
 	c.Close()
 	if err != nil {
 		log.Fatal(err)
@@ -69,7 +75,16 @@ func clientOptions(w io.Writer) client.Options {
 	}
 }
 
-func run(ctx context.Context, c client.Client, from string, args []string, out io.Writer) error {
+// openStore opens the transcript store as the worker's TRANSCRIPT_* env names it.
+func openStore() (transcript.Store, error) {
+	c, err := config.TranscriptFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return s3store.New(s3store.Config{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region})
+}
+
+func run(ctx context.Context, c client.Client, from string, open func() (transcript.Store, error), args []string, out io.Writer) error {
 	switch {
 	case len(args) >= 3 && args[0] == "start":
 		flags := flag.NewFlagSet("start", flag.ContinueOnError)
@@ -87,6 +102,8 @@ func run(ctx context.Context, c client.Client, from string, args []string, out i
 		return result(ctx, c, args[1], out)
 	case len(args) == 2 && args[0] == "verdicts":
 		return verdicts(ctx, c, args[1], out)
+	case len(args) == 2 && args[0] == "transcript":
+		return printTranscript(ctx, c, open, args[1], out)
 	case len(args) >= 2 && args[0] == "tree":
 		flags := flag.NewFlagSet("tree", flag.ContinueOnError)
 		asJSON := flags.Bool("json", false, "print nested JSON")
@@ -261,4 +278,62 @@ func resultKind(res *operantv1.Result, failed string) string {
 		return "quit"
 	}
 	return "none"
+}
+
+// printTranscript prints the conversation of the Operant's Agent, as of its
+// latest model call: one block per message, by role, with its tool calls and
+// their outputs.
+func printTranscript(ctx context.Context, c client.Client, open func() (transcript.Store, error), id string, out io.Writer) error {
+	status, err := operant.GetStatus(ctx, c, id)
+	if err != nil {
+		return noRunning(id, err)
+	}
+	ref := status.GetTranscript()
+	if ref == nil {
+		_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
+		return err
+	}
+	store, err := open()
+	if err != nil {
+		return err
+	}
+	messages, err := transcript.ReadAll(ctx, store, ref)
+	if err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	for i, m := range messages {
+		if i > 0 {
+			if _, err := fmt.Fprintln(out); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintf(out, "[%s]\n", m.GetRole()); err != nil {
+			return err
+		}
+		if m.GetContent() != "" {
+			if _, err := fmt.Fprintln(out, m.GetContent()); err != nil {
+				return err
+			}
+		}
+		for _, call := range m.GetToolCalls() {
+			if _, err := fmt.Fprintf(out, "call %s %s: %s\n", call.GetId(), call.GetName(), call.GetInput()); err != nil {
+				return err
+			}
+		}
+		for _, o := range m.GetToolOutputs() {
+			kind := "output"
+			if o.GetError() {
+				kind = "error"
+			}
+			if _, err := fmt.Fprintf(out, "%s %s: %s\n", kind, o.GetToolCallId(), o.GetOutput()); err != nil {
+				return err
+			}
+			if img := o.GetImage(); img != nil {
+				if _, err := fmt.Fprintf(out, "image %s: %s %dx%d\n", o.GetToolCallId(), img.GetMediaType(), img.GetWidth(), img.GetHeight()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

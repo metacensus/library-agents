@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +21,9 @@ import (
 	"go.temporal.io/sdk/mocks"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
 func TestRun(t *testing.T) {
@@ -126,7 +129,7 @@ func TestRun(t *testing.T) {
 				tt.setup(c)
 			}
 			var out strings.Builder
-			err := run(context.Background(), c, "alice", tt.args, &out)
+			err := run(context.Background(), c, "alice", nil, tt.args, &out)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
@@ -220,6 +223,93 @@ func subsOf(failed map[string]string) *operantv1.Subs {
 		subs[id] = &operantv1.Sub{Failed: why}
 	}
 	return &operantv1.Subs{Subs: subs}
+}
+
+func TestTranscript(t *testing.T) {
+	ctx := context.Background()
+	store := transcript.NewMemory()
+	ref, err := transcript.New(store).Append(ctx, transcript.FirstRef("author-7", "run-1"), []*agentv1.Message{
+		{Role: "user", Content: "fix #7"},
+		{Role: "assistant", Content: "looking", ToolCalls: []*agentv1.ToolCall{{Id: "c1", Name: "command", Input: `{"cmd":"ls"}`}}},
+		{Role: "tool", ToolOutputs: []*agentv1.ToolOutput{
+			{ToolCallId: "c1", Output: "a.go"},
+			{ToolCallId: "c2", Output: "refused", Error: true},
+			{ToolCallId: "c3", Output: "shot", Image: &agentv1.Image{MediaType: "image/png", Width: 4, Height: 3}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := func() (transcript.Store, error) { return store, nil }
+	status := func(c *mocks.Client, st *operantv1.Status) {
+		value := &mocks.Value{}
+		value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+			*args.Get(0).(**operantv1.Status) = st
+		}).Return(nil)
+		c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetStatus").Return(value, nil).Once()
+	}
+	tests := []struct {
+		name    string
+		args    []string
+		status  *operantv1.Status
+		open    func() (transcript.Store, error)
+		want    string
+		wantErr string
+	}{
+		{
+			name:   "success - one block per message, by role, with calls and outputs",
+			args:   []string{"transcript", "author-7"},
+			status: &operantv1.Status{Transcript: ref},
+			open:   opened,
+			want: "[user]\nfix #7\n\n" +
+				"[assistant]\nlooking\ncall c1 command: {\"cmd\":\"ls\"}\n\n" +
+				"[tool]\noutput c1: a.go\nerror c2: refused\noutput c3: shot\nimage c3: image/png 4x3\n",
+		},
+		{
+			name:   "success - a run with no ref says it predates transcripts, and opens no store",
+			args:   []string{"transcript", "author-7"},
+			status: &operantv1.Status{},
+			open:   func() (transcript.Store, error) { return nil, errors.New("opened") },
+			want:   "author-7: no transcript; the run predates transcripts\n",
+		},
+		{
+			name:    "error - a store that cannot be opened",
+			args:    []string{"transcript", "author-7"},
+			status:  &operantv1.Status{Transcript: ref},
+			open:    func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") },
+			wantErr: "TRANSCRIPT_BUCKET",
+		},
+		{
+			name:    "error - pages the store lacks",
+			args:    []string{"transcript", "author-7"},
+			status:  &operantv1.Status{Transcript: ref},
+			open:    func() (transcript.Store, error) { return transcript.NewMemory(), nil },
+			wantErr: "author-7: transcript: page missing",
+		},
+		{name: "error - transcript without an ID", args: []string{"transcript"}, wantErr: "usage"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mocks.NewClient(t)
+			if tt.status != nil {
+				status(c, tt.status)
+			}
+			var out strings.Builder
+			err := run(ctx, c, "alice", tt.open, tt.args, &out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("printed\n%q\nwant\n%q", out.String(), tt.want)
+			}
+		})
+	}
 }
 
 func TestTree(t *testing.T) {
@@ -322,7 +412,7 @@ func TestTree(t *testing.T) {
 				c.On("DescribeWorkflow", mock.Anything, "lead", "").Return(nil, serviceerror.NewNotFound("workflow not found"))
 			}
 			var out strings.Builder
-			err := run(context.Background(), c, "alice", tt.args, &out)
+			err := run(context.Background(), c, "alice", nil, tt.args, &out)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
@@ -367,7 +457,7 @@ func TestVerdicts(t *testing.T) {
 				tt.setup(c)
 			}
 			var out strings.Builder
-			err := run(context.Background(), c, "alice", tt.args, &out)
+			err := run(context.Background(), c, "alice", nil, tt.args, &out)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("got error %v, want %q", err, tt.wantErr)

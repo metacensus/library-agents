@@ -27,16 +27,21 @@ var Module = fx.Module("operant-worker",
 	fx.Invoke(agent.RegisterActivities),
 )
 
-// newTranscript lists the store once at start, so a bucket or credential the
-// worker cannot use stops it there, and never fails a model call after the
-// provider has billed it.
+// probePrefix holds no keys: a transcript's keys begin with its workflow ID.
+// Listing under it costs one empty page however many transcripts the bucket
+// holds, so the start stays cheap as it grows.
+const probePrefix = ".probe/"
+
+// newTranscript checks once at start that the bucket can be listed with the
+// worker's credential, so a bucket or credential the worker cannot use stops
+// it there and never fails a model call after the provider has billed it.
 func newTranscript(lc fx.Lifecycle, c *config.TranscriptConfig) (*transcript.Transcript, error) {
 	store, err := s3store.New(s3store.Config{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region})
 	if err != nil {
 		return nil, err
 	}
 	lc.Append(fx.StartHook(func(ctx context.Context) error {
-		if _, err := store.List(ctx, ""); err != nil {
+		if _, err := store.List(ctx, probePrefix); err != nil {
 			return fmt.Errorf("transcript store: %w", err)
 		}
 		return nil
