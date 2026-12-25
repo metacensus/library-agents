@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,42 +112,75 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	temporal, err := testcontainers.Run(ctx, temporalImage,
-		testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
-		testcontainers.WithExposedPorts("7233/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
+	// Temporal, the object store and the cluster start side by side, each in
+	// its own goroutine; the first failure cancels the others' starts and the
+	// first error is returned. Every
+	// container Run returned, a typed nil included, is stopped on return.
+	var (
+		temporal *testcontainers.DockerContainer
+		store    *testcontainers.DockerContainer
+		cluster  *k3s.K3sContainer
 	)
-	defer stop(temporal, &code)
-	if err != nil {
-		return 1, err
-	}
-	store, err := testcontainers.Run(ctx, objectStoreImage,
-		testcontainers.WithCmd("silo", "server", "/data"),
-		testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": objectStoreUser, "MINIO_ROOT_PASSWORD": objectStorePassword}),
-		testcontainers.WithExposedPorts("9000/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp")),
+	defer func() { stop(temporal, &code) }()
+	defer func() { stop(store, &code) }()
+	defer func() { stop(cluster, &code) }()
+	var kata []testcontainers.ContainerCustomizer
+	kata, whyNoKataFC = kataFC()
+	wiring := append([]testcontainers.ContainerCustomizer{kubeletConfig()}, kata...)
+
+	startCtx, abort := context.WithCancel(ctx)
+	defer abort()
+	var (
+		wg    sync.WaitGroup
+		first sync.Once
+		fail  error
 	)
-	defer stop(store, &code)
-	if err != nil {
-		return 1, err
+	start := func(run func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := run(); err != nil {
+				first.Do(func() { fail = err })
+				abort()
+			}
+		}()
 	}
-	endpoint, err := store.PortEndpoint(ctx, "9000/tcp", "http")
-	if err != nil {
-		return 1, err
-	}
-	objects = ObjectStore{Endpoint: endpoint, AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
-	if _, err := objects.MC(ctx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
-		return 1, err
-	}
-	if _, err := objects.MC(ctx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...); err != nil {
-		return 1, err
-	}
-	var wiring []testcontainers.ContainerCustomizer
-	wiring, whyNoKataFC = kataFC()
-	cluster, err := k3s.Run(ctx, nodeImage, wiring...)
-	defer stop(cluster, &code)
-	if err != nil {
-		return 1, err
+	start(func() (err error) {
+		temporal, err = testcontainers.Run(startCtx, temporalImage,
+			testcontainers.WithCmd("server", "start-dev", "--ip", "0.0.0.0", "--namespace", namespace),
+			testcontainers.WithExposedPorts("7233/tcp"),
+			testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health", "--address", "localhost:7233"})),
+		)
+		return err
+	})
+	start(func() (err error) {
+		store, err = testcontainers.Run(startCtx, objectStoreImage,
+			testcontainers.WithCmd("silo", "server", "/data"),
+			testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": objectStoreUser, "MINIO_ROOT_PASSWORD": objectStorePassword}),
+			testcontainers.WithExposedPorts("9000/tcp"),
+			testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp")),
+		)
+		if err != nil {
+			return err
+		}
+		endpoint, err := store.PortEndpoint(startCtx, "9000/tcp", "http")
+		if err != nil {
+			return err
+		}
+		objects = ObjectStore{Endpoint: endpoint, AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
+		if _, err := objects.MC(startCtx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
+			return err
+		}
+		_, err = objects.MC(startCtx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...)
+		return err
+	})
+	start(func() (err error) {
+		cluster, err = k3s.Run(startCtx, nodeImage, wiring...)
+		return err
+	})
+	wg.Wait()
+	if fail != nil {
+		return 1, fail
 	}
 
 	address, err = temporal.PortEndpoint(ctx, "7233/tcp", "")
@@ -266,6 +300,19 @@ func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, 
 		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
 	}))
 	return running, running.Start(ctx)
+}
+
+// The kubelet evicts pods once nodefs or imagefs has under 10% or 15% free. A CI
+// runner's disk is about 70% used before any image loads, so the defaults evict
+// the cluster's pods. Setting eviction-hard replaces the kubelet's whole default
+// set, so the other defaults are restated; only the disk-space floors drop to 1%,
+// which keeps eviction for a disk that is truly full.
+func kubeletConfig() testcontainers.ContainerCustomizer {
+	return testcontainers.WithFiles(testcontainers.ContainerFile{
+		Reader:            strings.NewReader("kubelet-arg:\n  - eviction-hard=memory.available<100Mi,nodefs.available<1%,nodefs.inodesFree<5%,imagefs.available<1%,imagefs.inodesFree<5%\n"),
+		ContainerFilePath: "/etc/rancher/k3s/config.yaml",
+		FileMode:          0o644,
+	})
 }
 
 func kataFC() (wiring []testcontainers.ContainerCustomizer, whyNot string) {

@@ -3770,7 +3770,8 @@ go_name: State</pre></td>
 <td>exit</td>
 <td>int32</td>
 <td><pre>
-exit is the exit code of an exited process.<br>
+exit is the exit code of an exited process, or of a faulted one where
+execd observed it.<br>
 
 json_name: exit
 go_name: Exit</pre></td>
@@ -3787,7 +3788,8 @@ go_name: Reason</pre></td>
 <td>signal</td>
 <td>string</td>
 <td><pre>
-signal names the signal that ended a signaled process.<br>
+signal names the signal that ended a signaled process, or a faulted one
+where execd observed it.<br>
 
 json_name: signal
 go_name: Signal</pre></td>
@@ -3824,6 +3826,14 @@ go_name: Status</pre></td>
 <td><pre>
 STATUS_LOST is any process execd does not hold: forgotten, or spawned
 before it restarted.
+</pre></td>
+</tr><tr>
+<td>STATUS_FAULTED</td>
+<td><pre>
+STATUS_FAULTED is a process whose end or output execd could not observe:
+the wait for its leader or the copy of its output failed. The fault is
+execd's, not the process's: a process a signal ended is SIGNALED. execd
+logs what failed.
 </pre></td>
 </tr>
 </table>
