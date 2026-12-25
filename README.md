@@ -227,7 +227,8 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 ## What an image promises
 
 - In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
-- The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
+- The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001: a chart's `runAsUser` wins over the image's `USER`.
+- Every image runs as a user other than root: the three workers as 65532:65532, the base image as `sandbox`. The sidecar writes nothing to its image's filesystem, and its `/data` volume is unused.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make, archivers and Poppler (`pdfinfo` and `pdftoppm`, which read a PDF page). It has no `git` and no `gh`.
 - The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
 

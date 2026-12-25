@@ -1,4 +1,4 @@
-.PHONY: help install-tools-gen install-tools-lint install-tools-helm proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check versions-check lint check release
+.PHONY: help install-tools install-tools-helm proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check versions-check lint check release
 
 .DEFAULT_GOAL := help
 
@@ -15,9 +15,6 @@ ifeq ($(BASE_IMAGE),)
 $(error could not read BaseImage from lib/sandbox/v1/types.go)
 endif
 
-GOLANGCI_LINT_VERSION := v2.14.0
-WORKFLOWCHECK := go.temporal.io/sdk/contrib/tools/workflowcheck
-WORKFLOWCHECK_VERSION := v0.7.0
 TWF_VERSION := 0.16.0
 KATA_VERSION := 4.3.1
 KATA_SHA256 := 66b35b06f6b41b56f8606ddf3ed3e5660b0971d1e309d903457c4056a0b9eff0
@@ -30,18 +27,10 @@ WORKERS := sandboxes infra sidecar
 help:
 	@awk -F' — ' '/^## /{ sub(/^## /, ""); printf "  make %-22s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-## install-tools-gen — install buf, protoc plugins and mockery from tools/go.mod into .bin
-install-tools-gen:
+## install-tools — install buf, protoc plugins, mockery, golangci-lint and workflowcheck from tools/go.mod into .bin
+install-tools:
 	@mkdir -p .bin
 	@cd tools && GOWORK=off GOBIN=$(CURDIR)/.bin go install tool
-
-## install-tools-lint — install golangci-lint and workflowcheck into .bin
-# Each is rebuilt when its version or Go changes: a build with older Go refuses the module.
-install-tools-lint:
-	@$(CURDIR)/.bin/golangci-lint version 2>/dev/null | grep -qF "version $(GOLANGCI_LINT_VERSION:v%=%) built with $(GOTOOLCHAIN) " || \
-		GOBIN=$(CURDIR)/.bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-	@go version -m $(CURDIR)/.bin/workflowcheck 2>/dev/null | awk 'NR == 1 { ok = $$2 == "$(GOTOOLCHAIN)" } $$1 == "mod" { ok = ok && $$3 == "$(WORKFLOWCHECK_VERSION)" } END { exit !ok }' || \
-		GOBIN=$(CURDIR)/.bin go install $(WORKFLOWCHECK)@$(WORKFLOWCHECK_VERSION)
 
 ## install-tools-helm — install helm, at the version go.mod renders the charts with, into .bin
 install-tools-helm:
@@ -49,24 +38,24 @@ install-tools-helm:
 		GOBIN=$(CURDIR)/.bin go install helm.sh/helm/v3/cmd/helm@$(HELM_VERSION)
 
 ## proto — regenerate protobuf code
-proto: install-tools-gen
+proto: install-tools
 	@$(TOOL_PATH) buf generate
 
 ## mocks — regenerate mocks
-mocks: install-tools-gen
+mocks: install-tools
 	@GOWORK=off $(TOOL_PATH) mockery
 
 ## gen — proto + mocks
 gen: proto mocks
 
 ## lint-proto-check — buf lint and format check
-lint-proto-check: install-tools-gen
+lint-proto-check: install-tools
 	@$(TOOL_PATH) buf lint
 	@$(TOOL_PATH) buf format -d --exit-code
 
 ## breaking — buf breaking against origin/main
 # buf refuses a ref with no protos, so nothing breaks until main has some.
-breaking: install-tools-gen
+breaking: install-tools
 	@git rev-parse --verify -q origin/main >/dev/null || { echo 'origin/main not fetched'; exit 1; }
 	@if git ls-tree -d --name-only origin/main proto | grep -q .; then \
 		$(TOOL_PATH) buf breaking --against '.git#ref=origin/main'; \
@@ -147,7 +136,7 @@ versions-check:
 	done
 
 ## lint — proto lint, fmt check, vet, golangci-lint, workflowcheck
-lint: lint-proto-check install-tools-lint vet
+lint: lint-proto-check install-tools vet
 	@test -z "$$(gofmt -l $(GO_SRC) | tee /dev/stderr)"
 	@$(TOOL_PATH) golangci-lint run ./...
 	@cd e2e/plugin && $(TOOL_PATH) golangci-lint run ./...

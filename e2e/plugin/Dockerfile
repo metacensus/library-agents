@@ -2,7 +2,7 @@
 
 # Built from the repository's root, which go.mod's replace reaches.
 ARG SIDECAR_IMAGE
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS buildstage
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS buildstage
 WORKDIR /src/e2e/plugin
 ARG TARGETOS TARGETARCH
 COPY . /src

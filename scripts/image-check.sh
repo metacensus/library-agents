@@ -52,6 +52,15 @@ if ! docker run --rm --entrypoint sh "$ref" -c true >/dev/null; then
 fi
 
 failed=0
+# Every image runs as a user other than root, by name or number.
+user=$(docker image inspect --format '{{.Config.User}}' "$ref")
+case $user in
+  '' | root | 0 | 0:* | root:*)
+    echo "FAIL $image: runs as a user other than root (Config.User is '$user')" >&2
+    failed=1
+    ;;
+  *) echo "ok   $image: runs as a user other than root ($user)" ;;
+esac
 for ((i = 0; i < ${#promises[@]}; i += 3)); do
   what=${promises[i]}
   read -ra args <<<"${promises[i + 2]}"

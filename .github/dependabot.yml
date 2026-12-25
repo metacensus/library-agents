@@ -8,6 +8,9 @@ updates:
       - /e2e/plugin
     schedule:
       interval: weekly
+    # The estate's pins on its own modules move through the release fan-out.
+    ignore:
+      - dependency-name: github.com/metacensus/*
     groups:
       go-modules:
         applies-to: version-updates
@@ -22,6 +25,7 @@ updates:
     schedule:
       interval: weekly
     ignore:
+      - dependency-name: github.com/metacensus/*
       - dependency-name: github.com/bufbuild/buf
         versions: [">=1.75.0"]
       - dependency-name: go.temporal.io/api
