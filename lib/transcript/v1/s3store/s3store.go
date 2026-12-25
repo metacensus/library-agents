@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -15,12 +16,13 @@ import (
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
-// Config names the bucket and how to reach it; the caller supplies every
-// field, credentials included.
+// Config names the bucket and how to reach it.
 type Config struct {
-	// Endpoint is a URL, http://host:port or https://host.
-	Endpoint        string
-	Bucket          string
+	// Endpoint is a URL of a scheme and host alone, http://host:port or https://host.
+	Endpoint string
+	Bucket   string
+	// AccessKeyID and SecretAccessKey are static keys. Both empty, the store
+	// takes the ambient chain: AWS_* then MINIO_* env, then IAM.
 	AccessKeyID     string
 	SecretAccessKey string
 	Region          string
@@ -40,8 +42,21 @@ func New(c Config) (*Store, error) {
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("s3store: endpoint %q is not a URL", c.Endpoint)
 	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, fmt.Errorf("s3store: endpoint %q is neither http nor https", c.Endpoint)
+	}
+	if strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return nil, fmt.Errorf("s3store: endpoint %q holds more than a scheme and host", c.Endpoint)
+	}
+	if (c.AccessKeyID == "") != (c.SecretAccessKey == "") {
+		return nil, fmt.Errorf("s3store: give both static keys or neither")
+	}
+	creds := credentials.NewStaticV4(c.AccessKeyID, c.SecretAccessKey, "")
+	if c.AccessKeyID == "" && c.SecretAccessKey == "" {
+		creds = credentials.NewChainCredentials([]credentials.Provider{&credentials.EnvAWS{}, &credentials.EnvMinio{}, &credentials.IAM{}})
+	}
 	client, err := minio.New(u.Host, &minio.Options{
-		Creds:  credentials.NewStaticV4(c.AccessKeyID, c.SecretAccessKey, ""),
+		Creds:  creds,
 		Secure: u.Scheme == "https",
 		Region: c.Region,
 	})

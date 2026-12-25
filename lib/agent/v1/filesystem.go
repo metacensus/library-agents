@@ -50,9 +50,8 @@ const filesystemName = "filesystem"
 // imageBudget is the base64 bytes of every image one context holds.
 const imageBudget = 491520
 
-// read refuses an image that would take the images in s.Context past
-// imageBudget; the context is the count, so it survives continue-as-new and
-// a new sandbox.
+// read refuses an image that would take the images in s.Context and its
+// transcript past imageBudget; both survive continue-as-new and a new sandbox.
 func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) {
 	cwd, err := workingDirectory(s)
 	if err != nil {
@@ -67,7 +66,7 @@ func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.
 	if img == nil {
 		return &agentv1.ToolOutput{Output: r.GetOutput()}, nil
 	}
-	held, adds := imageBytes(s.Context), base64.StdEncoding.EncodedLen(len(img.GetData()))
+	held, adds := s.Transcribed+ImageBytes(s.Context), base64.StdEncoding.EncodedLen(len(img.GetData()))
 	if held+adds > imageBudget {
 		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
 			"image budget exceeded: this context holds %d of %d base64 bytes of images and this one adds %d; read the text with run instead (pdftotext for a PDF)",
@@ -78,8 +77,8 @@ func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.
 	}}, nil
 }
 
-// imageBytes is the base64 length of every image c holds.
-func imageBytes(c *agentv1.Context) int {
+// ImageBytes is the base64 length of every image c holds.
+func ImageBytes(c *agentv1.Context) int {
 	n := 0
 	for _, m := range c.GetMessages() {
 		for _, out := range m.GetToolOutputs() {

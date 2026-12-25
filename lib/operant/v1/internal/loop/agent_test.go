@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,22 +14,27 @@ import (
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
 // Two images read in one reply: the first is kept in the context, and counts
-// against the second, which passes imageBudget and is refused.
+// against the second, which passes imageBudget and is refused. Once the first
+// is in the transcript, it still counts against a third read.
 func TestAgent_Turn_images(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	model := agentmocks.NewMockAgentsActivities(t)
 	files := sandboxmocks.NewMockFilesActivities(t)
-	pb.RegisterAgentsActivities(env, model)
+	pb.RegisterAgentsActivities(env, agent.Transcribed(model, transcript.New(transcript.NewMemory())))
 	sandboxv1.RegisterFilesActivities(env, files)
 
 	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
 		{Id: "c1", Name: "read", Input: `{"path":"a.png"}`},
 		{Id: "c2", Name: "read", Input: `{"path":"b.png"}`},
+	}}}, nil).Once()
+	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
+		{Id: "c3", Name: "read", Input: `{"path":"b.png"}`},
 	}}}, nil).Once()
 	high := &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}
 	a := &sandboxv1.Image{MediaType: "image/png", Width: 2, Height: 1, Data: make([]byte, 300000)}
@@ -36,31 +42,42 @@ func TestAgent_Turn_images(t *testing.T) {
 		return in.GetArgs().GetPath() == "a.png" && proto.Equal(in.GetImageLimits(), high)
 	})).Return(&sandboxv1.ReadResult{Output: "[a]", Image: a}, nil).Once()
 	files.EXPECT().Read(mock.Anything, mock.MatchedBy(func(in *sandboxv1.ReadInput) bool { return in.GetArgs().GetPath() == "b.png" })).
-		Return(&sandboxv1.ReadResult{Output: "[b]", Image: &sandboxv1.Image{MediaType: "image/png", Data: make([]byte, 100000)}}, nil).Once()
+		Return(&sandboxv1.ReadResult{Output: "[b]", Image: &sandboxv1.Image{MediaType: "image/png", Data: make([]byte, 100000)}}, nil).Twice()
 
 	def := agent.Def{Model: "claude-sonnet-5-5", Tools: []agent.Toolset{agent.FilesystemRead}}
 	state := &pb.State{Model: def.Model, Tools: def.Offered()}
+	var first []*pb.Message
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ag := NewAgent(def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
-		_, _, err := ag.Turn(ctx, []string{"look"}, func(*pb.ToolCall) (bool, error) { return false, nil })
+		ag, err := NewAgent(ctx, def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
+		if err != nil {
+			return err
+		}
+		if _, _, err = ag.Turn(ctx, []string{"look"}, func(*pb.ToolCall) (bool, error) { return false, nil }); err != nil {
+			return err
+		}
+		first = slices.Clone(state.GetContext().GetMessages())
+		_, _, err = ag.Turn(ctx, nil, func(*pb.ToolCall) (bool, error) { return false, nil })
 		return err
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
 
-	messages := state.GetContext().GetMessages()
+	refused := "image budget exceeded: this context holds 400000 of 491520 base64 bytes of images and this one adds 133336; read the text with run instead (pdftotext for a PDF)"
 	want := []*pb.ToolOutput{
 		{ToolCallId: "c1", Output: "[a]", Image: &pb.Image{MediaType: "image/png", Width: 2, Height: 1, Data: a.GetData()}},
-		{ToolCallId: "c2", Error: true, Output: "image budget exceeded: this context holds 400000 of 491520 base64 bytes of images and this one adds 133336; read the text with run instead (pdftotext for a PDF)"},
+		{ToolCallId: "c2", Error: true, Output: refused},
 	}
-	if len(messages) != 4 {
-		t.Fatalf("the context holds %d messages, want 4", len(messages))
+	if len(first) != 2 {
+		t.Fatalf("the context holds %d messages after the first turn, want its 2 answers", len(first))
 	}
 	for i, w := range want {
-		if got := messages[2+i].GetToolOutputs()[0]; !proto.Equal(got, w) {
+		if got := first[i].GetToolOutputs()[0]; !proto.Equal(got, w) {
 			t.Errorf("answer %d is %v, want %v", i+1, got, w)
 		}
+	}
+	if got, w := state.GetContext().GetMessages(), (&pb.ToolOutput{ToolCallId: "c3", Error: true, Output: refused}); len(got) != 1 || !proto.Equal(got[0].GetToolOutputs()[0], w) {
+		t.Errorf("the second turn left %v, want %v", got, w)
 	}
 }
 
@@ -84,8 +101,11 @@ func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
 	offered := proto.Clone(state.GetTools())
 	var used *pb.Usage
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ag := NewAgent(def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
-		_, _, err := ag.Turn(ctx, []string{"hi"}, func(*pb.ToolCall) (bool, error) { return false, nil })
+		ag, err := NewAgent(ctx, def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
+		if err != nil {
+			return err
+		}
+		_, _, err = ag.Turn(ctx, []string{"hi"}, func(*pb.ToolCall) (bool, error) { return false, nil })
 		used = ag.Used()
 		return err
 	})
@@ -94,10 +114,10 @@ func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
 	}
 
 	messages := state.GetContext().GetMessages()
-	if len(messages) != 3 || !proto.Equal(messages[1], reply) {
-		t.Fatalf("the context is %v, want the input, the reply and the tool's answer", messages)
+	if len(messages) != 1 || !proto.Equal(state.GetReply(), reply) {
+		t.Fatalf("the context is %v and the reply %v, want the tool's answer and the reply apart", messages, state.GetReply())
 	}
-	if got, want := messages[2].GetToolOutputs(), []*pb.ToolOutput{{ToolCallId: "c1", Output: "[a]"}}; len(got) != 1 || !proto.Equal(got[0], want[0]) {
+	if got, want := messages[0].GetToolOutputs(), []*pb.ToolOutput{{ToolCallId: "c1", Output: "[a]"}}; len(got) != 1 || !proto.Equal(got[0], want[0]) {
 		t.Errorf("the tool result is %v, want %v", got, want)
 	}
 	if want := (&pb.Usage{InputTokens: 987651, CacheCreationInputTokens: 987652, CacheReadInputTokens: 987653, OutputTokens: 987654}); !proto.Equal(used, want) {

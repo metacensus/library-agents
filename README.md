@@ -46,6 +46,13 @@ A Def names its provider and model; the operant worker calls them.
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 - The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
 
+## Transcripts
+
+The operant worker keeps each Agent's conversation as a transcript in an S3-compatible bucket, and each model call sends only what its turn added ([spec](spec/operant/v1/operant.md#conventions)).
+
+- `TRANSCRIPT_ENDPOINT`, a scheme and host such as `https://s3.us-east-1.amazonaws.com`, and `TRANSCRIPT_BUCKET` are required; `TRANSCRIPT_REGION` is optional. The worker refuses to start without the two, or where it cannot list the bucket.
+- Credentials are the ambient chain's: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`, then IAM. The operant worker alone writes; it needs put, get and list on the bucket, and nothing deletes a page.
+
 ## Chart `sealed`
 
 A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime. Its two pods are the sandbox pod and its sidecar pod, behind a headless Service at execd's port.
@@ -267,7 +274,7 @@ A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6
 **Rolling back**
 
 - The sandboxes worker, once one at v0.3.0 or later has run, rolls back no further than v0.3.0. An older one fails the orchestrator and the sandboxes the newer one started.
-- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached; once one carrying `budget-v1` has run, no further than the first release carrying it, and once one carrying its version 2 has run, no further than the first release carrying that.
+- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached; once one carrying `budget-v1`, its version 2, or `transcript-v1` has run, no further than the first release carrying it.
 
 ## Threat model
 

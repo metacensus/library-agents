@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -160,4 +161,82 @@ func TestReadFetchesPagesInParallel(t *testing.T) {
 	require.Len(t, got, 4)
 	require.Equal(t, "0", got[0].Content)
 	require.Equal(t, "3", got[3].Content)
+}
+
+func TestCacheIsBounded(t *testing.T) {
+	ctx := context.Background()
+	mem := transcript.NewMemory()
+	ref := transcript.FirstRef("wf", "run")
+	var err error
+	for i := range 4 {
+		ref, err = transcript.New(mem).Append(ctx, ref, []*pb.Message{{Content: strings.Repeat(fmt.Sprint(i), 1000)}})
+		require.NoError(t, err)
+	}
+	c := &counting{Store: mem}
+	// Room for about two of the four pages.
+	tr := transcript.New(c, transcript.CacheBytes(2500))
+	got, err := tr.Read(ctx, ref)
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+
+	// A cache too small for the whole chain fetches again, and still reads it whole.
+	c.calls.Store(0)
+	got, err = tr.Read(ctx, ref)
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	require.NotZero(t, c.calls.Load())
+
+	// A page larger than the bound is read, and never cached.
+	small := transcript.New(c, transcript.CacheBytes(10))
+	for range 2 {
+		c.calls.Store(0)
+		got, err = small.Read(ctx, ref)
+		require.NoError(t, err)
+		require.Len(t, got, 4)
+		require.EqualValues(t, 5, c.calls.Load(), "one listing and four gets")
+	}
+}
+
+func TestReadFetchesOnlyThePrefix(t *testing.T) {
+	ctx := context.Background()
+	mem := transcript.NewMemory()
+	writer := transcript.New(mem)
+	r1, err := writer.Append(ctx, transcript.FirstRef("wf", "run"), []*pb.Message{{Content: "a"}})
+	require.NoError(t, err)
+	_, err = writer.Append(ctx, r1, []*pb.Message{{Content: "b"}})
+	require.NoError(t, err)
+
+	c := &counting{Store: mem}
+	got, err := transcript.New(c).Read(ctx, r1)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.EqualValues(t, 2, c.calls.Load(), "one listing and one get")
+}
+
+// cancelling cancels its context at the first Get.
+type cancelling struct {
+	transcript.Store
+	cancel context.CancelFunc
+	gets   atomic.Int32
+}
+
+func (c *cancelling) Get(ctx context.Context, k string) ([]byte, error) {
+	c.gets.Add(1)
+	c.cancel()
+	return c.Store.Get(ctx, k)
+}
+
+func TestReadStopsFetchingOnceCancelled(t *testing.T) {
+	mem := transcript.NewMemory()
+	ref := transcript.FirstRef("wf", "run")
+	var err error
+	for i := range 4 * 8 {
+		ref, err = transcript.New(mem).Append(context.Background(), ref, []*pb.Message{{Content: fmt.Sprint(i)}})
+		require.NoError(t, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &cancelling{Store: mem, cancel: cancel}
+	_, err = transcript.New(c).Read(ctx, ref)
+	require.ErrorIs(t, err, context.Canceled)
+	require.LessOrEqual(t, c.gets.Load(), int32(8), "no fetch starts after the cancel")
 }

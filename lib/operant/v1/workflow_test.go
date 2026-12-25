@@ -35,6 +35,7 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
@@ -53,6 +54,26 @@ const (
 	// outputWait is handle.Run's wait on each Output call, in seconds.
 	outputWait = 600
 )
+
+// transcripts holds every test's transcripts. A page is keyed by its hash, so
+// tests that share a workflow id never read each other's.
+var transcripts = transcript.New(transcript.NewMemory())
+
+// registerModel registers agents as the operant worker does, over
+// transcripts, so agents reads each call's whole context.
+func registerModel(env *testsuite.TestWorkflowEnvironment, agents agentv1.AgentsActivities) {
+	agentv1.RegisterAgentsActivities(env, agent.Transcribed(agents, transcripts))
+}
+
+// conversation is the whole of an Agent's state's conversation: what its
+// transcript holds, then its context.
+func conversation(s *agentv1.State) *agentv1.Context {
+	held, err := transcripts.Read(context.Background(), s.GetTranscript())
+	if err != nil {
+		panic(err)
+	}
+	return &agentv1.Context{Messages: append(held, s.GetContext().GetMessages()...)}
+}
 
 func definition() testOperant {
 	skill := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: review\ndescription: Reviews a diff.\n---\nRead the diff first.\n")}}
@@ -609,7 +630,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSaid:   map[int][]string{1: {reminder}},
 			wantResult: &operantv1.Result{Quit: "blocked"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
-				if !strings.Contains(said(r.GetAgent().GetContext()), "not run: a stop came first") {
+				if !strings.Contains(said(conversation(r.GetAgent())), "not run: a stop came first") {
 					t.Error("the call after the stop was answered otherwise")
 				}
 			},
@@ -768,12 +789,12 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Quit: "counted"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				want := &agentv1.ToolOutput{ToolCallId: "c1", Output: "nothing counted on sb-1", Error: true}
-				for _, m := range r.GetAgent().GetContext().GetMessages() {
+				for _, m := range conversation(r.GetAgent()).GetMessages() {
 					if slices.ContainsFunc(m.GetToolOutputs(), func(out *agentv1.ToolOutput) bool { return proto.Equal(out, want) }) {
 						return
 					}
 				}
-				t.Errorf("the context %v lacks %v", r.GetAgent().GetContext(), want)
+				t.Errorf("the context %v lacks %v", conversation(r.GetAgent()), want)
 			},
 		},
 		{
@@ -1673,7 +1694,7 @@ func TestOperant_Workflow(t *testing.T) {
 					t.Errorf("resume carries phase %v and entries %v", r.GetPhase(), r.GetEntries())
 				}
 				// The system prompt, the brief, and each reply but the last with its reminder.
-				if got := len(r.GetAgent().GetContext().GetMessages()); got != 1+2*turnsPerRun {
+				if got := len(conversation(r.GetAgent()).GetMessages()); got != 1+2*turnsPerRun {
 					t.Errorf("resume carries %d messages, want %d", got, 1+2*turnsPerRun)
 				}
 			},
@@ -2007,7 +2028,7 @@ func TestOperant_Workflow(t *testing.T) {
 
 			agents := agentmocks.NewMockAgentsActivities(t)
 			commands := sandboxmocks.NewMockCommandsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			sandboxv1.RegisterCommandsActivities(env, commands)
 			t.Setenv("MODEL_PROVIDERS", "")
 			op := definition()

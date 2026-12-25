@@ -262,7 +262,11 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.attempt, r.conclusions = c.GetAttempt(), c.GetConclusions()
 		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
-		r.agent = loop.NewAgent(r.op.Agent, resume.GetAgent(), r.handle(), r.guardScope)
+		a, err := loop.NewAgent(ctx, r.op.Agent, resume.GetAgent(), r.handle(), r.guardScope)
+		if err != nil {
+			return err
+		}
+		r.agent = a
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
@@ -560,7 +564,11 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	}
 	state := r.agent.State()
 	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) }) //workflowcheck:ignore the predicate reads only the key, so the same keys go in any order
-	r.agent = loop.NewAgent(r.op.Agent, state, r.handle(), r.guardScope)
+	a, err := loop.NewAgent(ctx, r.op.Agent, state, r.handle(), r.guardScope)
+	if err != nil {
+		return err
+	}
+	r.agent = a
 	note := newSandbox
 	if r.op.Prepare != nil {
 		note += " Prepare ran again."
@@ -611,7 +619,11 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	r.agent = loop.NewAgent(def, state, r.handle(), r.guardScope)
+	a, err := loop.NewAgent(ctx, def, state, r.handle(), r.guardScope)
+	if err != nil {
+		return err
+	}
+	r.agent = a
 	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
 	return nil
 }

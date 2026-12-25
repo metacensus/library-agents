@@ -404,7 +404,7 @@ func TestOperant_Review(t *testing.T) {
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals, started}})
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			op := reviewed()
 			if tt.conclude != nil {
 				op.Conclude = tt.conclude
@@ -672,7 +672,7 @@ func TestReviewer_Workflow(t *testing.T) {
 			signals := &signalsSent{}
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			agents := agentmocks.NewMockAgentsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			t.Setenv("MODEL_PROVIDERS", "")
 			Register(env, reviewed())
 			var heard []*agentv1.CallModelInput
@@ -700,7 +700,8 @@ func TestReviewer_Workflow(t *testing.T) {
 			}
 			for i, want := range tt.wantSaid {
 				for _, w := range want {
-					if i >= len(heard) || !strings.Contains(said(heard[i].GetContext()), w) {
+					// Each call reads, as it is sent, only what the turn added.
+					if i >= len(heard) || !strings.Contains(said(&agentv1.Context{Messages: heard[i].GetAppend()}), w) {
 						t.Errorf("model call %d does not read %q", i, w)
 					}
 				}

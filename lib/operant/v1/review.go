@@ -320,7 +320,10 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 	if err != nil {
 		return nil, err
 	}
-	a := loop.NewAgent(def, state, sandbox, nil)
+	a, err := loop.NewAgent(ctx, def, state, sandbox, nil)
+	if err != nil {
+		return nil, err
+	}
 	input := []string{in.GetBrief()}
 	if s := section(in.GetStanding(), in.GetSettled()); s != "" {
 		input = append(input, s)
