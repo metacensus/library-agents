@@ -298,16 +298,19 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								activity agent.CallModel(provider, model, null, tools, transcript, context) -> reply, transcript
+								activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
 									options:
 										schedule_to_close_timeout: 10m
 										heartbeat_timeout: 30s
+								reply = called.reply
+								transcript = called.transcript
 								context = []
 							else:
-								activity agent.CallModel(provider, model, context, tools) -> reply
+								activity agent.CallModel(provider, model, context, tools) -> called
 									options:
 										schedule_to_close_timeout: 10m
 										heartbeat_timeout: 30s
+								reply = called.reply
 								context = context + reply
 
 							if (reply.toolCalls == []):
@@ -725,16 +728,19 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					activity agent.CallModel(provider, model, null, tools, transcript, context) -> reply, transcript
+					activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
 						options:
 							schedule_to_close_timeout: 10m
 							heartbeat_timeout: 30s
+					reply = called.reply
+					transcript = called.transcript
 					context = []
 				else:
-					activity agent.CallModel(provider, model, context, tools) -> reply
+					activity agent.CallModel(provider, model, context, tools) -> called
 						options:
 							schedule_to_close_timeout: 10m
 							heartbeat_timeout: 30s
+					reply = called.reply
 					context = context + reply
 				# pseudo-twf: each call is dispatched as an Operant's Agent dispatches it, to tools that only read.
 				for (call in reply.toolCalls):
