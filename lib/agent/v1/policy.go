@@ -74,6 +74,22 @@ func (s Scope) Load(key string, into proto.Message) bool {
 	return true
 }
 
+// Read fills into from the Session's key. It returns nil and resets into when
+// the key is absent or the Session is nil, and the unmarshal error, with into
+// reset, when the key holds another type. A guard that fails closed refuses on
+// that error and allows on absence. It cannot write.
+func (s Scope) Read(key string, into proto.Message) error {
+	proto.Reset(into)
+	if s.session == nil {
+		return nil
+	}
+	if err := s.session.Load(key, into); err != nil {
+		proto.Reset(into)
+		return err
+	}
+	return nil
+}
+
 // NewScope is for the Operant's loop and for a guard's own tests. It keeps the
 // caller's charter and lease; Check hands each guard copies. session may be
 // nil: Load then finds nothing.
