@@ -473,6 +473,12 @@ type Scope struct {
 // Load fills into from the Session's key and reports whether it held one of into's type.
 func (s Scope) Load(key string, into proto.Message) bool
 
+// Read fills into from the Session's key. It returns nil and resets into when
+// the key is absent or the Session is nil, and the unmarshal error, with into
+// reset, when the key holds another type. A guard that fails closed refuses on
+// that error and allows on absence.
+func (s Scope) Read(key string, into proto.Message) error
+
 // NewScope is for the Operant's loop and for a guard's own tests; session may be nil.
 func NewScope(operant, workflowID string, charter proto.Message, lease *sandboxv1.Lease, session *Session) Scope
 

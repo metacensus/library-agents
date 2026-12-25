@@ -181,7 +181,7 @@ func TestNewScope(t *testing.T) {
 			fields = append(fields, f.Name)
 		}
 	}
-	if !reflect.DeepEqual(fields, []string{"Operant", "WorkflowID", "Charter", "Lease"}) || reflect.TypeFor[Scope]().NumMethod() != 1 {
+	if !reflect.DeepEqual(fields, []string{"Operant", "WorkflowID", "Charter", "Lease"}) || reflect.TypeFor[Scope]().NumMethod() != 2 {
 		t.Fatalf("Scope exposes %v and %d methods; it is read-only", fields, reflect.TypeFor[Scope]().NumMethod())
 	}
 }
@@ -192,5 +192,38 @@ func TestScope_Load_corrupt(t *testing.T) {
 	into := &agentv1.WorkingDirectory{Path: "stale"}
 	if scope.Load(CwdKey, into) || into.GetPath() != "" {
 		t.Fatalf("got %v", into)
+	}
+}
+
+func TestScope_Read(t *testing.T) {
+	held := func(m proto.Message) *Session {
+		s := NewSession(nil, map[string]*anypb.Any{})
+		if err := s.Save("k", m); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	tests := []struct {
+		name    string
+		session *Session
+		want    string
+		wantErr bool
+	}{
+		{name: "success - an absent key resets into", session: NewSession(nil, map[string]*anypb.Any{})},
+		{name: "success - a key of into's type fills it", session: held(&agentv1.WorkingDirectory{Path: "/w"}), want: "/w"},
+		{name: "error - a key of another type resets into", session: held(&agentv1.Task{Scope: "x"}), wantErr: true},
+		{name: "success - a nil session reads as absent", session: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			into := &agentv1.WorkingDirectory{Path: "stale"}
+			err := NewScope("op", "wf", nil, nil, tt.session).Read("k", into)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if into.GetPath() != tt.want {
+				t.Errorf("into.Path = %q, want %q", into.GetPath(), tt.want)
+			}
+		})
 	}
 }
