@@ -9,7 +9,6 @@ import (
 	_ "image/gif" // registers GIF for Decode, its first frame
 	_ "image/jpeg"
 	"image/png"
-	"strconv"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -178,10 +177,12 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 	if total > maxImageFile {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is %d bytes, over the %d an image read takes; inspect it with run", abs, total, maxImageFile)
 	}
-	data, err := a.fetch(ctx, "read", abs, total)
-	if err != nil {
+	var buf bytes.Buffer
+	buf.Grow(total)
+	if err := a.chunks(ctx, "read", abs, int64(total), &buf); err != nil {
 		return nil, err
 	}
+	data := buf.Bytes()
 	s, err := size(mediaType, data, limits)
 	var big tooManyPixels
 	if errors.As(err, &big) {
@@ -194,25 +195,4 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 		return nil, err
 	}
 	return &pb.ReadResult{Output: s.status(""), Path: abs, Kind: pb.ReadKind_READ_KIND_IMAGE, Image: s.image()}, nil
-}
-
-// fetch reads the total bytes of the file at abs in chunks, each its own
-// process, as execd's buffer holds less than a whole file.
-func (a *Activities) fetch(ctx context.Context, step, abs string, total int) ([]byte, error) {
-	data := make([]byte, 0, total)
-	for from := 0; from < total; from += getChunk {
-		name := step + "/" + strconv.Itoa(from)
-		part, exit, err := a.Exec(ctx, name, "", nil, "bash", "-c", chunk, "bash", abs, strconv.Itoa(from+1), strconv.Itoa(getChunk))
-		if err != nil {
-			return nil, err
-		}
-		if err := exitError(name, exit, abs); err != nil {
-			return nil, err
-		}
-		data = append(data, part...)
-	}
-	if len(data) != total {
-		return nil, internal("%s changed while read read it", abs)
-	}
-	return data, nil
 }

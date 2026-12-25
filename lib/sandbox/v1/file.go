@@ -12,11 +12,14 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/worker"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	execd "github.com/metacensus/library-agents/lib/execd/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -50,8 +53,6 @@ func (a *Activities) PutFile(ctx context.Context, input *pb.PutFileInput) (*pb.P
 	return &pb.PutFileResult{Path: abs}, nil
 }
 
-// GetFile reads in chunks, each its own process, as execd's buffer holds less
-// than a whole file and its path.
 func (a *Activities) GetFile(ctx context.Context, input *pb.GetFileInput) (*pb.GetFileResult, error) {
 	abs, out, err := a.script(ctx, "get", "", input.GetPath(), nil, sizeFile)
 	if err != nil {
@@ -64,22 +65,12 @@ func (a *Activities) GetFile(ctx context.Context, input *pb.GetFileInput) (*pb.G
 	if err := handle.TooLarge(abs, size); err != nil {
 		return nil, err
 	}
-	data := make([]byte, 0, size)
-	for from := 0; from < size; from += getChunk {
-		step := "get/" + strconv.Itoa(from)
-		part, exit, err := a.Exec(ctx, step, "", nil, "bash", "-c", chunk, "bash", abs, strconv.Itoa(from+1), strconv.Itoa(getChunk))
-		if err != nil {
-			return nil, err
-		}
-		if err := exitError(step, exit, abs); err != nil {
-			return nil, err
-		}
-		data = append(data, part...)
+	var data bytes.Buffer
+	data.Grow(size)
+	if err := a.chunks(ctx, "get", abs, int64(size), &data); err != nil {
+		return nil, err
 	}
-	if len(data) != size {
-		return nil, internal("%s changed while get read it", abs)
-	}
-	return &pb.GetFileResult{Path: abs, Data: data}, nil
+	return &pb.GetFileResult{Path: abs, Data: data.Bytes()}, nil
 }
 
 // fetchFile writes stdin to a file beside $p, and renames it over $p only if
@@ -111,14 +102,33 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 	if err := answered(resp, "fetch "+input.GetPath()); err != nil {
 		return nil, err
 	}
+	info := activity.GetInfo(ctx)
+	if info.Attempt > 1 {
+		a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), info.Attempt-1))
+	}
 	// One byte past size, so an object that runs over arrives at another size.
 	body := &beating{ctx: ctx, r: io.LimitReader(resp.Body, int64(input.GetSize())+1)}
-	step := fmt.Sprintf("fetch/%d", activity.GetInfo(ctx).Attempt)
-	abs, _, err := a.script(ctx, step, "", input.GetPath(), body, fetchFile, strconv.FormatUint(input.GetSize(), 10), input.GetSha256())
+	abs, _, err := a.script(ctx, fmt.Sprintf("fetch/%d", info.Attempt), "", input.GetPath(), body, fetchFile, strconv.FormatUint(input.GetSize(), 10), input.GetSha256())
+	// A stream cut short fails for a retry, not as the mismatch its short file reads as.
+	if body.err != nil {
+		return nil, fmt.Errorf("fetch %s: %w", input.GetPath(), unURL(body.err))
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &pb.FetchResult{Path: abs}, nil
+}
+
+// abandon closes the stdin of the process spawned at key, an earlier attempt's
+// fetch, so it ends and removes its partial file. Where none was spawned, the
+// spawn finds no process and starts one that ends at once.
+func (a *Activities) abandon(ctx context.Context, key string) {
+	client := execd.Client(a.address)
+	spawned, err := client.Spawn(ctx, &execdv1.SpawnRequest{Key: key, Argv: []string{"true"}})
+	if err != nil {
+		return
+	}
+	_, _ = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true})
 }
 
 func checkFetch(input *pb.FetchInput) error {
@@ -180,23 +190,29 @@ func checkDeposit(input *pb.DepositInput) error {
 	if input.GetKey() == "" {
 		return refuse("CODE_INVALID_ARGUMENT", "a deposit names the key its url writes")
 	}
-	return checkURL(input.GetUrl())
+	if err := checkURL(input.GetUrl()); err != nil {
+		return err
+	}
+	if u, _ := url.Parse(input.GetUrl()); !strings.HasSuffix(u.Path, "/"+input.GetKey()) {
+		return refuse("CODE_INVALID_ARGUMENT", "the url writes %s, not key %q", u.Path, input.GetKey())
+	}
+	return nil
 }
 
-// chunks writes size bytes of abs to w, a process per getChunk, heartbeating
-// each.
+// chunks writes the size bytes of abs to w in chunks, each its own process
+// at step/<offset>, as execd's buffer holds less than a whole file,
+// heartbeating each. A file of another size changed while the activity named
+// by step's head read it.
 func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w io.Writer) error {
 	var moved int64
-	for moved < size {
-		part, exit, err := a.Exec(ctx, step+"/"+strconv.FormatInt(moved, 10), "", nil, "bash", "-c", chunk, "bash", abs, strconv.FormatInt(moved+1, 10), strconv.Itoa(getChunk))
+	for from := int64(0); from < size; from += getChunk {
+		name := step + "/" + strconv.FormatInt(from, 10)
+		part, exit, err := a.Exec(ctx, name, "", nil, "bash", "-c", chunk, "bash", abs, strconv.FormatInt(from+1, 10), strconv.Itoa(getChunk))
 		if err != nil {
 			return err
 		}
-		if err := exitError(step, exit, abs); err != nil {
+		if err := exitError(name, exit, abs); err != nil {
 			return err
-		}
-		if len(part) == 0 {
-			return internal("%s changed while deposit read it", abs)
 		}
 		if _, err := w.Write(part); err != nil {
 			return err
@@ -205,7 +221,8 @@ func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w
 		activity.RecordHeartbeat(ctx, moved)
 	}
 	if moved != size {
-		return internal("%s changed while deposit read it", abs)
+		who, _, _ := strings.Cut(step, "/")
+		return internal("%s changed while %s read it", abs, who)
 	}
 	return nil
 }
@@ -240,16 +257,21 @@ func answered(resp *http.Response, what string) error {
 	}
 }
 
-// beating heartbeats the bytes read through it.
+// beating heartbeats the bytes read through it, and keeps any error but the
+// end.
 type beating struct {
 	ctx context.Context
 	r   io.Reader
 	n   int64
+	err error
 }
 
 func (b *beating) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
 	b.n += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.err = err
+	}
 	activity.RecordHeartbeat(b.ctx, b.n)
 	return n, err
 }

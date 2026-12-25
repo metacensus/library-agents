@@ -14,15 +14,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/types/known/durationpb"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	execd "github.com/metacensus/library-agents/lib/execd/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -253,11 +258,13 @@ func unW(err error, dir string) error {
 	return temporal.NewNonRetryableApplicationError(strings.ReplaceAll(app.Message(), dir, "W"), app.Type(), nil)
 }
 
-// store holds one object: GET serves serve, or status where set, and PUT keeps
-// its body and declared length.
+// store holds one object: GET serves serve, or status where set, or half of
+// serve and a dropped connection where drop is set, and PUT keeps its body and
+// declared length.
 type store struct {
 	serve    []byte
 	status   int
+	drop     bool
 	mu       sync.Mutex
 	put      []byte
 	length   int64
@@ -272,10 +279,18 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(s.status)
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
+	switch {
+	case r.Method == http.MethodGet && s.drop:
+		w.Header().Set("Content-Length", strconv.Itoa(len(s.serve)))
+		_, _ = w.Write(s.serve[:len(s.serve)/2])
+		w.(http.Flusher).Flush()
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	case r.Method == http.MethodGet:
 		_, _ = w.Write(s.serve)
-	case http.MethodPut:
+	case r.Method == http.MethodPut:
 		s.length = r.ContentLength
 		s.put, _ = io.ReadAll(r.Body)
 	}
@@ -287,12 +302,12 @@ func (s *store) asked() int {
 	return s.requests
 }
 
-// url serves s until the test ends.
-func (s *store) url(t *testing.T) string {
+// url serves s until the test ends, at key in bucket data.
+func (s *store) url(t *testing.T, key string) string {
 	t.Helper()
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
-	return server.URL + "/data/obj"
+	return server.URL + "/data/" + key
 }
 
 func sha(b []byte) string {
@@ -329,6 +344,7 @@ func TestActivities_Fetch(t *testing.T) {
 		// serve is what the store sends in object's place, unless nil.
 		serve  []byte
 		status int
+		drop   bool
 		// sha256 and url replace the object's own, where set.
 		sha256, url string
 		// existing is written at path first; dir makes path a directory.
@@ -350,6 +366,7 @@ func TestActivities_Fetch(t *testing.T) {
 		{name: "error - an object of another sha256 is not written, and the old file stays", path: "f.bin", object: big, sha256: sha([]byte("other")), existing: []byte("old"), wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "W/f.bin arrived at another size or sha256 than named, so it was not written"},
 		{name: "error - a URL the store refuses, as one expired, is refused unretried", path: "f.bin", object: big, status: http.StatusForbidden, wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "the store answered 403 Forbidden to fetch f.bin; grant a new URL"},
 		{name: "error - a store failing fails for a retry", path: "f.bin", object: big, status: http.StatusServiceUnavailable, wantRetryable: true, wantMessage: "the store answered 503 Service Unavailable to fetch f.bin"},
+		{name: "error - a connection dropped mid-object fails for a retry, and nothing is written", path: "f.bin", object: big, drop: true, existing: []byte("old"), wantRetryable: true, wantMessage: "fetch f.bin: unexpected EOF"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -360,11 +377,11 @@ func TestActivities_Fetch(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s := &store{serve: tt.serve, status: tt.status}
+			s := &store{serve: tt.serve, status: tt.status, drop: tt.drop}
 			if tt.serve == nil {
 				s.serve = tt.object
 			}
-			input := &pb.FetchInput{Url: cmp.Or(tt.url, s.url(t)), Path: tt.path, Sha256: cmp.Or(tt.sha256, sha(tt.object)), Size: uint64(len(tt.object))}
+			input := &pb.FetchInput{Url: cmp.Or(tt.url, s.url(t, "obj")), Path: tt.path, Sha256: cmp.Or(tt.sha256, sha(tt.object)), Size: uint64(len(tt.object))}
 			r, err := transfer[pb.FetchResult](t, a, pb.FetchActivityName, input)
 			if left := leftovers(t, dir); len(left) > 0 {
 				t.Errorf("left %v beside the path", left)
@@ -372,6 +389,9 @@ func TestActivities_Fetch(t *testing.T) {
 			switch {
 			case tt.wantRetryable:
 				assertRetryable(t, err, tt.wantMessage)
+				if got, _ := os.ReadFile(tt.path); !bytes.Equal(got, tt.existing) {
+					t.Errorf("failed, yet %s holds %d bytes", tt.path, len(got))
+				}
 				return
 			case tt.wantErrType != "":
 				assertRefused(t, unW(err, dir), tt.wantErrType, tt.wantMessage)
@@ -403,15 +423,19 @@ func TestActivities_Deposit(t *testing.T) {
 		name string
 		path string // relative to the working directory W
 		// data is written at path first unless nil.
-		data          []byte
-		status        int
-		key, url      string
+		data     []byte
+		status   int
+		key, url string
+		// urlKey is the key the url writes, key's own unless set.
+		urlKey        string
 		wantErrType   string
 		wantMessage   string
 		wantRetryable bool
 	}{
 		{name: "error - no key is refused before the store is asked", path: "f.bin", data: big, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "a deposit names the key its url writes"},
 		{name: "error - a url that is not http is refused before the store is asked", path: "f.bin", data: big, key: "k", url: "ftp://store/k", wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "the url is not an http or https URL a Grant mints"},
+		{name: "error - a url writing another key is refused before the store is asked", path: "f.bin", data: big, key: "runs/1/f.bin", urlKey: "runs/2/f.bin", wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `the url writes /data/runs/2/f.bin, not key "runs/1/f.bin"`},
+		{name: "error - a url ending in the key only within a segment is refused", path: "f.bin", data: big, key: "f.bin", urlKey: "runs/xf.bin", wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `the url writes /data/runs/xf.bin, not key "f.bin"`},
 		{name: "success - a file past MaxFileBytes reaches the store whole", path: "sub/f.bin", data: big, key: "runs/1/f.bin"},
 		{name: "success - an empty file reaches the store at length 0", path: "empty", data: []byte{}, key: "runs/1/empty"},
 		{name: "error - a missing file is not found", path: "nope", key: "k", wantErrType: "CODE_NOT_FOUND", wantMessage: "W/nope does not exist; list or search for it"},
@@ -428,7 +452,7 @@ func TestActivities_Deposit(t *testing.T) {
 				}
 			}
 			s := &store{status: tt.status}
-			input := &pb.DepositInput{Path: tt.path, Url: cmp.Or(tt.url, s.url(t)), Key: tt.key}
+			input := &pb.DepositInput{Path: tt.path, Url: cmp.Or(tt.url, s.url(t, cmp.Or(tt.urlKey, tt.key))), Key: tt.key}
 			r, err := transfer[pb.DepositResult](t, a, pb.DepositActivityName, input)
 			switch {
 			case tt.wantRetryable:
@@ -451,6 +475,56 @@ func TestActivities_Deposit(t *testing.T) {
 			}
 			if r.GetKey() != tt.key || r.GetSha256() != sha(tt.data) || r.GetSize() != uint64(len(tt.data)) {
 				t.Errorf("result %v, want key %q, sha256 %s, size %d", r, tt.key, sha(tt.data), len(tt.data))
+			}
+		})
+	}
+}
+
+func TestActivities_Abandon(t *testing.T) {
+	gnuTools(t)
+	tests := []struct {
+		name string
+		// waiting spawns at the key a fetch of f.bin given part of its bytes.
+		waiting  bool
+		wantExit int32
+	}{
+		{name: "success - a fetch an earlier attempt left waiting ends, and its partial file goes", waiting: true, wantExit: 18},
+		{name: "success - where no earlier attempt spawned, the process found ends at once", wantExit: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, dir := newExecd(t), workspace(t)
+			client := execd.Client(a.address)
+			if tt.waiting {
+				spawned, err := client.Spawn(t.Context(), &execdv1.SpawnRequest{Key: "k", Cwd: dir, Stdin: execdv1.Stdin_STDIN_PIPE,
+					Argv: []string{"bash", "-c", resolved + fetchFile, "bash", "f.bin", "5", sha([]byte("hello"))}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := client.Write(t.Context(), &execdv1.WriteRequest{Process: spawned.GetProcess(), Bytes: []byte("he")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.abandon(t.Context(), "k")
+			spawned, err := client.Spawn(t.Context(), &execdv1.SpawnRequest{Key: "k", Argv: []string{"false"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, err := client.Read(t.Context(), &execdv1.ReadRequest{Process: spawned.GetProcess(), Wait: durationpb.New(10 * time.Second)})
+			for err == nil && read.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING {
+				read, err = client.Read(t.Context(), &execdv1.ReadRequest{Process: spawned.GetProcess(), Cursor: read.GetEnd(), Wait: durationpb.New(10 * time.Second)})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := read.GetState(); got.GetStatus() != execdv1.Status_STATUS_EXITED || got.GetExit() != tt.wantExit {
+				t.Errorf("the process at k is %v, want exited %d", got, tt.wantExit)
+			}
+			if left := leftovers(t, dir); len(left) > 0 {
+				t.Errorf("left %v", left)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "f.bin")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("f.bin exists: %v", err)
 			}
 		})
 	}

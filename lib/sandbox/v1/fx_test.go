@@ -69,6 +69,11 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `"my-type" and "my_type" both read SANDBOX_TYPE_MY_TYPE_*`,
 		},
 		{
+			name:    "error - a Temporal address with no port",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_ADDRESS": "temporal"},
+			wantErr: "SANDBOX_TEMPORAL_ADDRESS: address temporal: missing port in address",
+		},
+		{
 			name:    "error - a store address with no port",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5"},
 			wantErr: "SANDBOX_STORE_ADDRESS: address 10.0.0.5: missing port in address",

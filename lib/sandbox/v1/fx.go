@@ -35,6 +35,10 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	if pods.SidecarImage == "" {
 		return Workflows{}, errors.New("SANDBOX_SIDECAR_IMAGE is required")
 	}
+	// Chart sealed admits Temporal by its port.
+	if _, _, err := hostPort("SANDBOX_TEMPORAL_ADDRESS", pods.TemporalAddress); err != nil {
+		return Workflows{}, err
+	}
 	var err error
 	if pods.StoreCIDR, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
 		return Workflows{}, err
@@ -52,13 +56,9 @@ func parseStore(address string) (string, int, error) {
 	if address == "" {
 		return "", 0, nil
 	}
-	host, rawPort, err := net.SplitHostPort(address)
+	host, port, err := hostPort("SANDBOX_STORE_ADDRESS", address)
 	if err != nil {
-		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %w", err)
-	}
-	port, err := strconv.ParseUint(rawPort, 10, 16)
-	if err != nil || port == 0 {
-		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: port %q is not 1 to 65535", rawPort)
+		return "", 0, err
 	}
 	prefix, err := netip.ParsePrefix(host)
 	if err != nil {
@@ -68,7 +68,20 @@ func parseStore(address string) (string, int, error) {
 		}
 		prefix = netip.PrefixFrom(ip, ip.BitLen())
 	}
-	return prefix.Masked().String(), int(port), nil
+	return prefix.Masked().String(), port, nil
+}
+
+// hostPort splits the address variable name holds, its port 1 to 65535.
+func hostPort(name, address string) (string, int, error) {
+	host, rawPort, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s: %w", name, err)
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || port == 0 {
+		return "", 0, fmt.Errorf("%s: port %q is not 1 to 65535", name, rawPort)
+	}
+	return host, int(port), nil
 }
 
 // PodNamespace is where sandbox pods run.
