@@ -9,7 +9,6 @@ import (
 	_ "image/gif" // registers GIF for Decode, its first frame
 	_ "image/jpeg"
 	"image/png"
-	"strconv"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -19,7 +18,7 @@ import (
 
 const (
 	// imageBudget is the base64 bytes of images one context holds; the
-	// sidecar refuses a single image past it, so no result passes Temporal's
+	// sidecar scales a single image to fit it, so no result passes Temporal's
 	// payload limit.
 	imageBudget = 491520
 
@@ -104,13 +103,14 @@ type sized struct {
 
 func (s sized) scaled() bool { return s.width != s.fromWidth || s.height != s.fromHeight }
 
-// status is the line an image result's output holds, prefixed by lead.
-func (s sized) status(lead string) string {
+// status is the line an image result's output holds, prefixed by lead and
+// closed by tail.
+func (s sized) status(lead, tail string) string {
 	size := fmt.Sprintf("%dx%d", s.width, s.height)
 	if s.scaled() {
 		size += fmt.Sprintf(", scaled from %dx%d", s.fromWidth, s.fromHeight)
 	}
-	return fmt.Sprintf("[%simage %s %s, %d bytes]", lead, s.mediaType, size, len(s.data))
+	return fmt.Sprintf("[%simage %s %s, %d bytes%s]", lead, s.mediaType, size, len(s.data), tail)
 }
 
 func (s sized) image() *pb.Image {
@@ -124,8 +124,9 @@ func (e tooManyPixels) Error() string {
 	return fmt.Sprintf("it is %dx%d pixels, over the %d an image read takes", e.w, e.h, maxImagePixels)
 }
 
-// size scales data, an image of mediaType, to limits: within them it keeps its
-// bytes and format; over them it is resampled and re-encoded as PNG.
+// size scales data, an image of mediaType, to limits and to imageBudget:
+// within both it keeps its bytes and format; over either it is resampled and
+// re-encoded as PNG, at the largest size whose base64 fits the budget.
 func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -141,78 +142,86 @@ func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) 
 	}
 	w, h := fit(cfg.Width, cfg.Height, limits)
 	out := sized{mediaType: mediaType, data: data, width: w, height: h, fromWidth: cfg.Width, fromHeight: cfg.Height}
-	if !out.scaled() {
+	if !out.scaled() && base64Len(len(data)) <= imageBudget {
 		return out, nil
 	}
+	out.mediaType = "image/png"
+	if out.data, err = scalePNG(src, w, h); err != nil {
+		return sized{}, err
+	}
+	if base64Len(len(out.data)) <= imageBudget {
+		return out, nil
+	}
+	// The PNG's bytes grow with the long edge, so the largest edge that fits is
+	// found by bisection, keeping the aspect.
+	long := max(w, h)
+	edged := func(edge int) (int, int) {
+		return max(w*edge/long, 1), max(h*edge/long, 1)
+	}
+	var best []byte
+	lo, hi := 1, long
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		sw, sh := edged(mid)
+		data, err := scalePNG(src, sw, sh)
+		if err != nil {
+			return sized{}, err
+		}
+		if base64Len(len(data)) <= imageBudget {
+			lo, best = mid, data
+		} else {
+			hi = mid
+		}
+	}
+	out.width, out.height = edged(lo)
+	if out.data = best; best == nil {
+		if out.data, err = scalePNG(src, out.width, out.height); err != nil {
+			return sized{}, err
+		}
+	}
+	return out, nil
+}
+
+// scalePNG resamples src to w x h and encodes it as PNG.
+func scalePNG(src image.Image, w, h int) ([]byte, error) {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, dst); err != nil {
-		return sized{}, err
+		return nil, err
 	}
-	out.mediaType, out.data = "image/png", buf.Bytes()
-	return out, nil
+	return buf.Bytes(), nil
 }
 
 // base64Len is the base64 length of n bytes.
 func base64Len(n int) int { return 4 * ceilDiv(n, 3) }
 
-// overBudget refuses an image whose base64 passes imageBudget, naming the text
-// route: run, with pdftotext for a PDF.
-func overBudget(name string, s sized, pdf bool) error {
-	n := base64Len(len(s.data))
-	if n <= imageBudget {
-		return nil
-	}
-	route := "run"
-	if pdf {
-		route = "run (pdftotext for a PDF)"
-	}
-	return refuse("CODE_FAILED_PRECONDITION", "%s is %d base64 bytes after scaling to %dx%d, over the image budget of %d; read its text with %s instead",
-		name, n, s.width, s.height, imageBudget, route)
-}
-
 // readImage reads the image of size bytes at abs in ranges under execd's
-// buffer, and returns it scaled to limits.
+// buffer, and returns it scaled to limits and to imageBudget.
 func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total int, limits *pb.ImageLimits) (*pb.ReadResult, error) {
 	if total > maxImageFile {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is %d bytes, over the %d an image read takes; inspect it with run", abs, total, maxImageFile)
 	}
-	data, err := a.fetch(ctx, "read", abs, total)
+	data, err := a.readRanges(ctx, "read", abs, total)
 	if err != nil {
 		return nil, err
 	}
+	s, err := sizeFetched(abs, mediaType, data, limits)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ReadResult{Output: s.status("", ""), Path: abs, Kind: pb.ReadKind_READ_KIND_IMAGE, Image: s.image()}, nil
+}
+
+// sizeFetched is size, its failures refusals naming abs.
+func sizeFetched(abs, mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) {
 	s, err := size(mediaType, data, limits)
 	var big tooManyPixels
 	if errors.As(err, &big) {
-		return nil, refuse("CODE_FAILED_PRECONDITION", "%s: %v; inspect it with run", abs, err)
+		return sized{}, refuse("CODE_FAILED_PRECONDITION", "%s: %v; inspect it with run", abs, err)
 	}
 	if err != nil {
-		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is not an image that can be decoded (%v); inspect it with run", abs, err)
+		return sized{}, refuse("CODE_FAILED_PRECONDITION", "%s is not an image that can be decoded (%v); inspect it with run", abs, err)
 	}
-	if err := overBudget(abs, s, false); err != nil {
-		return nil, err
-	}
-	return &pb.ReadResult{Output: s.status(""), Path: abs, Kind: pb.ReadKind_READ_KIND_IMAGE, Image: s.image()}, nil
-}
-
-// fetch reads the total bytes of the file at abs in chunks, each its own
-// process, as execd's buffer holds less than a whole file.
-func (a *Activities) fetch(ctx context.Context, step, abs string, total int) ([]byte, error) {
-	data := make([]byte, 0, total)
-	for from := 0; from < total; from += getChunk {
-		name := step + "/" + strconv.Itoa(from)
-		part, exit, err := a.Exec(ctx, name, "", nil, "bash", "-c", chunk, "bash", abs, strconv.Itoa(from+1), strconv.Itoa(getChunk))
-		if err != nil {
-			return nil, err
-		}
-		if err := exitError(name, exit, abs); err != nil {
-			return nil, err
-		}
-		data = append(data, part...)
-	}
-	if len(data) != total {
-		return nil, internal("%s changed while read read it", abs)
-	}
-	return data, nil
+	return s, nil
 }

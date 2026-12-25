@@ -53,20 +53,30 @@ func (a *Activities) GetFile(ctx context.Context, input *pb.GetFileInput) (*pb.G
 	if err := handle.TooLarge(abs, size); err != nil {
 		return nil, err
 	}
+	data, err := a.readRanges(ctx, "get", abs, size)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.GetFileResult{Path: abs, Data: data}, nil
+}
+
+// readRanges reads the size bytes of the file at abs in chunks, each its own
+// process keyed under step, as execd's buffer holds less than a whole file.
+func (a *Activities) readRanges(ctx context.Context, step, abs string, size int) ([]byte, error) {
 	data := make([]byte, 0, size)
 	for from := 0; from < size; from += getChunk {
-		step := "get/" + strconv.Itoa(from)
-		part, exit, err := a.Exec(ctx, step, "", nil, "bash", "-c", chunk, "bash", abs, strconv.Itoa(from+1), strconv.Itoa(getChunk))
+		name := step + "/" + strconv.Itoa(from)
+		part, exit, err := a.Exec(ctx, name, "", nil, "bash", "-c", chunk, "bash", abs, strconv.Itoa(from+1), strconv.Itoa(getChunk))
 		if err != nil {
 			return nil, err
 		}
-		if err := exitError(step, exit, abs); err != nil {
+		if err := exitError(name, exit, abs); err != nil {
 			return nil, err
 		}
 		data = append(data, part...)
 	}
 	if len(data) != size {
-		return nil, internal("%s changed while get read it", abs)
+		return nil, internal("%s changed while %s read it", abs, step)
 	}
-	return &pb.GetFileResult{Path: abs, Data: data}, nil
+	return data, nil
 }

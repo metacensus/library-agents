@@ -37,7 +37,7 @@ func (a *Activities) Read(ctx context.Context, input *pb.ReadInput) (*pb.ReadRes
 	mediaType, pdf := kindOf(first)
 	switch {
 	case pdf:
-		return a.readPDF(ctx, abs, input.GetArgs().GetPage(), total, input.GetImageLimits())
+		return a.readPDF(ctx, abs, input.GetArgs().GetPage(), input.GetImageLimits())
 	case mediaType != "":
 		if args := input.GetArgs(); args.GetPage() != 0 || args.GetOffset() != 0 || args.GetLimit() != 0 {
 			return nil, refuse("CODE_INVALID_ARGUMENT", "%s is an image; offset, limit and page read other kinds, so call read with the path alone", abs)
@@ -52,12 +52,6 @@ func (a *Activities) Read(ctx context.Context, input *pb.ReadInput) (*pb.ReadRes
 		return nil, err
 	}
 	return r.result(abs, out)
-}
-
-// readPDF reads page of the PDF at abs, total bytes long, as an image scaled
-// to limits. It refuses until the PDF page read is built.
-func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, total int, limits *pb.ImageLimits) (*pb.ReadResult, error) {
-	return nil, refuse("CODE_FAILED_PRECONDITION", "reading a PDF page needs pdftoppm and pdfinfo, which this sandbox lacks")
 }
 
 type read struct {

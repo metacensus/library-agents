@@ -95,7 +95,7 @@ func TestSize(t *testing.T) {
 		{name: "success - within the limits keeps its bytes and format", media: "image/png", data: small, limits: standard, wantMedia: "image/png", wantW: 640, wantH: 480, wantKept: true},
 		{name: "success - the page keeps its bytes under the high-resolution limits", media: "image/png", data: page, limits: highRes, wantMedia: "image/png", wantW: 1075, wantH: 1520, wantKept: true},
 		{name: "success - the page is re-encoded as PNG at 924x1307 under the standard limits", media: "image/png", data: page, limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307},
-		{name: "success - a scaled JPEG becomes a PNG", media: "image/jpeg", data: encodeJPEG(t, 1075, 1520), limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307},
+		{name: "success - a scaled JPEG becomes a PNG", media: "image/jpeg", data: encodeJPEG(t, 400, 300), limits: &pb.ImageLimits{LongEdge: 200}, wantMedia: "image/png", wantW: 200, wantH: 150},
 		{name: "error - an image whose header declares 50000x50000 is refused undecoded", media: "image/png", data: pngHeader(50000, 50000), limits: highRes, wantErr: true},
 		{name: "error - a truncated image within the limits is refused too", media: "image/png", data: small[:len(small)/2], limits: standard, wantErr: true},
 		{name: "error - bytes that are no image fail to decode", media: "image/png", data: []byte("\x89PNG\r\n\x1a\nnope"), limits: standard, wantErr: true},
@@ -131,6 +131,7 @@ func TestSized_Status(t *testing.T) {
 		name string
 		in   sized
 		lead string
+		tail string
 		want string
 	}{
 		{
@@ -149,47 +150,19 @@ func TestSized_Status(t *testing.T) {
 			lead: "page 3 of 12; ",
 			want: "[page 3 of 12; image image/png 1x1, 1 bytes]",
 		},
+		{
+			name: "success - a tail names the next call",
+			in:   sized{mediaType: "image/png", data: make([]byte, 1), width: 1, height: 1, fromWidth: 1, fromHeight: 1},
+			lead: "page 3 of 12; ",
+			tail: `; next: read(path: "/w/d.pdf", page: 4)`,
+			want: `[page 3 of 12; image image/png 1x1, 1 bytes; next: read(path: "/w/d.pdf", page: 4)]`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.in.status(tt.lead); got != tt.want {
+			if got := tt.in.status(tt.lead, tt.tail); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
-		})
-	}
-}
-
-func TestOverBudget(t *testing.T) {
-	const raw = imageBudget / 4 * 3 // 368,640 raw bytes are 491,520 base64
-	tests := []struct {
-		name        string
-		bytes       int
-		pdf         bool
-		wantMessage string
-	}{
-		{name: "success - the budget exactly is held", bytes: raw},
-		{
-			name:        "error - one byte over is refused, naming the text route",
-			bytes:       raw + 1,
-			wantMessage: "/w/f is 491524 base64 bytes after scaling to 1x1, over the image budget of 491520; read its text with run instead",
-		},
-		{
-			name:        "error - a PDF page names pdftotext",
-			bytes:       raw + 1,
-			pdf:         true,
-			wantMessage: "/w/f is 491524 base64 bytes after scaling to 1x1, over the image budget of 491520; read its text with run (pdftotext for a PDF) instead",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := overBudget("/w/f", sized{data: make([]byte, tt.bytes), width: 1, height: 1}, tt.pdf)
-			if tt.wantMessage == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			assertRefused(t, err, "CODE_FAILED_PRECONDITION", tt.wantMessage)
 		})
 	}
 }
@@ -224,17 +197,12 @@ func TestActivities_ReadImage(t *testing.T) {
 			limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307,
 		},
 		{
-			name: "error - an image whose base64 after scaling passes the budget is refused", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
-			limits: standard, wantErrType: "CODE_FAILED_PRECONDITION",
-			wantMessage: "over the image budget of 491520; read its text with run instead",
+			name: "success - an image whose base64 after scaling passes the budget is scaled to fit it", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
+			limits: standard, wantMedia: "image/png", wantW: -1, wantH: -1,
 		},
 		{
 			name: "error - a page on an image is invalid", file: "s.png", data: encodePNG(t, 8, 8), args: &pb.ReadArgs{Path: "s.png", Page: 1},
 			wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "is an image; offset, limit and page read other kinds, so call read with the path alone",
-		},
-		{
-			name: "error - a PDF is refused until its page read is built", file: "d.pdf", data: []byte("%PDF-1.4\n"), args: &pb.ReadArgs{Path: "d.pdf", Page: 1},
-			wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "reading a PDF page needs pdftoppm and pdfinfo, which this sandbox lacks",
 		},
 		{
 			name: "error - other binary keeps the not-text refusal", file: "b.bin", data: binary(256), args: &pb.ReadArgs{Path: "b.bin"},
@@ -276,6 +244,12 @@ func TestActivities_ReadImage(t *testing.T) {
 				return
 			}
 			img := r.GetImage()
+			if tt.wantW < 0 { // scaled to the budget: the size is the image's own
+				if n := base64Len(len(img.GetData())); n > imageBudget || img.GetWidth() != img.GetHeight() || img.GetWidth() >= 1000 {
+					t.Errorf("got %dx%d in %d base64 bytes, want a square scaled below 1000 within %d", img.GetWidth(), img.GetHeight(), n, imageBudget)
+				}
+				return
+			}
 			if r.GetKind() != pb.ReadKind_READ_KIND_IMAGE || img.GetMediaType() != tt.wantMedia || int(img.GetWidth()) != tt.wantW || int(img.GetHeight()) != tt.wantH {
 				t.Errorf("got %v %s %dx%d, want image %s %dx%d", r.GetKind(), img.GetMediaType(), img.GetWidth(), img.GetHeight(), tt.wantMedia, tt.wantW, tt.wantH)
 			}
@@ -345,6 +319,32 @@ func pngHeader(w, h uint32) []byte {
 	crc.Write(ihdr)
 	b.Write(be.BigEndian.AppendUint32(nil, crc.Sum32()))
 	return b.Bytes()
+}
+
+func TestSize_BudgetFit(t *testing.T) {
+	noise := noisePNG(t, 800, 600)
+	got, err := size("image/png", noise, highRes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := base64Len(len(got.data)); n > imageBudget {
+		t.Errorf("got %d base64 bytes, over %d", n, imageBudget)
+	}
+	// One more pixel on the long edge passes the budget: the size is the largest.
+	src, _, err := image.Decode(bytes.NewReader(noise))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := scalePNG(src, got.width+1, max(got.height*(got.width+1)/got.width, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.width*600 != got.height*800 && got.height*800 > got.width*600+800 {
+		t.Errorf("aspect lost: %dx%d", got.width, got.height)
+	}
+	if n := base64Len(len(next)); n <= imageBudget {
+		t.Errorf("%dx%d fits (%d base64 bytes), so %dx%d is not the largest", got.width+1, got.height, n, got.width, got.height)
+	}
 }
 
 func TestSize_TooManyPixels(t *testing.T) {
