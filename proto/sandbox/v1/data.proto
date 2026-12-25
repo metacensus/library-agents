@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package sandbox.v1;
+
+import "temporal/v1/temporal.proto";
+
+option go_package = "github.com/metacensus/library-agents/gen/sandbox/v1;sandboxv1";
+
+// Resolvers is the resolver the Data toolset names data through: an
+// application's map from the references its charters write to objects in the
+// store Grants mints URLs to. It runs on a worker of the application's beside
+// Grants, on the queue the Operant definition names, and reads the Operant
+// that asks from its activity info. A non-retryable ApplicationError refuses
+// the call, and reaches the model as the tool's error output.
+service Resolvers {
+  // Resolve names the object ref is, for a fetch.
+  rpc Resolve(ResolveInput) returns (ResolveResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Resolve"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  // Place names the key a deposit of path writes.
+  rpc Place(PlaceInput) returns (PlaceResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Place"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+}
+
+// FetchArgs is fetch's call as the model makes it.
+message FetchArgs {
+  // ref names the data as the charter writes it.
+  string ref = 1;
+  string path = 2;
+}
+
+// DepositArgs is deposit's call as the model makes it.
+message DepositArgs {
+  string path = 1;
+}
+
+message ResolveInput {
+  string ref = 1;
+}
+
+// ResolveResult is the object a reference names, as Fetch takes it.
+message ResolveResult {
+  string key = 1;
+  // sha256 is in lowercase hex.
+  string sha256 = 2;
+  uint64 size = 3;
+}
+
+message PlaceInput {
+  // path is the file to deposit, joined to the persisted cwd: absolute, or
+  // relative to /workspace. It is lexical: Place chooses the key, but cannot
+  // confine what Deposit reads, as through a symlink.
+  string path = 1;
+}
+
+message PlaceResult {
+  string key = 1;
+}

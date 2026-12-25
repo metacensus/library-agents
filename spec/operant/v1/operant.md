@@ -249,6 +249,10 @@ var Command, Filesystem Toolset // named "command" and "filesystem"
 // the two.
 var FilesystemRead Toolset // {Name: "filesystem", ReadOnly: true}
 
+// Data fetches and deposits files by reference (spec/sandbox/v1/data-toolset.md),
+// resolved by the sandboxv1.Resolvers the application serves on queue.
+func Data(queue string) Toolset // named "data"
+
 // Session is what a Call sees. Its state is kept in agent.v1.State, through
 // continue-as-new.
 type Session struct {
