@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -510,9 +513,12 @@ func TestActivities_Abandon(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			read, err := client.Read(t.Context(), &execdv1.ReadRequest{Process: spawned.GetProcess(), Wait: durationpb.New(10 * time.Second)})
+			// Bounded, so a process left running fails the test rather than hangs it.
+			ended, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			read, err := client.Read(ended, &execdv1.ReadRequest{Process: spawned.GetProcess(), Wait: durationpb.New(5 * time.Second)})
 			for err == nil && read.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING {
-				read, err = client.Read(t.Context(), &execdv1.ReadRequest{Process: spawned.GetProcess(), Cursor: read.GetEnd(), Wait: durationpb.New(10 * time.Second)})
+				read, err = client.Read(ended, &execdv1.ReadRequest{Process: spawned.GetProcess(), Cursor: read.GetEnd(), Wait: durationpb.New(5 * time.Second)})
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -525,6 +531,85 @@ func TestActivities_Abandon(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(dir, "f.bin")); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("f.bin exists: %v", err)
+			}
+		})
+	}
+}
+
+// TestActivities_FetchRetry strands a fetch at attempt 1, as a worker that
+// died mid-stream does, and runs the later attempts against a store answering
+// each in turn.
+func TestActivities_FetchRetry(t *testing.T) {
+	gnuTools(t)
+	object := []byte("hello")
+	tests := []struct {
+		name string
+		// statuses answer each attempt's GET in turn.
+		statuses []int
+		wantErr  bool
+	}{
+		{name: "success - an attempt whose GET fails still closes the attempt before it", statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, wantErr: true},
+		{name: "success - an attempt whose GET succeeds closes the attempt before it, and lands the object", statuses: []int{http.StatusServiceUnavailable, http.StatusOK}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, dir := newExecd(t), workspace(t)
+			t.Chdir(dir)
+			client := execd.Client(a.address)
+			var mu sync.Mutex
+			asked := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				status := tt.statuses[min(asked, len(tt.statuses)-1)]
+				asked++
+				mu.Unlock()
+				w.WriteHeader(status)
+				_, _ = w.Write(object)
+			}))
+			t.Cleanup(server.Close)
+
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			pb.RegisterFileTransfersActivities(env, a)
+			var stranded string
+			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				if info.Attempt != 1 {
+					return
+				}
+				spawned, err := client.Spawn(t.Context(), &execdv1.SpawnRequest{Key: key(*info) + "/fetch/1", Cwd: dir, Stdin: execdv1.Stdin_STDIN_PIPE,
+					Argv: []string{"bash", "-c", resolved + fetchFile, "bash", "stranded.bin", "5", sha(object)}})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				stranded = spawned.GetProcess()
+				_, _ = client.Write(t.Context(), &execdv1.WriteRequest{Process: stranded, Bytes: []byte("he")})
+			})
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				_, err := pb.Fetch(ctx, &pb.FetchInput{Url: server.URL + "/data/obj", Path: "f.bin", Sha256: sha(object), Size: uint64(len(object))},
+					pb.NewFetchActivityOptions().WithRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: int32(len(tt.statuses))}))
+				return err
+			})
+			if err := env.GetWorkflowError(); (err != nil) != tt.wantErr {
+				t.Fatalf("workflow error %v, want one: %v", err, tt.wantErr)
+			}
+			// Bounded, so a process left running fails the test rather than hangs it.
+			ended, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			read, err := client.Read(ended, &execdv1.ReadRequest{Process: stranded, Wait: durationpb.New(5 * time.Second)})
+			for err == nil && read.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING {
+				read, err = client.Read(ended, &execdv1.ReadRequest{Process: stranded, Cursor: read.GetEnd(), Wait: durationpb.New(5 * time.Second)})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := read.GetState(); got.GetStatus() != execdv1.Status_STATUS_EXITED || got.GetExit() != 18 {
+				t.Errorf("the stranded fetch is %v, want exited 18", got)
+			}
+			if left := leftovers(t, dir); len(left) > 0 {
+				t.Errorf("left %v", left)
+			}
+			if got, _ := os.ReadFile("f.bin"); !tt.wantErr && !bytes.Equal(got, object) {
+				t.Errorf("f.bin holds %q, want %q", got, object)
 			}
 		})
 	}

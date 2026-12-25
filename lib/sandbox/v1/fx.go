@@ -35,7 +35,7 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	if pods.SidecarImage == "" {
 		return Workflows{}, errors.New("SANDBOX_SIDECAR_IMAGE is required")
 	}
-	// Chart sealed admits Temporal by its port.
+	// The sandbox NetworkPolicy admits Temporal only at this port, so it must parse.
 	if _, _, err := hostPort("SANDBOX_TEMPORAL_ADDRESS", pods.TemporalAddress); err != nil {
 		return Workflows{}, err
 	}

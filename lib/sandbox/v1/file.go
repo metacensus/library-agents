@@ -90,6 +90,10 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 	if err := checkFetch(input); err != nil {
 		return nil, err
 	}
+	info := activity.GetInfo(ctx)
+	if info.Attempt > 1 {
+		a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), info.Attempt-1))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, input.GetUrl(), nil)
 	if err != nil {
 		return nil, err
@@ -102,14 +106,11 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 	if err := answered(resp, "fetch "+input.GetPath()); err != nil {
 		return nil, err
 	}
-	info := activity.GetInfo(ctx)
-	if info.Attempt > 1 {
-		a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), info.Attempt-1))
-	}
 	// One byte past size, so an object that runs over arrives at another size.
 	body := &beating{ctx: ctx, r: io.LimitReader(resp.Body, int64(input.GetSize())+1)}
 	abs, _, err := a.script(ctx, fmt.Sprintf("fetch/%d", info.Attempt), "", input.GetPath(), body, fetchFile, strconv.FormatUint(input.GetSize(), 10), input.GetSha256())
-	// A stream cut short fails for a retry, not as the mismatch its short file reads as.
+	// A stream cut short fails for a retry, not as the mismatch its short file
+	// reads as: the body's error wins over the script's on purpose.
 	if body.err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", input.GetPath(), unURL(body.err))
 	}
@@ -120,8 +121,8 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 }
 
 // abandon closes the stdin of the process spawned at key, an earlier attempt's
-// fetch, so it ends and removes its partial file. Where none was spawned, the
-// spawn finds no process and starts one that ends at once.
+// fetch, so it ends and removes its partial file. Where none was spawned, it
+// spawns true there, which ends at once.
 func (a *Activities) abandon(ctx context.Context, key string) {
 	client := execd.Client(a.address)
 	spawned, err := client.Spawn(ctx, &execdv1.SpawnRequest{Key: key, Argv: []string{"true"}})
