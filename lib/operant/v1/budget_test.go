@@ -258,11 +258,13 @@ func TestOperant_Budget(t *testing.T) {
 			var calledAt []time.Duration
 			var atCall *operantv1.Status
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-				if tt.grantDuring[len(heard)] {
-					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
-				}
+				// The query runs on this activity's goroutine, so it reads before a
+				// signal starts the workflow's coroutines again.
 				if len(heard) == 0 {
 					atCall = queryStatus(t, env)
+				}
+				if tt.grantDuring[len(heard)] {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
 				}
 				heard = append(heard, proto.Clone(in).(*agentv1.CallModelInput))
 				calledAt = append(calledAt, env.Now().Sub(start))
