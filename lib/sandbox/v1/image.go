@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif" // registers GIF for Decode, its first frame
@@ -24,6 +25,10 @@ const (
 
 	// maxImageFile is the largest image file read, in bytes.
 	maxImageFile = 32 << 20
+
+	// maxImagePixels is the most pixels an image may declare, 64 megapixels,
+	// checked before it is decoded.
+	maxImagePixels = 64_000_000
 
 	// standardLimit is a zero ImageLimits field: the standard tier's long edge
 	// in pixels, and its visual tokens.
@@ -112,6 +117,13 @@ func (s sized) image() *pb.Image {
 	return &pb.Image{MediaType: s.mediaType, Width: uint32(s.width), Height: uint32(s.height), Data: s.data}
 }
 
+// tooManyPixels is the error of an image declaring more than maxImagePixels.
+type tooManyPixels struct{ w, h int }
+
+func (e tooManyPixels) Error() string {
+	return fmt.Sprintf("it is %dx%d pixels, over the %d an image read takes", e.w, e.h, maxImagePixels)
+}
+
 // size scales data, an image of mediaType, to limits: within them it keeps its
 // bytes and format; over them it is resampled and re-encoded as PNG.
 func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) {
@@ -119,14 +131,18 @@ func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) 
 	if err != nil {
 		return sized{}, err
 	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		return sized{}, tooManyPixels{cfg.Width, cfg.Height}
+	}
+	// Every image is decoded, so a broken one never reaches the model.
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return sized{}, err
+	}
 	w, h := fit(cfg.Width, cfg.Height, limits)
 	out := sized{mediaType: mediaType, data: data, width: w, height: h, fromWidth: cfg.Width, fromHeight: cfg.Height}
 	if !out.scaled() {
 		return out, nil
-	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return sized{}, err
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
@@ -167,6 +183,10 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 		return nil, err
 	}
 	s, err := size(mediaType, data, limits)
+	var big tooManyPixels
+	if errors.As(err, &big) {
+		return nil, refuse("CODE_FAILED_PRECONDITION", "%s: %v; inspect it with run", abs, err)
+	}
 	if err != nil {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is not an image that can be decoded (%v); inspect it with run", abs, err)
 	}

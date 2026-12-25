@@ -3,6 +3,9 @@ package sandbox
 import (
 	"bytes"
 	"crypto/rand"
+	be "encoding/binary"
+	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -93,6 +96,8 @@ func TestSize(t *testing.T) {
 		{name: "success - the page keeps its bytes under the high-resolution limits", media: "image/png", data: page, limits: highRes, wantMedia: "image/png", wantW: 1075, wantH: 1520, wantKept: true},
 		{name: "success - the page is re-encoded as PNG at 924x1307 under the standard limits", media: "image/png", data: page, limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307},
 		{name: "success - a scaled JPEG becomes a PNG", media: "image/jpeg", data: encodeJPEG(t, 1075, 1520), limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307},
+		{name: "error - an image whose header declares 50000x50000 is refused undecoded", media: "image/png", data: pngHeader(50000, 50000), limits: highRes, wantErr: true},
+		{name: "error - a truncated image within the limits is refused too", media: "image/png", data: small[:len(small)/2], limits: standard, wantErr: true},
 		{name: "error - bytes that are no image fail to decode", media: "image/png", data: []byte("\x89PNG\r\n\x1a\nnope"), limits: standard, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -327,4 +332,25 @@ func gradient(w, h int) image.Image {
 		}
 	}
 	return img
+}
+
+// pngHeader is the signature, an IHDR declaring w x h, and no pixels.
+func pngHeader(w, h uint32) []byte {
+	ihdr := []byte{byte(w >> 24), byte(w >> 16), byte(w >> 8), byte(w), byte(h >> 24), byte(h >> 16), byte(h >> 8), byte(h), 8, 2, 0, 0, 0}
+	var b bytes.Buffer
+	b.WriteString("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+	b.Write(ihdr)
+	crc := crc32.NewIEEE()
+	crc.Write([]byte("IHDR"))
+	crc.Write(ihdr)
+	b.Write(be.BigEndian.AppendUint32(nil, crc.Sum32()))
+	return b.Bytes()
+}
+
+func TestSize_TooManyPixels(t *testing.T) {
+	_, err := size("image/png", pngHeader(50000, 50000), highRes)
+	var big tooManyPixels
+	if !errors.As(err, &big) || big.w != 50000 {
+		t.Errorf("got %v, want tooManyPixels", err)
+	}
 }
