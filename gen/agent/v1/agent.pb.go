@@ -706,7 +706,9 @@ type ToolOutput struct {
 	ToolCallId string                 `protobuf:"bytes,1,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
 	Output     string                 `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	// error marks output that is the call's refusal, not its result.
-	Error         bool `protobuf:"varint,4,opt,name=error,proto3" json:"error,omitempty"`
+	Error bool `protobuf:"varint,4,opt,name=error,proto3" json:"error,omitempty"`
+	// image is a picture the call returned, kept in the context beside output.
+	Image         *Image `protobuf:"bytes,5,opt,name=image,proto3" json:"image,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -762,6 +764,84 @@ func (x *ToolOutput) GetError() bool {
 	return false
 }
 
+func (x *ToolOutput) GetImage() *Image {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
+// Image is a picture as the model takes it in.
+type Image struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// media_type is image/png, image/jpeg, image/gif or image/webp.
+	MediaType string `protobuf:"bytes,1,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// width and height are in pixels, as of data.
+	Width         uint32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
+	Height        uint32 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	Data          []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Image) Reset() {
+	*x = Image{}
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Image) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Image) ProtoMessage() {}
+
+func (x *Image) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Image.ProtoReflect.Descriptor instead.
+func (*Image) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *Image) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *Image) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Image) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *Image) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 type CallModelInput struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Context *Context               `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
@@ -776,7 +856,7 @@ type CallModelInput struct {
 
 func (x *CallModelInput) Reset() {
 	*x = CallModelInput{}
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -788,7 +868,7 @@ func (x *CallModelInput) String() string {
 func (*CallModelInput) ProtoMessage() {}
 
 func (x *CallModelInput) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -801,7 +881,7 @@ func (x *CallModelInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallModelInput.ProtoReflect.Descriptor instead.
 func (*CallModelInput) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CallModelInput) GetContext() *Context {
@@ -841,7 +921,7 @@ type CallModelOutput struct {
 
 func (x *CallModelOutput) Reset() {
 	*x = CallModelOutput{}
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -853,7 +933,7 @@ func (x *CallModelOutput) String() string {
 func (*CallModelOutput) ProtoMessage() {}
 
 func (x *CallModelOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -866,7 +946,7 @@ func (x *CallModelOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallModelOutput.ProtoReflect.Descriptor instead.
 func (*CallModelOutput) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CallModelOutput) GetReply() *Message {
@@ -928,13 +1008,20 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05input\x18\x03 \x01(\tR\x05input\"b\n" +
+	"\x05input\x18\x03 \x01(\tR\x05input\"\x89\x01\n" +
 	"\n" +
 	"ToolOutput\x12 \n" +
 	"\ftool_call_id\x18\x01 \x01(\tR\n" +
 	"toolCallId\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\bR\x05errorJ\x04\b\x03\x10\x04\"\x96\x01\n" +
+	"\x05error\x18\x04 \x01(\bR\x05error\x12%\n" +
+	"\x05image\x18\x05 \x01(\v2\x0f.agent.v1.ImageR\x05imageJ\x04\b\x03\x10\x04\"h\n" +
+	"\x05Image\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x14\n" +
+	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x03 \x01(\rR\x06height\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\x96\x01\n" +
 	"\x0eCallModelInput\x12+\n" +
 	"\acontext\x18\x01 \x01(\v2\x11.agent.v1.ContextR\acontext\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12\x14\n" +
@@ -960,7 +1047,7 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_agent_v1_agent_proto_rawDescData
 }
 
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(*Instructions)(nil),     // 0: agent.v1.Instructions
 	(*Task)(nil),             // 1: agent.v1.Task
@@ -975,34 +1062,36 @@ var file_agent_v1_agent_proto_goTypes = []any{
 	(*Message)(nil),          // 10: agent.v1.Message
 	(*ToolCall)(nil),         // 11: agent.v1.ToolCall
 	(*ToolOutput)(nil),       // 12: agent.v1.ToolOutput
-	(*CallModelInput)(nil),   // 13: agent.v1.CallModelInput
-	(*CallModelOutput)(nil),  // 14: agent.v1.CallModelOutput
-	nil,                      // 15: agent.v1.State.SessionEntry
-	nil,                      // 16: agent.v1.Cursors.CursorsEntry
-	(*anypb.Any)(nil),        // 17: google.protobuf.Any
+	(*Image)(nil),            // 13: agent.v1.Image
+	(*CallModelInput)(nil),   // 14: agent.v1.CallModelInput
+	(*CallModelOutput)(nil),  // 15: agent.v1.CallModelOutput
+	nil,                      // 16: agent.v1.State.SessionEntry
+	nil,                      // 17: agent.v1.Cursors.CursorsEntry
+	(*anypb.Any)(nil),        // 18: google.protobuf.Any
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	3,  // 0: agent.v1.Tools.tools:type_name -> agent.v1.Tool
 	4,  // 1: agent.v1.Verdicts.verdicts:type_name -> agent.v1.Verdict
 	2,  // 2: agent.v1.State.tools:type_name -> agent.v1.Tools
 	9,  // 3: agent.v1.State.context:type_name -> agent.v1.Context
-	15, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
+	16, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
 	4,  // 5: agent.v1.State.verdicts:type_name -> agent.v1.Verdict
-	16, // 6: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
+	17, // 6: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
 	10, // 7: agent.v1.Context.messages:type_name -> agent.v1.Message
 	11, // 8: agent.v1.Message.tool_calls:type_name -> agent.v1.ToolCall
 	12, // 9: agent.v1.Message.tool_outputs:type_name -> agent.v1.ToolOutput
-	9,  // 10: agent.v1.CallModelInput.context:type_name -> agent.v1.Context
-	2,  // 11: agent.v1.CallModelInput.tools:type_name -> agent.v1.Tools
-	10, // 12: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
-	17, // 13: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
-	13, // 14: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
-	14, // 15: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
-	15, // [15:16] is the sub-list for method output_type
-	14, // [14:15] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	13, // 10: agent.v1.ToolOutput.image:type_name -> agent.v1.Image
+	9,  // 11: agent.v1.CallModelInput.context:type_name -> agent.v1.Context
+	2,  // 12: agent.v1.CallModelInput.tools:type_name -> agent.v1.Tools
+	10, // 13: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
+	18, // 14: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
+	14, // 15: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
+	15, // 16: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
+	16, // [16:17] is the sub-list for method output_type
+	15, // [15:16] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -1016,7 +1105,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
