@@ -56,17 +56,18 @@ func Converter() converter.DataConverter {
 
 // Handler serves the codec's encode and decode endpoints for a Temporal UI,
 // answering its CORS preflight and allowing the headers the UI sends. It sends
-// CORS headers only to a request whose Origin is one of allowedOrigins.
+// CORS headers only to a request whose Origin is one of allowedOrigins, and
+// varies every response by Origin so a cache never serves one origin's answer to another.
 func Handler(allowedOrigins ...string) http.Handler {
 	inner := converter.NewPayloadCodecHTTPHandler(newCodec())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Add("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); origin != "" && slices.Contains(allowedOrigins, origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Headers", "content-type,x-namespace,authorization,cf-access-jwt-assertion")
 			h.Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			h.Add("Vary", "Origin")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -136,6 +136,9 @@ func TestHandlerUnlistedOrigin(t *testing.T) {
 		req.Header.Set("Origin", "https://other.example")
 		rec := httptest.NewRecorder()
 		Handler(origin).ServeHTTP(rec, req)
+		if rec.Header().Get("Vary") != "Origin" {
+			t.Errorf("%s from an unlisted origin is not varied by Origin", method)
+		}
 		for name := range rec.Header() {
 			if strings.HasPrefix(name, "Access-Control-") {
 				t.Errorf("%s from an unlisted origin got %s", method, name)

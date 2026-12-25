@@ -2299,6 +2299,10 @@ func TestOperant_Workflow(t *testing.T) {
 				if !proto.Equal(next.Payload(), raw.Payload()) {
 					t.Errorf("the next run's Charter is %v", next.Payload())
 				}
+				marked := string(can.Input.GetPayloads()[0].GetMetadata()[converter.MetadataEncoding]) == codec.Encoding
+				if large := proto.Size(raw.Payload()) >= codec.Threshold; marked != large {
+					t.Errorf("the next run's Charter is compressed = %v, want %v", marked, large)
+				}
 				if tt.wantResume != nil {
 					tt.wantResume(t, resume)
 				}
