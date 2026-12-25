@@ -48,6 +48,9 @@ func New(c Config) (*Store, error) {
 	if strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("s3store: endpoint %q holds more than a scheme and host", c.Endpoint)
 	}
+	if (c.AccessKeyID == "") != (c.SecretAccessKey == "") {
+		return nil, fmt.Errorf("s3store: give both static keys or neither")
+	}
 	creds := credentials.NewStaticV4(c.AccessKeyID, c.SecretAccessKey, "")
 	if c.AccessKeyID == "" && c.SecretAccessKey == "" {
 		creds = credentials.NewChainCredentials([]credentials.Provider{&credentials.EnvAWS{}, &credentials.EnvMinio{}, &credentials.IAM{}})

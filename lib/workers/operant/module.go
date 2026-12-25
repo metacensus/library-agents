@@ -1,6 +1,9 @@
 package operant
 
 import (
+	"context"
+	"fmt"
+
 	"go.uber.org/fx"
 
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
@@ -10,9 +13,8 @@ import (
 )
 
 // Module is the operant worker: CallModel, on queue operant (twf/deploy),
-// beside the Operants its application registers, over the transcripts in the
-// bucket TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET name. anthropic is built
-// in; an application adds a provider with
+// beside the Operants its application registers, over their transcripts.
+// anthropic is built in; an application adds a provider with
 //
 //	fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
 var Module = fx.Module("operant-worker",
@@ -25,10 +27,19 @@ var Module = fx.Module("operant-worker",
 	fx.Invoke(agent.RegisterActivities),
 )
 
-func newTranscript(c *config.TranscriptConfig) (*transcript.Transcript, error) {
+// newTranscript lists the store once at start, so a bucket or credential the
+// worker cannot use stops it there, and never fails a model call after the
+// provider has billed it.
+func newTranscript(lc fx.Lifecycle, c *config.TranscriptConfig) (*transcript.Transcript, error) {
 	store, err := s3store.New(s3store.Config{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region})
 	if err != nil {
 		return nil, err
 	}
+	lc.Append(fx.StartHook(func(ctx context.Context) error {
+		if _, err := store.List(ctx, ""); err != nil {
+			return fmt.Errorf("transcript store: %w", err)
+		}
+		return nil
+	}))
 	return transcript.New(store), nil
 }

@@ -3,6 +3,9 @@ package operant
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,8 +45,7 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 	writeKey("first")
 	t.Setenv("MODEL_PROVIDERS", "scripted")
 	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
-	t.Setenv("TRANSCRIPT_ENDPOINT", "http://127.0.0.1:9000")
-	t.Setenv("TRANSCRIPT_BUCKET", "transcripts")
+	bucket(t, http.StatusOK)
 
 	var models agentv1.AgentsActivities
 	fxtest.New(t,
@@ -69,6 +71,44 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 	var appErr *temporal.ApplicationError
 	if !errors.As(err, &appErr) || appErr.Type() != "ProviderNotServed" || !appErr.NonRetryable() {
 		t.Errorf("an unlisted provider failed with %v, want a non-retryable ProviderNotServed", err)
+	}
+}
+
+// bucket serves an empty bucket at TRANSCRIPT_ENDPOINT, every listing answered
+// with status, under credentials from env.
+func bucket(t *testing.T, status int) {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>transcripts</Name><IsTruncated>false</IsTruncated></ListBucketResult>`) //nolint:errcheck // the client reads what arrives
+		}
+	}))
+	t.Cleanup(s.Close)
+	t.Setenv("TRANSCRIPT_ENDPOINT", s.URL)
+	t.Setenv("TRANSCRIPT_BUCKET", "transcripts")
+	t.Setenv("TRANSCRIPT_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+}
+
+func TestModule_RefusesToStartOnAStoreItCannotList(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODEL_PROVIDERS", "scripted")
+	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	bucket(t, http.StatusForbidden)
+
+	err := fx.New(
+		fx.NopLogger,
+		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
+		Module,
+		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
+	).Start(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "transcript store") {
+		t.Errorf("the worker started with %v, want it refused for a store it cannot list", err)
 	}
 }
 

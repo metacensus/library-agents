@@ -38,7 +38,6 @@ func KubernetesFromEnv() *KubernetesConfig {
 }
 
 // TranscriptConfig is read by the operant worker, which writes the transcripts.
-// Its credentials are the ambient chain's: AWS_* then MINIO_* env, then IAM.
 type TranscriptConfig struct {
 	Endpoint, Bucket, Region string
 }

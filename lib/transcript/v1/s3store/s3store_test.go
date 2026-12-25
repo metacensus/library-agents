@@ -21,3 +21,11 @@ func TestNewTakesAnEndpointOfASchemeAndHost(t *testing.T) {
 		require.NoError(t, err, endpoint)
 	}
 }
+
+func TestNewRefusesOneStaticKeyAlone(t *testing.T) {
+	for _, c := range []s3store.Config{{AccessKeyID: "id"}, {SecretAccessKey: "secret"}} {
+		c.Endpoint, c.Bucket = "http://minio:9000", "b"
+		_, err := s3store.New(c)
+		require.Error(t, err)
+	}
+}

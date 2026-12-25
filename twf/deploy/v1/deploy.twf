@@ -11,9 +11,7 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 # It serves the providers MODEL_PROVIDERS lists, anthropic built in and others
 # the application's Go adds, each keyed by MODEL_PROVIDER_<NAME>_KEY_FILE.
 # It refuses to start on an Operant whose provider MODEL_PROVIDERS leaves out.
-# It writes each Agent's transcript to the bucket TRANSCRIPT_BUCKET names at TRANSCRIPT_ENDPOINT,
-# in TRANSCRIPT_REGION where set, with the ambient credentials: AWS_* then MINIO_* env, then IAM.
-# It refuses to start without an endpoint and a bucket.
+# It writes each Agent's transcript to the bucket the README's Transcripts names.
 worker operant:
 	workflow operant.Operant
 	workflow operant.Review

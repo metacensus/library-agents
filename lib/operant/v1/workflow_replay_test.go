@@ -225,7 +225,6 @@ func checkStaged(t *testing.T, h *historypb.History) {
 	}
 }
 
-// checkAsleep holds the history to continue-as-new right after a timer fires.
 // checkTranscribed fails unless every model call in h sends a transcript and
 // its increment, never the whole context.
 func checkTranscribed(t *testing.T, h *historypb.History) {
@@ -250,6 +249,7 @@ func checkTranscribed(t *testing.T, h *historypb.History) {
 	}
 }
 
+// checkAsleep holds the history to continue-as-new right after a timer fires.
 func checkAsleep(t *testing.T, h *historypb.History) {
 	t.Helper()
 	var types []enumspb.EventType
