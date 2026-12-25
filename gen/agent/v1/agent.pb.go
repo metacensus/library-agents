@@ -364,11 +364,11 @@ type State struct {
 	Session map[string]*anypb.Any `protobuf:"bytes,7,rep,name=session,proto3" json:"session,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// verdicts are in call order, kept through continue-as-new.
 	Verdicts []*Verdict `protobuf:"bytes,8,rep,name=verdicts,proto3" json:"verdicts,omitempty"`
-	// transcript holds the conversation through reply; unset in a run recorded
-	// before transcript-v1.
+	// transcript is unset in a run recorded before transcript-v1.
 	Transcript *TranscriptRef `protobuf:"bytes,9,opt,name=transcript,proto3" json:"transcript,omitempty"`
-	// reply is the latest reply, held in transcript. Unset before the first
-	// call of a run resumed from a whole context.
+	// reply is the latest reply, held in transcript so the workflow reads its
+	// open calls without touching the store. Unset before the first call of a
+	// run resumed from a whole context.
 	Reply         *Message `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -464,8 +464,7 @@ func (x *State) GetReply() *Message {
 // kept in the transcript store.
 type TranscriptRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// id is the Agent's workflow id escaped into one segment, then the first
-	// run id of its chain.
+	// id names one Agent's transcript.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// length is the count of messages in the prefix.
 	Length uint32 `protobuf:"varint,2,opt,name=length,proto3" json:"length,omitempty"`
@@ -527,8 +526,7 @@ func (x *TranscriptRef) GetHead() string {
 	return ""
 }
 
-// Page is the unit a transcript stores: one call's append, then its reply.
-// It is kept under <id>/<start>-<sha256 of the Page>.
+// Page is one call's append, then its reply.
 type Page struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// prev is the sha256 of the Page before. Empty at start 0.
@@ -1009,7 +1007,7 @@ func (x *CallModelInput) GetAppend() []*Message {
 type CallModelOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Reply *Message               `protobuf:"bytes,1,opt,name=reply,proto3" json:"reply,omitempty"`
-	// transcript is the ref through reply, set when the input held one.
+	// transcript is the ref through reply.
 	Transcript    *TranscriptRef `protobuf:"bytes,3,opt,name=transcript,proto3" json:"transcript,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

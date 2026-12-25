@@ -74,7 +74,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
 	transcript = null
-	# The Agent's latest reply, held in the transcript; Interrupt reads its open calls here, and the answered ids from context.
+	# The latest reply, held in the transcript.
 	reply = null
 
 	if (resume == null):

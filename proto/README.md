@@ -215,7 +215,7 @@ go_name: Reply</pre></td>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
 <td><pre>
-transcript is the ref through reply, set when the input held one.<br>
+transcript is the ref through reply.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
@@ -314,7 +314,7 @@ go_name: Reply</pre></td>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
 <td><pre>
-transcript is the ref through reply, set when the input held one.<br>
+transcript is the ref through reply.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
@@ -541,8 +541,7 @@ go_name: Head</pre></td>
 <td>id</td>
 <td>string</td>
 <td><pre>
-id is the Agent's workflow id escaped into one segment, then the first
-run id of its chain.<br>
+id names one Agent's transcript.<br>
 
 json_name: id
 go_name: Id</pre></td>

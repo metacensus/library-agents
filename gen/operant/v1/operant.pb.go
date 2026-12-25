@@ -593,8 +593,7 @@ type Status struct {
 	// escalation is the Operant's own, open until the next answer, influence or
 	// message it receives.
 	Escalation *Entry `protobuf:"bytes,6,opt,name=escalation,proto3" json:"escalation,omitempty"`
-	// transcript is the ref of the Operant's own Agent's conversation, unset in
-	// a run recorded before transcript-v1.
+	// transcript is unset in a run recorded before transcript-v1.
 	Transcript    *v1.TranscriptRef `protobuf:"bytes,7,opt,name=transcript,proto3" json:"transcript,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
