@@ -6,6 +6,7 @@ package codec
 
 import (
 	"net/http"
+	"slices"
 
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/sdk/converter"
@@ -54,12 +55,13 @@ func Converter() converter.DataConverter {
 }
 
 // Handler serves the codec's encode and decode endpoints for a Temporal UI,
-// answering its CORS preflight and allowing the headers the UI sends.
-func Handler() http.Handler {
+// answering its CORS preflight and allowing the headers the UI sends. It sends
+// CORS headers only to a request whose Origin is one of allowedOrigins.
+func Handler(allowedOrigins ...string) http.Handler {
 	inner := converter.NewPayloadCodecHTTPHandler(newCodec())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		if origin := r.Header.Get("Origin"); origin != "" {
+		if origin := r.Header.Get("Origin"); origin != "" && slices.Contains(allowedOrigins, origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Headers", "content-type,x-namespace,authorization,cf-access-jwt-assertion")

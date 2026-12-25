@@ -33,6 +33,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
@@ -411,6 +412,19 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				if want := []string{"run", "output", "send", "stop", "processes", "skill", "finish", "quit"}; !slices.Equal(names, want) || r.GetAgent().GetProvider() != "test" || r.GetAgent().GetModel() != "claude-test" {
 					t.Errorf("resume offers %v on %q of %q, want %v on claude-test of test", names, r.GetAgent().GetModel(), r.GetAgent().GetProvider(), want)
+				}
+			},
+		},
+		{
+			name:       "success - a charter of 16 KiB or more travels compressed through the run and its continue-as-new",
+			charter:    `{"scope": "fix #7 ` + strings.Repeat("and the rest ", 2000) + `"}`,
+			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
+			wantSaid:   map[int][]string{0: {"Task: fix #7 and the rest"}},
+			wantResult: finished("done"),
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if r.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
+					t.Errorf("resume carries %v", r)
 				}
 			},
 		},
@@ -1969,6 +1983,7 @@ func TestOperant_Workflow(t *testing.T) {
 			suite := &testsuite.WorkflowTestSuite{}
 			suite.SetLogger(wakes)
 			env := suite.NewTestWorkflowEnvironment()
+			env.SetDataConverter(codec.Converter())
 			env.SetStartTime(start)
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
@@ -2278,7 +2293,7 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				var next converter.RawValue
 				var resume *operantv1.Resume
-				if err := converter.GetDefaultDataConverter().FromPayloads(can.Input, &next, &resume); err != nil {
+				if err := codec.Converter().FromPayloads(can.Input, &next, &resume); err != nil {
 					t.Fatal(err)
 				}
 				if !proto.Equal(next.Payload(), raw.Payload()) {

@@ -10,6 +10,7 @@ import (
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/sdk/converter"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
@@ -83,6 +84,8 @@ func TestConverterDecodesUnmarkedPayloads(t *testing.T) {
 	}
 }
 
+const origin = "https://temporal.example"
+
 func TestHandler(t *testing.T) {
 	p, err := converter.GetDefaultDataConverter().ToPayload(&agentv1.Message{Content: strings.Repeat("a", 4*Threshold)})
 	if err != nil {
@@ -94,13 +97,13 @@ func TestHandler(t *testing.T) {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
-		req.Header.Set("Origin", "https://temporal.example")
+		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		Handler().ServeHTTP(rec, req)
+		Handler(origin).ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status %d: %s", path, rec.Code, rec.Body)
 		}
-		if rec.Header().Get("Access-Control-Allow-Origin") != "https://temporal.example" {
+		if rec.Header().Get("Access-Control-Allow-Origin") != origin {
 			t.Error("no CORS origin")
 		}
 		var out commonpb.Payloads
@@ -119,10 +122,48 @@ func TestHandler(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodOptions, "/decode", nil)
-	req.Header.Set("Origin", "https://temporal.example")
+	req.Header.Set("Origin", origin)
 	rec := httptest.NewRecorder()
-	Handler().ServeHTTP(rec, req)
+	Handler(origin).ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("preflight status %d", rec.Code)
+	}
+}
+
+func TestHandlerUnlistedOrigin(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodOptions} {
+		req := httptest.NewRequest(method, "/decode", strings.NewReader(`{"payloads":[]}`))
+		req.Header.Set("Origin", "https://other.example")
+		rec := httptest.NewRecorder()
+		Handler(origin).ServeHTTP(rec, req)
+		for name := range rec.Header() {
+			if strings.HasPrefix(name, "Access-Control-") {
+				t.Errorf("%s from an unlisted origin got %s", method, name)
+			}
+		}
+	}
+}
+
+func TestEncodedSizeThreshold(t *testing.T) {
+	// A payload's size is its marshalled size: the data plus its metadata.
+	c := newCodec()
+	for _, tt := range []struct {
+		name string
+		size int
+		want bool
+	}{{"one under", Threshold - 1, false}, {"at", Threshold, true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &commonpb.Payload{Data: []byte(strings.Repeat("a", tt.size))}
+			for proto.Size(p) != tt.size {
+				p.Data = p.Data[:len(p.Data)-(proto.Size(p)-tt.size)]
+			}
+			out, err := c.Encode([]*commonpb.Payload{p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(out[0].GetMetadata()[converter.MetadataEncoding]) == Encoding; got != tt.want {
+				t.Errorf("compressed = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

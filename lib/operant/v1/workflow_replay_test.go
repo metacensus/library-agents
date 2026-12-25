@@ -8,7 +8,6 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
-	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -16,7 +15,6 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/histories"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
-	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -34,7 +32,7 @@ func TestOperant_Replay(t *testing.T) {
 			if strings.Contains(file, "/Staged/") {
 				checkStaged(t, h)
 			}
-			replayer := codecReplayer(t)
+			replayer := histories.Replayer(t)
 			Register(replayer, recorded(false))
 			Register(replayer, recorded(true))
 			Register(replayer, staged())
@@ -69,7 +67,7 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			histories.Read(t, file)
-			replayer := codecReplayer(t)
+			replayer := histories.Replayer(t)
 			Register(replayer, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -235,14 +233,4 @@ func checkAsleep(t *testing.T, h *historypb.History) {
 	if !slices.Equal(types[max(len(types)-2, 0):], []enumspb.EventType{enumspb.EVENT_TYPE_TIMER_FIRED, enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW}) {
 		t.Fatalf("the history ends in %v, not a fired timer and continue-as-new", types[max(len(types)-2, 0):])
 	}
-}
-
-// codecReplayer replays through the converter every client and worker installs.
-func codecReplayer(t *testing.T) worker.WorkflowReplayer {
-	t.Helper()
-	replayer, err := worker.NewWorkflowReplayerWithOptions(worker.WorkflowReplayerOptions{DataConverter: codec.Converter()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return replayer
 }
