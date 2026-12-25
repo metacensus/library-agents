@@ -7,4 +7,4 @@ activity CallModel(provider: Provider, model: Model, context: Context, tools: To
 	return providers[provider].call(read(keyFiles[provider]), model, context, tools)
 
 # A tool result may carry an image beside its output: ToolOutput.image, kept in the context and sent to the model with the call's result.
-# The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as an error output.
+# The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as FAILED_PRECONDITION: ToolOutput.error is true and output holds the message.

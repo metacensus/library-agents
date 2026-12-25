@@ -3,6 +3,7 @@ package sandbox
 
 # Text by lines. An image, or a PDF page, is scaled to the model's limits here, in the sidecar, before it is returned; zero limits are the standard tier's.
 # A PDF is read only at a page, rendered by one exec of pdftoppm after pdfinfo gives the count; Poppler missing is FAILED_PRECONDITION.
+# After scaling, an image whose base64 would pass imageBudget is refused, FAILED_PRECONDITION, naming the text route.
 # The Agent, not the sidecar, holds the imageBudget over what a context carries.
 activity Read(args: ReadArgs, cwd: Path, imageLimits: ImageLimits) -> (ReadResult):
 	default_options:
