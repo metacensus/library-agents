@@ -5,6 +5,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
@@ -68,6 +71,37 @@ func New(t *testing.T) *Scenario {
 // Temporal is the client every worker and Operant runs on.
 func (s *Scenario) Temporal() client.Client {
 	return server
+}
+
+// ObjectStore is the S3-compatible store the suite runs, its Buckets created.
+// The endpoint is the port published to this host, which the in-process
+// workers reach.
+type ObjectStore struct {
+	// Endpoint is a URL, http://host:port.
+	Endpoint                     string
+	AccessKeyID, SecretAccessKey string
+	Buckets                      []string
+
+	container testcontainers.Container
+}
+
+// MC runs the store's mc client, aliased as local, in its container and
+// returns the output.
+func (o ObjectStore) MC(ctx context.Context, args ...string) (string, error) {
+	code, out, err := o.container.Exec(ctx, append([]string{"mc"}, args...), tcexec.Multiplexed())
+	if err != nil {
+		return "", err
+	}
+	text, _ := io.ReadAll(out)
+	if code != 0 {
+		return "", fmt.Errorf("mc %s exited %d: %s", strings.Join(args, " "), code, text)
+	}
+	return string(text), nil
+}
+
+// ObjectStore is the suite's object store.
+func (s *Scenario) ObjectStore() ObjectStore {
+	return objects
 }
 
 // SandboxesWorker starts another sandboxes worker beside the suite's, as a
