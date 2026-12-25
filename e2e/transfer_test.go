@@ -153,7 +153,7 @@ func do(req *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // the body is read or abandoned; nothing it holds is lost
 	body, err := io.ReadAll(resp.Body)
 	if err == nil && resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%s %s answered %s: %s", req.Method, req.URL.Path, resp.Status, body)
