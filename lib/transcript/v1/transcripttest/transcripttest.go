@@ -5,6 +5,7 @@ package transcripttest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -201,4 +202,31 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 		require.Len(t, keys, 1)
 		require.NotContains(t, child.Id[:len(child.Id)-len("/run")], "/")
 	})
+}
+
+type prefixed struct {
+	transcript.Store
+	prefix string
+}
+
+// Prefixed is a view of s that keeps every key under prefix, so cases that
+// share one bucket do not meet.
+func Prefixed(s transcript.Store, prefix string) transcript.Store {
+	return prefixed{Store: s, prefix: prefix}
+}
+
+func (p prefixed) Put(ctx context.Context, key string, data []byte) error {
+	return p.Store.Put(ctx, p.prefix+key, data)
+}
+
+func (p prefixed) Get(ctx context.Context, key string) ([]byte, error) {
+	return p.Store.Get(ctx, p.prefix+key)
+}
+
+func (p prefixed) List(ctx context.Context, prefix string) ([]string, error) {
+	keys, err := p.Store.List(ctx, p.prefix+prefix)
+	for i, k := range keys {
+		keys[i] = strings.TrimPrefix(k, p.prefix)
+	}
+	return keys, err
 }

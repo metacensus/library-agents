@@ -28,6 +28,8 @@
         - [sandbox.v1.Stop](#sandbox-v1-stop-activity)
     - [sandbox.v1.FileTransfers](#sandbox-v1-filetransfers)
       - [Activities](#sandbox-v1-filetransfers-activities)
+        - [sandbox.v1.Deposit](#sandbox-v1-deposit-activity)
+        - [sandbox.v1.Fetch](#sandbox-v1-fetch-activity)
         - [sandbox.v1.GetFile](#sandbox-v1-getfile-activity)
         - [sandbox.v1.PutFile](#sandbox-v1-putfile-activity)
     - [sandbox.v1.Files](#sandbox-v1-files)
@@ -37,6 +39,9 @@
         - [sandbox.v1.Read](#sandbox-v1-read-activity)
         - [sandbox.v1.Search](#sandbox-v1-search-activity)
         - [sandbox.v1.Write](#sandbox-v1-write-activity)
+    - [sandbox.v1.Grants](#sandbox-v1-grants)
+      - [Activities](#sandbox-v1-grants-activities)
+        - [sandbox.v1.Grant](#sandbox-v1-grant-activity)
     - [sandbox.v1.Sandboxes](#sandbox-v1-sandboxes)
       - [Workflows](#sandbox-v1-sandboxes-workflows)
         - [sandbox.v1.ReadWriteSandbox](#sandbox-v1-readwritesandbox-workflow)
@@ -54,13 +59,20 @@
         - [sandbox.v1.Sandboxes.SandboxLeaseGrant](#sandbox-v1-sandboxes-sandboxleasegrant-signal)
   - Messages
     - [sandbox.v1.DenyCause](#sandbox-v1-denycause)
+    - [sandbox.v1.DepositInput](#sandbox-v1-depositinput)
+    - [sandbox.v1.DepositResult](#sandbox-v1-depositresult)
     - [sandbox.v1.EditArgs](#sandbox-v1-editargs)
     - [sandbox.v1.EditInput](#sandbox-v1-editinput)
     - [sandbox.v1.EditResult](#sandbox-v1-editresult)
+    - [sandbox.v1.FetchInput](#sandbox-v1-fetchinput)
+    - [sandbox.v1.FetchResult](#sandbox-v1-fetchresult)
     - [sandbox.v1.GetFileInput](#sandbox-v1-getfileinput)
     - [sandbox.v1.GetFileResult](#sandbox-v1-getfileresult)
     - [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
     - [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
+    - [sandbox.v1.GrantAccess](#sandbox-v1-grantaccess)
+    - [sandbox.v1.GrantInput](#sandbox-v1-grantinput)
+    - [sandbox.v1.GrantResult](#sandbox-v1-grantresult)
     - [sandbox.v1.Identity](#sandbox-v1-identity)
     - [sandbox.v1.Image](#sandbox-v1-image)
     - [sandbox.v1.ImageLimits](#sandbox-v1-imagelimits)
@@ -1068,12 +1080,169 @@ go_name: State</pre></td>
 
 <pre>
 FileTransfers moves whole files for workflow code, which reaches a sandbox
-through a Handle; no tool wraps them. A relative path is under /workspace,
-and a file over 1 MiB is refused, never cut.
+through a Handle; no tool wraps them. A relative path is under /workspace.
+PutFile and GetFile carry the bytes, and refuse a file over 1 MiB, never
+cut; Fetch and Deposit move a larger one by a URL Grant mints, so history
+holds only the URL, key, digest and size.
 </pre>
 
 <a name="sandbox-v1-filetransfers-activities"></a>
 ### Activities
+
+---
+<a name="sandbox-v1-deposit-activity"></a>
+### sandbox.v1.Deposit
+
+<pre>
+Deposit uploads path whole to url.
+</pre>
+
+**Input:** [sandbox.v1.DepositInput](#sandbox-v1-depositinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+url is a Grant's, at GRANT_ACCESS_WRITE, for key.<br>
+
+json_name: url
+go_name: Url</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.DepositResult](#sandbox-v1-depositresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-fetch-activity"></a>
+### sandbox.v1.Fetch
+
+<pre>
+Fetch streams the object at url to a file beside path, and renames it
+over path once its size and sha256 match, making path's parents.
+</pre>
+
+**Input:** [sandbox.v1.FetchInput](#sandbox-v1-fetchinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is the object's digest, in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
+</tr><tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+url is a Grant's, at GRANT_ACCESS_READ.<br>
+
+json_name: url
+go_name: Url</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.FetchResult](#sandbox-v1-fetchresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>heartbeat_timeout</td><td>30 seconds</td></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>10 minutes</td></tr>
+</table>
 
 ---
 <a name="sandbox-v1-getfile-activity"></a>
@@ -1601,6 +1770,77 @@ go_name: Path</pre></td>
 <tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
 </table>
 
+<a name="sandbox-v1-grants"></a>
+## sandbox.v1.Grants
+
+<pre>
+Grants mints the URLs Fetch and Deposit use. It runs on a worker of the
+application's that holds the store's credential, never on a sidecar, which
+holds no secret.
+</pre>
+
+<a name="sandbox-v1-grants-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-grant-activity"></a>
+### sandbox.v1.Grant
+
+<pre>
+Grant returns a URL for key alone, at access alone, valid 5 minutes.
+</pre>
+
+**Input:** [sandbox.v1.GrantInput](#sandbox-v1-grantinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>access</td>
+<td><a href="#sandbox-v1-grantaccess">sandbox.v1.GrantAccess</a></td>
+<td><pre>
+json_name: access
+go_name: Access</pre></td>
+</tr><tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+key names the object in the store the granting worker holds.<br>
+
+json_name: key
+go_name: Key</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.GrantResult](#sandbox-v1-grantresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+json_name: url
+go_name: Url</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
+</table>
+
 <a name="sandbox-v1-sandboxes"></a>
 ## sandbox.v1.Sandboxes
 
@@ -2057,6 +2297,78 @@ The type lacks a toolset the Request names.
 </tr>
 </table>
 
+<a name="sandbox-v1-depositinput"></a>
+### sandbox.v1.DepositInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+url is a Grant's, at GRANT_ACCESS_WRITE, for key.<br>
+
+json_name: url
+go_name: Url</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-depositresult"></a>
+### sandbox.v1.DepositResult
+
+<pre>
+DepositResult is the object Deposit wrote, as a later Fetch names it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
+</tr>
+</table>
+
+
+
 <a name="sandbox-v1-editargs"></a>
 ### sandbox.v1.EditArgs
 
@@ -2161,6 +2473,68 @@ go_name: Replaced</pre></td>
 
 
 
+<a name="sandbox-v1-fetchinput"></a>
+### sandbox.v1.FetchInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is the object's digest, in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
+</tr><tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+url is a Grant's, at GRANT_ACCESS_READ.<br>
+
+json_name: url
+go_name: Url</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-fetchresult"></a>
+### sandbox.v1.FetchResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
 <a name="sandbox-v1-getfileinput"></a>
 ### sandbox.v1.GetFileInput
 
@@ -2242,6 +2616,79 @@ go_name: Lease</pre></td>
 <td><pre>
 json_name: leases
 go_name: Leases</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-grantaccess"></a>
+### sandbox.v1.GrantAccess
+
+<pre>
+GrantAccess is what a URL Grant mints may do to its object.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>GRANT_ACCESS_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>GRANT_ACCESS_READ</td>
+<td><pre>
+GRANT_ACCESS_READ is a GET, for Fetch.
+</pre></td>
+</tr><tr>
+<td>GRANT_ACCESS_WRITE</td>
+<td><pre>
+GRANT_ACCESS_WRITE is a PUT, for Deposit.
+</pre></td>
+</tr>
+</table>
+
+<a name="sandbox-v1-grantinput"></a>
+### sandbox.v1.GrantInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>access</td>
+<td><a href="#sandbox-v1-grantaccess">sandbox.v1.GrantAccess</a></td>
+<td><pre>
+json_name: access
+go_name: Access</pre></td>
+</tr><tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+key names the object in the store the granting worker holds.<br>
+
+json_name: key
+go_name: Key</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-grantresult"></a>
+### sandbox.v1.GrantResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>url</td>
+<td>string</td>
+<td><pre>
+json_name: url
+go_name: Url</pre></td>
 </tr>
 </table>
 

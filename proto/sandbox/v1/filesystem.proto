@@ -215,8 +215,10 @@ message EditResult {
 }
 
 // FileTransfers moves whole files for workflow code, which reaches a sandbox
-// through a Handle; no tool wraps them. A relative path is under /workspace,
-// and a file over 1 MiB is refused, never cut.
+// through a Handle; no tool wraps them. A relative path is under /workspace.
+// PutFile and GetFile carry the bytes, and refuse a file over 1 MiB, never
+// cut; Fetch and Deposit move a larger one by a URL Grant mints, so history
+// holds only the URL, key, digest and size.
 service FileTransfers {
   // PutFile writes data over path, making its parents.
   rpc PutFile(PutFileInput) returns (PutFileResult) {
@@ -234,6 +236,44 @@ service FileTransfers {
       name: "sandbox.v1.GetFile"
       schedule_to_start_timeout: {seconds: 60}
       start_to_close_timeout: {seconds: 60}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  // Fetch streams the object at url to a file beside path, and renames it
+  // over path once its size and sha256 match, making path's parents.
+  rpc Fetch(FetchInput) returns (FetchResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Fetch"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+
+  // Deposit uploads path whole to url.
+  rpc Deposit(DepositInput) returns (DepositResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Deposit"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 600}
+      heartbeat_timeout: {seconds: 30}
+      retry_policy: {max_attempts: 3}
+    };
+  }
+}
+
+// Grants mints the URLs Fetch and Deposit use. It runs on a worker of the
+// application's that holds the store's credential, never on a sidecar, which
+// holds no secret.
+service Grants {
+  // Grant returns a URL for key alone, at access alone, valid 5 minutes.
+  rpc Grant(GrantInput) returns (GrantResult) {
+    option (temporal.v1.activity) = {
+      name: "sandbox.v1.Grant"
+      schedule_to_start_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 30}
       retry_policy: {max_attempts: 3}
     };
   }
@@ -261,4 +301,51 @@ message GetFileInput {
 message GetFileResult {
   string path = 1;
   bytes data = 2;
+}
+
+message FetchInput {
+  // url is a Grant's, at GRANT_ACCESS_READ.
+  string url = 1;
+  string path = 2;
+  // sha256 is the object's digest, in lowercase hex.
+  string sha256 = 3;
+  uint64 size = 4;
+}
+
+message FetchResult {
+  string path = 1;
+}
+
+message DepositInput {
+  string path = 1;
+  // url is a Grant's, at GRANT_ACCESS_WRITE, for key.
+  string url = 2;
+  string key = 3;
+}
+
+// DepositResult is the object Deposit wrote, as a later Fetch names it.
+message DepositResult {
+  string key = 1;
+  // sha256 is in lowercase hex.
+  string sha256 = 2;
+  uint64 size = 3;
+}
+
+message GrantInput {
+  // key names the object in the store the granting worker holds.
+  string key = 1;
+  GrantAccess access = 2;
+}
+
+// GrantAccess is what a URL Grant mints may do to its object.
+enum GrantAccess {
+  GRANT_ACCESS_UNSPECIFIED = 0;
+  // GRANT_ACCESS_READ is a GET, for Fetch.
+  GRANT_ACCESS_READ = 1;
+  // GRANT_ACCESS_WRITE is a PUT, for Deposit.
+  GRANT_ACCESS_WRITE = 2;
+}
+
+message GrantResult {
+  string url = 1;
 }

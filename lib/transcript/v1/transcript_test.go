@@ -2,9 +2,12 @@ package transcript_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -117,4 +120,44 @@ func TestCacheIsPerTranscript(t *testing.T) {
 	require.NoError(t, err)
 	_, err = tr.Read(ctx, b)
 	require.ErrorIs(t, err, transcript.ErrMissing)
+}
+
+// barrier holds every Get until n are in flight, so a Read that fetches one
+// page at a time never gets past the first.
+type barrier struct {
+	transcript.Store
+	n       int32
+	arrived atomic.Int32
+	all     chan struct{}
+	once    sync.Once
+}
+
+func (b *barrier) Get(ctx context.Context, k string) ([]byte, error) {
+	if b.arrived.Add(1) >= b.n {
+		b.once.Do(func() { close(b.all) })
+	}
+	select {
+	case <-b.all:
+	case <-time.After(5 * time.Second):
+		return nil, errors.New("the pages were fetched one at a time")
+	}
+	return b.Store.Get(ctx, k)
+}
+
+func TestReadFetchesPagesInParallel(t *testing.T) {
+	ctx := context.Background()
+	mem := transcript.NewMemory()
+	tr := transcript.New(mem)
+	ref := transcript.FirstRef("wf", "run")
+	var err error
+	for i := range 4 {
+		ref, err = tr.Append(ctx, ref, []*pb.Message{{Content: fmt.Sprint(i)}})
+		require.NoError(t, err)
+	}
+	b := &barrier{Store: mem, n: 4, all: make(chan struct{})}
+	got, err := transcript.New(b).Read(ctx, ref)
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	require.Equal(t, "0", got[0].Content)
+	require.Equal(t, "3", got[3].Content)
 }

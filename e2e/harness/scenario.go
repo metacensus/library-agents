@@ -74,11 +74,12 @@ func (s *Scenario) Temporal() client.Client {
 }
 
 // ObjectStore is the S3-compatible store the suite runs, its Buckets created.
-// The endpoint is the port published to this host, which the in-process
-// workers reach.
+// Endpoint is the port published to this host, which the in-process workers
+// reach, and PodEndpoint the store's own address, which pods reach and a
+// sealed sidecar's policy admits.
 type ObjectStore struct {
-	// Endpoint is a URL, http://host:port.
-	Endpoint                     string
+	// Endpoint and PodEndpoint are URLs, http://host:port.
+	Endpoint, PodEndpoint        string
 	AccessKeyID, SecretAccessKey string
 	Buckets                      []string
 
