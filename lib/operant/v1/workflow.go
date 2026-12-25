@@ -623,11 +623,12 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 			s, err := decodeStop[O](call)
 			return s != nil, err
 		})
-		if err != nil {
-			return nil, err
-		}
+		// Counted before any error: a reply the model returned is spent, whatever fails after it.
 		if r.budgets {
 			r.spend.Spent += tokens(r.agent.Used())
+		}
+		if err != nil {
+			return nil, err
 		}
 		// A turn taken on a sandbox ends a run of failed relets.
 		r.relets = 0

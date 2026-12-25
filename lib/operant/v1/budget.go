@@ -54,12 +54,10 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 	}
 	r.spend.Requested = true
 	woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), func() bool { r.readGrants(ctx); return r.funded() })
-	if err != nil {
-		return err
-	}
-	if !woke {
+	if err == nil && !woke {
+		// Still waiting: the next run resumes with requested set.
 		return r.continueAsNew(ctx, raw)
 	}
 	r.spend.Requested = false
-	return nil
+	return err
 }

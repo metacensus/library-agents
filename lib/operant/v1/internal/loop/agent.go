@@ -55,6 +55,7 @@ func NewAgent(def agent.Def, state *pb.State, sandbox *sandboxv1.Handle, scope f
 // left unanswered and returned; an error is that call's error output.
 // Calls after the stop answer "not run: a stop came first".
 func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCall) (bool, error)) (*pb.Message, *pb.ToolCall, error) {
+	a.used = nil
 	if len(input) > 0 {
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
@@ -117,7 +118,8 @@ func (a *Agent) Interrupt(output string) {
 	}
 }
 
-// Used is what the last turn's model call spent, which the Agent never reads.
+// Used is what the last turn's model call spent, nil where it failed, and
+// kept where a call it answered failed after. The Agent never reads it.
 func (a *Agent) Used() *pb.Usage {
 	return a.used
 }

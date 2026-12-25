@@ -23,6 +23,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
+	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
 // The budget's figures, each distinctive, so no other text holds one.
@@ -52,7 +53,9 @@ func TestOperant_Budget(t *testing.T) {
 		resume *operantv1.Resume
 		// beforeBudget runs as a run started before budget-v1.
 		beforeBudget bool
-		replies      []*agentv1.CallModelOutput
+		// closes closes sb-1 while the Agent's make build runs.
+		closes  bool
+		replies []*agentv1.CallModelOutput
 		// grantAt sends a grant at that time, and grantDuring while the i-th model call runs.
 		grantAt     time.Duration
 		grantDuring map[int]bool
@@ -119,6 +122,22 @@ func TestOperant_Budget(t *testing.T) {
 			wantPhase: operantv1.Phase_PHASE_WORKING,
 		},
 		{
+			name:         "success - a call whose turn fails after the model returns is counted",
+			replies:      []*agentv1.CallModelOutput{spending(reply("", call("c1", "run", `{"command": "make build"}`)), overspent)},
+			closes:       true,
+			wantSpend:    &operantv1.Spend{Spent: 8014},
+			wantCalledAt: []time.Duration{0},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
+			name:         "success - a grant to a run with no budget leaves it unlimited",
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			grantAt:      2 * time.Hour,
+			wantSpend:    &operantv1.Spend{Spent: 7312},
+			wantCalledAt: []time.Duration{0},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
 			name:         "success - a run started before budget-v1 makes every call and holds no spend",
 			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
 			beforeBudget: true,
@@ -146,6 +165,15 @@ func TestOperant_Budget(t *testing.T) {
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			agentv1.RegisterAgentsActivities(env, agents)
+			if tt.closes {
+				commands := sandboxmocks.NewMockCommandsActivities(t)
+				sandboxv1.RegisterCommandsActivities(env, commands)
+				commands.EXPECT().Run(mock.Anything, mock.Anything).Run(func(context.Context, *sandboxv1.RunInput) {
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+						SandboxId: "sb-1", Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+					})
+				}).Return(&sandboxv1.RunResult{Process: "p1"}, nil).Once()
+			}
 			op := definition()
 			op.Conclude = nil
 			Register(env, op)
@@ -254,9 +282,11 @@ func TestOperant_Budget(t *testing.T) {
 	}
 }
 
-// assertNoFigure holds every figure of the budget, its spend and its grants out
-// of all the Agent receives: each model call's input, prompt, tools and tool
-// results included, and the Agent the next run resumes.
+// assertNoFigure holds every figure of the budget, its spend and its grants,
+// and the words only they bring, out of all the Agent receives: each model
+// call's input, prompt, tools and tool results included, and the Agent the
+// next run resumes. "budget" is not among the words: the image budget's
+// refusal legitimately names it.
 func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *operantv1.Resume) {
 	t.Helper()
 	var all []string
@@ -275,6 +305,11 @@ func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *opera
 	for _, f := range figures {
 		if s := strconv.FormatUint(f, 10); strings.Contains(text, s) {
 			t.Errorf("the Agent receives %s", s)
+		}
+	}
+	for _, word := range []string{"grant", "spend", "spent"} {
+		if strings.Contains(strings.ToLower(text), word) {
+			t.Errorf("the Agent receives %q", word)
 		}
 	}
 }

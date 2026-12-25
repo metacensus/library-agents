@@ -825,7 +825,6 @@ func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
 	}
 }
 
-// resulted waits until the latest run's Result holds, past any continue-as-new.
 // requested waits until run waits on a grant.
 func requested(t *testing.T, c client.Client, run client.WorkflowRun) {
 	t.Helper()
@@ -841,6 +840,7 @@ func requested(t *testing.T, c client.Client, run client.WorkflowRun) {
 	}
 }
 
+// resulted waits until the latest run's Result holds, past any continue-as-new.
 func resulted(t *testing.T, c client.Client, run client.WorkflowRun, holds func(*operantv1.Result) bool) {
 	t.Helper()
 	for {

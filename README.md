@@ -265,7 +265,7 @@ A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6
 **Rolling back**
 
 - The sandboxes worker, once one at v0.3.0 or later has run, rolls back no further than v0.3.0. An older one fails the orchestrator and the sandboxes the newer one started.
-- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached.
+- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached; once one carrying `budget-v1` has run, no further than the first release carrying it.
 
 ## Threat model
 
