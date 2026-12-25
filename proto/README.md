@@ -3485,6 +3485,14 @@ go_name: Status</pre></td>
 STATUS_LOST is any process execd does not hold: forgotten, or spawned
 before it restarted.
 </pre></td>
+</tr><tr>
+<td>STATUS_FAULTED</td>
+<td><pre>
+STATUS_FAULTED is a process whose end execd could not observe: a wait for
+its leader, a copy of its output, a read of the process table or the reap
+failed. execd logs what failed; while any member of the group may run, a
+signal still reaches it.
+</pre></td>
 </tr>
 </table>
 

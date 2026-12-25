@@ -86,6 +86,11 @@ const (
 	// STATUS_LOST is any process execd does not hold: forgotten, or spawned
 	// before it restarted.
 	Status_STATUS_LOST Status = 4
+	// STATUS_FAULTED is a process whose end execd could not observe: a wait for
+	// its leader, a copy of its output, a read of the process table or the reap
+	// failed. execd logs what failed; while any member of the group may run, a
+	// signal still reaches it.
+	Status_STATUS_FAULTED Status = 5
 )
 
 // Enum value maps for Status.
@@ -96,6 +101,7 @@ var (
 		2: "STATUS_EXITED",
 		3: "STATUS_SIGNALED",
 		4: "STATUS_LOST",
+		5: "STATUS_FAULTED",
 	}
 	Status_value = map[string]int32{
 		"STATUS_UNSPECIFIED": 0,
@@ -103,6 +109,7 @@ var (
 		"STATUS_EXITED":      2,
 		"STATUS_SIGNALED":    3,
 		"STATUS_LOST":        4,
+		"STATUS_FAULTED":     5,
 	}
 )
 
@@ -1427,13 +1434,14 @@ const file_execd_v1_execd_proto_rawDesc = "" +
 	"\x11STDIN_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"STDIN_PIPE\x10\x01\x12\r\n" +
-	"\tSTDIN_PTY\x10\x02*m\n" +
+	"\tSTDIN_PTY\x10\x02*\x81\x01\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTATUS_RUNNING\x10\x01\x12\x11\n" +
 	"\rSTATUS_EXITED\x10\x02\x12\x13\n" +
 	"\x0fSTATUS_SIGNALED\x10\x03\x12\x0f\n" +
-	"\vSTATUS_LOST\x10\x04*E\n" +
+	"\vSTATUS_LOST\x10\x04\x12\x12\n" +
+	"\x0eSTATUS_FAULTED\x10\x05*E\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vREASON_STOP\x10\x01\x12\x12\n" +

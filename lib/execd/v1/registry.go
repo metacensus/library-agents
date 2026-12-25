@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"maps"
 	"os"
 	"os/exec"
@@ -35,15 +37,22 @@ const (
 )
 
 type registry struct {
-	mu      sync.Mutex
-	records map[string]*record
-	keys    map[string]*record
-	now     func() time.Time
-	kill    func(pid int, sig syscall.Signal) error
+	mu        sync.Mutex
+	records   map[string]*record
+	keys      map[string]*record
+	now       func() time.Time
+	kill      func(pid int, sig syscall.Signal) error
+	waitid    func(pid int, info *siginfo, options int) (code int32, err error)
+	groupRuns func(pgid int) (bool, error)
+	copy      func(dst io.Writer, src io.Reader) (int64, error)
+	wait      func(cmd *exec.Cmd) error
 }
 
 func newRegistry() *registry {
-	return &registry{records: map[string]*record{}, keys: map[string]*record{}, now: time.Now, kill: syscall.Kill}
+	return &registry{
+		records: map[string]*record{}, keys: map[string]*record{}, now: time.Now, kill: syscall.Kill,
+		waitid: waitid, groupRuns: groupRuns, copy: io.Copy, wait: (*exec.Cmd).Wait,
+	}
 }
 
 // record is one process's output and state, fed by Write and exit from any source.
@@ -58,6 +67,7 @@ type record struct {
 	out            []byte
 	end            int64
 	state          *pb.State
+	fault          error // what execd failed to observe, if anything
 	changed        chan struct{}
 }
 
@@ -73,12 +83,25 @@ func (r *record) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (r *record) exit(s *pb.State) {
+// exit ends the record as s, or as faulted where fault is set.
+func (r *record) exit(s *pb.State, fault error) {
 	r.reg.mu.Lock()
 	defer r.reg.mu.Unlock()
+	r.ended = r.reg.now()
+	if fault != nil {
+		r.fail(fault)
+		return
+	}
 	s.Reason = r.state.GetReason()
 	r.state = s
-	r.ended = r.reg.now()
+	r.notify()
+}
+
+// fail records fault and reports the record faulted from then on. Callers hold mu.
+func (r *record) fail(fault error) {
+	log.Printf("execd: process %s: %v", r.id, fault)
+	r.fault = errors.Join(r.fault, fault)
+	r.state = &pb.State{Status: pb.Status_STATUS_FAULTED, Reason: r.state.GetReason()}
 	r.notify()
 }
 
@@ -196,12 +219,14 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 		stop = time.AfterFunc(t.AsDuration(), func() { _, _ = r.kill(syscall.SIGKILL, pb.Reason_REASON_TIMEOUT) }).Stop
 	}
 	copied := make(chan struct{})
+	var copyErr error
 	go func() {
-		_, _ = io.Copy(r, out)
+		_, err := g.copy(r, out)
+		copyErr = copyFault(err)
 		close(copied)
 	}()
 	go func() {
-		leader := peekExit(cmd.Process.Pid)
+		leader, waitErr := g.peekExit(cmd.Process.Pid)
 		if req.GetStdin() == pb.Stdin_STDIN_PIPE {
 			_ = r.stdin.Close()
 		}
@@ -211,17 +236,45 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 		}
 		_ = out.Close()
 		<-copied
-		r.exit(leader)
-		for groupRuns(cmd.Process.Pid) {
-			time.Sleep(time.Second)
-		}
-		g.mu.Lock()
-		r.pgid = 0
-		g.mu.Unlock()
+		r.exit(leader, errors.Join(waitErr, copyErr))
+		g.holdGroup(r, cmd.Process.Pid)
 		stop()
-		_ = cmd.Wait()
+		if err := g.wait(cmd); err != nil && !errors.As(err, new(*exec.ExitError)) {
+			g.mu.Lock()
+			r.fail(fmt.Errorf("reap: %w", err))
+			g.mu.Unlock()
+		}
 	}()
 	return &pb.SpawnReply{Process: r.id, Created: true}, nil
+}
+
+// copyFault is err unless it ends a copy as output ends: at EOF, at the close
+// after drain, or with EIO from a terminal whose every holder has closed it.
+func copyFault(err error) error {
+	if err == nil || errors.Is(err, os.ErrClosed) || errors.Is(err, syscall.EIO) {
+		return nil
+	}
+	return fmt.Errorf("copy output: %w", err)
+}
+
+// holdGroup keeps r's group to signal while any member of it may run: a group
+// execd cannot read is held as running.
+func (g *registry) holdGroup(r *record, pgid int) {
+	for failing := false; ; time.Sleep(time.Second) {
+		runs, err := g.groupRuns(pgid)
+		if err != nil && !failing {
+			g.mu.Lock()
+			r.fail(fmt.Errorf("read the process table: %w", err))
+			g.mu.Unlock()
+		}
+		failing = err != nil
+		if !runs && !failing {
+			break
+		}
+	}
+	g.mu.Lock()
+	r.pgid = 0
+	g.mu.Unlock()
 }
 
 // checkCwd refuses a cwd that is no directory, which Go would otherwise report under argv[0].
@@ -274,31 +327,43 @@ type siginfo [128]byte
 const (
 	pPID       = 1
 	cldExited  = 1
+	cldKilled  = 2
+	cldDumped  = 3
 	cldStopped = 5
 	siCode     = 8
 )
 
 // peekExit waits for pid to exit and returns how, leaving it a zombie so that
 // no other process or group takes its id.
-func peekExit(pid int) *pb.State {
+func (g *registry) peekExit(pid int) (*pb.State, error) {
 	var info siginfo
-	code := waitid(pid, &info, unix.WEXITED|unix.WNOWAIT)
-	for code == cldStopped { // darwin's waitid reports a stop too, until a wait for stops takes it
-		waitid(pid, &info, unix.WSTOPPED|unix.WNOHANG)
-		code = waitid(pid, &info, unix.WEXITED|unix.WNOWAIT)
+	code, err := g.waitid(pid, &info, unix.WEXITED|unix.WNOWAIT)
+	for err == nil && code == cldStopped { // darwin's waitid reports a stop too, until a wait for stops takes it
+		if _, err = g.waitid(pid, &info, unix.WSTOPPED|unix.WNOHANG); err == nil {
+			code, err = g.waitid(pid, &info, unix.WEXITED|unix.WNOWAIT)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("wait for %d: %w", pid, err)
 	}
 	status := *(*int32)(unsafe.Pointer(&info[siStatus]))
-	if code == cldExited {
-		return &pb.State{Status: pb.Status_STATUS_EXITED, Exit: status}
+	switch code {
+	case cldExited:
+		return &pb.State{Status: pb.Status_STATUS_EXITED, Exit: status}, nil
+	case cldKilled, cldDumped:
+		return &pb.State{Status: pb.Status_STATUS_SIGNALED, Signal: unix.SignalName(syscall.Signal(status))}, nil
 	}
-	return &pb.State{Status: pb.Status_STATUS_SIGNALED, Signal: unix.SignalName(syscall.Signal(status))}
+	return nil, fmt.Errorf("wait for %d: code %d", pid, code)
 }
 
-func waitid(pid int, info *siginfo, options int) int32 {
+func waitid(pid int, info *siginfo, options int) (int32, error) {
 	for {
 		_, _, errno := syscall.Syscall6(syscall.SYS_WAITID, pPID, uintptr(pid), uintptr(unsafe.Pointer(info)), uintptr(options), 0, 0)
+		if errno == 0 {
+			return *(*int32)(unsafe.Pointer(&info[siCode])), nil
+		}
 		if errno != syscall.EINTR {
-			return *(*int32)(unsafe.Pointer(&info[siCode]))
+			return 0, errno
 		}
 	}
 }

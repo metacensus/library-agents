@@ -428,7 +428,7 @@ func TestClient_SpawnRetires(t *testing.T) {
 			for i, ago := range tt.ended {
 				clock = now.Add(-ago)
 				ended[i] = fed(t, g)
-				ended[i].exit(exited(0))
+				ended[i].exit(exited(0), nil)
 			}
 			clock = now
 			c := serving(t, os.Getuid(), g)
@@ -500,7 +500,7 @@ func TestClient_Read(t *testing.T) {
 		},
 		{
 			name:      "success - a wait returns early on an end",
-			meanwhile: func(r *record) { r.exit(exited(7)) },
+			meanwhile: func(r *record) { r.exit(exited(7), nil) },
 			req:       &pb.ReadRequest{Wait: wait},
 			want:      &pb.ReadReply{State: exited(7)},
 		},
@@ -524,7 +524,7 @@ func TestClient_Read(t *testing.T) {
 			r := fed(t, g)
 			_, _ = r.Write([]byte(tt.held))
 			if tt.ended != nil {
-				r.exit(tt.ended)
+				r.exit(tt.ended, nil)
 			}
 			if tt.meanwhile != nil {
 				time.AfterFunc(100*time.Millisecond, func() { tt.meanwhile(r) })
@@ -574,7 +574,7 @@ func TestClient_Signal(t *testing.T) {
 			g := newRegistry()
 			r := fed(t, g)
 			if tt.ended != nil {
-				r.exit(tt.ended)
+				r.exit(tt.ended, nil)
 			}
 			req := proto.CloneOf(tt.req)
 			if req.Process == "" {
@@ -699,7 +699,7 @@ func TestClient_Write(t *testing.T) {
 				_, _ = c.Write(ctx, req)
 			}
 			if tt.ended != nil {
-				r.exit(tt.ended)
+				r.exit(tt.ended, nil)
 			}
 			req := proto.CloneOf(tt.req)
 			if req.Process == "" {
@@ -914,7 +914,7 @@ func TestClient_Ended(t *testing.T) {
 		t.Errorf("running process ended %v, want none", p.GetEnded())
 	}
 	at = at.Add(time.Minute)
-	r.exit(exited(0))
+	r.exit(exited(0), nil)
 	want := timestamppb.New(at)
 	if p := info(r.id); !proto.Equal(p.GetEnded(), want) {
 		t.Errorf("info: ended %v, want %v", p.GetEnded(), want)
