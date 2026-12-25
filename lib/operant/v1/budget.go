@@ -125,15 +125,9 @@ func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.B
 	if r.spend.GetBudget() == nil {
 		return nil, func() {}, nil
 	}
-	held, had := r.spend.GetSlices()[id]
-	pending, ends := r.pending, r.ends[id]
-	if had {
-		r.spend.Reserved -= held
-		r.spend.Spent += held
-		r.pending = slices.DeleteFunc(slices.Clone(r.pending), func(p request) bool { return p.id == id })
-	}
-	// The sub about to start is not yet held as live. Recorded, so a new
-	// policy or definition never reaches a run in flight.
+	// The sub about to start is not yet held as live, and charging a held
+	// slice leaves the remainder as it is. Recorded, so a new policy or
+	// definition never reaches a run in flight.
 	remainder, live := r.remainder(), r.scope.live()+1
 	var f funding
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -141,6 +135,14 @@ func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.B
 	}).Get(&f)
 	if err != nil {
 		return nil, nil, err
+	}
+	held, had := r.spend.GetSlices()[id]
+	ends, known := r.ends[id]
+	if had {
+		r.spend.Reserved -= held
+		r.spend.Spent += held
+		// The earlier start's request goes with its slice.
+		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 	}
 	if r.spend.Slices == nil {
 		r.spend.Slices = map[string]uint64{}
@@ -151,7 +153,10 @@ func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.B
 	undo := func() {
 		r.spend.Reserved -= f.Slice
 		delete(r.spend.Slices, id)
-		r.pending, r.ends[id] = pending, ends
+		delete(r.ends, id)
+		if known {
+			r.ends[id] = ends
+		}
 		if had {
 			r.spend.Slices[id] = held
 			r.spend.Reserved += held
@@ -184,13 +189,14 @@ func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
 
 // settle is the scope's: a sub's slice returns to the remainder at the
 // report that ends it, a failed one or a one-shot sub's Result, and what it
-// reports spent is charged.
-func (r *run[C, O]) settle(in *operantv1.OperantResult) {
+// reports spent is charged. ended is set for a one-shot sub's Result, which
+// closes it.
+func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	id := in.GetFrom()
 	held, ok := r.spend.GetSlices()[id]
-	ends := in.GetFailed() != "" || r.ends[id] && in.GetResult() != nil
-	if !ok || !ends {
-		return
+	oneShotEnd := r.ends[id] && in.GetResult() != nil
+	if !ok || in.GetFailed() == "" && !oneShotEnd {
+		return false
 	}
 	delete(r.spend.Slices, id)
 	delete(r.ends, id)
@@ -198,6 +204,7 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) {
 	r.spend.Spent += in.GetSpent()
 	r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 	r.dirty = true
+	return oneShotEnd
 }
 
 // serve, from slicesVersion, answers the run's budget signals whatever the
@@ -279,11 +286,18 @@ func (r *run[C, O]) fundPending(ctx workflow.Context) error {
 		if n <= deficit {
 			return nil
 		}
-		// Reserved before the signal, so a sub that has ended returns it with its slice.
+		// Reserved before the signal, which yields: a report read meanwhile
+		// returns the grant with the slice, as does a sub that has ended.
 		r.spend.Slices[p.id] += n
 		r.spend.Reserved += n
 		r.pending = r.pending[1:]
 		if _, err := signal(ctx, p.id, BudgetGrantSignalName, &operantv1.BudgetGrant{From: r.me.GetWorkflowId(), Tokens: n}); err != nil {
+			// Unsent: the grant is no longer reserved, and the request waits again.
+			if _, held := r.spend.GetSlices()[p.id]; held {
+				r.spend.Slices[p.id] -= n
+				r.spend.Reserved -= n
+				r.pending = append([]request{p}, r.pending...)
+			}
 			return err
 		}
 	}
@@ -292,7 +306,7 @@ func (r *run[C, O]) fundPending(ctx workflow.Context) error {
 
 // ask sends the run's BudgetRequest to its delegator, where it has one.
 func (r *run[C, O]) ask(ctx workflow.Context) error {
-	if !r.subsV1 || r.origin.GetDelegator() == "" {
+	if r.origin.GetDelegator() == "" {
 		return nil
 	}
 	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.spend.GetSpent() + r.spend.GetReserved()})

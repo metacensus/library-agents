@@ -103,9 +103,10 @@ type scope struct {
 	// fund and settle are an Operant's, from budget-v1 version 2: fund
 	// reserves the slice the sub id of Operant name starts with, nil where it is unlimited,
 	// and undo gives it back if the start fails; settle returns a
-	// sub's slice at the report that ends it, charging what it reports spent.
+	// sub's slice at the report that ends it, charging what it reports spent,
+	// and ended closes a one-shot sub its Result ends.
 	fund   func(ctx workflow.Context, id, name string) (budget *operantv1.Budget, undo func(), err error)
-	settle func(*operantv1.OperantResult)
+	settle func(*operantv1.OperantResult) (ended bool)
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -172,8 +173,8 @@ func (s *scope) take(in *operantv1.OperantResult) {
 	}
 	sub.Concluded, sub.Failed = in.GetFailed() == "", in.GetFailed()
 	sub.Closed = sub.Closed || in.GetFailed() != ""
-	if s.settle != nil {
-		s.settle(in)
+	if s.settle != nil && s.settle(in) {
+		sub.Closed = true
 	}
 	if err := s.save(); err != nil {
 		panic(err) // a marshal of a message just decoded

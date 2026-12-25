@@ -450,10 +450,10 @@ func TestOperant_FundsSubs(t *testing.T) {
 	root := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}}
 	sub := &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}}
 	all := func(remainder uint64, _ int) uint64 { return remainder }
-	request := func(from string) timed {
+	asking := func(from string) timed {
 		return timed{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: from, Spent: half}}
 	}
-	slices := func(s ...uint64) map[string]uint64 { return map[string]uint64{w1: s[0], w2: s[1]} }
+	held := func(s ...uint64) map[string]uint64 { return map[string]uint64{w1: s[0], w2: s[1]} }
 	tests := []struct {
 		name    string
 		origin  *operantv1.Origin
@@ -480,7 +480,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			origin:      root,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 		},
 		{
 			name:        "success - the definition's Slice sizes each",
@@ -488,7 +488,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			slice:       func(uint64, int) uint64 { return 101 },
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
 			wantBudgets: []*operantv1.Budget{{Tokens: 101}, {Tokens: 101}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: 202, Slices: slices(101, 101)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: 202, Slices: held(101, 101)},
 		},
 		{
 			name:        "success - an unlimited delegator starts unlimited subs",
@@ -501,7 +501,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			origin:      root,
 			version:     1,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{request(w1)},
+			signals:     []timed{asking(w1)},
 			wantBudgets: []*operantv1.Budget{nil, nil},
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}},
 		},
@@ -509,34 +509,34 @@ func TestOperant_FundsSubs(t *testing.T) {
 			name:        "success - a sub's request is granted a slice of the remainder",
 			origin:      root,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{request(w1)},
+			signals:     []timed{asking(w1)},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
 			// What remains, 2640, over the two live subs and the delegator.
 			wantGranted: map[string][]uint64{w1: {880}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: slices(half+880, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
 		},
 		{
 			name:        "success - a request the remainder cannot fund waits for a person at a root, whose grant funds it",
 			origin:      root,
 			slice:       all,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{request(w1), {3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
+			signals:     []timed{asking(w1), {3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
 			wantGranted: map[string][]uint64{w1: {granted}},
-			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: budget + granted, Slices: slices(budget+granted, 0)},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: budget + granted, Slices: held(budget+granted, 0)},
 		},
 		{
 			name:        "success - a delegator that cannot fund a request asks its own delegator",
 			origin:      sub,
 			slice:       all,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{request(w1)},
+			signals:     []timed{asking(w1)},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
 			// What it has drawn: its slices to its subs.
 			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget}},
-			wantAt:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
-			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+			wantAt:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
 		},
 		{
 			name:        "success - a closed sub returns its slice, and what it spent is charged",
@@ -552,15 +552,15 @@ func TestOperant_FundsSubs(t *testing.T) {
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
 			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 2, Failed: "late", Spent: charged}}},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 		},
 		{
 			name:        "success - a request from a sub this run does not fund is dropped",
 			origin:      root,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{request(workflowID + "/Worker-9")},
+			signals:     []timed{asking(workflowID + "/Worker-9")},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 		},
 		{
 			name:        "success - a request past its slice is granted what it drew past it too",
@@ -570,7 +570,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
 			// 503 drawn past its slice, and 880 of what remains, 2640, over the two live subs and the delegator.
 			wantGranted: map[string][]uint64{w1: {1383}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 1383, Slices: slices(half+1383, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 1383, Slices: held(half+1383, third)},
 		},
 		{
 			name:        "success - a request the remainder cannot lift past zero waits, granted nothing",
@@ -578,8 +578,8 @@ func TestOperant_FundsSubs(t *testing.T) {
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
 			signals:     []timed{{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half + 3001}}},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third), Requested: true},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third), Requested: true},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
 		},
 		{
 			name:        "success - a delegator at zero reads a sub's end, whose slice funds its next turn",
@@ -606,7 +606,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			replies:     []*agentv1.CallModelOutput{starts, reply(""), reply("")},
 			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Result: &operantv1.Result{Quit: "worked"}, Spent: charged}}},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 		},
 		{
 			name:          "success - a resumed delegator still ends a one-shot sub on its Result",
@@ -646,7 +646,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			origin:       sub,
 			replies:      []*agentv1.CallModelOutput{starts, quitReply("enough")},
 			wantBudgets:  []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 			wantReported: half + third,
 		},
 	}

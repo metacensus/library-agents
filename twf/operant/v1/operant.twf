@@ -38,7 +38,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# From a sub this run funds and has not closed, each time a wait on a grant begins. Held in run memory alone:
 	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
 	signal BudgetRequest(request: BudgetRequest):
-		if (funds and request.from in subs and not subs[request.from].closed and request.from in spend.slices and request.from not in pending):
+		if (funds and request.from in subs and not subs[request.from].closed and request.from in spend.slices):
 			pending = pending.without(request.from) + [request.from]
 			drawn[request.from] = request.spent
 			set funding
@@ -60,6 +60,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 				spend.spent = spend.spent + result.spent
 				spend.slices = spend.slices.without(result.from)
 				pending = pending.without(result.from)
+				# A one-shot sub's Result ends it, so it is closed.
+				sub.closed = sub.closed or result.failed == ""
 				ends = ends.without(result.from)
 				set funding
 				# A run waiting at zero checks its budget again.
