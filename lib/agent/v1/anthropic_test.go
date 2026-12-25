@@ -432,3 +432,27 @@ func TestAnthropic_CallModel(t *testing.T) {
 		})
 	}
 }
+
+func TestToMessages_image(t *testing.T) {
+	_, messages, err := toMessages(&pb.Context{Messages: []*pb.Message{{Role: "tool", ToolOutputs: []*pb.ToolOutput{{
+		ToolCallId: "toolu_1", Output: "[image image/png 1x1, 3 bytes]",
+		Image: &pb.Image{MediaType: "image/png", Width: 1, Height: 1, Data: []byte("png")},
+	}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": false, "content": [
+		{"type": "text", "text": "[image image/png 1x1, 3 bytes]"},
+		{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "cG5n"}}
+	]}]}]`
+	var got, wantJSON any
+	_ = json.Unmarshal(sent, &got)
+	_ = json.Unmarshal([]byte(want), &wantJSON)
+	if !reflect.DeepEqual(got, wantJSON) {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+}

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
 	"go.uber.org/fx"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 // A Provider sends one request to its models, with the key read from its
@@ -29,6 +31,28 @@ type Refusal struct {
 
 // builtinProvider serves a run recorded before its provider was.
 const builtinProvider = "anthropic"
+
+// highResolution is each provider's models on the high-resolution image tier
+// (spec/sandbox/v1/filesystem-toolset.md § Conventions), a snapshot named
+// without its date; every other model is on the standard tier.
+var highResolution = map[string][]string{
+	builtinProvider: {
+		"claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6",
+		"claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5",
+		"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+		"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2", "claude-mythos-preview",
+	},
+}
+
+var snapshotDate = regexp.MustCompile(`-\d{8}$`)
+
+// imageLimits is the image tier of provider's model.
+func imageLimits(provider, model string) *sandboxv1.ImageLimits {
+	if slices.Contains(highResolution[cmp.Or(provider, builtinProvider)], snapshotDate.ReplaceAllString(model, "")) {
+		return &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}
+	}
+	return &sandboxv1.ImageLimits{LongEdge: 1568, VisualTokens: 1568}
+}
 
 // providers sends each call to the provider it names, with that provider's
 // key file read again.

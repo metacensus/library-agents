@@ -9,11 +9,13 @@
     - [agent.v1.CallModelInput](#agent-v1-callmodelinput)
     - [agent.v1.CallModelOutput](#agent-v1-callmodeloutput)
     - [agent.v1.Context](#agent-v1-context)
+    - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
     - [agent.v1.Tool](#agent-v1-tool)
     - [agent.v1.ToolCall](#agent-v1-toolcall)
     - [agent.v1.ToolOutput](#agent-v1-tooloutput)
     - [agent.v1.Tools](#agent-v1-tools)
+    - [agent.v1.TranscriptRef](#agent-v1-transcriptref)
 - [sandbox.v1](#sandbox-v1)
   - Services
     - [sandbox.v1.Commands](#sandbox-v1-commands)
@@ -59,6 +61,8 @@
     - [sandbox.v1.GetLeaseOutput](#sandbox-v1-getleaseoutput)
     - [sandbox.v1.GetLeasesOutput](#sandbox-v1-getleasesoutput)
     - [sandbox.v1.Identity](#sandbox-v1-identity)
+    - [sandbox.v1.Image](#sandbox-v1-image)
+    - [sandbox.v1.ImageLimits](#sandbox-v1-imagelimits)
     - [sandbox.v1.Kind](#sandbox-v1-kind)
     - [sandbox.v1.Lease](#sandbox-v1-lease)
     - [sandbox.v1.LeaseReleaseInput](#sandbox-v1-leasereleaseinput)
@@ -76,6 +80,7 @@
     - [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
     - [sandbox.v1.ReadArgs](#sandbox-v1-readargs)
     - [sandbox.v1.ReadInput](#sandbox-v1-readinput)
+    - [sandbox.v1.ReadKind](#sandbox-v1-readkind)
     - [sandbox.v1.ReadResult](#sandbox-v1-readresult)
     - [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
     - [sandbox.v1.RunArgs](#sandbox-v1-runargs)
@@ -146,9 +151,20 @@ Agents serves an Operant's Agent: the model it calls.
 <th>Description</th>
 </tr>
 <tr>
+<td>append</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+append is the messages added since the ref's last message.<br>
+
+json_name: append
+go_name: Append</pre></td>
+</tr><tr>
 <td>context</td>
 <td><a href="#agent-v1-context">agent.v1.Context</a></td>
 <td><pre>
+context is the whole conversation, sent only in a run recorded before
+transcript-v1; from it, transcript and append stand in its place.<br>
+
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
@@ -173,6 +189,15 @@ go_name: Provider</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref the call reads its prefix from; the prompt is that
+prefix then append.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -190,6 +215,14 @@ go_name: Tools</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref through reply.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -214,9 +247,20 @@ go_name: Reply</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>append</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+append is the messages added since the ref's last message.<br>
+
+json_name: append
+go_name: Append</pre></td>
+</tr><tr>
 <td>context</td>
 <td><a href="#agent-v1-context">agent.v1.Context</a></td>
 <td><pre>
+context is the whole conversation, sent only in a run recorded before
+transcript-v1; from it, transcript and append stand in its place.<br>
+
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
@@ -241,6 +285,15 @@ go_name: Provider</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref the call reads its prefix from; the prompt is that
+prefix then append.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -261,6 +314,14 @@ go_name: Tools</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref through reply.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -281,6 +342,52 @@ go_name: Reply</pre></td>
 <td><pre>
 json_name: messages
 go_name: Messages</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-image"></a>
+### agent.v1.Image
+
+<pre>
+Image is a picture as the model takes it in.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>height</td>
+<td>uint32</td>
+<td><pre>
+json_name: height
+go_name: Height</pre></td>
+</tr><tr>
+<td>media_type</td>
+<td>string</td>
+<td><pre>
+media_type is image/png, image/jpeg, image/gif or image/webp.<br>
+
+json_name: mediaType
+go_name: MediaType</pre></td>
+</tr><tr>
+<td>width</td>
+<td>uint32</td>
+<td><pre>
+width and height are in pixels, as of data.<br>
+
+json_name: width
+go_name: Width</pre></td>
 </tr>
 </table>
 
@@ -421,6 +528,14 @@ error marks output that is the call's refusal, not its result.<br>
 json_name: error
 go_name: Error</pre></td>
 </tr><tr>
+<td>image</td>
+<td><a href="#agent-v1-image">agent.v1.Image</a></td>
+<td><pre>
+image is a picture the call returned, kept in the context beside output.<br>
+
+json_name: image
+go_name: Image</pre></td>
+</tr><tr>
 <td>output</td>
 <td>string</td>
 <td><pre>
@@ -452,6 +567,49 @@ go_name: ToolCallId</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-transcriptref"></a>
+### agent.v1.TranscriptRef
+
+<pre>
+TranscriptRef names the first length messages of one Agent's conversation,
+kept in the transcript store.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>head</td>
+<td>string</td>
+<td><pre>
+head is the sha256 of the last Page; empty at length 0.<br>
+
+json_name: head
+go_name: Head</pre></td>
+</tr><tr>
+<td>id</td>
+<td>string</td>
+<td><pre>
+id names one Agent's transcript.<br>
+
+json_name: id
+go_name: Id</pre></td>
+</tr><tr>
+<td>length</td>
+<td>uint32</td>
+<td><pre>
+length is the count of messages in the prefix.<br>
+
+json_name: length
+go_name: Length</pre></td>
 </tr>
 </table>
 
@@ -1148,6 +1306,14 @@ go_name: Args</pre></td>
 <td><pre>
 json_name: cwd
 go_name: Cwd</pre></td>
+</tr><tr>
+<td>image_limits</td>
+<td><a href="#sandbox-v1-imagelimits">sandbox.v1.ImageLimits</a></td>
+<td><pre>
+image_limits are the model's; an image read is scaled to them.<br>
+
+json_name: imageLimits
+go_name: ImageLimits</pre></td>
 </tr>
 </table>
 
@@ -1160,6 +1326,22 @@ go_name: Cwd</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>image</td>
+<td><a href="#sandbox-v1-image">sandbox.v1.Image</a></td>
+<td><pre>
+image is set for an image or a PDF page.<br>
+
+json_name: image
+go_name: Image</pre></td>
+</tr><tr>
+<td>kind</td>
+<td><a href="#sandbox-v1-readkind">sandbox.v1.ReadKind</a></td>
+<td><pre>
+kind is the file's, judged from its head; it is never unspecified.<br>
+
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
 <td>lines</td>
 <td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
 <td><pre>
@@ -1171,6 +1353,14 @@ go_name: Lines</pre></td>
 <td><pre>
 json_name: output
 go_name: Output</pre></td>
+</tr><tr>
+<td>pages</td>
+<td>uint32</td>
+<td><pre>
+pages is the page count of a PDF, and zero otherwise.<br>
+
+json_name: pages
+go_name: Pages</pre></td>
 </tr><tr>
 <td>path</td>
 <td>string</td>
@@ -2009,6 +2199,84 @@ go_name: WorkflowId</pre></td>
 
 
 
+<a name="sandbox-v1-image"></a>
+### sandbox.v1.Image
+
+<pre>
+Image is a picture as the model takes it in, within its ImageLimits.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>data</td>
+<td>bytes</td>
+<td><pre>
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
+<td>height</td>
+<td>uint32</td>
+<td><pre>
+json_name: height
+go_name: Height</pre></td>
+</tr><tr>
+<td>media_type</td>
+<td>string</td>
+<td><pre>
+media_type is image/png, image/jpeg, image/gif or image/webp.<br>
+
+json_name: mediaType
+go_name: MediaType</pre></td>
+</tr><tr>
+<td>width</td>
+<td>uint32</td>
+<td><pre>
+width and height are in pixels, as of data.<br>
+
+json_name: width
+go_name: Width</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-imagelimits"></a>
+### sandbox.v1.ImageLimits
+
+<pre>
+ImageLimits bound an image the model takes in: its long edge in pixels, and
+its visual tokens, ceil(width/28) x ceil(height/28). A zero field is its
+standard-tier value, 1568 for each.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>long_edge</td>
+<td>uint32</td>
+<td><pre>
+json_name: longEdge
+go_name: LongEdge</pre></td>
+</tr><tr>
+<td>visual_tokens</td>
+<td>uint32</td>
+<td><pre>
+json_name: visualTokens
+go_name: VisualTokens</pre></td>
+</tr>
+</table>
+
+
+
 <a name="sandbox-v1-kind"></a>
 ### sandbox.v1.Kind
 
@@ -2515,6 +2783,15 @@ offset is the 1-based first line; 0 is 1.<br>
 json_name: offset
 go_name: Offset</pre></td>
 </tr><tr>
+<td>page</td>
+<td>uint32</td>
+<td><pre>
+page is the 1-based page of a PDF; a PDF is read only with it, and
+nothing else is read with it.<br>
+
+json_name: page
+go_name: Page</pre></td>
+</tr><tr>
 <td>path</td>
 <td>string</td>
 <td><pre>
@@ -2546,13 +2823,52 @@ go_name: Args</pre></td>
 <td><pre>
 json_name: cwd
 go_name: Cwd</pre></td>
+</tr><tr>
+<td>image_limits</td>
+<td><a href="#sandbox-v1-imagelimits">sandbox.v1.ImageLimits</a></td>
+<td><pre>
+image_limits are the model's; an image read is scaled to them.<br>
+
+json_name: imageLimits
+go_name: ImageLimits</pre></td>
 </tr>
 </table>
 
 
 
+<a name="sandbox-v1-readkind"></a>
+### sandbox.v1.ReadKind
+
+<pre>
+ReadKind is what read found the file to be.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>READ_KIND_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>READ_KIND_TEXT</td>
+<td></td>
+</tr><tr>
+<td>READ_KIND_IMAGE</td>
+<td></td>
+</tr><tr>
+<td>READ_KIND_PDF</td>
+<td><pre>
+READ_KIND_PDF is a PDF read at a page, which arrives as its image.
+</pre></td>
+</tr>
+</table>
+
 <a name="sandbox-v1-readresult"></a>
 ### sandbox.v1.ReadResult
+
+<pre>
+ReadResult is a text file's lines, an image, or a PDF page. For an image or
+a page, output is the status line alone, lines is unset and truncated false.
+</pre>
 
 <table>
 <tr>
@@ -2561,6 +2877,22 @@ go_name: Cwd</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>image</td>
+<td><a href="#sandbox-v1-image">sandbox.v1.Image</a></td>
+<td><pre>
+image is set for an image or a PDF page.<br>
+
+json_name: image
+go_name: Image</pre></td>
+</tr><tr>
+<td>kind</td>
+<td><a href="#sandbox-v1-readkind">sandbox.v1.ReadKind</a></td>
+<td><pre>
+kind is the file's, judged from its head; it is never unspecified.<br>
+
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
 <td>lines</td>
 <td><a href="#sandbox-v1-lines">sandbox.v1.Lines</a></td>
 <td><pre>
@@ -2572,6 +2904,14 @@ go_name: Lines</pre></td>
 <td><pre>
 json_name: output
 go_name: Output</pre></td>
+</tr><tr>
+<td>pages</td>
+<td>uint32</td>
+<td><pre>
+pages is the page count of a PDF, and zero otherwise.<br>
+
+json_name: pages
+go_name: Pages</pre></td>
 </tr><tr>
 <td>path</td>
 <td>string</td>

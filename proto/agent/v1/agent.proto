@@ -65,6 +65,8 @@ message State {
   reserved "cwd", "cursors";
   string model = 1;
   Tools tools = 2;
+  // context is the messages transcript does not hold yet. Its meaning depends
+  // on transcript-v1: in a run recorded before it, the whole conversation.
   Context context = 3;
   // provider is empty in a run recorded before it, which is anthropic.
   string provider = 6;
@@ -72,6 +74,32 @@ message State {
   map<string, google.protobuf.Any> session = 7;
   // verdicts are in call order, kept through continue-as-new.
   repeated Verdict verdicts = 8;
+  // transcript is unset in a run recorded before transcript-v1.
+  TranscriptRef transcript = 9;
+  // reply is the latest reply, held in transcript so the workflow reads its
+  // open calls without touching the store. Unset before the first call of a
+  // run resumed from a whole context.
+  Message reply = 10;
+}
+
+// TranscriptRef names the first length messages of one Agent's conversation,
+// kept in the transcript store.
+message TranscriptRef {
+  // id names one Agent's transcript.
+  string id = 1;
+  // length is the count of messages in the prefix.
+  uint32 length = 2;
+  // head is the sha256 of the last Page; empty at length 0.
+  string head = 3;
+}
+
+// Page is one call's append, then its reply.
+message Page {
+  // prev is the sha256 of the Page before.
+  string prev = 1;
+  // start is the count of messages before this Page.
+  uint32 start = 2;
+  repeated Message messages = 3;
 }
 
 message WorkingDirectory {
@@ -108,19 +136,40 @@ message ToolOutput {
   reserved 3;
   // error marks output that is the call's refusal, not its result.
   bool error = 4;
+  // image is a picture the call returned, kept in the context beside output.
+  Image image = 5;
+}
+
+// Image is a picture as the model takes it in.
+message Image {
+  // media_type is image/png, image/jpeg, image/gif or image/webp.
+  string media_type = 1;
+  // width and height are in pixels, as of data.
+  uint32 width = 2;
+  uint32 height = 3;
+  bytes data = 4;
 }
 
 message CallModelInput {
+  // context is the whole conversation, sent only in a run recorded before
+  // transcript-v1; from it, transcript and append stand in its place.
   Context context = 1;
   Tools tools = 2;
   // model is never empty.
   string model = 3;
   // provider names who serves model; empty is anthropic.
   string provider = 4;
+  // transcript is the ref the call reads its prefix from; the prompt is that
+  // prefix then append.
+  TranscriptRef transcript = 5;
+  // append is the messages added since the ref's last message.
+  repeated Message append = 6;
 }
 
 message CallModelOutput {
   reserved 2;
   reserved "done";
   Message reply = 1;
+  // transcript is the ref through reply.
+  TranscriptRef transcript = 3;
 }

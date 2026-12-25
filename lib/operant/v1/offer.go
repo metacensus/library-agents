@@ -19,28 +19,32 @@ import (
 )
 
 // Offer is a Tool that starts op as a sub-Operant. The Agent supplies only the
-// Charter fields agentFills names (proto field names, top level); prefill
-// supplies the rest from the delegator's Charter and a copy of the Agent's
-// fill, and the workflow enforces it. The Tool is named start_<snake(Name)>,
-// and its Description may be set over the generated one. Offer panics on a
-// nil prefill, and on an agentFills name that is not a top-level field of C
-// or is given twice.
+// Charter fields agentFills names, each a path of proto field names joined by
+// dots through singular message fields, as issue.number; prefill supplies the
+// rest from the delegator's Charter and a copy of the Agent's fill, and the
+// workflow enforces it. The Tool is named start_<snake(Name)>, and its
+// Description may be set over the generated one. Offer panics on a nil prefill,
+// and on an agentFills path that names no field of C, passes through a repeated,
+// map or non-message field or a Timestamp or Duration, or overlaps another, as
+// issue does issue.number.
 func Offer[C, O proto.Message](op Operant[C, O], prefill func(delegatorCharter proto.Message, fill C) C, agentFills ...string) agent.Tool {
 	name := "start_" + snake(op.Name)
 	if prefill == nil {
 		panic(fmt.Sprintf("tool %s: no prefill", name))
 	}
 	md := newMessage[C]().ProtoReflect().Descriptor()
-	fills := make([]protoreflect.FieldDescriptor, 0, len(agentFills))
+	fills := make([]fillPath, 0, len(agentFills))
 	for _, field := range agentFills {
-		f := md.Fields().ByName(protoreflect.Name(field))
-		switch {
-		case f == nil:
-			panic(fmt.Sprintf("tool %s: %s is not a field of %s", name, field, md.FullName()))
-		case slices.Contains(fills, f):
-			panic(fmt.Sprintf("tool %s: %s is given twice", name, field))
+		path, err := parsePath(md, field)
+		if err != nil {
+			panic(fmt.Sprintf("tool %s: %v", name, err))
 		}
-		fills = append(fills, f)
+		for _, other := range fills {
+			if n := min(len(path), len(other)); slices.Equal(path[:n], other[:n]) {
+				panic(fmt.Sprintf("tool %s: %s overlaps %s", name, field, other))
+			}
+		}
+		fills = append(fills, path)
 	}
 	o := offer[C, O]{name: op.Name, prefill: prefill, fills: fills}
 	tool := agent.New(name, o.description(), o.schema(md), o.call)
@@ -70,7 +74,56 @@ const prefillType = "Prefill"
 type offer[C, O proto.Message] struct {
 	name    string
 	prefill func(proto.Message, C) C
-	fills   []protoreflect.FieldDescriptor
+	fills   []fillPath
+}
+
+// fillPath is a field the Agent fills, each field one of the message the field
+// before it holds.
+type fillPath []protoreflect.FieldDescriptor
+
+func (p fillPath) String() string {
+	names := make([]string, len(p))
+	for i, f := range p {
+		names[i] = string(f.Name())
+	}
+	return strings.Join(names, ".")
+}
+
+// parsePath is the fillPath that field, dotted proto field names, names in md.
+func parsePath(md protoreflect.MessageDescriptor, field string) (fillPath, error) {
+	var path fillPath
+	for name := range strings.SplitSeq(field, ".") {
+		if len(path) > 0 {
+			through := path[len(path)-1]
+			if through.IsList() || through.IsMap() || through.Message() == nil || schema(through.Message(), nil)["properties"] == nil {
+				return nil, fmt.Errorf("%s passes through %s, which is not a singular message of fields", field, through.Name())
+			}
+			md = through.Message()
+		}
+		f := md.Fields().ByName(protoreflect.Name(name))
+		if f == nil {
+			return nil, fmt.Errorf("%s is not a field of %s", field, md.FullName())
+		}
+		path = append(path, f)
+	}
+	return path, nil
+}
+
+// heads is each first field of paths, in order, and under each the rest of the
+// paths it starts, none for a field the Agent fills whole.
+func heads(paths []fillPath) ([]protoreflect.FieldDescriptor, map[protoreflect.FieldDescriptor][]fillPath) {
+	var order []protoreflect.FieldDescriptor
+	rest := map[protoreflect.FieldDescriptor][]fillPath{}
+	for _, p := range paths {
+		if _, ok := rest[p[0]]; !ok {
+			order = append(order, p[0])
+			rest[p[0]] = nil
+		}
+		if len(p) > 1 {
+			rest[p[0]] = append(rest[p[0]], p[1:])
+		}
+	}
+	return order, rest
 }
 
 func (o offer[C, O]) description() string {
@@ -78,41 +131,76 @@ func (o offer[C, O]) description() string {
 		return fmt.Sprintf("Starts a %s sub-Operant, its Charter set for you. Its Result arrives as input.", o.name)
 	}
 	names := make([]string, len(o.fills))
-	for i, f := range o.fills {
-		names[i] = string(f.Name())
+	for i, p := range o.fills {
+		names[i] = p.String()
 	}
 	return fmt.Sprintf("Starts a %s sub-Operant: you fill its Charter's %s, and the rest is set for you. Its Result arrives as input.", o.name, strings.Join(names, ", "))
 }
 
 // schema is finish's schema of C, cut to the fields the Agent fills, each required.
 func (o offer[C, O]) schema(md protoreflect.MessageDescriptor) string {
-	full := schema(md, nil)
-	all := full["properties"].(map[string]any)
-	properties, required := map[string]any{}, make([]string, 0, len(o.fills))
-	for _, f := range o.fills {
-		properties[string(f.Name())] = all[string(f.Name())]
-		required = append(required, string(f.Name()))
-	}
-	full["properties"], full["required"] = properties, required
-	out, _ := json.Marshal(full)
+	out, _ := json.Marshal(cut(md, o.fills))
 	return string(out)
 }
 
-// only refuses an input naming a field of C the Agent does not fill.
+// cut is finish's schema of md cut to paths, each field on them required.
+func cut(md protoreflect.MessageDescriptor, paths []fillPath) map[string]any {
+	full := schema(md, nil)
+	all := full["properties"].(map[string]any)
+	order, rest := heads(paths)
+	properties, required := map[string]any{}, make([]string, 0, len(order))
+	for _, f := range order {
+		properties[string(f.Name())] = all[string(f.Name())]
+		if inner := rest[f]; inner != nil {
+			properties[string(f.Name())] = cut(f.Message(), inner)
+		}
+		required = append(required, string(f.Name()))
+	}
+	full["properties"], full["required"] = properties, required
+	return full
+}
+
+// only refuses an input naming a field of C the Agent does not fill, or
+// leaving out one it fills.
 func (o offer[C, O]) only(input string) error {
+	return only(json.RawMessage(input), o.fills, "")
+}
+
+// only refuses an object input, at path under C, naming a field off paths, or,
+// below the top level, leaving one out.
+func only(input json.RawMessage, paths []fillPath, path string) error {
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(input), &keys); err != nil {
+	if err := json.Unmarshal(input, &keys); err != nil {
 		return err
 	}
+	order, rest := heads(paths)
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
-		if !slices.ContainsFunc(o.fills, func(f protoreflect.FieldDescriptor) bool { return key == string(f.Name()) || key == f.JSONName() }) {
-			return fmt.Errorf("%s is not yours to fill", key)
+		if !slices.ContainsFunc(order, func(f protoreflect.FieldDescriptor) bool { return key == string(f.Name()) || key == f.JSONName() }) {
+			return fmt.Errorf("%s%s is not yours to fill", path, key)
+		}
+	}
+	for _, f := range order {
+		value, ok := keys[string(f.Name())]
+		if !ok {
+			value, ok = keys[f.JSONName()]
+		}
+		switch {
+		case (!ok || string(value) == "null") && path == "":
+			continue // Decode refuses a top-level field left out
+		case !ok || string(value) == "null":
+			return fmt.Errorf("needs %s%s", path, f.Name())
+		}
+		if inner := rest[f]; inner != nil {
+			if err := only(value, inner, path+string(f.Name())+"."); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// fill is prefill's Charter, each field the Agent fills set from fill, absent where fill lacks it.
+// fill is prefill's Charter, each field the Agent fills set from fill, absent
+// where fill lacks it, every other field of its message as prefill left it.
 func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 	filled := o.prefill(proto.Clone(delegator), proto.Clone(fill).(C))
 	if filled.ProtoReflect().IsValid() {
@@ -121,11 +209,24 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 		filled = newMessage[C]()
 	}
 	from, to := proto.Clone(fill).ProtoReflect(), filled.ProtoReflect()
-	for _, f := range o.fills {
-		if from.Has(f) {
-			to.Set(f, from.Get(f))
-		} else {
-			to.Clear(f)
+	for _, path := range o.fills {
+		leaf, src, dst := path[len(path)-1], from, to
+		for _, f := range path[:len(path)-1] {
+			src = src.Get(f).Message()
+		}
+		set := src.Has(leaf)
+		for _, f := range path[:len(path)-1] {
+			if !set && !dst.Has(f) {
+				dst = nil // nothing to clear
+				break
+			}
+			dst = dst.Mutable(f).Message()
+		}
+		switch {
+		case set:
+			dst.Set(leaf, src.Get(leaf))
+		case dst != nil:
+			dst.Clear(leaf)
 		}
 	}
 	return filled
