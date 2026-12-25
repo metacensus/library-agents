@@ -184,6 +184,7 @@ func TestClientOptions_LogsOnlyWarnings(t *testing.T) {
 // fakeRun is what one workflow of a tree answers: how Temporal describes it and
 // what GetStatus returns, or that the query fails.
 type fakeRun struct {
+	gone   bool                            // DescribeWorkflow fails, and nothing more is asked
 	closed enumspb.WorkflowExecutionStatus // unset: running
 	status *operantv1.Status               // nil: the run does not answer GetStatus
 }
@@ -192,6 +193,10 @@ func treeClient(t *testing.T, runs map[string]fakeRun) *mocks.Client {
 	t.Helper()
 	c := mocks.NewClient(t)
 	for id, r := range runs {
+		if r.gone {
+			c.On("DescribeWorkflow", mock.Anything, id, "").Return(nil, serviceerror.NewNotFound("workflow not found"))
+			continue
+		}
 		st := cmp.Or(r.closed, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING)
 		c.On("DescribeWorkflow", mock.Anything, id, "").Return(&client.WorkflowExecutionDescription{
 			WorkflowExecutionMetadata: client.WorkflowExecutionMetadata{Status: st},
@@ -228,6 +233,26 @@ func TestTree(t *testing.T) {
 		"lead/Worker-1/Checker-1": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_ASLEEP, Result: output}},
 		"lead/Worker-2":           {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_ASLEEP, Result: &operantv1.Result{Quit: "blocked"}}},
 	}
+	nested := map[string]fakeRun{
+		"lead":          {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_ASLEEP, Subs: subsOf(map[string]string{"lead/Worker-1": ""})}},
+		"lead/Worker-1": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Escalation: &operantv1.Entry{Text: "help"}}},
+	}
+	nestedJSON := `{
+  "id": "lead",
+  "phase": "asleep",
+  "waiting": false,
+  "result": "none",
+  "subs": [
+    {
+      "id": "lead/Worker-1",
+      "phase": "working",
+      "waiting": false,
+      "result": "none",
+      "escalation": "help"
+    }
+  ]
+}
+`
 	tests := []struct {
 		name    string
 		args    []string
@@ -263,6 +288,15 @@ func TestTree(t *testing.T) {
 			want: "lead             working  -  none\n  lead/Worker-1  failed   -  failed\n",
 		},
 		{
+			name: "success - a sub that cannot be described still shows what its delegator recorded",
+			args: []string{"tree", "lead"},
+			runs: map[string]fakeRun{
+				"lead":          {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Subs: subsOf(map[string]string{"lead/Worker-1": "lease denied"})}},
+				"lead/Worker-1": {gone: true},
+			},
+			want: "lead             working  -  none\n  lead/Worker-1  ?        -  failed\n",
+		},
+		{
 			name: "success - a run without the query prints ? and the command goes on",
 			args: []string{"tree", "lead"},
 			runs: map[string]fakeRun{
@@ -277,30 +311,8 @@ func TestTree(t *testing.T) {
 			runs: map[string]fakeRun{"lead": {closed: enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED, status: &operantv1.Status{Result: output}}},
 			want: "lead  canceled  -  output\n",
 		},
-		{
-			name: "success - -json prints the same tree, nested",
-			args: []string{"tree", "lead", "-json"},
-			runs: map[string]fakeRun{
-				"lead":          {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_ASLEEP, Subs: subsOf(map[string]string{"lead/Worker-1": ""})}},
-				"lead/Worker-1": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Escalation: &operantv1.Entry{Text: "help"}}},
-			},
-			want: `{
-  "id": "lead",
-  "phase": "asleep",
-  "waiting": false,
-  "result": "none",
-  "subs": [
-    {
-      "id": "lead/Worker-1",
-      "phase": "working",
-      "waiting": false,
-      "result": "none",
-      "escalation": "help"
-    }
-  ]
-}
-`,
-		},
+		{name: "success - -json prints the same tree, nested", args: []string{"tree", "lead", "-json"}, runs: nested, want: nestedJSON},
+		{name: "success - -json before the ID prints the same", args: []string{"tree", "-json", "lead"}, runs: nested, want: nestedJSON},
 		{name: "error - an ID with no Operant", args: []string{"tree", "lead"}, wantErr: "lead: no running Operant"},
 	}
 	for _, tt := range tests {

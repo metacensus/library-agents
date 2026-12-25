@@ -88,13 +88,21 @@ func run(ctx context.Context, c client.Client, from string, args []string, out i
 	case len(args) >= 2 && args[0] == "tree":
 		flags := flag.NewFlagSet("tree", flag.ContinueOnError)
 		asJSON := flags.Bool("json", false, "print nested JSON")
-		if err := flags.Parse(args[2:]); err != nil {
+		// Parse stops at the ID, so the flag is parsed on each side of it.
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() == 0 {
+			return errUsage
+		}
+		id := flags.Arg(0)
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() > 0 {
 			return errUsage
 		}
-		return tree(ctx, c, args[1], *asJSON, out)
+		return tree(ctx, c, id, *asJSON, out)
 	case len(args) == 2 && args[0] == "close":
 		return closeOperant(ctx, c, args[1])
 	}
@@ -183,10 +191,12 @@ func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.W
 // read builds the node of one Operant. failed is why its delegator records
 // that it ended without a Result.
 func read(ctx context.Context, c client.Client, id, failed string) *node {
-	n := &node{ID: id, Phase: "?", Result: resultKind(nil, failed)}
+	n := &node{ID: id, Phase: "?", Result: "?"}
+	if failed != "" {
+		n.Result = resultKind(nil, failed)
+	}
 	desc, err := c.DescribeWorkflow(ctx, id, "")
 	if err != nil {
-		n.Result = "?"
 		return n
 	}
 	if st := desc.Status; st != enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
@@ -194,9 +204,6 @@ func read(ctx context.Context, c client.Client, id, failed string) *node {
 	}
 	status, err := operant.GetStatus(ctx, c, id)
 	if err != nil {
-		if failed == "" {
-			n.Result = "?"
-		}
 		return n
 	}
 	if n.Phase == "?" {
