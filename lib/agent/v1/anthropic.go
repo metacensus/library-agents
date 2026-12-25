@@ -113,15 +113,22 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 // the organization's spend cap is reached. The SDK exposes no accessor for it.
 const spendLimitCode = "enforced_spend_limit_reached"
 
+// setLimitPrefix begins the message of the 400 the API answers at a spend
+// limit set on the organization or a workspace, which carries no error code.
+const setLimitPrefix = "You have reached your specified"
+
 // requestError decides by status, as a proxy's 5xx may carry no Anthropic error type.
 // A spent budget does not recover by retrying, so it fails at once under a type of its own.
 func requestError(err error) error {
 	var apiErr *anthropic.Error
-	switch {
-	case !errors.As(err, &apiErr):
+	if !errors.As(err, &apiErr) {
 		return err
-	case apiErr.StatusCode == http.StatusTooManyRequests && errorCode(apiErr) == spendLimitCode:
-		return temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", err)
+	}
+	body := errorBody(apiErr)
+	switch {
+	case apiErr.StatusCode == http.StatusTooManyRequests && body.Details.ErrorCode == spendLimitCode,
+		apiErr.StatusCode == http.StatusBadRequest && body.Type == "invalid_request_error" && strings.HasPrefix(body.Message, setLimitPrefix):
+		return temporal.NewNonRetryableApplicationError("spend limit reached", SpendLimitType, err)
 	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
 		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After")) //nolint:errcheck // a Retry-After that is absent or not seconds gives no hint, zero
 		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
@@ -132,16 +139,20 @@ func requestError(err error) error {
 	}
 }
 
-func errorCode(apiErr *anthropic.Error) string {
+type apiErrorBody struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Details struct {
+		ErrorCode string `json:"error_code"`
+	} `json:"details"`
+}
+
+func errorBody(apiErr *anthropic.Error) apiErrorBody {
 	var body struct {
-		Error struct {
-			Details struct {
-				ErrorCode string `json:"error_code"`
-			} `json:"details"`
-		} `json:"error"`
+		Error apiErrorBody `json:"error"`
 	}
-	_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body) //nolint:errcheck // a body not of this shape holds no error code
-	return body.Error.Details.ErrorCode
+	_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body) //nolint:errcheck // a body not of this shape holds no type, message or code
+	return body.Error
 }
 
 // toMessages maps the agent's context onto API turns: the system message to

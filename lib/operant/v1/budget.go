@@ -2,13 +2,16 @@ package operant
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 const (
@@ -20,6 +23,10 @@ const (
 	// slicesVersion is where a delegator funds its subs from its own budget,
 	// and a run waiting on a grant asks its delegator for one.
 	slicesVersion = 2
+	// limitsVersion is where a call the provider refuses at its spend limit
+	// waits on a grant, as at zero, and a delegator holds a request not short
+	// of tokens until a grant reaches it.
+	limitsVersion = 3
 )
 
 // tokens is what one model call spent: its four counts summed, unweighted.
@@ -41,19 +48,37 @@ func (r *run[C, O]) remainder() uint64 {
 	return 0
 }
 
-// need holds while the run waits on a grant, for itself or for a sub's request.
-func (r *run[C, O]) need() bool {
-	return r.atZero || len(r.pending) > 0
+// ready is whether the next model call may run: the budget allows it, and no
+// call waits at the provider's spend limit.
+func (r *run[C, O]) ready() bool {
+	return r.funded() && !r.limited
 }
 
-// readGrants adds each pending BudgetGrant to the budget.
+// spendLimited is whether err is the provider's refusal at its spend limit.
+func spendLimited(err error) bool {
+	var app *temporal.ApplicationError
+	return errors.As(err, &app) && app.Type() == agent.SpendLimitType
+}
+
+// need holds while the run waits on a grant, for itself or for a sub's request.
+func (r *run[C, O]) need() bool {
+	return r.atZero || len(r.pending) > 0 || len(r.lifts) > 0
+}
+
+// readGrants adds each pending BudgetGrant to the budget. Any grant, of no
+// tokens or to a run with no budget too, lifts a wait at the provider's spend
+// limit, and the subs held at theirs.
 func (r *run[C, O]) readGrants(ctx workflow.Context) {
 	var grant *operantv1.BudgetGrant
 	for r.grants.ReceiveAsync(&grant) {
+		lifts := r.limited || len(r.lifts) > 0
+		r.limited, r.lifted = false, r.lifted || len(r.lifts) > 0
 		if budget := r.spend.GetBudget(); budget != nil {
 			budget.Tokens += grant.GetTokens()
 			// A grant that leaves the run waiting asks again.
 			r.asked, r.dirty = false, true
+		} else if lifts {
+			r.asked = false
 		} else {
 			workflow.GetLogger(ctx).Warn("a grant reached an Operant with no budget, which is unlimited", "from", grant.GetFrom())
 		}
@@ -66,15 +91,16 @@ func (r *run[C, O]) waitsAtZero(at bool) {
 	r.spend.Requested = r.need()
 }
 
-// fund holds the next model call until the budget allows it: at zero the run
-// waits, Spend.requested set, for a BudgetGrant, and continues as new past
-// the sleep bound.
+// fund holds the next model call until the budget allows it and no grant is
+// owed for the provider's spend limit: the run waits, Spend.requested set,
+// for a BudgetGrant, and continues as new past the sleep bound. A run resumed
+// from a wait at the provider's limit calls the model again at once.
 func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 	if !r.budgets {
 		return nil
 	}
 	// A run resumed waiting may find its grant already pending.
-	if r.readGrants(ctx); r.funded() {
+	if r.readGrants(ctx); r.ready() {
 		r.waitsAtZero(false)
 		return nil
 	}
@@ -85,7 +111,7 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 			r.read()
 		}
 		r.readGrants(ctx)
-		return r.funded()
+		return r.ready()
 	})
 	if err == nil && !woke {
 		// Still waiting: the next run resumes with requested set.
@@ -210,19 +236,24 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 // serve, from slicesVersion, answers the run's budget signals whatever the
 // run is doing, until its context is cancelled: it funds each sub's request from the remainder where it can,
 // and sends its own BudgetRequest to its delegator each time a wait on a
-// grant begins, at zero or for a sub it cannot fund, and after each grant
-// that leaves it waiting. At a root the wait is Status.spend.requested, for a
-// person. No Agent reads any of it.
+// grant begins, at zero, at the provider's limit or for a sub it cannot fund,
+// and after each grant that leaves it waiting. A grant reaching it, from
+// limitsVersion, lifts each sub held at the provider's limit. At a root the
+// wait is Status.spend.requested, for a person. No Agent reads any of it.
 func (r *run[C, O]) serve(ctx workflow.Context) {
 	for {
 		err := workflow.Await(ctx, func() bool {
-			return r.requests.Len() > 0 || r.grants.Len() > 0 || r.dirty || r.spend.GetRequested() != r.need() || r.need() && !r.asked
+			return r.requests.Len() > 0 || r.grants.Len() > 0 || r.dirty || r.lifted || r.spend.GetRequested() != r.need() || r.need() && !r.asked
 		})
 		if err != nil {
 			return
 		}
 		r.readRequests()
 		r.readGrants(ctx)
+		if r.lifted {
+			r.lifted = false
+			r.lift(ctx)
+		}
 		if r.dirty {
 			r.dirty = false
 			if err := r.fundPending(ctx); err != nil {
@@ -249,18 +280,43 @@ type request struct {
 }
 
 // readRequests holds each pending BudgetRequest from a sub this run funds and
-// has not closed, the latest of a sub's replacing its earlier; any other is dropped.
+// has not closed, the latest of a sub's replacing its earlier; any other is
+// dropped. From limitsVersion, a request from a sub of this run's that drew
+// less than the slice it holds, or holds none, is not short of tokens: the
+// sub waits at the provider's limit, and its request is held in lifts, never
+// funded from the remainder.
 func (r *run[C, O]) readRequests() {
 	var in *operantv1.BudgetRequest
 	for r.requests.ReceiveAsync(&in) {
 		id := in.GetFrom()
-		_, funded := r.spend.GetSlices()[id]
-		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() || !funded {
+		held, funded := r.spend.GetSlices()[id]
+		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() {
 			continue
 		}
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
-		r.pending = append(r.pending, request{id, in.GetSpent()})
-		r.dirty = true
+		r.lifts = slices.DeleteFunc(r.lifts, func(l string) bool { return l == id })
+		switch {
+		case r.limits && (!funded || in.GetSpent() < held):
+			r.lifts = append(r.lifts, id)
+		case funded:
+			r.pending = append(r.pending, request{id, in.GetSpent()})
+			r.dirty = true
+		}
+	}
+}
+
+// lift answers each sub held at the provider's limit with a grant of no
+// tokens, which lifts its wait. One unsent is asked again at the sub's next run.
+func (r *run[C, O]) lift(ctx workflow.Context) {
+	held := r.lifts
+	r.lifts = nil
+	for _, id := range held {
+		if sub := r.scope.subs[id]; sub == nil || sub.GetClosed() {
+			continue
+		}
+		if _, err := signal(ctx, id, BudgetGrantSignalName, &operantv1.BudgetGrant{From: r.me.GetWorkflowId()}); err != nil {
+			workflow.GetLogger(ctx).Warn("a sub held at the provider's limit went unanswered", "sub", id, "error", err)
+		}
 	}
 }
 

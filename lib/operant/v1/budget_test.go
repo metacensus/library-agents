@@ -24,6 +24,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
@@ -40,6 +41,14 @@ var (
 	// spentAgain spends 7312.
 	spentAgain = &agentv1.Usage{InputTokens: 1811, CacheCreationInputTokens: 1823, CacheReadInputTokens: 1831, OutputTokens: 1847}
 )
+
+// limitedText is what the provider says at its spend limit, which no Agent reads.
+const limitedText = "You have reached your specified API usage limits."
+
+// atLimit is CallModel's error when the provider refuses a call at its spend limit.
+func atLimit() error {
+	return temporal.NewNonRetryableApplicationError("spend limit reached", agent.SpendLimitType, errors.New(limitedText))
+}
 
 func spending(out *agentv1.CallModelOutput, u *agentv1.Usage) *agentv1.CallModelOutput {
 	out.Usage = u
@@ -65,6 +74,14 @@ func TestOperant_Budget(t *testing.T) {
 		// and grantDuring while the i-th model call runs.
 		grantAt, nudgeAt time.Duration
 		grantDuring      map[int]bool
+		// limitedAt is each model call the provider refuses at its spend
+		// limit, which takes no reply, and liftAt sends the delegator's grant of no tokens.
+		limitedAt map[int]bool
+		liftAt    time.Duration
+		// wantAgain is each model call that sends the call before it again, its context unchanged.
+		wantAgain []int
+		// wantFailed is the type the run fails with, where it does not continue as new.
+		wantFailed string
 		// messageAt sends Alice's Message at that time.
 		messageAt time.Duration
 		// wantAt is the Status at an hour, and wantSpend the Status at the end, which Resume holds too.
@@ -219,6 +236,74 @@ func TestOperant_Budget(t *testing.T) {
 			wantReported: 15326,
 		},
 		{
+			name:         "success - a call the provider refuses at its limit waits on a grant, then runs again on the same context",
+			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			limitedAt:    map[int]bool{0: true},
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Spent: 7312},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantAgain:    []int{1},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
+			name:         "success - a run with no budget at the provider's limit waits on a grant, which lifts it unlimited, reading what arrives only then",
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			limitedAt:    map[int]bool{0: true},
+			messageAt:    90 * time.Minute,
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Requested: true},
+			wantSpend:    &operantv1.Spend{Spent: 7312},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantSaid:     map[int][]string{1: {"Message from alice:\nonce more"}},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
+			name:         "success - a day at the provider's limit continues as new, still waiting",
+			limitedAt:    map[int]bool{0: true},
+			wantAt:       &operantv1.Spend{Requested: true},
+			wantSpend:    &operantv1.Spend{Requested: true},
+			wantCalledAt: []time.Duration{0},
+			wantPhase:    operantv1.Phase_PHASE_WORKING,
+		},
+		{
+			name: "success - a run resumed from a wait at the provider's limit calls the model again at once",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}, {Role: "user", Content: "resumed"}}}},
+				Phase: operantv1.Phase_PHASE_WORKING,
+				Spend: &operantv1.Spend{Requested: true},
+			},
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			wantAtCall:   &operantv1.Spend{},
+			wantSpend:    &operantv1.Spend{Spent: 7312},
+			wantCalledAt: []time.Duration{0},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
+			name:         "success - a sub at the provider's limit asks its delegator, whose grant of no tokens lifts it",
+			origin:       &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			limitedAt:    map[int]bool{0: true},
+			liftAt:       2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: 7312},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantAgain:    []int{1},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+			wantReported: 7312,
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID}},
+		},
+		{
+			name:         "error - a run at budget-v1's second version fails at the provider's limit",
+			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
+			version:      slicesVersion,
+			limitedAt:    map[int]bool{0: true},
+			wantCalledAt: []time.Duration{0},
+			wantFailed:   agent.SpendLimitType,
+		},
+		{
 			name:         "success - a sub-Operant reports its spend with its Result",
 			origin:       &operantv1.Origin{Delegator: delegatorID, Depth: 1},
 			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
@@ -251,12 +336,13 @@ func TestOperant_Budget(t *testing.T) {
 			op.Conclude = nil
 			Register(env, op)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, slicesVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
 			}
 
 			var heard []*agentv1.CallModelInput
 			var calledAt []time.Duration
 			var atCall *operantv1.Status
+			limited := 0
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				// The query runs on this activity's goroutine, so it reads before a
 				// signal starts the workflow's coroutines again.
@@ -268,10 +354,14 @@ func TestOperant_Budget(t *testing.T) {
 				}
 				heard = append(heard, proto.Clone(in).(*agentv1.CallModelInput))
 				calledAt = append(calledAt, env.Now().Sub(start))
-				if len(heard) > len(tt.replies) {
+				if tt.limitedAt[len(heard)-1] {
+					limited++
+					return nil, atLimit()
+				}
+				if len(heard)-limited > len(tt.replies) {
 					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
 				}
-				return tt.replies[len(heard)-1], nil
+				return tt.replies[len(heard)-limited-1], nil
 			}).Maybe()
 			var requested []*sandboxv1.RequestInput
 			serveSandbox(t, env, signals, &requested)
@@ -300,6 +390,11 @@ func TestOperant_Budget(t *testing.T) {
 					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
 				}, tt.grantAt)
 			}
+			if tt.liftAt > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: delegatorID})
+				}, tt.liftAt)
+			}
 			var at *operantv1.Status
 			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, time.Hour)
 
@@ -324,6 +419,16 @@ func TestOperant_Budget(t *testing.T) {
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
 
+			if tt.wantFailed != "" {
+				var app *temporal.ApplicationError
+				if err := env.GetWorkflowError(); !errors.As(err, &app) || app.Type() != tt.wantFailed {
+					t.Fatalf("want a failure of type %s, got %v", tt.wantFailed, err)
+				}
+				if len(calledAt) != len(tt.wantCalledAt) {
+					t.Errorf("called the model at %v, want %v", calledAt, tt.wantCalledAt)
+				}
+				return
+			}
 			var can *workflow.ContinueAsNewError
 			if err := env.GetWorkflowError(); !errors.As(err, &can) {
 				t.Fatalf("want continue-as-new, got %v", err)
@@ -371,6 +476,11 @@ func TestOperant_Budget(t *testing.T) {
 					}
 				}
 			}
+			for _, i := range tt.wantAgain {
+				if !proto.Equal(heard[i].GetContext(), heard[i-1].GetContext()) {
+					t.Errorf("model call %d sends %v, want the context of the call before it, %v", i, heard[i].GetContext(), heard[i-1].GetContext())
+				}
+			}
 			if tt.wantReported != 0 && (len(reported) == 0 || reported[len(reported)-1].GetSpent() != tt.wantReported) {
 				t.Errorf("reported %v, want spent %d", reported, tt.wantReported)
 			}
@@ -412,7 +522,10 @@ func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *opera
 			t.Errorf("the Agent receives %s", s)
 		}
 	}
-	for _, word := range []string{"grant", "spend", "spent", "slice"} {
+	if strings.Contains(text, limitedText) {
+		t.Errorf("the Agent receives the provider's %q", limitedText)
+	}
+	for _, word := range []string{"grant", "spend", "spent", "slice", "usage"} {
 		if strings.Contains(strings.ToLower(text), word) {
 			t.Errorf("the Agent receives %q", word)
 		}
@@ -454,6 +567,10 @@ func TestOperant_FundsSubs(t *testing.T) {
 	all := func(remainder uint64, _ int) uint64 { return remainder }
 	asking := func(from string) timed {
 		return timed{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: from, Spent: half}}
+	}
+	// drained is the request of a sub that drew the whole of a slice of all.
+	drained := func(from string) timed {
+		return timed{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: from, Spent: budget}}
 	}
 	held := func(s ...uint64) map[string]uint64 { return map[string]uint64{w1: s[0], w2: s[1]} }
 	tests := []struct {
@@ -518,11 +635,60 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
 		},
 		{
+			name:    "success - a request under the sub's slice, at the provider's limit, is never funded, and a person's grant lifts it with none",
+			origin:  root,
+			replies: []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: 1}},
+				{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantGranted: map[string][]uint64{w1: {0}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: half + third, Slices: held(half, third)},
+		},
+		{
+			name:    "success - a delegator holding a sub at the provider's limit asks its own delegator, whose grant of no tokens lifts both",
+			origin:  sub,
+			replies: []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: 1}},
+				{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: delegatorID}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantGranted: map[string][]uint64{w1: {0}},
+			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: half + third}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
+		},
+		{
+			name:    "success - an unlimited delegator holds a sub's request, which a grant lifts",
+			replies: []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				asking(w1),
+				{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}},
+			},
+			wantBudgets: []*operantv1.Budget{nil, nil},
+			wantGranted: map[string][]uint64{w1: {0}},
+			wantAt:      &operantv1.Spend{Requested: true},
+			wantSpend:   &operantv1.Spend{},
+		},
+		{
+			name:        "success - a delegator at budget-v1's second version funds a request under the sub's slice",
+			origin:      root,
+			version:     slicesVersion,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: 1}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantGranted: map[string][]uint64{w1: {880}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
+		},
+		{
 			name:        "success - a request the remainder cannot fund waits for a person at a root, whose grant funds it",
 			origin:      root,
 			slice:       all,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{asking(w1), {3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
+			signals:     []timed{drained(w1), {3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
 			wantGranted: map[string][]uint64{w1: {granted}},
 			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
@@ -533,7 +699,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			origin:      sub,
 			slice:       all,
 			replies:     []*agentv1.CallModelOutput{starts, reply("")},
-			signals:     []timed{asking(w1)},
+			signals:     []timed{drained(w1)},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
 			// What it has drawn: its slices to its subs.
 			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget}},
@@ -675,7 +841,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			Register(env, op)
 			fakeWorker(env)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, slicesVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
 			}
 			var heard []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {

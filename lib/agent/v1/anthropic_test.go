@@ -310,6 +310,20 @@ func TestAnthropic_CallModel(t *testing.T) {
 			wantRetry: true,
 		},
 		{
+			name:    "error - an organization's set spend limit fails at once as a spent budget",
+			req:     everyRole(),
+			status:  http.StatusBadRequest,
+			reply:   `{"type": "error", "error": {"type": "invalid_request_error", "message": "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`,
+			wantErr: "SpendLimit",
+		},
+		{
+			name:    "error - a workspace's set spend limit fails at once as a spent budget",
+			req:     everyRole(),
+			status:  http.StatusBadRequest,
+			reply:   `{"type": "error", "error": {"type": "invalid_request_error", "message": "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`,
+			wantErr: "SpendLimit",
+		},
+		{
 			name:    "error - a bad request fails at once",
 			req:     everyRole(),
 			status:  http.StatusBadRequest,

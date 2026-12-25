@@ -106,6 +106,8 @@ func TestOperant_Record(t *testing.T) {
 		guarded bool
 		// budgeted starts the run at a root with a budget its first turn spends, and grants more once it waits.
 		budgeted bool
+		// limited has the provider refuse the run's first model call at its spend limit, and grants once it waits.
+		limited bool
 		// funded makes the definition offering("recorded") at a root with a budget, beside standIn as Worker.
 		funded bool
 	}{
@@ -178,6 +180,12 @@ func TestOperant_Record(t *testing.T) {
 			budgeted: true,
 			turns:    []*agentv1.CallModelOutput{spending(reply("", call("c1", "skill", `{"name": "review"}`)), overspent), spending(quit("granted"), spentAgain)},
 			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "granted" },
+		},
+		{
+			name:    "provider-limited",
+			limited: true,
+			turns:   []*agentv1.CallModelOutput{quit("lifted")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "lifted" },
 		},
 		{
 			name: "skill-call",
@@ -466,6 +474,9 @@ func TestOperant_Record(t *testing.T) {
 				serveStandIn(operants, c)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				if tt.limited && count(activity.GetInfo(ctx).WorkflowExecution.ID+"/limited") == 1 {
+					return nil, atLimit()
+				}
 				turns := tt.turns
 				if id := activity.GetInfo(ctx).WorkflowExecution.ID; strings.Contains(id, "/review/") {
 					turns = tt.review
@@ -563,7 +574,7 @@ func TestOperant_Record(t *testing.T) {
 				assign(1, sandboxID)
 			}
 			grant(1, sandboxID)
-			if tt.budgeted {
+			if tt.budgeted || tt.limited {
 				requested(t, c, run)
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}); err != nil {
 					t.Fatal(err)

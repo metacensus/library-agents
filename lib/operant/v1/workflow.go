@@ -161,6 +161,12 @@ type run[C, O proto.Message] struct {
 	pending              []request
 	ends                 map[string]bool
 	atZero, asked, dirty bool
+	// limits gates, from limitsVersion, the wait at the provider's spend
+	// limit: limited holds from a call the provider refused at its limit until
+	// the next grant, and lifts is each sub whose request the run holds as not
+	// short of tokens, answered at the next grant, lifted once it arrives.
+	limits, limited, lifted bool
+	lifts                   []string
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -240,8 +246,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
 	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
-	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, slicesVersion)
-	r.budgets, r.funds = budgets >= 1, budgets >= slicesVersion && r.subsV1
+	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, limitsVersion)
+	r.budgets, r.funds, r.limits = budgets >= 1, budgets >= slicesVersion && r.subsV1, budgets >= limitsVersion
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -649,6 +655,11 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		// Counted before any error: a reply the model returned is spent, whatever fails after it.
 		if r.budgets {
 			r.spend.Spent += tokens(r.agent.Used())
+		}
+		if r.limits && spendLimited(err) {
+			// The turn's input stays in the context, and the call runs again once a grant lifts the wait.
+			r.limited = true
+			continue
 		}
 		if err != nil {
 			return nil, err
