@@ -59,7 +59,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# Phase, whether it waits, its delegator, its Result, its sub-Operants and its open escalation. Answers for a closed run too,
 	# so a tree is read by recursion over each ID in subs.
 	query GetStatus() -> (Status):
-		return Status{phase, waiting, delegator, result, subs, escalation}
+		return Status{phase, waiting, delegator, result, subs, escalation, transcript}
 
 	# Outlasts the Sandbox's own creation caps, so a slow sandbox answers first.
 	leaseWait = 15m
@@ -71,6 +71,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	subsVersion = workflow.getVersion("subs-v1")
 	subsV1 = subsVersion >= 1
 	waits = subsVersion >= 2
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
+	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	transcript = null
+	# The latest reply, held in the transcript.
+	reply = null
 
 	if (resume == null):
 		# Rendered before any sandbox, so a Charter its template rejects costs none.
@@ -143,6 +148,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		tools = resume.agent.tools
 		verdicts = resume.agent.verdicts
 		context = resume.agent.context
+		transcript = resume.agent.transcript
+		reply = resume.agent.reply
 		session = resume.agent.session
 		inbox = resume.entries
 		held = resume.held
@@ -201,7 +208,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							await one:
 								unread:
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 						# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 						# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -225,7 +232,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					case Working:
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
 						if (concluded >= 20):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
@@ -280,7 +287,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								await one:
 									unread:
 									timer(1d):
-										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 								waiting = false
 							if (unread):
 								context = context + inbox
@@ -288,11 +295,23 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								unset unread
 
 							# Waits out rate limits and overloads up to 10m.
-							activity agent.CallModel(provider, model, context, tools) -> reply
-								options:
-									schedule_to_close_timeout: 10m
-									heartbeat_timeout: 30s
-							context = context + reply
+							if (transcriptV1):
+								if (transcript == null):
+									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
+								activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+									options:
+										schedule_to_close_timeout: 10m
+										heartbeat_timeout: 30s
+								reply = called.reply
+								transcript = called.transcript
+								context = []
+							else:
+								activity agent.CallModel(provider, model, context, tools) -> called
+									options:
+										schedule_to_close_timeout: 10m
+										heartbeat_timeout: 30s
+								reply = called.reply
+								context = context + reply
 
 							if (reply.toolCalls == []):
 								if (waits and (owed(subs) != [] or escalation != null)):
@@ -405,7 +424,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation}, origin)
 
 						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
@@ -697,17 +716,32 @@ workflow Review(input: ReviewInput) -> (Review):
 	model = workflow.sideEffect(definition.agent.model)
 	tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 	# pseudo-twf: one user message, the brief and, where standing or settled holds any, the library's section on them.
+	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
+	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	transcript = null
 	context = [workflow.sideEffect(definition.agent.prompt.fixed), Brief{input.brief, input.standing, input.settled}]
 	review = null
 	turns = 0
 	await one:
 		await all:
 			for (review == null):
-				activity agent.CallModel(provider, model, context, tools) -> reply
-					options:
-						schedule_to_close_timeout: 10m
-						heartbeat_timeout: 30s
-				context = context + reply
+				if (transcriptV1):
+					if (transcript == null):
+						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
+					activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+						options:
+							schedule_to_close_timeout: 10m
+							heartbeat_timeout: 30s
+					reply = called.reply
+					transcript = called.transcript
+					context = []
+				else:
+					activity agent.CallModel(provider, model, context, tools) -> called
+						options:
+							schedule_to_close_timeout: 10m
+							heartbeat_timeout: 30s
+					reply = called.reply
+					context = context + reply
 				# pseudo-twf: each call is dispatched as an Operant's Agent dispatches it, to tools that only read.
 				for (call in reply.toolCalls):
 					if (call.name == "finish"):

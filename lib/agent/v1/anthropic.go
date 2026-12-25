@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ func errorCode(apiErr *anthropic.Error) string {
 
 // toMessages maps the agent's context onto API turns: the system message to
 // the system prompt, assistant turns with tool_use blocks, tool turns as
-// user turns of tool_result blocks.
+// user turns of tool_result blocks, an output's image after its text.
 func toMessages(c *pb.Context) ([]anthropic.TextBlockParam, []anthropic.MessageParam, error) {
 	var system []anthropic.TextBlockParam
 	var messages []anthropic.MessageParam
@@ -162,7 +163,7 @@ func toMessages(c *pb.Context) ([]anthropic.TextBlockParam, []anthropic.MessageP
 		case "tool":
 			var blocks []anthropic.ContentBlockParamUnion
 			for _, out := range m.GetToolOutputs() {
-				blocks = append(blocks, anthropic.NewToolResultBlock(out.GetToolCallId(), out.GetOutput(), out.GetError()))
+				blocks = append(blocks, toolResult(out))
 			}
 			messages = append(messages, anthropic.NewUserMessage(blocks...))
 		default:
@@ -170,6 +171,16 @@ func toMessages(c *pb.Context) ([]anthropic.TextBlockParam, []anthropic.MessageP
 		}
 	}
 	return system, messages, nil
+}
+
+func toolResult(out *pb.ToolOutput) anthropic.ContentBlockParamUnion {
+	block := anthropic.NewToolResultBlock(out.GetToolCallId(), out.GetOutput(), out.GetError())
+	if img := out.GetImage(); img != nil {
+		block.OfToolResult.Content = append(block.OfToolResult.Content, anthropic.ToolResultBlockParamContentUnion{
+			OfImage: anthropic.NewImageBlockBase64(img.GetMediaType(), base64.StdEncoding.EncodeToString(img.GetData())).OfImage,
+		})
+	}
+	return block
 }
 
 func toTools(t *pb.Tools) ([]anthropic.ToolUnionParam, error) {

@@ -592,7 +592,9 @@ type Status struct {
 	Subs      *Subs                  `protobuf:"bytes,5,opt,name=subs,proto3" json:"subs,omitempty"`
 	// escalation is the Operant's own, open until the next answer, influence or
 	// message it receives.
-	Escalation    *Entry `protobuf:"bytes,6,opt,name=escalation,proto3" json:"escalation,omitempty"`
+	Escalation *Entry `protobuf:"bytes,6,opt,name=escalation,proto3" json:"escalation,omitempty"`
+	// transcript is unset in a run recorded before transcript-v1.
+	Transcript    *v1.TranscriptRef `protobuf:"bytes,7,opt,name=transcript,proto3" json:"transcript,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -665,6 +667,13 @@ func (x *Status) GetSubs() *Subs {
 func (x *Status) GetEscalation() *Entry {
 	if x != nil {
 		return x.Escalation
+	}
+	return nil
+}
+
+func (x *Status) GetTranscript() *v1.TranscriptRef {
+	if x != nil {
+		return x.Transcript
 	}
 	return nil
 }
@@ -1509,7 +1518,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x06closed\x18\x06 \x01(\bR\x06closed\x12\x18\n" +
 	"\aoffered\x18\a \x01(\bR\aoffered\x12\x1c\n" +
 	"\tescalated\x18\b \x01(\bR\tescalated\x12\x14\n" +
-	"\x05start\x18\t \x01(\x05R\x05start\"\xee\x01\n" +
+	"\x05start\x18\t \x01(\x05R\x05start\"\xa7\x02\n" +
 	"\x06Status\x12'\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x11.operant.v1.PhaseR\x05phase\x12\x18\n" +
 	"\awaiting\x18\x02 \x01(\bR\awaiting\x12\x1c\n" +
@@ -1518,7 +1527,10 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04subs\x18\x05 \x01(\v2\x10.operant.v1.SubsR\x04subs\x121\n" +
 	"\n" +
 	"escalation\x18\x06 \x01(\v2\x11.operant.v1.EntryR\n" +
-	"escalation\"\"\n" +
+	"escalation\x127\n" +
+	"\n" +
+	"transcript\x18\a \x01(\v2\x17.agent.v1.TranscriptRefR\n" +
+	"transcript\"\"\n" +
 	"\fEscalateArgs\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\"0\n" +
 	"\n" +
@@ -1625,31 +1637,32 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_operant_v1_operant_proto_goTypes = []any{
-	(Kind)(0),             // 0: operant.v1.Kind
-	(Phase)(0),            // 1: operant.v1.Phase
-	(*MessageInput)(nil),  // 2: operant.v1.MessageInput
-	(*Entry)(nil),         // 3: operant.v1.Entry
-	(*OperantResult)(nil), // 4: operant.v1.OperantResult
-	(*Origin)(nil),        // 5: operant.v1.Origin
-	(*Subs)(nil),          // 6: operant.v1.Subs
-	(*Sub)(nil),           // 7: operant.v1.Sub
-	(*Status)(nil),        // 8: operant.v1.Status
-	(*EscalateArgs)(nil),  // 9: operant.v1.EscalateArgs
-	(*AnswerArgs)(nil),    // 10: operant.v1.AnswerArgs
-	(*InfluenceArgs)(nil), // 11: operant.v1.InfluenceArgs
-	(*Result)(nil),        // 12: operant.v1.Result
-	(*Finding)(nil),       // 13: operant.v1.Finding
-	(*Review)(nil),        // 14: operant.v1.Review
-	(*Decline)(nil),       // 15: operant.v1.Decline
-	(*Standing)(nil),      // 16: operant.v1.Standing
-	(*ReviewInput)(nil),   // 17: operant.v1.ReviewInput
-	(*Concluding)(nil),    // 18: operant.v1.Concluding
-	(*Resume)(nil),        // 19: operant.v1.Resume
-	nil,                   // 20: operant.v1.Subs.SubsEntry
-	nil,                   // 21: operant.v1.Concluding.NextEntry
-	(*anypb.Any)(nil),     // 22: google.protobuf.Any
-	(*v1.State)(nil),      // 23: agent.v1.State
-	(*v11.Lease)(nil),     // 24: sandbox.v1.Lease
+	(Kind)(0),                // 0: operant.v1.Kind
+	(Phase)(0),               // 1: operant.v1.Phase
+	(*MessageInput)(nil),     // 2: operant.v1.MessageInput
+	(*Entry)(nil),            // 3: operant.v1.Entry
+	(*OperantResult)(nil),    // 4: operant.v1.OperantResult
+	(*Origin)(nil),           // 5: operant.v1.Origin
+	(*Subs)(nil),             // 6: operant.v1.Subs
+	(*Sub)(nil),              // 7: operant.v1.Sub
+	(*Status)(nil),           // 8: operant.v1.Status
+	(*EscalateArgs)(nil),     // 9: operant.v1.EscalateArgs
+	(*AnswerArgs)(nil),       // 10: operant.v1.AnswerArgs
+	(*InfluenceArgs)(nil),    // 11: operant.v1.InfluenceArgs
+	(*Result)(nil),           // 12: operant.v1.Result
+	(*Finding)(nil),          // 13: operant.v1.Finding
+	(*Review)(nil),           // 14: operant.v1.Review
+	(*Decline)(nil),          // 15: operant.v1.Decline
+	(*Standing)(nil),         // 16: operant.v1.Standing
+	(*ReviewInput)(nil),      // 17: operant.v1.ReviewInput
+	(*Concluding)(nil),       // 18: operant.v1.Concluding
+	(*Resume)(nil),           // 19: operant.v1.Resume
+	nil,                      // 20: operant.v1.Subs.SubsEntry
+	nil,                      // 21: operant.v1.Concluding.NextEntry
+	(*anypb.Any)(nil),        // 22: google.protobuf.Any
+	(*v1.TranscriptRef)(nil), // 23: agent.v1.TranscriptRef
+	(*v1.State)(nil),         // 24: agent.v1.State
+	(*v11.Lease)(nil),        // 25: sandbox.v1.Lease
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
 	0,  // 0: operant.v1.MessageInput.kind:type_name -> operant.v1.Kind
@@ -1664,27 +1677,28 @@ var file_operant_v1_operant_proto_depIdxs = []int32{
 	12, // 9: operant.v1.Status.result:type_name -> operant.v1.Result
 	6,  // 10: operant.v1.Status.subs:type_name -> operant.v1.Subs
 	3,  // 11: operant.v1.Status.escalation:type_name -> operant.v1.Entry
-	22, // 12: operant.v1.Result.output:type_name -> google.protobuf.Any
-	13, // 13: operant.v1.Review.findings:type_name -> operant.v1.Finding
-	13, // 14: operant.v1.Standing.finding:type_name -> operant.v1.Finding
-	16, // 15: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
-	16, // 16: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
-	16, // 17: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
-	16, // 18: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
-	21, // 19: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
-	23, // 20: operant.v1.Resume.agent:type_name -> agent.v1.State
-	24, // 21: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
-	12, // 22: operant.v1.Resume.result:type_name -> operant.v1.Result
-	3,  // 23: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
-	18, // 24: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
-	3,  // 25: operant.v1.Resume.entries:type_name -> operant.v1.Entry
-	1,  // 26: operant.v1.Resume.phase:type_name -> operant.v1.Phase
-	7,  // 27: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	23, // 12: operant.v1.Status.transcript:type_name -> agent.v1.TranscriptRef
+	22, // 13: operant.v1.Result.output:type_name -> google.protobuf.Any
+	13, // 14: operant.v1.Review.findings:type_name -> operant.v1.Finding
+	13, // 15: operant.v1.Standing.finding:type_name -> operant.v1.Finding
+	16, // 16: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
+	16, // 17: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
+	16, // 18: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
+	16, // 19: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
+	21, // 20: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
+	24, // 21: operant.v1.Resume.agent:type_name -> agent.v1.State
+	25, // 22: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	12, // 23: operant.v1.Resume.result:type_name -> operant.v1.Result
+	3,  // 24: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
+	18, // 25: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
+	3,  // 26: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1,  // 27: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	7,  // 28: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }

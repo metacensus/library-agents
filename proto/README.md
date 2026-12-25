@@ -15,6 +15,7 @@
     - [agent.v1.ToolCall](#agent-v1-toolcall)
     - [agent.v1.ToolOutput](#agent-v1-tooloutput)
     - [agent.v1.Tools](#agent-v1-tools)
+    - [agent.v1.TranscriptRef](#agent-v1-transcriptref)
 - [sandbox.v1](#sandbox-v1)
   - Services
     - [sandbox.v1.Commands](#sandbox-v1-commands)
@@ -150,9 +151,20 @@ Agents serves an Operant's Agent: the model it calls.
 <th>Description</th>
 </tr>
 <tr>
+<td>append</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+append is the messages added since the ref's last message.<br>
+
+json_name: append
+go_name: Append</pre></td>
+</tr><tr>
 <td>context</td>
 <td><a href="#agent-v1-context">agent.v1.Context</a></td>
 <td><pre>
+context is the whole conversation, sent only in a run recorded before
+transcript-v1; from it, transcript and append stand in its place.<br>
+
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
@@ -177,6 +189,15 @@ go_name: Provider</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref the call reads its prefix from; the prompt is that
+prefix then append.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -194,6 +215,14 @@ go_name: Tools</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref through reply.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -218,9 +247,20 @@ go_name: Reply</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>append</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+append is the messages added since the ref's last message.<br>
+
+json_name: append
+go_name: Append</pre></td>
+</tr><tr>
 <td>context</td>
 <td><a href="#agent-v1-context">agent.v1.Context</a></td>
 <td><pre>
+context is the whole conversation, sent only in a run recorded before
+transcript-v1; from it, transcript and append stand in its place.<br>
+
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
@@ -245,6 +285,15 @@ go_name: Provider</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref the call reads its prefix from; the prompt is that
+prefix then append.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -265,6 +314,14 @@ go_name: Tools</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is the ref through reply.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
 </tr>
 </table>
 
@@ -510,6 +567,49 @@ go_name: ToolCallId</pre></td>
 <td><pre>
 json_name: tools
 go_name: Tools</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-transcriptref"></a>
+### agent.v1.TranscriptRef
+
+<pre>
+TranscriptRef names the first length messages of one Agent's conversation,
+kept in the transcript store.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>head</td>
+<td>string</td>
+<td><pre>
+head is the sha256 of the last Page; empty at length 0.<br>
+
+json_name: head
+go_name: Head</pre></td>
+</tr><tr>
+<td>id</td>
+<td>string</td>
+<td><pre>
+id names one Agent's transcript.<br>
+
+json_name: id
+go_name: Id</pre></td>
+</tr><tr>
+<td>length</td>
+<td>uint32</td>
+<td><pre>
+length is the count of messages in the prefix.<br>
+
+json_name: length
+go_name: Length</pre></td>
 </tr>
 </table>
 
