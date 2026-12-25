@@ -39,7 +39,14 @@ const (
 	// build.yml reads this line with sed and pulls it ahead of the test, so it stays one line.
 	temporalImage = "temporalio/temporal:1.5.1@sha256:597a5dbbcc6e7716b326dde4a51622d5ea0879eb0cf06ff8a94381361d0a987d"
 	namespace     = "default"
+	// MinIO publishes no images of its own; this is its maintained fork. build.yml reads this line too.
+	objectStoreImage = "pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329"
+	// Dev-only test values of a container that lasts the test run.
+	objectStoreUser, objectStorePassword = "minioadmin", "minioadmin"
 )
+
+// objectStoreBuckets are created before any test starts.
+var objectStoreBuckets = []string{"transcripts", "data"}
 
 const sandboxNamespace = "default"
 
@@ -50,6 +57,7 @@ var (
 	model   = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
 
 	temporalPod string
+	objects     ObjectStore
 
 	whyNoKataFC string
 )
@@ -110,6 +118,27 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	)
 	defer stop(temporal, &code)
 	if err != nil {
+		return 1, err
+	}
+	store, err := testcontainers.Run(ctx, objectStoreImage,
+		testcontainers.WithCmd("silo", "server", "/data"),
+		testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": objectStoreUser, "MINIO_ROOT_PASSWORD": objectStorePassword}),
+		testcontainers.WithExposedPorts("9000/tcp"),
+		testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp")),
+	)
+	defer stop(store, &code)
+	if err != nil {
+		return 1, err
+	}
+	endpoint, err := store.PortEndpoint(ctx, "9000/tcp", "http")
+	if err != nil {
+		return 1, err
+	}
+	objects = ObjectStore{Endpoint: endpoint, AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
+	if _, err := objects.MC(ctx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
+		return 1, err
+	}
+	if _, err := objects.MC(ctx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...); err != nil {
 		return 1, err
 	}
 	var wiring []testcontainers.ContainerCustomizer
@@ -206,6 +235,14 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	defer c.Close()
 	server, node = c, cluster
 	return m.Run(), nil
+}
+
+func prefixed(prefix string, names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = prefix + name
+	}
+	return out
 }
 
 // registers is what the operant worker runs to register the built-in
