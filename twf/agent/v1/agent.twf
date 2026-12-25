@@ -2,9 +2,14 @@ package agent
 
 # One request to the run's recorded provider, with the key its key file holds at the call.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
-activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools) -> (Reply):
+# Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message]) -> (CallModelOutput):
 	# stream? later.
-	return providers[provider].call(read(keyFiles[provider]), model, context, tools)
+	if (transcript == null):
+		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools)}
+	prompt = transcript.read() + append
+	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools)
+	return CallModelOutput{reply, transcript: transcript.write(Page{prev: transcript.head, start: transcript.length, messages: append + [reply]})}
 
 # A tool result may carry an image beside its output: ToolOutput.image, kept in the context and sent to the model with the call's result.
 # The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as FAILED_PRECONDITION: ToolOutput.error is true and output holds the message.
