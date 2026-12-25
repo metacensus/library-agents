@@ -119,16 +119,17 @@ func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
 
 // Delegator makes a plain workflow able to start sub-Operants: it returns a
 // context holding the receiver of their signals, which takes the workflow's
-// OperantResult and Message signals and drops every Message. An Operant's own
-// workflow has one already. Call it once, before the first Start. A plain
-// delegator Closes each sub before it returns, as an Operant's end closes its own.
+// OperantResult, Message and BudgetRequest signals and drops every Message
+// and BudgetRequest. An Operant's own workflow has one already. Call it once,
+// before the first Start. A plain delegator Closes each sub before it
+// returns, as an Operant's end closes its own.
 func Delegator(ctx workflow.Context) workflow.Context {
 	if _, ok := ctx.Value(scopeKey{}).(*scope); ok {
 		return ctx
 	}
 	s := newScope(workflow.GetInfo(ctx).WorkflowExecution.ID, 0, nil)
 	s.plain = true
-	results, messages := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName)
+	results, messages, requests := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName), workflow.GetSignalChannel(ctx, BudgetRequestSignalName)
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		sel := workflow.NewSelector(ctx)
 		sel.AddReceive(results, func(c workflow.ReceiveChannel, _ bool) {
@@ -138,6 +139,8 @@ func Delegator(ctx workflow.Context) workflow.Context {
 		})
 		// An escalation waits in the sub's own Status (spec Sub-Operants).
 		sel.AddReceive(messages, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, nil) })
+		// A sub at zero waits, as a root does, for a person's grant (spec Sub-Operants).
+		sel.AddReceive(requests, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, nil) })
 		for {
 			sel.Select(ctx)
 		}
