@@ -144,7 +144,7 @@ func feed(ctx context.Context, client execd.Client, process string, stdin io.Rea
 		if err != nil {
 			closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
 			defer cancel()
-			_, _ = client.Write(closing, &execdv1.WriteRequest{Process: process, Eof: true})
+			_, _ = client.Write(closing, &execdv1.WriteRequest{Process: process, Eof: true}) //nolint:errcheck // the activity has failed already; a process that ended needs no close
 		}
 	}()
 	buf := make([]byte, stdinWrite)
