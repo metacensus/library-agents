@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -76,7 +78,13 @@ func (t *Transcript) Append(ctx context.Context, ref *pb.TranscriptRef, messages
 	}, nil
 }
 
-// Read returns copies of the prefix's messages.
+// readParallelism bounds the page fetches one Read has in flight.
+const readParallelism = 8
+
+// Read returns copies of the prefix's messages. The pages it does not hold are
+// fetched in parallel, bounded, from one listing: a page's key names its start,
+// so the pages up to the ref's length are known before any is read, and the
+// chain is walked over them afterwards.
 func (t *Transcript) Read(ctx context.Context, ref *pb.TranscriptRef) ([]*pb.Message, error) {
 	if ref.GetHead() == "" {
 		if ref.GetLength() != 0 {
@@ -85,15 +93,26 @@ func (t *Transcript) Read(ctx context.Context, ref *pb.TranscriptRef) ([]*pb.Mes
 		return nil, nil
 	}
 	var (
-		keys  map[string]string // hash to key, listed on the first miss
-		chain [][]*pb.Message
-		hash  = ref.GetHead()
-		end   = ref.GetLength() // the start the page after this one must have
+		fetched map[string]error // by hash, for the pages this Read fetched
+		chain   [][]*pb.Message
+		hash    = ref.GetHead()
+		end     = ref.GetLength() // the start the page after this one must have
 	)
 	for hash != "" {
-		page, err := t.page(ctx, ref.GetId(), hash, &keys)
-		if err != nil {
-			return nil, err
+		page, ok := t.cached(ref.GetId(), hash)
+		if !ok {
+			if fetched == nil {
+				var err error
+				if fetched, err = t.fetchAll(ctx, ref.GetId(), ref.GetLength()); err != nil {
+					return nil, err
+				}
+			}
+			if page, ok = t.cached(ref.GetId(), hash); !ok {
+				if err := fetched[hash]; err != nil {
+					return nil, err
+				}
+				return nil, fmt.Errorf("%w: %s", ErrMissing, hash)
+			}
 		}
 		if page.Start+uint32(len(page.Messages)) != end {
 			return nil, fmt.Errorf("%w: page %s ends at %d, want %d", ErrLength, hash, page.Start+uint32(len(page.Messages)), end)
@@ -115,49 +134,80 @@ func (t *Transcript) Read(ctx context.Context, ref *pb.TranscriptRef) ([]*pb.Mes
 	return out, nil
 }
 
-// page returns the verified page with hash, from the cache or the store.
-func (t *Transcript) page(ctx context.Context, id, hash string, keys *map[string]string) (*pb.Page, error) {
+func (t *Transcript) cached(id, hash string) (*pb.Page, bool) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	page, ok := t.pages[id+"/"+hash]
-	t.mu.Unlock()
-	if ok {
-		return page, nil
+	return page, ok
+}
+
+// fetchAll lists the transcript's pages and fetches those that start at or below
+// length and are not cached, readParallelism at a time, caching each that
+// verifies. A page that fails is reported by its hash and only if the chain
+// reaches it: a store may hold orphans. Only a failed listing is an error.
+func (t *Transcript) fetchAll(ctx context.Context, id string, length uint32) (map[string]error, error) {
+	listed, err := t.store.List(ctx, id+"/")
+	if err != nil {
+		return nil, fmt.Errorf("transcript: list pages: %w", err)
 	}
-	if *keys == nil {
-		listed, err := t.store.List(ctx, id+"/")
-		if err != nil {
-			return nil, fmt.Errorf("transcript: list pages: %w", err)
+	var (
+		mu     sync.Mutex
+		failed = map[string]error{}
+		g      errgroup.Group
+	)
+	g.SetLimit(readParallelism)
+	for _, k := range listed {
+		start, hash, ok := splitKey(strings.TrimPrefix(k, id+"/"))
+		if !ok || start > length {
+			continue
 		}
-		*keys = map[string]string{}
-		for _, k := range listed {
-			if i := strings.LastIndex(k, "-"); i >= 0 {
-				(*keys)[k[i+1:]] = k
+		if _, ok := t.cached(id, hash); ok {
+			continue
+		}
+		g.Go(func() error {
+			if err := t.fetch(ctx, id, k, hash); err != nil {
+				mu.Lock()
+				failed[hash] = err
+				mu.Unlock()
 			}
-		}
+			return nil
+		})
 	}
-	k, ok := (*keys)[hash]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrMissing, hash)
+	_ = g.Wait()
+	return failed, nil
+}
+
+// splitKey reads a key's start and hash after its id.
+func splitKey(rest string) (start uint32, hash string, ok bool) {
+	s, hash, ok := strings.Cut(rest, "-")
+	n, err := strconv.ParseUint(s, 10, 32)
+	if !ok || err != nil || hash == "" {
+		return 0, "", false
 	}
+	return uint32(n), hash, true
+}
+
+// fetch gets the page at k, verifies it against hash and caches it.
+func (t *Transcript) fetch(ctx context.Context, id, k, hash string) error {
 	data, err := t.store.Get(ctx, k)
 	if errors.Is(err, ErrNotFound) {
-		return nil, fmt.Errorf("%w: %s", ErrMissing, hash)
+		return fmt.Errorf("%w: %s", ErrMissing, hash)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("transcript: get page %s: %w", hash, err)
+		return fmt.Errorf("transcript: get page %s: %w", hash, err)
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != hash {
-		return nil, fmt.Errorf("%w: %s does not match its bytes", ErrTampered, hash)
+		return fmt.Errorf("%w: %s does not match its bytes", ErrTampered, hash)
 	}
-	page = &pb.Page{}
+	page := &pb.Page{}
 	if err := proto.Unmarshal(data, page); err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrTampered, hash, err)
+		return fmt.Errorf("%w: %s: %v", ErrTampered, hash, err)
 	}
 	if k != key(id, page.Start, hash) {
-		return nil, fmt.Errorf("%w: %s does not match its key", ErrTampered, hash)
+		return fmt.Errorf("%w: %s does not match its key", ErrTampered, hash)
 	}
 	t.mu.Lock()
 	t.pages[id+"/"+hash] = page
 	t.mu.Unlock()
-	return page, nil
+	return nil
 }
