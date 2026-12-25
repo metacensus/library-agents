@@ -92,6 +92,7 @@ func TestRegister(t *testing.T) {
 		},
 		{name: "error - no name", edit: func(op *testOperant) { op.Name = "" }, wantPanic: "no name"},
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
+		{name: "error - PrepareWarm without Prepare", edit: func(op *testOperant) { op.PrepareWarm = true }, wantPanic: "PrepareWarm without Prepare"},
 		{
 			name:      "error - a gate that does not parse",
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Scope")),

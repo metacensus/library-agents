@@ -49,6 +49,7 @@ const (
 	stagesChange   = "stages-v1"
 	warmChange     = "warm-relet"
 	preparedChange = "warm-needs-prepare"
+	prepareChange  = "warm-prepare"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	// warmWait is how long a warm relet waits for its grant before it asks for a new sandbox.
@@ -71,7 +72,7 @@ type run[C, O proto.Message] struct {
 	me      *sandboxv1.Identity
 	// sandboxID is set once assigned, so an end before the grant releases too.
 	sandboxID string
-	// released is the sandbox the last release let go, which a warm relet asks for first.
+	// released is the sandbox a release let go after its Prepare completed, which a warm relet asks for first.
 	released string
 	// leftAt is when the sandbox was released or lost, and lostLast is set where it was lost, for the line each wake logs.
 	leftAt   time.Time
@@ -79,6 +80,8 @@ type run[C, O proto.Message] struct {
 	warms    bool
 	// warmsPrepared is set from preparedChange: a sandbox is relet warm only where its Prepare completed.
 	warmsPrepared bool
+	// prepareWarm is set from prepareChange: a warm relet reruns Prepare where the Operant's PrepareWarm holds.
+	prepareWarm bool
 	// late is a sandbox a warm relet gave up on after no grant, and lateGranted is set where it granted.
 	late        string
 	lateGranted bool
@@ -218,6 +221,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.namesToolsets = workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) == 1
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
+	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -499,9 +503,16 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	if warm {
-		// Its files, Session and cursors stand, and Prepare has run.
+		// Its files, Session and cursors stand, and Prepare has run; it runs again where PrepareWarm holds.
 		r.keep(ctx, cancel)
-		r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(sameSandbox)}, r.inbox.entries...)
+		note := sameSandbox
+		if r.prepareWarm && r.op.PrepareWarm {
+			if err := r.prepare(ctx); err != nil {
+				return err
+			}
+			note += " Prepare ran again."
+		}
+		r.inbox.entries = append([]*operantv1.Entry{feedbackEntry(note)}, r.inbox.entries...)
 		logWake(ctx, "warm", r.sandboxID, previous, since, known)
 		return nil
 	}
