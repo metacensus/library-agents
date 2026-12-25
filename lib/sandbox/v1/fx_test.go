@@ -69,6 +69,38 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `"my-type" and "my_type" both read SANDBOX_TYPE_MY_TYPE_*`,
 		},
 		{
+			name:    "error - a Temporal address with no port",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_ADDRESS": "temporal"},
+			wantErr: "SANDBOX_TEMPORAL_ADDRESS: address temporal: missing port in address",
+		},
+		{
+			name:    "error - a store address with no port",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5"},
+			wantErr: "SANDBOX_STORE_ADDRESS: address 10.0.0.5: missing port in address",
+		},
+		{
+			name:    "error - a store address on port 0",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5:0"},
+			wantErr: `SANDBOX_STORE_ADDRESS: port "0" is not 1 to 65535`,
+		},
+		{
+			name:    "error - a store named, which no NetworkPolicy matches",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "minio:9000"},
+			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
+		},
+		{
+			name:      "success - a store's IP is its one address",
+			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5:9000"},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "10.0.0.5/32", StorePort: 9000},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
+			name:      "success - a store's CIDR is masked, and an IPv6 one bracketed",
+			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "[fd00::5/64]:443"},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "fd00::/64", StorePort: 443},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
 			name:      "success - by default a container pod reaches Temporal as the worker does",
 			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1"},
 			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns"},
@@ -123,7 +155,7 @@ func TestNewWorkflows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"SANDBOX_SIDECAR_IMAGE", "SANDBOX_NAMESPACE", "SANDBOX_TEMPORAL_ADDRESS", "SANDBOX_TYPES"} {
+			for _, key := range []string{"SANDBOX_SIDECAR_IMAGE", "SANDBOX_NAMESPACE", "SANDBOX_TEMPORAL_ADDRESS", "SANDBOX_TYPES", "SANDBOX_STORE_ADDRESS"} {
 				t.Setenv(key, "")
 			}
 			for key, value := range tt.env {

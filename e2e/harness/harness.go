@@ -194,6 +194,12 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err != nil {
 		return 1, err
 	}
+	// Pods reach the store at its own address too.
+	storeIP, err := store.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	objects.PodEndpoint = "http://" + storeIP + ":9000"
 	kubeconfig, err := cluster.GetKubeConfig(ctx)
 	if err != nil {
 		return 1, err
@@ -244,6 +250,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
 		"SANDBOX_NAMESPACE":                sandboxNamespace,
 		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_STORE_ADDRESS":            storeIP + ":9000",
 		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
 	} {

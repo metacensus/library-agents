@@ -173,7 +173,9 @@ func (t *Transcript) fetchAll(ctx context.Context, id string, length uint32) (ma
 			return nil
 		})
 	}
-	_ = g.Wait()
+	if err := g.Wait(); err != nil {
+		return nil, fmt.Errorf("transcript: read pages: %w", err)
+	}
 	return failed, nil
 }
 

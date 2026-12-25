@@ -64,13 +64,17 @@ func (s *Store) Put(ctx context.Context, key string, data []byte) error {
 	return nil
 }
 
-func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
+func (s *Store) Get(ctx context.Context, key string) (data []byte, err error) {
 	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("s3store: get %s: %w", key, err)
 	}
-	defer func() { _ = obj.Close() }()
-	data, err := io.ReadAll(obj)
+	defer func() {
+		if cerr := obj.Close(); cerr != nil && err == nil {
+			data, err = nil, fmt.Errorf("s3store: get %s: close: %w", key, cerr)
+		}
+	}()
+	data, err = io.ReadAll(obj)
 	if err != nil {
 		if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
 			return nil, transcript.ErrNotFound
