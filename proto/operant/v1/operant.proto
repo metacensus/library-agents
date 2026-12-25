@@ -108,6 +108,9 @@ message Status {
   // escalation is the Operant's own, open until the next answer, influence or
   // message it receives.
   Entry escalation = 6;
+  // transcript is the ref of the Operant's own Agent's conversation, unset in
+  // a run recorded before transcript-v1.
+  agent.v1.TranscriptRef transcript = 7;
 }
 
 // EscalateArgs is the input of the escalate tool.

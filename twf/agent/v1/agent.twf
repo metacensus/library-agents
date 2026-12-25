@@ -2,6 +2,17 @@ package agent
 
 # One request to the run's recorded provider, with the key its key file holds at the call.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
-activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools) -> (Reply):
+# With a transcript, the prompt is the transcript's prefix then append: the activity reads the prefix, calls the provider,
+# and writes one Page, append then reply, returning the new ref. A failed call writes nothing.
+# Without one, as in a run recorded before transcript-v1, context is the whole prompt and nothing is stored.
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message]) -> (Reply, TranscriptRef):
 	# stream? later.
-	return providers[provider].call(read(keyFiles[provider]), model, context, tools)
+	if (transcript == null):
+		return providers[provider].call(read(keyFiles[provider]), model, context, tools), null
+	prompt = transcript.read() + append
+	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools)
+	return reply, transcript.write(Page{prev: transcript.head, start: transcript.length, messages: append + [reply]})
+
+# The ref names the first transcript.length messages of one Agent's conversation: transcript.id is the escaped workflow id, then the chain's first run id.
+# A Page is stored under <id>/<start>-<sha256>, the hash over its deterministic marshal, and names its predecessor's hash;
+# read returns exactly the prefix the ref names, each hash checked.

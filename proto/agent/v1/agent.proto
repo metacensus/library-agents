@@ -65,6 +65,8 @@ message State {
   reserved "cwd", "cursors";
   string model = 1;
   Tools tools = 2;
+  // context is the messages transcript does not hold yet. Its meaning depends
+  // on transcript-v1: in a run recorded before it, the whole conversation.
   Context context = 3;
   // provider is empty in a run recorded before it, which is anthropic.
   string provider = 6;
@@ -72,6 +74,35 @@ message State {
   map<string, google.protobuf.Any> session = 7;
   // verdicts are in call order, kept through continue-as-new.
   repeated Verdict verdicts = 8;
+  // transcript holds the conversation through reply; unset in a run recorded
+  // before transcript-v1.
+  TranscriptRef transcript = 9;
+  // reply is the latest reply, held in transcript. Unset before the first
+  // call of a run resumed from a whole context.
+  Message reply = 10;
+}
+
+// TranscriptRef names the first length messages of one Agent's conversation,
+// kept in the transcript store.
+message TranscriptRef {
+  // id is the Agent's workflow id escaped into one segment, then the first
+  // run id of its chain.
+  string id = 1;
+  // length is the count of messages in the prefix.
+  uint32 length = 2;
+  // head is the sha256 of the last Page, hashed over its deterministic
+  // marshal. Empty at length 0.
+  string head = 3;
+}
+
+// Page is the unit a transcript stores: one call's append, then its reply.
+// It is kept under <id>/<start>-<sha256 of the Page>.
+message Page {
+  // prev is the sha256 of the Page before. Empty at start 0.
+  string prev = 1;
+  // start is the count of messages before this Page.
+  uint32 start = 2;
+  repeated Message messages = 3;
 }
 
 message WorkingDirectory {
@@ -111,16 +142,25 @@ message ToolOutput {
 }
 
 message CallModelInput {
+  // context is the whole conversation, sent only in a run recorded before
+  // transcript-v1; from it, transcript and append stand in its place.
   Context context = 1;
   Tools tools = 2;
   // model is never empty.
   string model = 3;
   // provider names who serves model; empty is anthropic.
   string provider = 4;
+  // transcript is the ref the call reads its prefix from; the prompt is that
+  // prefix then append.
+  TranscriptRef transcript = 5;
+  // append is the messages added since the ref's last message.
+  repeated Message append = 6;
 }
 
 message CallModelOutput {
   reserved 2;
   reserved "done";
   Message reply = 1;
+  // transcript is the ref through reply, set when the input held one.
+  TranscriptRef transcript = 3;
 }
