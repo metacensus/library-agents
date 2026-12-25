@@ -106,6 +106,8 @@ func TestOperant_Record(t *testing.T) {
 		guarded bool
 		// budgeted starts the run at a root with a budget its first turn spends, and grants more once it waits.
 		budgeted bool
+		// funded makes the definition offering("recorded") at a root with a budget, beside standIn as Worker.
+		funded bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -278,6 +280,12 @@ func TestOperant_Record(t *testing.T) {
 			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			name:   "sub-funded",
+			funded: true,
+			turns:  []*agentv1.CallModelOutput{reply("", call("s1", "start_worker", `{"scope": "item"}`)), reply(""), reply("", finish("done"))},
+			want:   func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:      "sub-messaged",
 			messaging: true,
 			turns: []*agentv1.CallModelOutput{
@@ -422,7 +430,7 @@ func TestOperant_Record(t *testing.T) {
 			if tt.lead {
 				op = lead()
 			}
-			if tt.offering {
+			if tt.offering || tt.funded {
 				op = offering("recorded")
 			}
 			if tt.messaging {
@@ -454,7 +462,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
-			if tt.lead || tt.offering || tt.messaging || tt.waiting {
+			if tt.lead || tt.offering || tt.messaging || tt.waiting || tt.funded {
 				serveStandIn(operants, c)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -516,7 +524,7 @@ func TestOperant_Record(t *testing.T) {
 			// or a sub-Operant's workflow id is its operant's with a suffix,
 			// so such a run is recorded under that id.
 			id := tt.name
-			if tt.reviewed || tt.lead || tt.offering || tt.messaging || tt.waiting {
+			if tt.reviewed || tt.lead || tt.offering || tt.messaging || tt.waiting || tt.funded {
 				id = replayID
 			}
 			if tt.delegated {
@@ -527,7 +535,7 @@ func TestOperant_Record(t *testing.T) {
 				}
 				args = append(args, (*operantv1.Resume)(nil), &operantv1.Origin{Delegator: delegator, Depth: 1})
 			}
-			if tt.budgeted {
+			if tt.budgeted || tt.funded {
 				args = append(args, (*operantv1.Resume)(nil), &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}})
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "operant"}, op.Name, args...)
@@ -675,7 +683,8 @@ func serveStandIn(w worker.Worker, c client.Client) {
 // standIn is a sub-Operant's stand-in: it signals its delegator one Result,
 // a quit of worked, and waits to be closed. Charter scope asks has it
 // escalate first, and wait for the answer; late has it wait until its
-// delegator waits on it.
+// delegator waits on it. One started with a budget asks its delegator for a
+// grant first, and waits for it.
 func standIn(c client.Client) func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 	return func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 		return standingIn(ctx, c, raw, origin)
@@ -703,6 +712,13 @@ func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, o
 			return nil, err
 		}
 		workflow.GetSignalChannel(ctx, MessageSignalName).Receive(ctx, nil)
+	}
+	if origin.GetBudget() != nil {
+		ask := &operantv1.BudgetRequest{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Spent: origin.GetBudget().GetTokens()}
+		if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", BudgetRequestSignalName, ask).Get(ctx, nil); err != nil {
+			return nil, err
+		}
+		workflow.GetSignalChannel(ctx, BudgetGrantSignalName).Receive(ctx, nil)
 	}
 	in := &operantv1.OperantResult{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Result: &operantv1.Result{Quit: "worked"}}
 	if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", ResultSignalName, in).Get(ctx, nil); err != nil {

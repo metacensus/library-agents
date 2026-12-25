@@ -55,7 +55,8 @@ message OperantResult {
   // start is the Origin.start the sub was started under, echoed. It is unset
   // from a sub that predates it.
   int32 start = 4;
-  // spent is the tokens the sub's own model calls have spent.
+  // spent is the sub's Spend.spent plus its Spend.reserved: what it has
+  // drawn on its budget, the slices its open sub-Operants hold included.
   uint64 spent = 5;
 }
 
@@ -69,23 +70,28 @@ message Budget {
 message Spend {
   // budget is as started, plus every grant; unset, spend is unlimited.
   Budget budget = 1;
+  // spent is the tokens the run's own model calls spent, plus what each
+  // closed sub-Operant reported spent.
   uint64 spent = 2;
   // reserved is the slices held by live sub-Operants.
   uint64 reserved = 3;
   // slices is each live sub-Operant's slice, by its workflow ID.
   map<string, uint64> slices = 4;
-  // requested is set while the run waits on a grant, no model call made.
+  // requested is set while the run waits on a grant: its own, no model
+  // call made, or one a sub-Operant asked for that its remainder cannot fund.
   bool requested = 5;
 }
 
-// BudgetRequest is the signal a sub-Operant at zero sends its delegator.
+// BudgetRequest is the signal a sub-Operant sends its delegator each time a
+// wait on a grant begins.
 message BudgetRequest {
   string from = 1;
   uint64 spent = 2;
 }
 
 // BudgetGrant is the signal that raises an Operant's budget, on its
-// workflow and never through its inbox.
+// workflow and never through its inbox: from a person, or from a delegator
+// answering a BudgetRequest.
 message BudgetGrant {
   string from = 1;
   uint64 tokens = 2;
@@ -101,7 +107,8 @@ message Origin {
   // included, which the sub echoes in each OperantResult. It is unset from a
   // delegator that predates it.
   int32 start = 3;
-  // budget is what the run starts with; unset, its spend is unlimited.
+  // budget is what the run starts with, a sub-Operant's its slice of its
+  // delegator's remainder; unset, its spend is unlimited.
   Budget budget = 4;
 }
 

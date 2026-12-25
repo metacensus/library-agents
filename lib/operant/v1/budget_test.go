@@ -3,6 +3,7 @@ package operant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,17 +52,18 @@ func TestOperant_Budget(t *testing.T) {
 		name   string
 		origin *operantv1.Origin
 		resume *operantv1.Resume
-		// beforeBudget runs as a run started before budget-v1.
-		beforeBudget bool
+		// version, where set, is the budget-v1 version the run reads.
+		version workflow.Version
 		// closes closes sb-1 while the Agent's make build runs.
 		closes bool
 		// grantBefore sends a grant before the run starts, and wantAtCall is the Status while the first model call runs.
 		grantBefore bool
 		wantAtCall  *operantv1.Spend
 		replies     []*agentv1.CallModelOutput
-		// grantAt sends a grant at that time, and grantDuring while the i-th model call runs.
-		grantAt     time.Duration
-		grantDuring map[int]bool
+		// grantAt sends a grant at that time, nudgeAt one of a single token,
+		// and grantDuring while the i-th model call runs.
+		grantAt, nudgeAt time.Duration
+		grantDuring      map[int]bool
 		// messageAt sends Alice's Message at that time.
 		messageAt time.Duration
 		// wantAt is the Status at an hour, and wantSpend the Status at the end, which Resume holds too.
@@ -72,6 +74,8 @@ func TestOperant_Budget(t *testing.T) {
 		wantSaid     map[int][]string
 		wantPhase    operantv1.Phase
 		wantReported uint64
+		// wantAsked is each BudgetRequest the run sent its delegator.
+		wantAsked []*operantv1.BudgetRequest
 	}{
 		{
 			name:         "success - with no budget every call runs, its spend counted",
@@ -160,10 +164,58 @@ func TestOperant_Budget(t *testing.T) {
 		{
 			name:         "success - a run started before budget-v1 makes every call and holds no spend",
 			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
-			beforeBudget: true,
+			version:      workflow.DefaultVersion,
 			replies:      []*agentv1.CallModelOutput{spending(reply("", skill), overspent), spending(reply("", finish("done")), spentAgain)},
 			wantCalledAt: []time.Duration{0, 0},
 			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
+			name:         "success - a sub at zero asks its delegator once for the wait",
+			origin:       &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			replies:      []*agentv1.CallModelOutput{spending(reply("", skill), overspent), spending(reply("", finish("done")), spentAgain)},
+			grantAt:      2 * time.Hour,
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Spent: 15326},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+			wantReported: 15326,
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+		},
+		{
+			name:         "success - a grant that leaves a sub at zero asks again",
+			origin:       &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			replies:      []*agentv1.CallModelOutput{spending(reply("", skill), overspent), spending(reply("", finish("done")), spentAgain)},
+			nudgeAt:      90 * time.Minute,
+			grantAt:      2 * time.Hour,
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + 1 + granted}, Spent: 15326},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+			wantReported: 15326,
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}, {From: workflowID, Spent: 8014}},
+		},
+		{
+			name: "success - a sub resumed at zero asks again at its first wait",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Entries: []*operantv1.Entry{message("resumed")},
+				Phase:   operantv1.Phase_PHASE_WORKING,
+				Spend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: 8014, Requested: true},
+			},
+			origin:    &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: 8014, Requested: true},
+			wantPhase: operantv1.Phase_PHASE_WORKING,
+			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+		},
+		{
+			name:         "success - a sub at budget-v1's first version waits at zero and asks nothing",
+			origin:       &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			version:      1,
+			replies:      []*agentv1.CallModelOutput{spending(reply("", skill), overspent), spending(reply("", finish("done")), spentAgain)},
+			grantAt:      2 * time.Hour,
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Spent: 15326},
+			wantCalledAt: []time.Duration{0, 2 * time.Hour},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+			wantReported: 15326,
 		},
 		{
 			name:         "success - a sub-Operant reports its spend with its Result",
@@ -197,8 +249,8 @@ func TestOperant_Budget(t *testing.T) {
 			op := definition()
 			op.Conclude = nil
 			Register(env, op)
-			if tt.beforeBudget {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			if tt.version != 0 {
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, slicesVersion).Return(tt.version)
 			}
 
 			var heard []*agentv1.CallModelInput
@@ -225,6 +277,16 @@ func TestOperant_Budget(t *testing.T) {
 				reported = append(reported, arg.(*operantv1.OperantResult))
 				return nil
 			}).Maybe()
+			var asked []*operantv1.BudgetRequest
+			signals.on(env, delegatorID, BudgetRequestSignalName, func(arg any) error {
+				asked = append(asked, arg.(*operantv1.BudgetRequest))
+				return nil
+			}).Maybe()
+			if tt.nudgeAt > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: delegatorID, Tokens: 1})
+				}, tt.nudgeAt)
+			}
 			if tt.messageAt > 0 {
 				env.RegisterDelayedCallback(func() {
 					env.SignalWorkflow(MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"})
@@ -309,6 +371,14 @@ func TestOperant_Budget(t *testing.T) {
 			if tt.wantReported != 0 && (len(reported) == 0 || reported[len(reported)-1].GetSpent() != tt.wantReported) {
 				t.Errorf("reported %v, want spent %d", reported, tt.wantReported)
 			}
+			if len(asked) != len(tt.wantAsked) {
+				t.Fatalf("asked %v, want %v", asked, tt.wantAsked)
+			}
+			for i := range asked {
+				if !proto.Equal(asked[i], tt.wantAsked[i]) {
+					t.Errorf("request %d is %v, want %v", i, asked[i], tt.wantAsked[i])
+				}
+			}
 			assertNoFigure(t, heard, resume)
 		})
 	}
@@ -319,7 +389,7 @@ func TestOperant_Budget(t *testing.T) {
 // call's input, prompt, tools and tool results included, and the Agent the
 // next run resumes. "budget" is not among the words: the image budget's
 // refusal legitimately names it.
-func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *operantv1.Resume) {
+func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *operantv1.Resume, more ...uint64) {
 	t.Helper()
 	var all []string
 	for _, in := range heard {
@@ -330,7 +400,7 @@ func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *opera
 		all = append(all, render(e))
 	}
 	text := strings.Join(all, "\n")
-	figures := []uint64{budget, granted, budget + granted, 8014, 7312, 15326, budget + granted - 15326}
+	figures := append([]uint64{budget, granted, budget + granted, 8014, 7312, 15326, budget + granted - 15326}, more...)
 	for _, u := range []*agentv1.Usage{overspent, spentAgain} {
 		figures = append(figures, u.GetInputTokens(), u.GetCacheCreationInputTokens(), u.GetCacheReadInputTokens(), u.GetOutputTokens())
 	}
@@ -339,7 +409,7 @@ func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *opera
 			t.Errorf("the Agent receives %s", s)
 		}
 	}
-	for _, word := range []string{"grant", "spend", "spent"} {
+	for _, word := range []string{"grant", "spend", "spent", "slice"} {
 		if strings.Contains(strings.ToLower(text), word) {
 			t.Errorf("the Agent receives %q", word)
 		}
@@ -357,4 +427,275 @@ func queryStatus(t *testing.T, env *testsuite.TestWorkflowEnvironment) *operantv
 		t.Fatal(err)
 	}
 	return st
+}
+
+// timed is a signal the test sends the run at a time, as a sub or a person would.
+type timed struct {
+	at   time.Duration
+	name string
+	arg  proto.Message
+}
+
+func TestOperant_FundsSubs(t *testing.T) {
+	const (
+		w1 = workflowID + "/Worker-1"
+		w2 = workflowID + "/Worker-2"
+		// The slices the default gives two subs started at once from budget: a half, then a third of what remains.
+		half, third = 3959, 1320
+		// charged is what a closed sub reports spent.
+		charged = 1009
+	)
+	starts := reply("", call("s1", "start_worker", `{"scope": "a"}`), call("s2", "start_worker", `{"scope": "b"}`))
+	root := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}}
+	sub := &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}}
+	all := func(remainder uint64, _ int) uint64 { return remainder }
+	request := func(from string) timed {
+		return timed{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: from, Spent: half}}
+	}
+	slices := func(s ...uint64) map[string]uint64 { return map[string]uint64{w1: s[0], w2: s[1]} }
+	tests := []struct {
+		name    string
+		origin  *operantv1.Origin
+		slice   func(uint64, int) uint64
+		version workflow.Version
+		replies []*agentv1.CallModelOutput
+		// check, where set, is the definition's one gate, which starts subs by hand.
+		check   func(ctx workflow.Context) error
+		signals []timed
+		// wantBudgets is each sub's Origin.budget, wantAt the Spend at two
+		// hours, and wantSpend the Spend the next run resumes with.
+		wantBudgets  []*operantv1.Budget
+		wantGranted  map[string][]uint64
+		wantAsked    []*operantv1.BudgetRequest
+		wantAt       *operantv1.Spend
+		wantSpend    *operantv1.Spend
+		wantReported uint64
+	}{
+		{
+			name:        "success - each sub starts with a slice of the remainder, a half then a third",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+		},
+		{
+			name:        "success - the definition's Slice sizes each",
+			origin:      root,
+			slice:       func(uint64, int) uint64 { return 101 },
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			wantBudgets: []*operantv1.Budget{{Tokens: 101}, {Tokens: 101}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: 202, Slices: slices(101, 101)},
+		},
+		{
+			name:        "success - an unlimited delegator starts unlimited subs",
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			wantBudgets: []*operantv1.Budget{nil, nil},
+			wantSpend:   &operantv1.Spend{},
+		},
+		{
+			name:        "success - a delegator at budget-v1's first version starts unlimited subs",
+			origin:      root,
+			version:     1,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{request(w1)},
+			wantBudgets: []*operantv1.Budget{nil, nil},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}},
+		},
+		{
+			name:        "success - a sub's request is granted a slice of the remainder",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{request(w1)},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			// What remains, 2640, over the two live subs and the delegator.
+			wantGranted: map[string][]uint64{w1: {880}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: slices(half+880, third)},
+		},
+		{
+			name:        "success - a request the remainder cannot fund waits for a person at a root, whose grant funds it",
+			origin:      root,
+			slice:       all,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{request(w1), {3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
+			wantGranted: map[string][]uint64{w1: {granted}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: budget + granted, Slices: slices(budget+granted, 0)},
+		},
+		{
+			name:        "success - a delegator that cannot fund a request asks its own delegator",
+			origin:      sub,
+			slice:       all,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{request(w1)},
+			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
+			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: slices(budget, 0), Requested: true},
+		},
+		{
+			name:        "success - a closed sub returns its slice, and what it spent is charged",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply(""), reply("")},
+			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Failed: "cancelled", Spent: charged}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Reserved: third, Slices: map[string]uint64{w2: third}},
+		},
+		{
+			name:        "success - an end naming another start returns nothing",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 2, Failed: "late", Spent: charged}}},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+		},
+		{
+			name:        "success - a request from a sub this run does not fund is dropped",
+			origin:      root,
+			replies:     []*agentv1.CallModelOutput{starts, reply("")},
+			signals:     []timed{request(workflowID + "/Worker-9")},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+		},
+		{
+			name:   "success - a key started again before its end is reported charges the earlier slice whole",
+			origin: root,
+			check: func(ctx workflow.Context) error {
+				first, err := startWorker(ctx, "k")
+				if err != nil {
+					return err
+				}
+				if err := first.Close(ctx); err != nil {
+					return err
+				}
+				_, err = startWorker(ctx, "k")
+				return err
+			},
+			replies:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: 1980}},
+			// What remains once the first slice is charged, 3960, over the one live sub and the delegator.
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: half, Reserved: 1980, Slices: map[string]uint64{workflowID + "/Worker-k": 1980}},
+		},
+		{
+			name:         "success - a delegator reports its subs' slices as spent",
+			origin:       sub,
+			replies:      []*agentv1.CallModelOutput{starts, quitReply("enough")},
+			wantBudgets:  []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: slices(half, third)},
+			wantReported: half + third,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			signals := &signalsSent{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+			t.Setenv("MODEL_PROVIDERS", "")
+			agents := agentmocks.NewMockAgentsActivities(t)
+			agentv1.RegisterAgentsActivities(env, agents)
+			registerWorker(env)
+			op := definition()
+			op.Conclude = nil
+			op.Agent.Tools = offerWorker(Fixed(&agentv1.Task{}))
+			op.Slice = tt.slice
+			if tt.check != nil {
+				op.Conclude = []testStage{{Gates: []testGate{Check("start", func(ctx workflow.Context, _ *testRound) error { return tt.check(ctx) })}}}
+			}
+			Register(env, op)
+			fakeWorker(env)
+			if tt.version != 0 {
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, slicesVersion).Return(tt.version)
+			}
+			var heard []*agentv1.CallModelInput
+			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				heard = append(heard, proto.Clone(in).(*agentv1.CallModelInput))
+				if len(heard) > len(tt.replies) {
+					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
+				}
+				return tt.replies[len(heard)-1], nil
+			})
+			var requested []*sandboxv1.RequestInput
+			serveSandbox(t, env, signals, &requested)
+			var reported []*operantv1.OperantResult
+			signals.on(env, delegatorID, ResultSignalName, func(arg any) error {
+				reported = append(reported, arg.(*operantv1.OperantResult))
+				return nil
+			}).Maybe()
+			var asked []*operantv1.BudgetRequest
+			signals.on(env, delegatorID, BudgetRequestSignalName, func(arg any) error {
+				asked = append(asked, arg.(*operantv1.BudgetRequest))
+				return nil
+			}).Maybe()
+			for _, s := range tt.signals {
+				env.RegisterDelayedCallback(func() { env.SignalWorkflow(s.name, s.arg) }, s.at)
+			}
+			var at *operantv1.Status
+			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, 2*time.Hour)
+			args := []any{charter(charterJSON)}
+			if tt.origin != nil {
+				args = append(args, nil, tt.origin)
+			}
+			env.ExecuteWorkflow("Test", args...)
+			signals.Wait()
+
+			var can *workflow.ContinueAsNewError
+			if err := env.GetWorkflowError(); !errors.As(err, &can) {
+				t.Fatalf("want continue-as-new, got %v", err)
+			}
+			var next converter.RawValue
+			var resume *operantv1.Resume
+			var origin *operantv1.Origin
+			into := []any{&next, &resume}
+			if tt.origin != nil {
+				into = append(into, &origin)
+			}
+			if err := converter.GetDefaultDataConverter().FromPayloads(can.Input, into...); err != nil {
+				t.Fatal(err)
+			}
+			if len(signals.children) != len(tt.wantBudgets) {
+				t.Fatalf("started %d subs, want %d", len(signals.children), len(tt.wantBudgets))
+			}
+			for i, child := range signals.children {
+				if got := child.args[2].(*operantv1.Origin).GetBudget(); !proto.Equal(got, tt.wantBudgets[i]) {
+					t.Errorf("sub %d starts with %v, want %v", i, got, tt.wantBudgets[i])
+				}
+			}
+			if !proto.Equal(resume.GetSpend(), tt.wantSpend) {
+				t.Errorf("Resume.spend is %v, want %v", resume.GetSpend(), tt.wantSpend)
+			}
+			if tt.wantAt != nil && !proto.Equal(at.GetSpend(), tt.wantAt) {
+				t.Errorf("Status.spend at two hours is %v, want %v", at.GetSpend(), tt.wantAt)
+			}
+			if fmt.Sprint(signals.granted) != fmt.Sprint(tt.wantGranted) {
+				t.Errorf("granted %v, want %v", signals.granted, tt.wantGranted)
+			}
+			if len(asked) != len(tt.wantAsked) {
+				t.Fatalf("asked %v, want %v", asked, tt.wantAsked)
+			}
+			for i := range asked {
+				if !proto.Equal(asked[i], tt.wantAsked[i]) {
+					t.Errorf("request %d is %v, want %v", i, asked[i], tt.wantAsked[i])
+				}
+			}
+			if tt.wantReported != 0 && (len(reported) == 0 || reported[len(reported)-1].GetSpent() != tt.wantReported) {
+				t.Errorf("reported %v, want spent %d", reported, tt.wantReported)
+			}
+			assertNoFigure(t, heard, resume, half, third, half+third, 880, 1980, charged, budget+granted+budget)
+		})
+	}
+}
+
+// renderSubResult reads a sub's Result, and never the spend its OperantResult carries.
+func TestRenderSubResult_HoldsNoFigure(t *testing.T) {
+	for _, in := range []*operantv1.OperantResult{
+		{From: "Lead-1/Worker-1", Result: &operantv1.Result{Quit: "worked"}, Spent: 15326},
+		{From: "Lead-1/Worker-1", Failed: "cancelled", Spent: 15326},
+	} {
+		text := render(&operantv1.Entry{Kind: operantv1.Kind_KIND_SUB_RESULT, From: in.GetFrom(), Payload: wrapped(in)})
+		if strings.Contains(text, "15326") || strings.Contains(strings.ToLower(text), "spent") {
+			t.Errorf("the entry reads %q", text)
+		}
+	}
 }
