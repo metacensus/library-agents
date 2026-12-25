@@ -29,6 +29,7 @@ case $image in
     expect 'has the GNU tools' 'for t in grep sed find awk ls; do "$t" --version | grep -q GNU || { echo "$t is not GNU" >&2; exit 1; }; done'
     expect 'has perl, python3, curl, jq and make' 'perl -v && python3 --version && curl --version && jq --version && make --version'
     expect 'has tar, gzip and unzip' 'tar --version && gzip --version && unzip -v'
+    expect 'has Poppler, which renders a PDF page' 'pdfinfo -v && pdftoppm -v'
     expect 'has neither git nor gh' "$no_git; ! command -v gh >&2"
     expect 'runs as 1000:1000 on a read-only root, writing only HOME (/home/sandbox), /tmp and /workspace' \
       'test "$(id -u):$(id -g)" = 1000:1000 && test "$HOME" = /home/sandbox && touch "$HOME/probe" /tmp/probe /workspace/probe && grep -Eq "^[^ ]+ / [^ ]+ ro[, ]" /proc/self/mounts' \

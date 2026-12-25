@@ -110,7 +110,7 @@ The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its 
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
 
-A larger file moves by URL, up to the workspace's size, its bytes never in history. `sandbox.v1.Grant`, on a worker of the application's that holds the store's credential, mints a URL to one object, a read or a write, good for 5 minutes; `grant.S3` in `lib/sandbox/v1/grant` presigns them for an S3-compatible bucket. On the sandbox's queue, `sandbox.v1.Fetch` streams a read URL's object to a path, renaming it in only once its size and sha256 match, and `sandbox.v1.Deposit` uploads a path to a write URL and returns the key, sha256 and size. The sidecar holds no credential.
+A larger file moves by URL, up to the workspace's size, its bytes never in history. `sandbox.v1.Grant`, on a worker of the application's that holds the store's credential, mints a URL to one object, a read or a write, good for 5 minutes; `grant.S3` in `lib/sandbox/v1/grant` presigns them for an S3-compatible bucket. On the sandbox's queue, `sandbox.v1.Fetch` streams a read URL's object to a path, renaming it in only once its size and sha256 match, and `sandbox.v1.Deposit` uploads a path to a write URL and returns the key, sha256 and size. The sidecar holds no credential. The [Data toolset](spec/sandbox/v1/data-toolset.md), `agent.Data(queue)`, offers both to an Agent, which names the data by a reference its charter writes; the application's resolver, `sandbox.v1.Resolvers` on `queue` beside `Grant`, maps each reference to its object.
 
 An Operant's definition takes the handle at two points:
 
@@ -202,7 +202,7 @@ func TestRules(t *testing.T) {
 ```
 
 - Rules live in the application's package, or in a toolset's package as an exported `Rules` the application lists in `Def.Policy`, as in `Policy: slices.Concat(plugin.Rules, Rules)`. A `Toolset` carries none, so a rule runs only where the Def lists it. `Def.Validate`, which `operant.Register` runs, refuses a rule that cannot guard its tool, the argument-type check applying to a tool `agent.New` built; [the spec](spec/operant/v1/operant.md#type) lists what it refuses.
-- A guard answers from its `Scope` and its arguments alone: the Operant's name and workflow ID, copies of its Charter and Lease, and the Session's keys, read with `Scope.Load`. A guard must not use a clock, randomness, I/O or process state, and the library cannot stop it: the verdict is recorded, so a replay does not catch one that does, and review of the application's rules is the check. The library gives a guard no way to write.
+- A guard answers from its `Scope` and its arguments alone: the Operant's name and workflow ID, copies of its Charter and Lease, and the Session's keys, read with `Scope.Load`, or `Scope.Read` where a guard must tell an absent key from one it cannot read. A guard must not use a clock, randomness, I/O or process state, and the library cannot stop it: the verdict is recorded, so a replay does not catch one that does, and review of the application's rules is the check. The library gives a guard no way to write.
 - A reason is read by the model and recorded in the workflow's history, so it is one sentence and holds no secret.
 - A guard that cannot load what it needs refuses, as the one above does: `Load` answers false for a key that is missing or of another type, and a guard that allows then is a guard that is off.
 - Any error from a guard refuses, and so does a panic; every rule naming the tool runs, each over its own copies, and the reasons join in `Policy`'s order.
@@ -227,7 +227,7 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 
 - In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
 - The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001.
-- The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make and archivers. It has no `git` and no `gh`.
+- The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make, archivers and Poppler (`pdfinfo` and `pdftoppm`, which read a PDF page). It has no `git` and no `gh`.
 - The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
 
 `scripts/image-check.sh` holds each image to these, before and after each push.

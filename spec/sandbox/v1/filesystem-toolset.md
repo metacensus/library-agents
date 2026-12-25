@@ -5,7 +5,7 @@
 - Typed tools over the sandbox's disk: text, and images and PDF pages into the model; edits stay text-only
 - Stateless: no handles; reads Command Toolset's persisted cwd from the Session's `"cwd"`, never changes it
 - Offered with Command Toolset; the agent's tool list carries both
-- Out of scope: moving files in or out of the sandbox; capturing a screen
+- Out of scope: moving files in or out of the sandbox, which Data Toolset does (`data-toolset.md`); capturing a screen
 
 ## Ontology
 
@@ -44,7 +44,7 @@ read(path: Path, offset?: int, limit?: int, page?: int) -> {output: string, path
   - `page` is a PDF's and `offset` and `limit` a text file's: either on another kind is `INVALID_ARGUMENT`
   - a PDF without `page` is refused, naming the page count and `run` with `pdftotext` for its text
   - every image is scaled to the model's limits, the caller's `ReadInput.imageLimits`; an image within them is returned as is
-  - an image or page result: `output` is the status line alone, `lines` unset, `truncated` false; `pages` is a PDF's page count, zero for the rest
+  - an image or page result: `output` is the status line alone, `lines` unset, `truncated` false; `pages` is a PDF's page count, zero for the rest; a page's status line ends with the next page's call, `; next: read(path: "/w/d.pdf", page: 4)`, unless it is the last
   - the Agent holds every image a context carries within `imageBudget`
 
 ### list
@@ -118,8 +118,8 @@ edit(path: Path, old: string, new: string, all?: bool) -> {output: string, path:
 - Ceilings, constants not config: 32 KiB of text per result, as Command's output; 512 bytes per search line; `imageBudget`, 491,520 bytes (480 KiB) of base64, 368,640 raw, for every image one context holds, across continue-as-new; 32 MiB per image file, and 64 megapixels per image, judged from its header before it is decoded
 - Image formats: the head judges PNG (`89 50 4E 47 0D 0A 1A 0A`), JPEG (`FF D8 FF`), GIF (`GIF87a` or `GIF89a`) and WebP (`RIFF`, then `WEBP` at byte 8), with media types `image/png`, `image/jpeg`, `image/gif` and `image/webp`; a PDF begins `%PDF-`
 - Image limits: `ReadInput.imageLimits` holds a long edge in pixels and visual tokens, `ceil(width/28) x ceil(height/28)`; a zero field is the standard tier's, 1,568 for each; the high-resolution tier is 2,576 and 4,784, which the Agent's provider supplies for its model
-- Scaling: an image over either limit is scaled, aspect kept, by the largest factor at which both limits hold, each edge floored to whole pixels, and re-encoded as PNG, a GIF scaled to its first frame; an image within them keeps its bytes and format, and reports its own size. After scaling, the sidecar refuses with `FAILED_PRECONDITION` an image whose base64 would pass `imageBudget`, naming the budget, the base64 bytes held and the text route (`run`, with `pdftotext` for a PDF), so no payload past the budget reaches the Agent. A 1075x1520 page scales to 924x1307
-- Image status line: `[image image/png 924x1307, scaled from 1075x1520, 183204 bytes]`; unscaled, `[image image/png 640x480, 18432 bytes]`; a PDF page, `[page 3 of 12; image image/png 924x1307, scaled from 1075x1520, 183204 bytes]`, the size scaled from the render's; `bytes` is the image's own, not base64
+- Scaling: an image over either limit is scaled, aspect kept, by the largest factor at which both limits hold, each edge floored to whole pixels, and re-encoded as PNG, a GIF scaled to its first frame; an image within them keeps its bytes and format, and reports its own size. After scaling, an image whose base64 would pass `imageBudget` is scaled further, aspect kept, to the largest size whose PNG's base64 fits, so no payload past the budget reaches the Agent and a page at the high-resolution tier is read, not refused. A 1075x1520 page scales to 924x1307
+- Image status line: `[image image/png 924x1307, scaled from 1075x1520, 183204 bytes]`; unscaled, `[image image/png 640x480, 18432 bytes]`; a PDF page, `[page 3 of 12; image image/png 924x1307, scaled from 1075x1520, 183204 bytes; next: read(path: "/w/d.pdf", page: 4)]`, the size scaled from the render's; `bytes` is the image's own, not base64
 - Budget: the Agent counts the base64 length, `4 * ceil(bytes/3)`, of each image in its context, what its transcript holds included; a result that would bring the total past `imageBudget` is replaced by the refusal `image budget exceeded: this context holds H of 491520 base64 bytes of images and this one adds N; read the text with run instead (pdftotext for a PDF)`, with H and N filled; it is `FAILED_PRECONDITION` and reaches the model as `ToolOutput.error = true` with the message in `output`. No result reports what is left of the budget
 - PDF refusals, in this order, each message naming the fix: Poppler missing, `FAILED_PRECONDITION`, `reading a PDF page needs pdftoppm and pdfinfo, which this sandbox lacks`; no `page`, `FAILED_PRECONDITION`, `<path> has 12 pages; call read with page 1 to 12, or run pdftotext for its text`; `page` past the last, `OUT_OF_RANGE`, `page 13 is past the last of 12 pages`
 - Errors: typed; the message names the fix:
@@ -127,7 +127,7 @@ edit(path: Path, old: string, new: string, all?: bool) -> {output: string, path:
 | Code | When |
 |---|---|
 | `NOT_FOUND` | no such path |
-| `FAILED_PRECONDITION` | a directory read or written, an unreadable, unwritable or non-text file, a file changed under `edit`, no match, several matches; a PDF page read with `pdftoppm` or `pdfinfo` missing, or without `page`; an image file over 32 MiB or 64 megapixels, one that cannot be decoded, an image over `imageBudget` after scaling, or one that would take the context's images past it |
+| `FAILED_PRECONDITION` | a directory read or written, an unreadable, unwritable or non-text file, a file changed under `edit`, no match, several matches; a PDF page read with `pdftoppm` or `pdfinfo` missing, or without `page`; an image file over 32 MiB or 64 megapixels, one that cannot be decoded, or one that would take the context's images past it |
 | `OUT_OF_RANGE` | `offset` past the last line; `page` past the last page |
 | `INVALID_ARGUMENT` | arguments that change nothing, or a `pattern` that is not PCRE |
 | `INTERNAL` | a process that ends unexpectedly; the fix is to call again |
@@ -140,7 +140,7 @@ edit(path: Path, old: string, new: string, all?: bool) -> {output: string, path:
 
 ## Possible Additions
 
-- A store for the agent's context, which lifts `imageBudget`: a page at the high-resolution tier's limits is over it today, so a model on that tier reads figures but no page
+- A store for the agent's context, which lifts `imageBudget`, so a page is read at the full size its model takes in
 - Several edits in one call
 - An expected-hash precondition on `write` and `edit`
 - Typed move, copy and delete

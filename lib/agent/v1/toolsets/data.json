@@ -1,0 +1,25 @@
+[
+  {
+    "name": "fetch",
+    "description": "Brings the data a reference names into the sandbox as a file, its size and digest checked; read it with the filesystem and command tools after. Name the data by a reference your charter writes, never by its content.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string", "description": "The reference, as the charter writes it."},
+        "path": {"type": "string", "description": "The file to write, relative to the working directory; replaced if it exists."}
+      },
+      "required": ["ref", "path"]
+    }
+  },
+  {
+    "name": "deposit",
+    "description": "Stores a sandbox file whole, returning the key it is stored under, its size and sha256.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "The file, relative to the working directory."}
+      },
+      "required": ["path"]
+    }
+  }
+]
