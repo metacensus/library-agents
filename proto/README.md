@@ -42,6 +42,10 @@
     - [sandbox.v1.Grants](#sandbox-v1-grants)
       - [Activities](#sandbox-v1-grants-activities)
         - [sandbox.v1.Grant](#sandbox-v1-grant-activity)
+    - [sandbox.v1.Resolvers](#sandbox-v1-resolvers)
+      - [Activities](#sandbox-v1-resolvers-activities)
+        - [sandbox.v1.Place](#sandbox-v1-place-activity)
+        - [sandbox.v1.Resolve](#sandbox-v1-resolve-activity)
     - [sandbox.v1.Sandboxes](#sandbox-v1-sandboxes)
       - [Workflows](#sandbox-v1-sandboxes-workflows)
         - [sandbox.v1.ReadWriteSandbox](#sandbox-v1-readwritesandbox-workflow)
@@ -88,6 +92,8 @@
     - [sandbox.v1.OutputArgs](#sandbox-v1-outputargs)
     - [sandbox.v1.OutputInput](#sandbox-v1-outputinput)
     - [sandbox.v1.OutputResult](#sandbox-v1-outputresult)
+    - [sandbox.v1.PlaceInput](#sandbox-v1-placeinput)
+    - [sandbox.v1.PlaceResult](#sandbox-v1-placeresult)
     - [sandbox.v1.ProcessesResult](#sandbox-v1-processesresult)
     - [sandbox.v1.PutFileInput](#sandbox-v1-putfileinput)
     - [sandbox.v1.PutFileResult](#sandbox-v1-putfileresult)
@@ -96,6 +102,8 @@
     - [sandbox.v1.ReadKind](#sandbox-v1-readkind)
     - [sandbox.v1.ReadResult](#sandbox-v1-readresult)
     - [sandbox.v1.RequestInput](#sandbox-v1-requestinput)
+    - [sandbox.v1.ResolveInput](#sandbox-v1-resolveinput)
+    - [sandbox.v1.ResolveResult](#sandbox-v1-resolveresult)
     - [sandbox.v1.RunArgs](#sandbox-v1-runargs)
     - [sandbox.v1.RunArgs.EnvEntry](#sandbox-v1-runargs-enventry)
     - [sandbox.v1.RunInput](#sandbox-v1-runinput)
@@ -1841,6 +1849,140 @@ go_name: Url</pre></td>
 <tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
 </table>
 
+<a name="sandbox-v1-resolvers"></a>
+## sandbox.v1.Resolvers
+
+<pre>
+Resolvers is the resolver the Data toolset names data through: an
+application's map from the references its charters write to objects in the
+store Grants mints URLs to. It runs on a worker of the application's beside
+Grants, on the queue the Operant definition names, and reads the Operant
+that asks from its activity info. A non-retryable ApplicationError refuses
+the call, and reaches the model as the tool's error output.
+</pre>
+
+<a name="sandbox-v1-resolvers-activities"></a>
+### Activities
+
+---
+<a name="sandbox-v1-place-activity"></a>
+### sandbox.v1.Place
+
+<pre>
+Place names the key a deposit of path writes.
+</pre>
+
+**Input:** [sandbox.v1.PlaceInput](#sandbox-v1-placeinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+path is the file to deposit, joined to the persisted cwd: absolute, or
+relative to /workspace.<br>
+
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.PlaceResult](#sandbox-v1-placeresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
+</table>
+
+---
+<a name="sandbox-v1-resolve-activity"></a>
+### sandbox.v1.Resolve
+
+<pre>
+Resolve names the object ref is, for a fetch.
+</pre>
+
+**Input:** [sandbox.v1.ResolveInput](#sandbox-v1-resolveinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>ref</td>
+<td>string</td>
+<td><pre>
+json_name: ref
+go_name: Ref</pre></td>
+</tr>
+</table>
+
+**Output:** [sandbox.v1.ResolveResult](#sandbox-v1-resolveresult)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>retry_policy.max_attempts</td><td>3</td></tr>
+<tr><td>schedule_to_start_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>30 seconds</td></tr>
+</table>
+
 <a name="sandbox-v1-sandboxes"></a>
 ## sandbox.v1.Sandboxes
 
@@ -3192,6 +3334,49 @@ go_name: Truncated</pre></td>
 
 
 
+<a name="sandbox-v1-placeinput"></a>
+### sandbox.v1.PlaceInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>path</td>
+<td>string</td>
+<td><pre>
+path is the file to deposit, joined to the persisted cwd: absolute, or
+relative to /workspace.<br>
+
+json_name: path
+go_name: Path</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-placeresult"></a>
+### sandbox.v1.PlaceResult
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr>
+</table>
+
+
+
 <a name="sandbox-v1-processesresult"></a>
 ### sandbox.v1.ProcessesResult
 
@@ -3481,6 +3666,64 @@ type_name is a type the sandboxes worker serves; unset is container.<br>
 
 json_name: typeName
 go_name: TypeName</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-resolveinput"></a>
+### sandbox.v1.ResolveInput
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>ref</td>
+<td>string</td>
+<td><pre>
+json_name: ref
+go_name: Ref</pre></td>
+</tr>
+</table>
+
+
+
+<a name="sandbox-v1-resolveresult"></a>
+### sandbox.v1.ResolveResult
+
+<pre>
+ResolveResult is the object a reference names, as Fetch takes it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>sha256</td>
+<td>string</td>
+<td><pre>
+sha256 is in lowercase hex.<br>
+
+json_name: sha256
+go_name: Sha256</pre></td>
+</tr><tr>
+<td>size</td>
+<td>uint64</td>
+<td><pre>
+json_name: size
+go_name: Size</pre></td>
 </tr>
 </table>
 
