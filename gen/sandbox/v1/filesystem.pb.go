@@ -22,10 +22,66 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ReadKind is what read found the file to be.
+type ReadKind int32
+
+const (
+	ReadKind_READ_KIND_UNSPECIFIED ReadKind = 0
+	ReadKind_READ_KIND_TEXT        ReadKind = 1
+	ReadKind_READ_KIND_IMAGE       ReadKind = 2
+	// READ_KIND_PDF is a PDF read at a page, which arrives as its image.
+	ReadKind_READ_KIND_PDF ReadKind = 3
+)
+
+// Enum value maps for ReadKind.
+var (
+	ReadKind_name = map[int32]string{
+		0: "READ_KIND_UNSPECIFIED",
+		1: "READ_KIND_TEXT",
+		2: "READ_KIND_IMAGE",
+		3: "READ_KIND_PDF",
+	}
+	ReadKind_value = map[string]int32{
+		"READ_KIND_UNSPECIFIED": 0,
+		"READ_KIND_TEXT":        1,
+		"READ_KIND_IMAGE":       2,
+		"READ_KIND_PDF":         3,
+	}
+)
+
+func (x ReadKind) Enum() *ReadKind {
+	p := new(ReadKind)
+	*p = x
+	return p
+}
+
+func (x ReadKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReadKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_sandbox_v1_filesystem_proto_enumTypes[0].Descriptor()
+}
+
+func (ReadKind) Type() protoreflect.EnumType {
+	return &file_sandbox_v1_filesystem_proto_enumTypes[0]
+}
+
+func (x ReadKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReadKind.Descriptor instead.
+func (ReadKind) EnumDescriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{0}
+}
+
 type ReadInput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Args          *ReadArgs              `protobuf:"bytes,1,opt,name=args,proto3" json:"args,omitempty"`
-	Cwd           string                 `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Args  *ReadArgs              `protobuf:"bytes,1,opt,name=args,proto3" json:"args,omitempty"`
+	Cwd   string                 `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// image_limits are the model's; an image read is scaled to them.
+	ImageLimits   *ImageLimits `protobuf:"bytes,3,opt,name=image_limits,json=imageLimits,proto3" json:"image_limits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -74,6 +130,68 @@ func (x *ReadInput) GetCwd() string {
 	return ""
 }
 
+func (x *ReadInput) GetImageLimits() *ImageLimits {
+	if x != nil {
+		return x.ImageLimits
+	}
+	return nil
+}
+
+// ImageLimits bound an image the model takes in: its long edge in pixels, and
+// its visual tokens, ceil(width/28) x ceil(height/28). A zero field is its
+// standard-tier value, 1568 for each.
+type ImageLimits struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LongEdge      uint32                 `protobuf:"varint,1,opt,name=long_edge,json=longEdge,proto3" json:"long_edge,omitempty"`
+	VisualTokens  uint32                 `protobuf:"varint,2,opt,name=visual_tokens,json=visualTokens,proto3" json:"visual_tokens,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageLimits) Reset() {
+	*x = ImageLimits{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageLimits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageLimits) ProtoMessage() {}
+
+func (x *ImageLimits) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageLimits.ProtoReflect.Descriptor instead.
+func (*ImageLimits) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ImageLimits) GetLongEdge() uint32 {
+	if x != nil {
+		return x.LongEdge
+	}
+	return 0
+}
+
+func (x *ImageLimits) GetVisualTokens() uint32 {
+	if x != nil {
+		return x.VisualTokens
+	}
+	return 0
+}
+
 // ReadArgs is read's call as the model makes it.
 type ReadArgs struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -81,14 +199,17 @@ type ReadArgs struct {
 	// offset is the 1-based first line; 0 is 1.
 	Offset uint32 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	// limit 0 reads to the end.
-	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	// page is the 1-based page of a PDF; a PDF is read only with it, and
+	// nothing else is read with it.
+	Page          uint32 `protobuf:"varint,4,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReadArgs) Reset() {
 	*x = ReadArgs{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[1]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -100,7 +221,7 @@ func (x *ReadArgs) String() string {
 func (*ReadArgs) ProtoMessage() {}
 
 func (x *ReadArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[1]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -113,7 +234,7 @@ func (x *ReadArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadArgs.ProtoReflect.Descriptor instead.
 func (*ReadArgs) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{1}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ReadArgs) GetPath() string {
@@ -137,19 +258,34 @@ func (x *ReadArgs) GetLimit() uint32 {
 	return 0
 }
 
+func (x *ReadArgs) GetPage() uint32 {
+	if x != nil {
+		return x.Page
+	}
+	return 0
+}
+
+// ReadResult is a text file's lines, an image, or a PDF page. For an image or
+// a page, output is the status line alone, lines is unset and truncated false.
 type ReadResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Lines         *Lines                 `protobuf:"bytes,3,opt,name=lines,proto3" json:"lines,omitempty"`
-	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Output    string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Lines     *Lines                 `protobuf:"bytes,3,opt,name=lines,proto3" json:"lines,omitempty"`
+	Truncated bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// kind is the file's, judged from its head; it is never unspecified.
+	Kind ReadKind `protobuf:"varint,5,opt,name=kind,proto3,enum=sandbox.v1.ReadKind" json:"kind,omitempty"`
+	// image is set for an image or a PDF page.
+	Image *Image `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"`
+	// pages is the page count of a PDF, and zero otherwise.
+	Pages         uint32 `protobuf:"varint,7,opt,name=pages,proto3" json:"pages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReadResult) Reset() {
 	*x = ReadResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[2]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -161,7 +297,7 @@ func (x *ReadResult) String() string {
 func (*ReadResult) ProtoMessage() {}
 
 func (x *ReadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[2]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -174,7 +310,7 @@ func (x *ReadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadResult.ProtoReflect.Descriptor instead.
 func (*ReadResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{2}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ReadResult) GetOutput() string {
@@ -205,6 +341,98 @@ func (x *ReadResult) GetTruncated() bool {
 	return false
 }
 
+func (x *ReadResult) GetKind() ReadKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ReadKind_READ_KIND_UNSPECIFIED
+}
+
+func (x *ReadResult) GetImage() *Image {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
+func (x *ReadResult) GetPages() uint32 {
+	if x != nil {
+		return x.Pages
+	}
+	return 0
+}
+
+// Image is a picture as the model takes it in, within its ImageLimits.
+type Image struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// media_type is image/png, image/jpeg, image/gif or image/webp.
+	MediaType string `protobuf:"bytes,1,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// width and height are in pixels, as of data.
+	Width         uint32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
+	Height        uint32 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	Data          []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Image) Reset() {
+	*x = Image{}
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Image) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Image) ProtoMessage() {}
+
+func (x *Image) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Image.ProtoReflect.Descriptor instead.
+func (*Image) Descriptor() ([]byte, []int) {
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Image) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *Image) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Image) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *Image) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 // Lines are the first and last lines read, and the file's total.
 type Lines struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -217,7 +445,7 @@ type Lines struct {
 
 func (x *Lines) Reset() {
 	*x = Lines{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[3]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -229,7 +457,7 @@ func (x *Lines) String() string {
 func (*Lines) ProtoMessage() {}
 
 func (x *Lines) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[3]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -242,7 +470,7 @@ func (x *Lines) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lines.ProtoReflect.Descriptor instead.
 func (*Lines) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{3}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Lines) GetFirst() uint32 {
@@ -276,7 +504,7 @@ type ListInput struct {
 
 func (x *ListInput) Reset() {
 	*x = ListInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[4]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -288,7 +516,7 @@ func (x *ListInput) String() string {
 func (*ListInput) ProtoMessage() {}
 
 func (x *ListInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[4]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -301,7 +529,7 @@ func (x *ListInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInput.ProtoReflect.Descriptor instead.
 func (*ListInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{4}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListInput) GetArgs() *ListArgs {
@@ -332,7 +560,7 @@ type ListArgs struct {
 
 func (x *ListArgs) Reset() {
 	*x = ListArgs{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[5]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -344,7 +572,7 @@ func (x *ListArgs) String() string {
 func (*ListArgs) ProtoMessage() {}
 
 func (x *ListArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[5]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -357,7 +585,7 @@ func (x *ListArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArgs.ProtoReflect.Descriptor instead.
 func (*ListArgs) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{5}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListArgs) GetPath() string {
@@ -394,7 +622,7 @@ type ListResult struct {
 
 func (x *ListResult) Reset() {
 	*x = ListResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[6]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -406,7 +634,7 @@ func (x *ListResult) String() string {
 func (*ListResult) ProtoMessage() {}
 
 func (x *ListResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[6]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -419,7 +647,7 @@ func (x *ListResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResult.ProtoReflect.Descriptor instead.
 func (*ListResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{6}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListResult) GetOutput() string {
@@ -460,7 +688,7 @@ type SearchInput struct {
 
 func (x *SearchInput) Reset() {
 	*x = SearchInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[7]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -472,7 +700,7 @@ func (x *SearchInput) String() string {
 func (*SearchInput) ProtoMessage() {}
 
 func (x *SearchInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[7]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -485,7 +713,7 @@ func (x *SearchInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchInput.ProtoReflect.Descriptor instead.
 func (*SearchInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{7}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SearchInput) GetArgs() *SearchArgs {
@@ -520,7 +748,7 @@ type SearchArgs struct {
 
 func (x *SearchArgs) Reset() {
 	*x = SearchArgs{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[8]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +760,7 @@ func (x *SearchArgs) String() string {
 func (*SearchArgs) ProtoMessage() {}
 
 func (x *SearchArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[8]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +773,7 @@ func (x *SearchArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchArgs.ProtoReflect.Descriptor instead.
 func (*SearchArgs) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{8}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SearchArgs) GetPattern() string {
@@ -603,7 +831,7 @@ type SearchResult struct {
 
 func (x *SearchResult) Reset() {
 	*x = SearchResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[9]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -615,7 +843,7 @@ func (x *SearchResult) String() string {
 func (*SearchResult) ProtoMessage() {}
 
 func (x *SearchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[9]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -628,7 +856,7 @@ func (x *SearchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResult.ProtoReflect.Descriptor instead.
 func (*SearchResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{9}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SearchResult) GetOutput() string {
@@ -669,7 +897,7 @@ type WriteInput struct {
 
 func (x *WriteInput) Reset() {
 	*x = WriteInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[10]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -681,7 +909,7 @@ func (x *WriteInput) String() string {
 func (*WriteInput) ProtoMessage() {}
 
 func (x *WriteInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[10]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -694,7 +922,7 @@ func (x *WriteInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteInput.ProtoReflect.Descriptor instead.
 func (*WriteInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{10}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WriteInput) GetArgs() *WriteArgs {
@@ -722,7 +950,7 @@ type WriteArgs struct {
 
 func (x *WriteArgs) Reset() {
 	*x = WriteArgs{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[11]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -734,7 +962,7 @@ func (x *WriteArgs) String() string {
 func (*WriteArgs) ProtoMessage() {}
 
 func (x *WriteArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[11]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -747,7 +975,7 @@ func (x *WriteArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteArgs.ProtoReflect.Descriptor instead.
 func (*WriteArgs) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{11}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WriteArgs) GetPath() string {
@@ -776,7 +1004,7 @@ type WriteResult struct {
 
 func (x *WriteResult) Reset() {
 	*x = WriteResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[12]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -788,7 +1016,7 @@ func (x *WriteResult) String() string {
 func (*WriteResult) ProtoMessage() {}
 
 func (x *WriteResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[12]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -801,7 +1029,7 @@ func (x *WriteResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteResult.ProtoReflect.Descriptor instead.
 func (*WriteResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{12}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WriteResult) GetOutput() string {
@@ -842,7 +1070,7 @@ type EditInput struct {
 
 func (x *EditInput) Reset() {
 	*x = EditInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[13]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -854,7 +1082,7 @@ func (x *EditInput) String() string {
 func (*EditInput) ProtoMessage() {}
 
 func (x *EditInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[13]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -867,7 +1095,7 @@ func (x *EditInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditInput.ProtoReflect.Descriptor instead.
 func (*EditInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{13}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EditInput) GetArgs() *EditArgs {
@@ -898,7 +1126,7 @@ type EditArgs struct {
 
 func (x *EditArgs) Reset() {
 	*x = EditArgs{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[14]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -910,7 +1138,7 @@ func (x *EditArgs) String() string {
 func (*EditArgs) ProtoMessage() {}
 
 func (x *EditArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[14]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -923,7 +1151,7 @@ func (x *EditArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditArgs.ProtoReflect.Descriptor instead.
 func (*EditArgs) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{14}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EditArgs) GetPath() string {
@@ -966,7 +1194,7 @@ type EditResult struct {
 
 func (x *EditResult) Reset() {
 	*x = EditResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[15]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -978,7 +1206,7 @@ func (x *EditResult) String() string {
 func (*EditResult) ProtoMessage() {}
 
 func (x *EditResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[15]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -991,7 +1219,7 @@ func (x *EditResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditResult.ProtoReflect.Descriptor instead.
 func (*EditResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{15}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EditResult) GetOutput() string {
@@ -1026,7 +1254,7 @@ type Handle struct {
 
 func (x *Handle) Reset() {
 	*x = Handle{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1038,7 +1266,7 @@ func (x *Handle) String() string {
 func (*Handle) ProtoMessage() {}
 
 func (x *Handle) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[16]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1051,7 +1279,7 @@ func (x *Handle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Handle.ProtoReflect.Descriptor instead.
 func (*Handle) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{16}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Handle) GetSandboxId() string {
@@ -1078,7 +1306,7 @@ type PutFileInput struct {
 
 func (x *PutFileInput) Reset() {
 	*x = PutFileInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1318,7 @@ func (x *PutFileInput) String() string {
 func (*PutFileInput) ProtoMessage() {}
 
 func (x *PutFileInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[17]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1331,7 @@ func (x *PutFileInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutFileInput.ProtoReflect.Descriptor instead.
 func (*PutFileInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{17}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PutFileInput) GetPath() string {
@@ -1129,7 +1357,7 @@ type PutFileResult struct {
 
 func (x *PutFileResult) Reset() {
 	*x = PutFileResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1369,7 @@ func (x *PutFileResult) String() string {
 func (*PutFileResult) ProtoMessage() {}
 
 func (x *PutFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[18]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1382,7 @@ func (x *PutFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutFileResult.ProtoReflect.Descriptor instead.
 func (*PutFileResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{18}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PutFileResult) GetPath() string {
@@ -1173,7 +1401,7 @@ type GetFileInput struct {
 
 func (x *GetFileInput) Reset() {
 	*x = GetFileInput{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1185,7 +1413,7 @@ func (x *GetFileInput) String() string {
 func (*GetFileInput) ProtoMessage() {}
 
 func (x *GetFileInput) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[19]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1198,7 +1426,7 @@ func (x *GetFileInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileInput.ProtoReflect.Descriptor instead.
 func (*GetFileInput) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{19}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetFileInput) GetPath() string {
@@ -1218,7 +1446,7 @@ type GetFileResult struct {
 
 func (x *GetFileResult) Reset() {
 	*x = GetFileResult{}
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1458,7 @@ func (x *GetFileResult) String() string {
 func (*GetFileResult) ProtoMessage() {}
 
 func (x *GetFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_v1_filesystem_proto_msgTypes[20]
+	mi := &file_sandbox_v1_filesystem_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1471,7 @@ func (x *GetFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileResult.ProtoReflect.Descriptor instead.
 func (*GetFileResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{20}
+	return file_sandbox_v1_filesystem_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetFileResult) GetPath() string {
@@ -1265,20 +1493,34 @@ var File_sandbox_v1_filesystem_proto protoreflect.FileDescriptor
 const file_sandbox_v1_filesystem_proto_rawDesc = "" +
 	"\n" +
 	"\x1bsandbox/v1/filesystem.proto\x12\n" +
-	"sandbox.v1\x1a\x1atemporal/v1/temporal.proto\"G\n" +
+	"sandbox.v1\x1a\x1atemporal/v1/temporal.proto\"\x83\x01\n" +
 	"\tReadInput\x12(\n" +
 	"\x04args\x18\x01 \x01(\v2\x14.sandbox.v1.ReadArgsR\x04args\x12\x10\n" +
-	"\x03cwd\x18\x02 \x01(\tR\x03cwd\"L\n" +
+	"\x03cwd\x18\x02 \x01(\tR\x03cwd\x12:\n" +
+	"\fimage_limits\x18\x03 \x01(\v2\x17.sandbox.v1.ImageLimitsR\vimageLimits\"O\n" +
+	"\vImageLimits\x12\x1b\n" +
+	"\tlong_edge\x18\x01 \x01(\rR\blongEdge\x12#\n" +
+	"\rvisual_tokens\x18\x02 \x01(\rR\fvisualTokens\"`\n" +
 	"\bReadArgs\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\rR\x06offset\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\"\x7f\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x12\n" +
+	"\x04page\x18\x04 \x01(\rR\x04page\"\xe8\x01\n" +
 	"\n" +
 	"ReadResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12'\n" +
 	"\x05lines\x18\x03 \x01(\v2\x11.sandbox.v1.LinesR\x05lines\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"G\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12(\n" +
+	"\x04kind\x18\x05 \x01(\x0e2\x14.sandbox.v1.ReadKindR\x04kind\x12'\n" +
+	"\x05image\x18\x06 \x01(\v2\x11.sandbox.v1.ImageR\x05image\x12\x14\n" +
+	"\x05pages\x18\a \x01(\rR\x05pages\"h\n" +
+	"\x05Image\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x14\n" +
+	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x03 \x01(\rR\x06height\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"G\n" +
 	"\x05Lines\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\rR\x05first\x12\x12\n" +
 	"\x04last\x18\x02 \x01(\rR\x04last\x12\x14\n" +
@@ -1355,7 +1597,12 @@ const file_sandbox_v1_filesystem_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"7\n" +
 	"\rGetFileResult\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data2\xd9\x03\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data*a\n" +
+	"\bReadKind\x12\x19\n" +
+	"\x15READ_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eREAD_KIND_TEXT\x10\x01\x12\x13\n" +
+	"\x0fREAD_KIND_IMAGE\x10\x02\x12\x11\n" +
+	"\rREAD_KIND_PDF\x10\x032\xd9\x03\n" +
 	"\x05Files\x12X\n" +
 	"\x04Read\x12\x15.sandbox.v1.ReadInput\x1a\x16.sandbox.v1.ReadResult\"!\x92\xc4\x03\x1d\x1a\x02\b<\"\x02\b<2\x02 \x03:\x0fsandbox.v1.Read\x12X\n" +
 	"\x04List\x12\x15.sandbox.v1.ListInput\x1a\x16.sandbox.v1.ListResult\"!\x92\xc4\x03\x1d\x1a\x02\b<\"\x02\b<2\x02 \x03:\x0fsandbox.v1.List\x12`\n" +
@@ -1381,56 +1628,63 @@ func file_sandbox_v1_filesystem_proto_rawDescGZIP() []byte {
 	return file_sandbox_v1_filesystem_proto_rawDescData
 }
 
-var file_sandbox_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_sandbox_v1_filesystem_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_sandbox_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_sandbox_v1_filesystem_proto_goTypes = []any{
-	(*ReadInput)(nil),     // 0: sandbox.v1.ReadInput
-	(*ReadArgs)(nil),      // 1: sandbox.v1.ReadArgs
-	(*ReadResult)(nil),    // 2: sandbox.v1.ReadResult
-	(*Lines)(nil),         // 3: sandbox.v1.Lines
-	(*ListInput)(nil),     // 4: sandbox.v1.ListInput
-	(*ListArgs)(nil),      // 5: sandbox.v1.ListArgs
-	(*ListResult)(nil),    // 6: sandbox.v1.ListResult
-	(*SearchInput)(nil),   // 7: sandbox.v1.SearchInput
-	(*SearchArgs)(nil),    // 8: sandbox.v1.SearchArgs
-	(*SearchResult)(nil),  // 9: sandbox.v1.SearchResult
-	(*WriteInput)(nil),    // 10: sandbox.v1.WriteInput
-	(*WriteArgs)(nil),     // 11: sandbox.v1.WriteArgs
-	(*WriteResult)(nil),   // 12: sandbox.v1.WriteResult
-	(*EditInput)(nil),     // 13: sandbox.v1.EditInput
-	(*EditArgs)(nil),      // 14: sandbox.v1.EditArgs
-	(*EditResult)(nil),    // 15: sandbox.v1.EditResult
-	(*Handle)(nil),        // 16: sandbox.v1.Handle
-	(*PutFileInput)(nil),  // 17: sandbox.v1.PutFileInput
-	(*PutFileResult)(nil), // 18: sandbox.v1.PutFileResult
-	(*GetFileInput)(nil),  // 19: sandbox.v1.GetFileInput
-	(*GetFileResult)(nil), // 20: sandbox.v1.GetFileResult
+	(ReadKind)(0),         // 0: sandbox.v1.ReadKind
+	(*ReadInput)(nil),     // 1: sandbox.v1.ReadInput
+	(*ImageLimits)(nil),   // 2: sandbox.v1.ImageLimits
+	(*ReadArgs)(nil),      // 3: sandbox.v1.ReadArgs
+	(*ReadResult)(nil),    // 4: sandbox.v1.ReadResult
+	(*Image)(nil),         // 5: sandbox.v1.Image
+	(*Lines)(nil),         // 6: sandbox.v1.Lines
+	(*ListInput)(nil),     // 7: sandbox.v1.ListInput
+	(*ListArgs)(nil),      // 8: sandbox.v1.ListArgs
+	(*ListResult)(nil),    // 9: sandbox.v1.ListResult
+	(*SearchInput)(nil),   // 10: sandbox.v1.SearchInput
+	(*SearchArgs)(nil),    // 11: sandbox.v1.SearchArgs
+	(*SearchResult)(nil),  // 12: sandbox.v1.SearchResult
+	(*WriteInput)(nil),    // 13: sandbox.v1.WriteInput
+	(*WriteArgs)(nil),     // 14: sandbox.v1.WriteArgs
+	(*WriteResult)(nil),   // 15: sandbox.v1.WriteResult
+	(*EditInput)(nil),     // 16: sandbox.v1.EditInput
+	(*EditArgs)(nil),      // 17: sandbox.v1.EditArgs
+	(*EditResult)(nil),    // 18: sandbox.v1.EditResult
+	(*Handle)(nil),        // 19: sandbox.v1.Handle
+	(*PutFileInput)(nil),  // 20: sandbox.v1.PutFileInput
+	(*PutFileResult)(nil), // 21: sandbox.v1.PutFileResult
+	(*GetFileInput)(nil),  // 22: sandbox.v1.GetFileInput
+	(*GetFileResult)(nil), // 23: sandbox.v1.GetFileResult
 }
 var file_sandbox_v1_filesystem_proto_depIdxs = []int32{
-	1,  // 0: sandbox.v1.ReadInput.args:type_name -> sandbox.v1.ReadArgs
-	3,  // 1: sandbox.v1.ReadResult.lines:type_name -> sandbox.v1.Lines
-	5,  // 2: sandbox.v1.ListInput.args:type_name -> sandbox.v1.ListArgs
-	8,  // 3: sandbox.v1.SearchInput.args:type_name -> sandbox.v1.SearchArgs
-	11, // 4: sandbox.v1.WriteInput.args:type_name -> sandbox.v1.WriteArgs
-	14, // 5: sandbox.v1.EditInput.args:type_name -> sandbox.v1.EditArgs
-	0,  // 6: sandbox.v1.Files.Read:input_type -> sandbox.v1.ReadInput
-	4,  // 7: sandbox.v1.Files.List:input_type -> sandbox.v1.ListInput
-	7,  // 8: sandbox.v1.Files.Search:input_type -> sandbox.v1.SearchInput
-	10, // 9: sandbox.v1.Files.Write:input_type -> sandbox.v1.WriteInput
-	13, // 10: sandbox.v1.Files.Edit:input_type -> sandbox.v1.EditInput
-	17, // 11: sandbox.v1.FileTransfers.PutFile:input_type -> sandbox.v1.PutFileInput
-	19, // 12: sandbox.v1.FileTransfers.GetFile:input_type -> sandbox.v1.GetFileInput
-	2,  // 13: sandbox.v1.Files.Read:output_type -> sandbox.v1.ReadResult
-	6,  // 14: sandbox.v1.Files.List:output_type -> sandbox.v1.ListResult
-	9,  // 15: sandbox.v1.Files.Search:output_type -> sandbox.v1.SearchResult
-	12, // 16: sandbox.v1.Files.Write:output_type -> sandbox.v1.WriteResult
-	15, // 17: sandbox.v1.Files.Edit:output_type -> sandbox.v1.EditResult
-	18, // 18: sandbox.v1.FileTransfers.PutFile:output_type -> sandbox.v1.PutFileResult
-	20, // 19: sandbox.v1.FileTransfers.GetFile:output_type -> sandbox.v1.GetFileResult
-	13, // [13:20] is the sub-list for method output_type
-	6,  // [6:13] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	3,  // 0: sandbox.v1.ReadInput.args:type_name -> sandbox.v1.ReadArgs
+	2,  // 1: sandbox.v1.ReadInput.image_limits:type_name -> sandbox.v1.ImageLimits
+	6,  // 2: sandbox.v1.ReadResult.lines:type_name -> sandbox.v1.Lines
+	0,  // 3: sandbox.v1.ReadResult.kind:type_name -> sandbox.v1.ReadKind
+	5,  // 4: sandbox.v1.ReadResult.image:type_name -> sandbox.v1.Image
+	8,  // 5: sandbox.v1.ListInput.args:type_name -> sandbox.v1.ListArgs
+	11, // 6: sandbox.v1.SearchInput.args:type_name -> sandbox.v1.SearchArgs
+	14, // 7: sandbox.v1.WriteInput.args:type_name -> sandbox.v1.WriteArgs
+	17, // 8: sandbox.v1.EditInput.args:type_name -> sandbox.v1.EditArgs
+	1,  // 9: sandbox.v1.Files.Read:input_type -> sandbox.v1.ReadInput
+	7,  // 10: sandbox.v1.Files.List:input_type -> sandbox.v1.ListInput
+	10, // 11: sandbox.v1.Files.Search:input_type -> sandbox.v1.SearchInput
+	13, // 12: sandbox.v1.Files.Write:input_type -> sandbox.v1.WriteInput
+	16, // 13: sandbox.v1.Files.Edit:input_type -> sandbox.v1.EditInput
+	20, // 14: sandbox.v1.FileTransfers.PutFile:input_type -> sandbox.v1.PutFileInput
+	22, // 15: sandbox.v1.FileTransfers.GetFile:input_type -> sandbox.v1.GetFileInput
+	4,  // 16: sandbox.v1.Files.Read:output_type -> sandbox.v1.ReadResult
+	9,  // 17: sandbox.v1.Files.List:output_type -> sandbox.v1.ListResult
+	12, // 18: sandbox.v1.Files.Search:output_type -> sandbox.v1.SearchResult
+	15, // 19: sandbox.v1.Files.Write:output_type -> sandbox.v1.WriteResult
+	18, // 20: sandbox.v1.Files.Edit:output_type -> sandbox.v1.EditResult
+	21, // 21: sandbox.v1.FileTransfers.PutFile:output_type -> sandbox.v1.PutFileResult
+	23, // 22: sandbox.v1.FileTransfers.GetFile:output_type -> sandbox.v1.GetFileResult
+	16, // [16:23] is the sub-list for method output_type
+	9,  // [9:16] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_sandbox_v1_filesystem_proto_init() }
@@ -1438,20 +1692,21 @@ func file_sandbox_v1_filesystem_proto_init() {
 	if File_sandbox_v1_filesystem_proto != nil {
 		return
 	}
-	file_sandbox_v1_filesystem_proto_msgTypes[11].OneofWrappers = []any{}
-	file_sandbox_v1_filesystem_proto_msgTypes[14].OneofWrappers = []any{}
+	file_sandbox_v1_filesystem_proto_msgTypes[13].OneofWrappers = []any{}
+	file_sandbox_v1_filesystem_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_v1_filesystem_proto_rawDesc), len(file_sandbox_v1_filesystem_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   21,
+			NumEnums:      1,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
 		GoTypes:           file_sandbox_v1_filesystem_proto_goTypes,
 		DependencyIndexes: file_sandbox_v1_filesystem_proto_depIdxs,
+		EnumInfos:         file_sandbox_v1_filesystem_proto_enumTypes,
 		MessageInfos:      file_sandbox_v1_filesystem_proto_msgTypes,
 	}.Build()
 	File_sandbox_v1_filesystem_proto = out.File

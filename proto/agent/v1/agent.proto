@@ -137,6 +137,18 @@ message ToolOutput {
   reserved 3;
   // error marks output that is the call's refusal, not its result.
   bool error = 4;
+  // image is a picture the call returned, kept in the context beside output.
+  Image image = 5;
+}
+
+// Image is a picture as the model takes it in.
+message Image {
+  // media_type is image/png, image/jpeg, image/gif or image/webp.
+  string media_type = 1;
+  // width and height are in pixels, as of data.
+  uint32 width = 2;
+  uint32 height = 3;
+  bytes data = 4;
 }
 
 message CallModelInput {
