@@ -90,6 +90,7 @@ sandbox-image:
 	@docker build -t $(BASE_IMAGE) - < lib/sandbox/v1/Dockerfile
 
 ## test-integration — tests that start their own dependencies in containers, against the images built here, naming each end-to-end test and skip
+# The unit tests run once, in `make test`; this runs the e2e suite.
 # Tagged per checkout, so worktrees testing at once never load each other's images.
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
@@ -99,7 +100,6 @@ test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
 	@docker build -f e2e/plugin/Dockerfile --build-arg SIDECAR_IMAGE=$(SIDECAR_IMAGE) -t $(PLUGIN_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@go test -tags=integration -count=1 -timeout 15m $$(go list -tags=integration ./... | grep -v /e2e)
 	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -v -tags=integration -count=1 -timeout 15m ./e2e/...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
