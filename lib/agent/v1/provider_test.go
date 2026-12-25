@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
 // fake answers with its name and the key it was given.
@@ -169,6 +171,30 @@ func TestProviders_CallModel(t *testing.T) {
 			}
 			if got := out.GetReply().GetContent(); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestImageLimits(t *testing.T) {
+	standard := &sandboxv1.ImageLimits{LongEdge: 1568, VisualTokens: 1568}
+	high := &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}
+	tests := []struct {
+		name            string
+		provider, model string
+		want            *sandboxv1.ImageLimits
+	}{
+		{name: "success - a model before the high-resolution tier", provider: "anthropic", model: "claude-sonnet-4-6", want: standard},
+		{name: "success - a dated snapshot before it", model: "claude-haiku-4-5-20251001", want: standard},
+		{name: "success - another provider's model of the same name", provider: "other", model: "claude-sonnet-5-5", want: standard},
+		{name: "success - a model on the high-resolution tier", provider: "anthropic", model: "claude-opus-4-7", want: high},
+		{name: "success - an empty provider is anthropic", model: "claude-sonnet-5-5", want: high},
+		{name: "success - a dated snapshot on it", model: "claude-sonnet-5-5-20261015", want: high},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := imageLimits(tt.provider, tt.model); !proto.Equal(got, tt.want) {
+				t.Errorf("imageLimits(%q, %q) = %v, want %v", tt.provider, tt.model, got, tt.want)
 			}
 		})
 	}

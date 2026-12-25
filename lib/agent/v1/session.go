@@ -4,6 +4,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/toolset"
 )
@@ -16,6 +17,10 @@ const CwdKey = toolset.CwdKey
 // keys. A toolset keeps its own under its name.
 type Session struct {
 	Sandbox *sandboxv1.Handle
+	// Provider and Model are the Agent's; an empty Provider is anthropic.
+	Provider, Model string
+	// Context is the Agent's, holding every answer given so far.
+	Context *agentv1.Context
 	state   map[string]*anypb.Any
 }
 
