@@ -61,3 +61,28 @@ func TestAgent_Turn_images(t *testing.T) {
 		}
 	}
 }
+
+// The call's usage goes to the workflow, never into the Agent's context.
+func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	model := agentmocks.NewMockAgentsActivities(t)
+	pb.RegisterAgentsActivities(env, model)
+	reply := &pb.Message{Role: "assistant", Content: "done"}
+	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{
+		Reply: reply, Usage: &pb.Usage{InputTokens: 1840, CacheReadInputTokens: 12288, OutputTokens: 212},
+	}, nil).Once()
+
+	state := &pb.State{Model: "claude-sonnet-5-5"}
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ag := NewAgent(agent.Def{Model: state.Model}, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
+		_, _, err := ag.Turn(ctx, []string{"hi"}, func(*pb.ToolCall) (bool, error) { return false, nil })
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	messages := state.GetContext().GetMessages()
+	if len(messages) != 2 || !proto.Equal(messages[1], reply) {
+		t.Fatalf("the context is %v, want the input and the reply alone", messages)
+	}
+}

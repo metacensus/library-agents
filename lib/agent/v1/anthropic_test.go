@@ -229,26 +229,26 @@ func TestAnthropic_CallModel(t *testing.T) {
 		{
 			name: "success - a tool_use reply carries its calls",
 			req:  everyRole(),
-			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
+			reply: `{"usage": {"input_tokens": 1840, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 12288, "output_tokens": 212}, "model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
 				{"type": "text", "text": "listing again"},
 				{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {"command":"ls -a"}}
 			]}`,
 			want: &pb.CallModelOutput{Reply: &pb.Message{
 				Role: "assistant", Content: "listing again",
 				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
-			}},
+			}, Usage: &pb.Usage{InputTokens: 1840, CacheReadInputTokens: 12288, OutputTokens: 212}},
 		},
 		{
 			name:  "success - an end_turn reply carries its text",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "success - a snapshot of the requested model is a match",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "error - a dropped connection retries as it is",

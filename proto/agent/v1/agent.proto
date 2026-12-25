@@ -166,10 +166,24 @@ message CallModelInput {
   repeated Message append = 6;
 }
 
+// Usage is the tokens one model call spent, as its provider reports them.
+// The workflow sums them; the Agent never sees them.
+message Usage {
+  // input_tokens are the input tokens not read from or written to the cache.
+  uint64 input_tokens = 1;
+  // cache_creation_input_tokens are the input tokens written to the cache.
+  uint64 cache_creation_input_tokens = 2;
+  // cache_read_input_tokens are the input tokens read from the cache.
+  uint64 cache_read_input_tokens = 3;
+  uint64 output_tokens = 4;
+}
+
 message CallModelOutput {
   reserved 2;
   reserved "done";
   Message reply = 1;
   // transcript is the ref through reply.
   TranscriptRef transcript = 3;
+  // usage is what the call spent.
+  Usage usage = 4;
 }

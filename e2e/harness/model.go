@@ -200,5 +200,12 @@ func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModel
 			step++
 		}
 	}
-	return script[replies].output(req.GetContext(), step)
+	out, err := script[replies].output(req.GetContext(), step)
+	if out != nil {
+		out.Usage = StubUsage
+	}
+	return out, err
 }
+
+// StubUsage is what each scripted call reports.
+var StubUsage = &agentv1.Usage{InputTokens: 100, CacheCreationInputTokens: 10, CacheReadInputTokens: 1000, OutputTokens: 20}
