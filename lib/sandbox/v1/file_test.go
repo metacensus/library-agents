@@ -285,17 +285,17 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && s.drop:
 		w.Header().Set("Content-Length", strconv.Itoa(len(s.serve)))
-		_, _ = w.Write(s.serve[:len(s.serve)/2])
+		_, _ = w.Write(s.serve[:len(s.serve)/2]) //nolint:errcheck // a client cut short is the case under test
 		w.(http.Flusher).Flush()
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err == nil {
 			_ = conn.Close()
 		}
 	case r.Method == http.MethodGet:
-		_, _ = w.Write(s.serve)
+		_, _ = w.Write(s.serve) //nolint:errcheck // a client that cannot read the reply fails on its side
 	case r.Method == http.MethodPut:
 		s.length = r.ContentLength
-		s.put, _ = io.ReadAll(r.Body)
+		s.put, _ = io.ReadAll(r.Body) //nolint:errcheck // a body cut short reads as the wrong bytes, which the case checks
 	}
 }
 
@@ -325,7 +325,7 @@ func leftovers(t *testing.T, dir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	top, _ := filepath.Glob(filepath.Join(dir, "*.fetch.*"))
+	top, _ := filepath.Glob(filepath.Join(dir, "*.fetch.*")) //nolint:errcheck // Glob fails only on a malformed pattern, and this one is well formed
 	return append(found, top...)
 }
 
@@ -392,7 +392,7 @@ func TestActivities_Fetch(t *testing.T) {
 			switch {
 			case tt.wantRetryable:
 				assertRetryable(t, err, tt.wantMessage)
-				if got, _ := os.ReadFile(tt.path); !bytes.Equal(got, tt.existing) {
+				if got, _ := os.ReadFile(tt.path); !bytes.Equal(got, tt.existing) { //nolint:errcheck // a file that cannot be read compares unequal, which the case reports
 					t.Errorf("failed, yet %s holds %d bytes", tt.path, len(got))
 				}
 				return
@@ -564,7 +564,7 @@ func TestActivities_FetchRetry(t *testing.T) {
 				asked++
 				mu.Unlock()
 				w.WriteHeader(status)
-				_, _ = w.Write(object)
+				_, _ = w.Write(object) //nolint:errcheck // a client that cannot read the reply fails on its side
 			}))
 			t.Cleanup(server.Close)
 
@@ -582,7 +582,7 @@ func TestActivities_FetchRetry(t *testing.T) {
 					return
 				}
 				stranded = spawned.GetProcess()
-				_, _ = client.Write(t.Context(), &execdv1.WriteRequest{Process: stranded, Bytes: []byte("he")})
+				_, _ = client.Write(t.Context(), &execdv1.WriteRequest{Process: stranded, Bytes: []byte("he")}) //nolint:errcheck // a write that fails leaves the process stranded all the same
 			})
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				_, err := pb.Fetch(ctx, &pb.FetchInput{Url: server.URL + "/data/obj", Path: "f.bin", Sha256: sha(object), Size: uint64(len(object))},
@@ -608,7 +608,7 @@ func TestActivities_FetchRetry(t *testing.T) {
 			if left := leftovers(t, dir); len(left) > 0 {
 				t.Errorf("left %v", left)
 			}
-			if got, _ := os.ReadFile("f.bin"); !tt.wantErr && !bytes.Equal(got, object) {
+			if got, _ := os.ReadFile("f.bin"); !tt.wantErr && !bytes.Equal(got, object) { //nolint:errcheck // a file that cannot be read compares unequal, which the case reports
 				t.Errorf("f.bin holds %q, want %q", got, object)
 			}
 		})

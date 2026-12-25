@@ -102,7 +102,7 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 	if err != nil {
 		return nil, unURL(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // the body is read or abandoned; nothing it holds is lost
 	if err := answered(resp, "fetch "+input.GetPath()); err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (a *Activities) abandon(ctx context.Context, key string) {
 	if err != nil {
 		return
 	}
-	_, _ = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true})
+	_, _ = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true}) //nolint:errcheck // a process that has ended already needs no close
 }
 
 func checkFetch(input *pb.FetchInput) error {
@@ -180,7 +180,7 @@ func (a *Activities) Deposit(ctx context.Context, input *pb.DepositInput) (*pb.D
 	if err != nil {
 		return nil, unURL(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // the body is read or abandoned; nothing it holds is lost
 	if err := answered(resp, "deposit "+abs); err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func checkDeposit(input *pb.DepositInput) error {
 	if err := checkURL(input.GetUrl()); err != nil {
 		return err
 	}
-	if u, _ := url.Parse(input.GetUrl()); !strings.HasSuffix(u.Path, "/"+input.GetKey()) {
+	if u, _ := url.Parse(input.GetUrl()); !strings.HasSuffix(u.Path, "/"+input.GetKey()) { //nolint:errcheck // checkURL parsed it
 		return refuse("CODE_INVALID_ARGUMENT", "the url writes %s, not key %q", u.Path, input.GetKey())
 	}
 	return nil
