@@ -141,8 +141,9 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if _, err := objects.MC(ctx, append([]string{"mb", "--ignore-existing"}, prefixed("local/", objectStoreBuckets)...)...); err != nil {
 		return 1, err
 	}
-	var wiring []testcontainers.ContainerCustomizer
-	wiring, whyNoKataFC = kataFC()
+	var kata []testcontainers.ContainerCustomizer
+	kata, whyNoKataFC = kataFC()
+	wiring := append([]testcontainers.ContainerCustomizer{kubeletConfig()}, kata...)
 	cluster, err := k3s.Run(ctx, nodeImage, wiring...)
 	defer stop(cluster, &code)
 	if err != nil {
@@ -266,6 +267,19 @@ func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, 
 		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
 	}))
 	return running, running.Start(ctx)
+}
+
+// The kubelet evicts pods once nodefs or imagefs has under 10% or 15% free. A CI
+// runner's disk is about 70% used before any image loads, so the defaults evict
+// the cluster's pods. Setting eviction-hard replaces the kubelet's whole default
+// set, so the other defaults are restated; only the disk-space floors drop to 1%,
+// which keeps eviction for a disk that is truly full.
+func kubeletConfig() testcontainers.ContainerCustomizer {
+	return testcontainers.WithFiles(testcontainers.ContainerFile{
+		Reader:            strings.NewReader("kubelet-arg:\n  - eviction-hard=memory.available<100Mi,nodefs.available<1%,nodefs.inodesFree<5%,imagefs.available<1%,imagefs.inodesFree<5%\n"),
+		ContainerFilePath: "/etc/rancher/k3s/config.yaml",
+		FileMode:          0o644,
+	})
 }
 
 func kataFC() (wiring []testcontainers.ContainerCustomizer, whyNot string) {
