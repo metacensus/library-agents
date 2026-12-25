@@ -93,7 +93,12 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 
 	switch resp.StopReason {
 	case anthropic.StopReasonToolUse, anthropic.StopReasonEndTurn:
-		return &pb.CallModelOutput{Reply: reply}, nil
+		return &pb.CallModelOutput{Reply: reply, Usage: &pb.Usage{
+			InputTokens:              uint64(max(resp.Usage.InputTokens, 0)),
+			CacheCreationInputTokens: uint64(max(resp.Usage.CacheCreationInputTokens, 0)),
+			CacheReadInputTokens:     uint64(max(resp.Usage.CacheReadInputTokens, 0)),
+			OutputTokens:             uint64(max(resp.Usage.OutputTokens, 0)),
+		}}, nil
 	case anthropic.StopReasonRefusal:
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model refused: %s", resp.StopDetails.Explanation), "Refusal", nil,

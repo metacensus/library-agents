@@ -1,11 +1,13 @@
 package loop
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -59,5 +61,47 @@ func TestAgent_Turn_images(t *testing.T) {
 		if got := messages[2+i].GetToolOutputs()[0]; !proto.Equal(got, w) {
 			t.Errorf("answer %d is %v, want %v", i+1, got, w)
 		}
+	}
+}
+
+// The call's usage goes to the workflow, never into anything the Agent
+// receives: not its context, its tool results or its tools.
+func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	model := agentmocks.NewMockAgentsActivities(t)
+	files := sandboxmocks.NewMockFilesActivities(t)
+	pb.RegisterAgentsActivities(env, model)
+	sandboxv1.RegisterFilesActivities(env, files)
+
+	reply := &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{{Id: "c1", Name: "read", Input: `{"path":"a.txt"}`}}}
+	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{
+		Reply: reply, Usage: &pb.Usage{InputTokens: 987651, CacheCreationInputTokens: 987652, CacheReadInputTokens: 987653, OutputTokens: 987654},
+	}, nil).Once()
+	files.EXPECT().Read(mock.Anything, mock.Anything).Return(&sandboxv1.ReadResult{Output: "[a]"}, nil).Once()
+
+	def := agent.Def{Model: "claude-sonnet-5-5", Tools: []agent.Toolset{agent.FilesystemRead}}
+	state := &pb.State{Model: def.Model, Tools: def.Offered()}
+	offered := proto.Clone(state.GetTools())
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ag := NewAgent(def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
+		_, _, err := ag.Turn(ctx, []string{"hi"}, func(*pb.ToolCall) (bool, error) { return false, nil })
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+
+	messages := state.GetContext().GetMessages()
+	if len(messages) != 3 || !proto.Equal(messages[1], reply) {
+		t.Fatalf("the context is %v, want the input, the reply and the tool's answer", messages)
+	}
+	if got, want := messages[2].GetToolOutputs(), []*pb.ToolOutput{{ToolCallId: "c1", Output: "[a]"}}; len(got) != 1 || !proto.Equal(got[0], want[0]) {
+		t.Errorf("the tool result is %v, want %v", got, want)
+	}
+	if !proto.Equal(state.GetTools(), offered) {
+		t.Error("the tools changed")
+	}
+	if rendered := prototext.Format(state); strings.Contains(rendered, "98765") {
+		t.Errorf("a usage figure reached the Agent's state: %s", rendered)
 	}
 }
