@@ -16,13 +16,13 @@ import (
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/metacensus/library-agents/e2e/harness"
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
@@ -154,7 +154,7 @@ func TestPlugin(t *testing.T) {
 func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (events []*historypb.HistoryEvent, calls []*agentv1.ToolCall, outputs []*agentv1.ToolOutput, counted int) {
 	t.Helper()
 	decode := func(payloads *commonpb.Payloads, into proto.Message) {
-		if err := converter.GetDefaultDataConverter().FromPayloads(payloads, into); err != nil {
+		if err := codec.Converter().FromPayloads(payloads, into); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,0 +1,128 @@
+package codec
+
+import (
+	"math/rand"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	commonpb "go.temporal.io/api/common/v1"
+	"go.temporal.io/sdk/converter"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+)
+
+func noise(n int) string {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = "abcdefghijklmnopqrstuvwxyz0123456789 "[rand.Intn(37)]
+	}
+	return string(b)
+}
+
+func TestConverterRoundTrip(t *testing.T) {
+	tests := []struct {
+		name       string
+		size       int
+		compressed bool
+	}{
+		{"small stays plain", 100, false},
+		{"just under the threshold stays plain", Threshold - 200, false},
+		{"large is compressed", 4 * Threshold, true},
+	}
+	c := Converter()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &agentv1.Message{Content: strings.Repeat("a", tt.size)}
+			p, err := c.ToPayload(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(p.GetMetadata()[converter.MetadataEncoding]) == Encoding; got != tt.compressed {
+				t.Errorf("compressed = %v, want %v", got, tt.compressed)
+			}
+			var out agentv1.Message
+			if err := c.FromPayload(p, &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.GetContent() != in.GetContent() {
+				t.Error("round trip changed the message")
+			}
+		})
+	}
+}
+
+func TestConverterSkipsIncompressible(t *testing.T) {
+	// Random bytes of 16 KiB or more do not shrink; the SDK codec leaves them plain and they still decode.
+	c := Converter()
+	in := &agentv1.Message{Content: noise(Threshold * 2)}
+	ps, err := c.ToPayloads(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out agentv1.Message
+	if err := c.FromPayloads(ps, &out); err != nil || out.GetContent() != in.GetContent() {
+		t.Fatalf("round trip failed: %v", err)
+	}
+}
+
+func TestConverterDecodesUnmarkedPayloads(t *testing.T) {
+	in := &agentv1.Message{Content: strings.Repeat("old ", 20000)}
+	p, err := converter.GetDefaultDataConverter().ToPayload(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out agentv1.Message
+	if err := Converter().FromPayload(p, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.GetContent() != in.GetContent() {
+		t.Error("a payload written before the codec did not decode")
+	}
+}
+
+func TestHandler(t *testing.T) {
+	p, err := converter.GetDefaultDataConverter().ToPayload(&agentv1.Message{Content: strings.Repeat("a", 4*Threshold)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path string, in *commonpb.Payloads) *commonpb.Payloads {
+		body, err := protojson.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+		req.Header.Set("Origin", "https://temporal.example")
+		rec := httptest.NewRecorder()
+		Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", path, rec.Code, rec.Body)
+		}
+		if rec.Header().Get("Access-Control-Allow-Origin") != "https://temporal.example" {
+			t.Error("no CORS origin")
+		}
+		var out commonpb.Payloads
+		if err := protojson.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return &out
+	}
+	enc := post("/encode", &commonpb.Payloads{Payloads: []*commonpb.Payload{p}})
+	if string(enc.Payloads[0].Metadata[converter.MetadataEncoding]) != Encoding {
+		t.Fatal("encode did not compress")
+	}
+	dec := post("/decode", enc)
+	if string(dec.Payloads[0].Metadata[converter.MetadataEncoding]) != "json/protobuf" {
+		t.Errorf("decode left %q", dec.Payloads[0].Metadata[converter.MetadataEncoding])
+	}
+
+	req := httptest.NewRequest(http.MethodOptions, "/decode", nil)
+	req.Header.Set("Origin", "https://temporal.example")
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("preflight status %d", rec.Code)
+	}
+}

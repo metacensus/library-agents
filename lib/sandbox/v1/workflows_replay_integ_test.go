@@ -18,13 +18,13 @@ import (
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	helmv1 "github.com/metacensus/library-temporal-kube/gen/helm/v1"
 	kubev1 "github.com/metacensus/library-temporal-kube/gen/kube/v1"
 
@@ -124,7 +124,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel, gone bool, too
 		t.Fatal(err)
 	}
 	options := worker.Options{Identity: replay}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
+	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay, DataConverter: codec.Converter()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func recordSandboxes(t *testing.T, name, typeName string, cancel, gone bool, too
 		defer probed.Stop()
 	}
 	var assign pb.SandboxAssignInput
-	if err := converter.GetDefaultDataConverter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
+	if err := codec.Converter().FromPayloads(received(t, c, holder.GetWorkflowId(), pb.SandboxAssignSignalName), &assign); err != nil {
 		t.Fatal(err)
 	}
 	received(t, c, other.GetWorkflowId(), answered)

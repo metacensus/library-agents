@@ -27,6 +27,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	"github.com/metacensus/library-agents/lib/workers/config"
@@ -228,7 +229,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		defer func() { _ = running.Stop(context.Background()) }()
 	}
 
-	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace})
+	c, err := client.Dial(client.Options{HostPort: address, Namespace: namespace, DataConverter: codec.Converter()})
 	if err != nil {
 		return 1, err
 	}
