@@ -617,8 +617,9 @@ type Origin struct {
 	// included, which the sub echoes in each OperantResult. It is unset from a
 	// delegator that predates it.
 	Start int32 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
-	// budget is what the run starts with, a sub-Operant's its slice of its
-	// delegator's remainder; unset, its spend is unlimited.
+	// budget is what the run starts with: a sub-Operant's its slice of its
+	// delegator's remainder, or under a plain workflow what that workflow
+	// gives it; unset, its spend is unlimited.
 	Budget        *Budget `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

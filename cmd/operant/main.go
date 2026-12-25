@@ -44,7 +44,7 @@ import (
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
 
 func main() {
 	log.SetFlags(0)
@@ -89,13 +89,14 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 	case len(args) >= 3 && args[0] == "start":
 		flags := flag.NewFlagSet("start", flag.ContinueOnError)
 		id := flags.String("id", "", "workflow ID; <Name>-<YYYYMMDD-HHMMSS> when unset")
+		budget := flags.Uint64("budget", 0, "the root's budget in tokens; unlimited when unset")
 		if err := flags.Parse(args[3:]); err != nil {
 			return err
 		}
 		if flags.NArg() > 0 {
 			return errUsage
 		}
-		return start(ctx, c, args[1], args[2], *id, out)
+		return start(ctx, c, args[1], args[2], *id, *budget, out)
 	case len(args) == 3 && args[0] == "send" && args[2] != "":
 		return send(ctx, c, args[1], from, args[2])
 	case len(args) == 2 && args[0] == "result":
@@ -128,7 +129,8 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 	return errUsage
 }
 
-func start(ctx context.Context, c client.Client, name, file, id string, out io.Writer) error {
+// start starts a root, its Origin holding only a budget of tokens where one is given.
+func start(ctx context.Context, c client.Client, name, file, id string, budget uint64, out io.Writer) error {
 	charter, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -138,7 +140,11 @@ func start(ctx context.Context, c client.Client, name, file, id string, out io.W
 	}
 	payload := &commonpb.Payload{Metadata: map[string][]byte{converter.MetadataEncoding: []byte(converter.MetadataEncodingProtoJSON)}, Data: charter}
 	id = cmp.Or(id, name+"-"+time.Now().UTC().Format("20060102-150405"))
-	if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: taskQueue}, name, converter.NewRawValue(payload)); err != nil {
+	input := []any{converter.NewRawValue(payload)}
+	if budget > 0 {
+		input = append(input, nil, &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}})
+	}
+	if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: taskQueue}, name, input...); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, id)

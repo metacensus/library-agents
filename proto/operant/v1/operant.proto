@@ -113,8 +113,9 @@ message Origin {
   // included, which the sub echoes in each OperantResult. It is unset from a
   // delegator that predates it.
   int32 start = 3;
-  // budget is what the run starts with, a sub-Operant's its slice of its
-  // delegator's remainder; unset, its spend is unlimited.
+  // budget is what the run starts with: a sub-Operant's its slice of its
+  // delegator's remainder, or under a plain workflow what that workflow
+  // gives it; unset, its spend is unlimited.
   Budget budget = 4;
 }
 

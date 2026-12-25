@@ -127,6 +127,20 @@ func TestStart_ChildOptions(t *testing.T) {
 	}
 }
 
+func TestStart_PlainBudget(t *testing.T) {
+	_, signals, err := runFan(t, func(ctx workflow.Context) (bool, error) {
+		_, err := Start[*agentv1.Task, *agentv1.Instructions](Delegator(ctx), "Worker", &agentv1.Task{Scope: "a"}, StartOptions{Key: "a", Budget: &operantv1.Budget{Tokens: budget}})
+		return true, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &operantv1.Origin{Delegator: fanID, Depth: 1, Start: 1, Budget: &operantv1.Budget{Tokens: budget}}
+	if len(signals.children) != 1 || !proto.Equal(signals.children[0].args[2].(*operantv1.Origin), want) {
+		t.Errorf("started %v, want one child with Origin %v", signals.children, want)
+	}
+}
+
 func TestSub_ResultAfterADisagreement(t *testing.T) {
 	got, _, err := runFan(t, func(ctx workflow.Context) ([]string, error) {
 		sub, err := startWorker(Delegator(ctx), "disputes")
@@ -290,6 +304,14 @@ func TestStart_Refusals(t *testing.T) {
 				return err
 			},
 			want: SubLimitType,
+		},
+		{
+			name: "error - an Operant given a Budget",
+			start: func(ctx workflow.Context) error {
+				_, err := Start[*agentv1.Task, *agentv1.Instructions](workflow.WithValue(ctx, scopeKey{}, newScope(workflowID, 0, nil)), "Worker", &agentv1.Task{}, StartOptions{Key: "a", Budget: &operantv1.Budget{Tokens: budget}})
+				return err
+			},
+			want: SubBudgetType,
 		},
 		{
 			name: "error - a depth past 4",

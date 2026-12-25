@@ -53,6 +53,7 @@ const (
 	SubDepthType          = "SubDepth"
 	SubMessageKindType    = "SubMessageKind"
 	SubEndedType          = "SubEnded"
+	SubBudgetType         = "SubBudget"
 )
 
 type Kind = operantv1.Kind
@@ -215,6 +216,9 @@ func (s *scope) live() int {
 type StartOptions struct {
 	// Key ends the sub's ID, <delegator ID>/<name>-<key>: [A-Za-z0-9._-]{1,64}.
 	Key string
+	// Budget is a plain workflow's sub's Origin.budget; an Operant refuses
+	// it, since its definition's Slice sizes each sub it starts.
+	Budget *operantv1.Budget
 }
 
 // Start starts the registered Operant name on charter as a sub-Operant of
@@ -229,6 +233,9 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	s.drain()
 	if strings.Contains(name, "/") || !subKey.MatchString(opts.Key) {
 		return Sub[O]{}, refuse(SubKeyType, fmt.Sprintf("name %q or key %q: a name holds no /, and a key matches %s", name, opts.Key, subKey))
+	}
+	if opts.Budget != nil && !s.plain {
+		return Sub[O]{}, refuse(SubBudgetType, "an Operant funds each sub with the slice its Slice sizes, and takes no StartOptions.Budget")
 	}
 	// Recorded, so a worker that stops serving name never reaches a run in flight.
 	var unserved string
@@ -262,7 +269,7 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return Sub[O]{}, err
 	}
-	var budget *operantv1.Budget
+	budget := opts.Budget
 	undo := func() {}
 	if s.fund != nil {
 		if budget, undo, err = s.fund(ctx, id, name); err != nil {
