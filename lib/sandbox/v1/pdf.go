@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
@@ -49,7 +51,9 @@ func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limit
 		// The call's context may have ended; the directory goes all the same.
 		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_, _, _ = a.Exec(rm, "read/remove", "", nil, "rm", "-rf", dir)
+		if _, _, err := a.Exec(rm, "read/remove", "", nil, "rm", "-rf", dir); err != nil {
+			activity.GetLogger(ctx).Warn("the page's render was not removed", "dir", dir, "error", err)
+		}
 	}()
 	total, err := strconv.Atoi(string(count))
 	if err != nil {

@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -74,12 +76,18 @@ func withoutPoppler(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		entries, _ := os.ReadDir(d)
+		entries, err := os.ReadDir(d)
+		if err != nil { // a PATH entry that is no directory holds no tool
+			continue
+		}
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), "pdf") {
 				continue
 			}
-			_ = os.Symlink(filepath.Join(d, e.Name()), filepath.Join(dir, e.Name()))
+			// A tool on two PATH entries is linked once.
+			if err := os.Symlink(filepath.Join(d, e.Name()), filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrExist) {
+				t.Fatal(err)
+			}
 		}
 	}
 	t.Setenv("PATH", dir)
@@ -167,7 +175,11 @@ func TestActivities_ReadPDF(t *testing.T) {
 			if r.GetImage().GetMediaType() != "image/png" || r.GetLines() != nil || r.GetTruncated() {
 				t.Errorf("got image %s, lines %v, truncated %v", r.GetImage().GetMediaType(), r.GetLines(), r.GetTruncated())
 			}
-			if left, _ := filepath.Glob(os.TempDir() + "/tmp.*/page*"); len(left) != 0 {
+			left, err := filepath.Glob(os.TempDir() + "/tmp.*/page*")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(left) != 0 {
 				t.Errorf("the render is left at %v", left)
 			}
 		})
