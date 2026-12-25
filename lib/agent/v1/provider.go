@@ -24,6 +24,11 @@ type Provider interface {
 	CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
 }
 
+// SpendLimitType is the type of the non-retryable error a Provider's
+// CallModel returns when the provider refuses a call at a spend limit, which
+// no retry lifts.
+const SpendLimitType = "SpendLimit"
+
 // Refusal is the details of a Refusal error; Category is empty when the response names none.
 type Refusal struct {
 	Category string `json:"category"`

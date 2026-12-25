@@ -26,8 +26,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		set unread
 
 	# Raises the budget, on the workflow and never through the inbox: the Agent reads no figure of it.
-	# A run with no budget is unlimited, and drops the grant.
+	# A run with no budget is unlimited, and drops the grant. From budget-v1's version 3, any grant, of no tokens or to a run
+	# with no budget too, lifts a wait at the provider's spend limit, and each sub held at its own.
 	signal BudgetGrant(grant: BudgetGrant):
+		if (limited or atLimit != []):
+			limited = false
+			lifting = lifting + atLimit
+			atLimit = []
+			set granted
+			asked = false
+			set funding
 		if (spend.budget != null):
 			spend.budget.tokens = spend.budget.tokens + grant.tokens
 			set granted
@@ -37,11 +45,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 
 	# From a sub this run funds and has not closed, each time a wait on a grant begins. Held in run memory alone:
 	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
+	# From budget-v1's version 3, a request under the slice held for the sub, or from a sub given none, is not short of tokens:
+	# the sub waits at the provider's limit, and its request is held in atLimit, never funded from the remainder.
 	signal BudgetRequest(request: BudgetRequest):
-		if (funds and request.from in subs and not subs[request.from].closed and request.from in spend.slices):
-			pending = pending.without(request.from) + [request.from]
-			drawn[request.from] = request.spent
-			set funding
+		if (funds and request.from in subs and not subs[request.from].closed):
+			pending = pending.without(request.from)
+			atLimit = atLimit.without(request.from)
+			if (limits and (request.from not in spend.slices or request.spent < spend.slices[request.from])):
+				atLimit = atLimit + [request.from]
+				set funding
+			else:
+				if (request.from in spend.slices):
+					pending = pending + [request.from]
+					drawn[request.from] = request.spent
+					set funding
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
 	# pseudo-twf: read where the run decides (spec Sub-Operants), and, from budget-v1's version 2, in its wait at zero.
@@ -54,12 +71,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
 			sub.closed = sub.closed or result.failed != ""
+			# A sub that ends is no longer held at the provider's limit; a closed sub never holds the run waiting.
+			if (sub.closed):
+				atLimit = atLimit.without(result.from)
 			# The report that ends a sub, failed or a one-shot sub's Result, returns its slice, and what it reports spent is charged.
 			if ((result.failed != "" or ends[result.from] and result.result != null) and result.from in spend.slices):
 				spend.reserved = spend.reserved - spend.slices[result.from]
 				spend.spent = spend.spent + result.spent
 				spend.slices = spend.slices.without(result.from)
 				pending = pending.without(result.from)
+				atLimit = atLimit.without(result.from)
 				# A one-shot sub's Result ends it, so it is closed.
 				sub.closed = sub.closed or result.failed == ""
 				ends = ends.without(result.from)
@@ -106,11 +127,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	waits = subsVersion >= 2
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 2, read once per run, at its start. Before it, spend is null: no call is checked or counted.
-	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
+	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
+	# provider's spend limit, and a delegator's hold on a request not short of tokens.
 	budgetVersion = workflow.getVersion("budget-v1")
 	budgets = budgetVersion >= 1
 	funds = budgetVersion >= 2 and subsV1
+	limits = budgetVersion >= 3
 	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
@@ -121,6 +144,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		ends = workflow.sideEffect(definition.oneShots(subs, spend.slices))
 	atZero = false
 	asked = false
+	# limited holds from a call the provider refused at its spend limit until the next grant; atLimit is each sub held at
+	# its own, and lifting each the next grant lifts, both in run memory alone.
+	limited = false
+	atLimit = []
+	lifting = []
 	transcript = null
 	# The latest reply, held in the transcript.
 	reply = null
@@ -342,8 +370,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								waiting = false
 							# At zero a run makes no model call until a grant lifts the budget past spent and reserved, the lease kept;
 							# a call in flight finishes, so a run overshoots by at most one call. A resume carries spend, requested included.
-							if (budgets and spend.budget != null):
-								for (spend.spent + spend.reserved >= spend.budget.tokens):
+							# At the provider's limit the run waits as at zero, for any grant; a run resumed from it calls again at once.
+							if (budgets and (limited or spend.budget != null)):
+								for (limited or (spend.budget != null and spend.spent + spend.reserved >= spend.budget.tokens)):
 									atZero = true
 									spend.requested = true
 									set funding
@@ -353,7 +382,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										timer(1d):
 											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
 								atZero = false
-								spend.requested = pending != []
+								spend.requested = pending != [] or atLimit != []
 							if (unread):
 								context = context + inbox
 								inbox = []
@@ -377,6 +406,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										heartbeat_timeout: 30s
 								reply = called.reply
 								context = context + reply
+							# pseudo-twf: from budget-v1's version 3, a CallModel that fails as SpendLimit sets limited and starts the
+							# next turn, which waits on a grant; the turn's input stays in the context, and nothing of the failure enters it.
 							# Tokens: the four counts of called.usage, summed unweighted.
 							if (budgets):
 								spend.spent = spend.spent + tokens(called.usage)
@@ -691,11 +722,23 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						pending = pending.without(id)
 						signal Operant.BudgetGrant(BudgetGrant{workflow.id, slice})
 							id: id
-				spend.requested = atZero or pending != []
+				# Each sub held at the provider's limit when a grant arrived is lifted with a grant of no tokens.
+				for (id in lifting):
+					if (not subs[id].closed):
+						signal Operant.BudgetGrant(BudgetGrant{workflow.id, 0})
+							id: id
+				lifting = []
+				spend.requested = atZero or pending != [] or atLimit != []
 				# A wait on a grant asks the delegator as it begins, and again after each grant that leaves it waiting;
 				# a root waits for a person, who reads Status.spend.requested.
 				if (spend.requested and not asked and delegator != null):
-					signal Operant.BudgetRequest(BudgetRequest{workflow.id, spend.spent + spend.reserved})
+					# From budget-v1's version 3, a run short of tokens, at zero or holding a sub's request it cannot fund, asks with
+					# at least its whole budget plus each pending sub's draw past its slice; one held only by the provider's limit, with
+					# what it has drawn.
+					asking = spend.spent + spend.reserved
+					if (limits and spend.budget != null and (asking >= spend.budget.tokens or pending != [])):
+						asking = max(asking, spend.budget.tokens) + deficits(pending, drawn, spend.slices)
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking})
 						id: delegator
 				asked = spend.requested
 		await all:
