@@ -54,8 +54,11 @@ func TestOperant_Budget(t *testing.T) {
 		// beforeBudget runs as a run started before budget-v1.
 		beforeBudget bool
 		// closes closes sb-1 while the Agent's make build runs.
-		closes  bool
-		replies []*agentv1.CallModelOutput
+		closes bool
+		// grantBefore sends a grant before the run starts, and wantAtCall is the Status while the first model call runs.
+		grantBefore bool
+		wantAtCall  *operantv1.Spend
+		replies     []*agentv1.CallModelOutput
 		// grantAt sends a grant at that time, and grantDuring while the i-th model call runs.
 		grantAt     time.Duration
 		grantDuring map[int]bool
@@ -138,6 +141,23 @@ func TestOperant_Budget(t *testing.T) {
 			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
 		},
 		{
+			name: "success - a run resumed at zero whose grant is pending works at once, no longer requested",
+			resume: &operantv1.Resume{
+				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
+				Entries: []*operantv1.Entry{message("resumed")},
+				Phase:   operantv1.Phase_PHASE_WORKING,
+				Spend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: 8014, Requested: true},
+			},
+			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
+			grantBefore:  true,
+			replies:      []*agentv1.CallModelOutput{spending(reply("", finish("done")), spentAgain)},
+			wantAtCall:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Spent: 8014},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Spent: 15326},
+			wantCalledAt: []time.Duration{0},
+			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
+		},
+		{
 			name:         "success - a run started before budget-v1 makes every call and holds no spend",
 			origin:       &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
 			beforeBudget: true,
@@ -183,9 +203,13 @@ func TestOperant_Budget(t *testing.T) {
 
 			var heard []*agentv1.CallModelInput
 			var calledAt []time.Duration
+			var atCall *operantv1.Status
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				if tt.grantDuring[len(heard)] {
 					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
+				}
+				if len(heard) == 0 {
+					atCall = queryStatus(t, env)
 				}
 				heard = append(heard, proto.Clone(in).(*agentv1.CallModelInput))
 				calledAt = append(calledAt, env.Now().Sub(start))
@@ -227,6 +251,11 @@ func TestOperant_Budget(t *testing.T) {
 			if tt.origin != nil {
 				args = append(args, tt.origin)
 			}
+			if tt.grantBefore {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
+				}, 0)
+			}
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
 
@@ -255,6 +284,9 @@ func TestOperant_Budget(t *testing.T) {
 			}
 			if st := queryStatus(t, env); !proto.Equal(st.GetSpend(), tt.wantSpend) {
 				t.Errorf("Status.spend is %v, want %v", st.GetSpend(), tt.wantSpend)
+			}
+			if tt.wantAtCall != nil && !proto.Equal(atCall.GetSpend(), tt.wantAtCall) {
+				t.Errorf("Status.spend during the first call is %v, want %v", atCall.GetSpend(), tt.wantAtCall)
 			}
 			if tt.wantAt != nil && !proto.Equal(at.GetSpend(), tt.wantAt) {
 				t.Errorf("Status.spend at an hour is %v, want %v", at.GetSpend(), tt.wantAt)
