@@ -165,9 +165,8 @@ func TestClient_EndIsFinal(t *testing.T) {
 			}
 			info, err := c.Info(ctx, &pb.InfoRequest{Process: p.GetProcess()})
 			assertReply(t, info.GetState(), err, pb.Code_CODE_UNSPECIFIED, exited(3))
-			if got := logs.String(); !strings.Contains(got, tt.wantLog) {
-				t.Errorf("logged %q, want %q", got, tt.wantLog)
-			}
+			// The reap is logged after the seam returns, so the line is waited for.
+			eventually(t, func() bool { return strings.Contains(logs.String(), tt.wantLog) })
 		})
 	}
 }
