@@ -31,8 +31,9 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
 
-// WaitLimit bounds each wait on the cluster or Temporal.
-const WaitLimit = 5 * time.Minute
+// WaitLimit bounds each wait on the cluster or Temporal: five minutes, or the
+// Go duration in E2E_WAIT_LIMIT, which runTests reads once before any test runs.
+var WaitLimit = 5 * time.Minute
 
 // definition is the Operant the harness registers for typ, named after it.
 func definition(typ string) operant.Operant[*agentv1.Task, *agentv1.Instructions] {

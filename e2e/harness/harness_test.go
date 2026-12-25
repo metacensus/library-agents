@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,16 @@ func TestRunTests_RefusesAnAppWithoutOperants(t *testing.T) {
 	code, err := runTests(nil, App{})
 	if code != 1 || err == nil || err.Error() != "App.Operants is required" {
 		t.Errorf("got %d, %v; want 1, App.Operants is required", code, err)
+	}
+}
+
+func TestRunTests_RefusesAnUnparsableWaitLimit(t *testing.T) {
+	for _, v := range []string{"soon", "0s", "-1m"} {
+		t.Setenv("E2E_WAIT_LIMIT", v)
+		code, err := runTests(nil, App{Operants: func(worker.WorkflowRegistry) {}})
+		if code != 1 || err == nil || !strings.Contains(err.Error(), "E2E_WAIT_LIMIT") {
+			t.Errorf("E2E_WAIT_LIMIT=%q: got %d, %v; want 1 and an error naming it", v, code, err)
+		}
 	}
 }
 

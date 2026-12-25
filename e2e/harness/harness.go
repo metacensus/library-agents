@@ -106,6 +106,13 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if app.Operants == nil {
 		return 1, errors.New("App.Operants is required")
 	}
+	if v := os.Getenv("E2E_WAIT_LIMIT"); v != "" {
+		limit, err := time.ParseDuration(v)
+		if err != nil || limit <= 0 {
+			return 1, fmt.Errorf("E2E_WAIT_LIMIT %q is not a positive Go duration such as 2m", v)
+		}
+		WaitLimit = limit
+	}
 	sidecarImage, nodeImage := os.Getenv("SIDECAR_IMAGE"), os.Getenv("NODE_IMAGE")
 	if sidecarImage == "" || nodeImage == "" {
 		return 1, errors.New("SIDECAR_IMAGE or NODE_IMAGE is unset; make test-integration builds and sets each")
