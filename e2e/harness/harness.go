@@ -271,10 +271,12 @@ func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, 
 
 // The kubelet evicts pods once nodefs or imagefs has under 10% or 15% free. A CI
 // runner's disk is about 70% used before any image loads, so the defaults evict
-// the cluster's pods; 1% keeps eviction for a disk that is truly full.
+// the cluster's pods. Setting eviction-hard replaces the kubelet's whole default
+// set, so the other defaults are restated; only the disk-space floors drop to 1%,
+// which keeps eviction for a disk that is truly full.
 func kubeletConfig() testcontainers.ContainerCustomizer {
 	return testcontainers.WithFiles(testcontainers.ContainerFile{
-		Reader:            strings.NewReader("kubelet-arg:\n  - eviction-hard=nodefs.available<1%,imagefs.available<1%\n"),
+		Reader:            strings.NewReader("kubelet-arg:\n  - eviction-hard=memory.available<100Mi,nodefs.available<1%,nodefs.inodesFree<5%,imagefs.available<1%,imagefs.inodesFree<5%\n"),
 		ContainerFilePath: "/etc/rancher/k3s/config.yaml",
 		FileMode:          0o644,
 	})
