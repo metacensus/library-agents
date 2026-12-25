@@ -354,6 +354,13 @@ func TestStatusLine(t *testing.T) {
 			want:    "[signaled SIGKILL by timeout after 1h0m0s; cwd unchanged: signaled]",
 		},
 		{
+			name:    "success - a fault is named",
+			process: ranFor(time.Second),
+			capture: &capture{state: &execdv1.State{Status: execdv1.Status_STATUS_FAULTED, Exit: 2}},
+			cwdPart: "cwd unchanged: faulted",
+			want:    "[faulted after 1s; cwd unchanged: faulted]",
+		},
+		{
 			name:    "success - an ended process with bytes elided names the call that reads them",
 			process: ranFor(4100 * time.Millisecond),
 			capture: &capture{state: exited(0), since: 8192, elided: 67232},

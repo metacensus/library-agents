@@ -1,6 +1,7 @@
 package agent
 
 # One request to the run's recorded provider, with the key its key file holds at the call.
+# The output's usage is the provider's count of the call's tokens; it goes to the workflow and never into the context.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
 # Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
 activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message]) -> (CallModelOutput):

@@ -16,6 +16,7 @@
     - [agent.v1.ToolOutput](#agent-v1-tooloutput)
     - [agent.v1.Tools](#agent-v1-tools)
     - [agent.v1.TranscriptRef](#agent-v1-transcriptref)
+    - [agent.v1.Usage](#agent-v1-usage)
 - [sandbox.v1](#sandbox-v1)
   - Services
     - [sandbox.v1.Commands](#sandbox-v1-commands)
@@ -223,6 +224,14 @@ transcript is the ref through reply.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>usage</td>
+<td><a href="#agent-v1-usage">agent.v1.Usage</a></td>
+<td><pre>
+usage is what the call spent.<br>
+
+json_name: usage
+go_name: Usage</pre></td>
 </tr>
 </table>
 
@@ -322,6 +331,14 @@ transcript is the ref through reply.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>usage</td>
+<td><a href="#agent-v1-usage">agent.v1.Usage</a></td>
+<td><pre>
+usage is what the call spent.<br>
+
+json_name: usage
+go_name: Usage</pre></td>
 </tr>
 </table>
 
@@ -610,6 +627,57 @@ length is the count of messages in the prefix.<br>
 
 json_name: length
 go_name: Length</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-usage"></a>
+### agent.v1.Usage
+
+<pre>
+Usage is the tokens one model call spent, as its provider reports them.
+The workflow sums them; the Agent never sees them.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cache_creation_input_tokens</td>
+<td>uint64</td>
+<td><pre>
+cache_creation_input_tokens are the input tokens written to the cache.<br>
+
+json_name: cacheCreationInputTokens
+go_name: CacheCreationInputTokens</pre></td>
+</tr><tr>
+<td>cache_read_input_tokens</td>
+<td>uint64</td>
+<td><pre>
+cache_read_input_tokens are the input tokens read from the cache.<br>
+
+json_name: cacheReadInputTokens
+go_name: CacheReadInputTokens</pre></td>
+</tr><tr>
+<td>input_tokens</td>
+<td>uint64</td>
+<td><pre>
+input_tokens are the input tokens not read from or written to the cache.<br>
+
+json_name: inputTokens
+go_name: InputTokens</pre></td>
+</tr><tr>
+<td>output_tokens</td>
+<td>uint64</td>
+<td><pre>
+output_tokens are the tokens the model generated.<br>
+
+json_name: outputTokens
+go_name: OutputTokens</pre></td>
 </tr>
 </table>
 
@@ -3770,7 +3838,8 @@ go_name: State</pre></td>
 <td>exit</td>
 <td>int32</td>
 <td><pre>
-exit is the exit code of an exited process.<br>
+exit is the exit code of an exited process, or of a faulted one where
+execd observed it.<br>
 
 json_name: exit
 go_name: Exit</pre></td>
@@ -3787,7 +3856,8 @@ go_name: Reason</pre></td>
 <td>signal</td>
 <td>string</td>
 <td><pre>
-signal names the signal that ended a signaled process.<br>
+signal names the signal that ended a signaled process, or a faulted one
+where execd observed it.<br>
 
 json_name: signal
 go_name: Signal</pre></td>
@@ -3824,6 +3894,14 @@ go_name: Status</pre></td>
 <td><pre>
 STATUS_LOST is any process execd does not hold: forgotten, or spawned
 before it restarted.
+</pre></td>
+</tr><tr>
+<td>STATUS_FAULTED</td>
+<td><pre>
+STATUS_FAULTED is a process whose end or output execd could not observe:
+the wait for its leader or the copy of its output failed. The fault is
+execd's, not the process's: a process a signal ended is SIGNALED. execd
+logs what failed.
 </pre></td>
 </tr>
 </table>
