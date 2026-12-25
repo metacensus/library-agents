@@ -27,11 +27,9 @@ import (
 )
 
 const (
-	leaseDuration = 15 * time.Minute
-	renewBefore   = 5 * time.Minute
-	grace         = 10 * time.Minute
-	// requestsPerRun bounds the orchestrator's history before continue_as_new.
-	requestsPerRun = 1000
+	leaseDuration  = 15 * time.Minute
+	renewBefore    = 5 * time.Minute
+	grace          = 10 * time.Minute
 	infraQueue     = "infra"
 	podTimeout     = 5 * time.Minute
 	typesChange    = "sandbox-types"
@@ -96,6 +94,10 @@ func (w Workflows) ReadWriteSandbox(_ workflow.Context, input *pb.ReadWriteSandb
 	}
 	return &readWriteSandbox{pod: p}, nil
 }
+
+// requestsPerRun bounds the orchestrator's history before continue_as_new.
+// Tests lower it with setRequestsPerRun.
+var requestsPerRun = 1000
 
 // orchestrator is the singleton that creates sandboxes.
 type orchestrator struct {
