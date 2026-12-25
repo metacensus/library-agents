@@ -94,6 +94,7 @@ jobs:
       - run: make test-integration
         env:
           REQUIRE_KATA_FC: 1
+          E2E_WAIT_LIMIT: 2m
 
   # Main and the weekly run build each image for both platforms without pushing, then the amd64
   # build is loaded, held to what the README promises, and scanned. An arm64-only break shows here.

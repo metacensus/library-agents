@@ -96,6 +96,7 @@ sandbox-image:
 ## test-integration — tests that start their own dependencies in containers, against the images built here, naming each end-to-end test and skip
 # The unit tests run once, in `make test`; this runs the e2e suite.
 # Tagged per checkout, so worktrees testing at once never load each other's images.
+# The e2e run stops at its first failure so a red run ends in minutes; a rerun shows later failures.
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
 test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
@@ -104,7 +105,7 @@ test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
 	@docker build -f e2e/plugin/Dockerfile --build-arg SIDECAR_IMAGE=$(SIDECAR_IMAGE) -t $(PLUGIN_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -v -tags=integration -count=1 -timeout 15m ./e2e/...
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -v -failfast -tags=integration -count=1 -timeout 15m ./e2e/...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
