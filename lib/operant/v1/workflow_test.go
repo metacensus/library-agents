@@ -326,6 +326,8 @@ func TestOperant_Workflow(t *testing.T) {
 		warm bool
 		// beforePrepared runs as a run started before warm-needs-prepare.
 		beforePrepared bool
+		// beforePrepareWarm runs as a run started before warm-prepare.
+		beforePrepareWarm bool
 		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
 		goneAt int
 		// extraReleases counts the releases of a sandbox beyond its first.
@@ -1078,6 +1080,76 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: &operantv1.Result{Quit: "second"},
 			wantRelets: 0,
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "release sb-1"},
+		},
+		{
+			name: "success - a warm relet of an Operant with PrepareWarm runs Prepare again on the released sandbox, and says so",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+				op.PrepareWarm = true
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			wantSaid:      map[int][]string{1: {"This is the same sandbox you left: your files and working directory stand. Prepare ran again.\n\nMessage from alice:\nonce more"}},
+			wantWakes:     []string{"warm"},
+			extraReleases: 1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "prepare sb-1", "release sb-1"},
+		},
+		{
+			name: "success - a warm relet whose rerun Prepare fails releases the sandbox and sleeps, and the next Message prepares a new one",
+			warm: true,
+			edit: func(op *testOperant) {
+				prepared := 0
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					if prepared++; prepared == 2 {
+						return temporal.NewApplicationError("clone failed", "PrepareBroke")
+					}
+					return nil
+				}
+				op.PrepareWarm = true
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			again:         2 * time.Hour,
+			extraReleases: 1,
+			wantSaid:      map[int][]string{1: {slept("clone failed"), "This is a new sandbox", "Prepare ran again."}},
+			notSaid:       "This is the same sandbox",
+			wantWakes:     []string{"new"},
+			wantRelets:    1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a run started before warm-prepare relets warm without running Prepare again, though PrepareWarm holds",
+			warm: true, beforePrepareWarm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+				op.PrepareWarm = true
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			wantSaid:      map[int][]string{1: {"This is the same sandbox you left: your files and working directory stand.\n\nMessage from alice:\nonce more"}},
+			wantWakes:     []string{"warm"},
+			extraReleases: 1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "release sb-1"},
 		},
 		{
 			name: "success - a warm relet whose Sandbox workflow has closed leases a new sandbox, as before",
@@ -1935,6 +2007,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.beforePrepared {
 				env.OnGetVersion(preparedChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforePrepareWarm {
+				env.OnGetVersion(prepareChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 
 			var heard []*agentv1.CallModelInput

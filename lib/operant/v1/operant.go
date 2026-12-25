@@ -37,6 +37,9 @@ type Operant[C, O proto.Message] struct {
 	Name    string
 	Agent   agent.Def
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
+	// PrepareWarm reruns Prepare on a warm wake, on the sandbox the Operant
+	// released, before its Agent's next turn. Register refuses it without Prepare.
+	PrepareWarm bool
 	// Conclude is the stages a finish must pass, in order. Empty, a finish
 	// stands at once. quit skips it.
 	Conclude []Stage[C, O]
@@ -127,6 +130,9 @@ func (op Operant[C, O]) validate() error {
 	}
 	if err := op.Agent.Validate(); err != nil {
 		return err
+	}
+	if op.PrepareWarm && op.Prepare == nil {
+		return errors.New("PrepareWarm without Prepare")
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {

@@ -36,6 +36,9 @@ type Operant[C, O proto.Message] struct {
 	// Prepare runs on each new sandbox, after its lease is granted, under its
 	// renewals; nil skips it.
 	Prepare func(ctx workflow.Context, charter C, sandbox *sandboxv1.Handle) error
+	// PrepareWarm reruns Prepare on a warm wake, on the sandbox the Operant
+	// released, before its Agent's next turn. Register refuses it without Prepare.
+	PrepareWarm bool
 	// Conclude is the stages a finish must pass, in order. Empty, a finish
 	// stands at once. quit skips it.
 	Conclude []Stage[C, O]
@@ -297,7 +300,7 @@ func (d Def) LoadSkill(input string) (string, error)
 
 A relet's failure holds the inbox until the next `Message`.
 
-A Message that wakes a run after a release is a warm wake: the Operant first requests a lease on the sandbox it released, and on no other. A grant keeps the files, the Session and the cursors, and Prepare does not run again. The Sandbox workflow having closed, a deny, or no grant within a minute ends the warm wake, and the relet requests a new sandbox as it would with none released; a grant that still arrives after the minute is released when the Operant next reads its grants. A sandbox grants a released id to any requester that names it, so only the releasing Operant names it: no id is carried across a continue-as-new, and a run resumed without a lease leases a new sandbox.
+A Message that wakes a run after a release is a warm wake: the Operant first requests a lease on the sandbox it released, and on no other. A grant keeps the files, the Session and the cursors, and Prepare runs again only where `PrepareWarm` holds, its failure a failed relet's: the sandbox is released, and the run sleeps until the next Message, which leases a new sandbox. The Sandbox workflow having closed, a deny, or no grant within a minute ends the warm wake, and the relet requests a new sandbox as it would with none released; a grant that still arrives after the minute is released when the Operant next reads its grants. A sandbox grants a released id to any requester that names it, so only the releasing Operant names it: no id is carried across a continue-as-new, and a run resumed without a lease leases a new sandbox.
 
 ## Inbox
 
@@ -496,6 +499,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - A one-shot Operant without a lease, after a loss or a failed relet it sleeps through, waits for no Message: it relets at once, then 1m and 2m later. Past three relets in a row, none followed by a turn the Agent finished, it quits as its Agent would, its `Quit` naming the sandbox lost; After runs on that Result with an empty handle, and whatever error it returns, the workflow completes
 - Each run reads the `warm-relet` version once, at its start: a run started before it deployed requests a new sandbox on every wake. A warm wake tells the Agent's next input "This is the same sandbox you left: your files and working directory stand.", and each wake logs one line with the outcome `warm`, `new` or `lost`, the sandbox id and the time since its release or loss, a run that gives up its relets logging `lost` with no sandbox; the release time is held in memory, so a run that continued as new reports its wake as `new` with no time; a sealed sandbox was probed before its first lease, and its re-lease leases that same sandbox
 - Each run reads the `warm-needs-prepare` version once, at its start: from it, only a sandbox whose Prepare completed is relet warm, and a wake after a failed relet leases a new sandbox and runs Prepare; a run started before it deployed may relet warm the sandbox of a failed relet, its Prepare not run
+- Each run reads the `warm-prepare` version once, at its start: from it, a warm wake of an Operant with `PrepareWarm` reruns Prepare, and the same-sandbox notice is followed by " Prepare ran again."; a run started before it deployed never reruns Prepare on a warm wake
 - On a new sandbox, every Session key clears but those under `operant/`, and the Agent's next input says "This is a new sandbox: the last was released, or had closed, and what you left in it is gone.", followed, where Prepare is set, by " Prepare ran again."
 - Each run reads the `release-on-finish` version once, past its first lease: a run past its first lease before `release-on-finish` deployed keeps that lease, asleep too, and runs no After until it continues as new
 - Each run reads the `relet-sleeps-on-failure` version once, at its start: a run started before it deployed ends on any failed relet, and takes any deny as its answer. Which failures a later run sleeps through is `operant.twf`'s
