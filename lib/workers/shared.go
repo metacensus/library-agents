@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.uber.org/fx"
 
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/healthcheck"
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
@@ -40,7 +41,7 @@ var (
 
 // newClient closes the client on stop, after every hook that uses it.
 func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
-	c, err := dialUntilBound(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace})
+	c, err := dialUntilBound(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace, DataConverter: codec.Converter()})
 	if err != nil {
 		return nil, err
 	}

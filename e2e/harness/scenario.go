@@ -19,7 +19,6 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
 	"google.golang.org/protobuf/proto"
 
@@ -27,6 +26,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
@@ -418,7 +418,7 @@ func (r Run) Results(into ...proto.Message) []int32 {
 		r.t.Fatalf("the run completed %d tool calls, not %d", len(results), len(into))
 	}
 	for i, result := range results {
-		if err := converter.GetDefaultDataConverter().FromPayloads(result, into[i]); err != nil {
+		if err := codec.Converter().FromPayloads(result, into[i]); err != nil {
 			r.t.Fatal(err)
 		}
 	}
@@ -464,7 +464,7 @@ func received(t *testing.T, workflowID, signal string, into proto.Message) {
 
 func decode(t *testing.T, payloads *commonpb.Payloads, into proto.Message) {
 	t.Helper()
-	if err := converter.GetDefaultDataConverter().FromPayloads(payloads, into); err != nil {
+	if err := codec.Converter().FromPayloads(payloads, into); err != nil {
 		t.Fatal(err)
 	}
 }

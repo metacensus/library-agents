@@ -31,6 +31,7 @@ import (
 	temporallog "go.temporal.io/sdk/log"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
@@ -61,9 +62,10 @@ func main() {
 // that start prints.
 func clientOptions(w io.Writer) client.Options {
 	return client.Options{
-		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
-		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+		HostPort:      cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
+		Namespace:     cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
+		DataConverter: codec.Converter(),
+		Logger:        temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	}
 }
 
