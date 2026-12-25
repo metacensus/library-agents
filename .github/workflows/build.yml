@@ -35,6 +35,8 @@ jobs:
         with:
           path: .bin
           key: tools-${{ runner.os }}-${{ hashFiles('go.mod', 'tools/go.sum', 'tools/go.mod', 'Makefile') }}
+      - name: Install Poppler, which the PDF page tests render with
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: make check
       - run: make test-race
       - if: github.event_name == 'pull_request'
