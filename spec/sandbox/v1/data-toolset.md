@@ -10,7 +10,7 @@
 ## Ontology
 
 - **Reference:** a string naming data, as the Agent's charter writes it; the application gives it meaning
-- **Resolver:** the application's `sandbox.v1.Resolvers`, mapping a reference to an object and a deposit to a key; the two applications differ only in it, one resolving to rows and one to repository artifacts
+- **Resolver:** the application's `sandbox.v1.Resolvers`, mapping a reference to an object and a deposit to a key
 - **Object:** a key in the store, with its sha256 and size
 
 ## Toolset
@@ -46,9 +46,10 @@ deposit(path: Path) -> {output: string}
 ## Conventions
 
 - The definition supplies its resolver as `agent.Data(queue)`: `queue` is where the application's worker registers `Resolvers` and `Grants`, its store credential with them; empty is the Operant's own queue
-- The resolver reads the asking Operant from its activity info, so it may resolve a reference against that Operant's charter
+- The resolver is the only authority over which keys an Operant reaches: it maps references and paths, and never passes `ref` or `path` through as a key
+- `Place`'s path is lexical: it chooses the key, but cannot confine what `Deposit` reads, as through a symlink
 - A sandbox type lists `data` in `SANDBOX_TYPE_<NAME>_TOOLSETS` where its sidecar reaches the store, as chart `sealed`'s does once `SANDBOX_STORE_ADDRESS` is set; every sidecar registers `Fetch` and `Deposit`
-- Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does
+- Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does. Any other failure of `Resolve` or `Place`, a schedule-to-start timeout included, ends the run
 
 ## Orchestration
 

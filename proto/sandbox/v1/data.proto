@@ -60,7 +60,8 @@ message ResolveResult {
 
 message PlaceInput {
   // path is the file to deposit, joined to the persisted cwd: absolute, or
-  // relative to /workspace.
+  // relative to /workspace. It is lexical: Place chooses the key, but cannot
+  // confine what Deposit reads, as through a symlink.
   string path = 1;
 }
 

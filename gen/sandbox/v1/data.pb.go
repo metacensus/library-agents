@@ -230,7 +230,8 @@ func (x *ResolveResult) GetSize() uint64 {
 type PlaceInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// path is the file to deposit, joined to the persisted cwd: absolute, or
-	// relative to /workspace.
+	// relative to /workspace. It is lexical: Place chooses the key, but cannot
+	// confine what Deposit reads, as through a symlink.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -1,10 +1,5 @@
-# Data toolset: the model names data by a reference its charter writes, never by its bytes.
-# fetch(ref, path) is Resolve, Grant at read and Fetch; deposit(path) is Place, Grant at write and Deposit.
-# Resolve, Place and Grant run on the queue the Operant definition names, Fetch and Deposit on the sandbox's.
 package sandbox
 
-# The resolver: on a worker of the application's, beside Grant, which reads the asking Operant from its activity info.
-# A non-retryable refusal is the tool's error output.
 activity Resolve(ref: Ref) -> (ResolveResult):
 	default_options:
 		schedule_to_start_timeout: 1m

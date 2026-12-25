@@ -10,10 +10,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 )
 
-// Data fetches and deposits files by reference
-// (spec/sandbox/v1/data-toolset.md): queue is where the application's worker
-// serves sandboxv1.Resolvers, its resolver, and sandboxv1.Grants; empty is
-// the Operant's own queue.
+// Data offers fetch and deposit through the resolver served on queue; empty is the Operant's own queue.
 func Data(queue string) Toolset {
 	d := data{queue: queue}
 	return load(dataName, map[string]binding{

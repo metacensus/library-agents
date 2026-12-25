@@ -1885,7 +1885,8 @@ Place names the key a deposit of path writes.
 <td>string</td>
 <td><pre>
 path is the file to deposit, joined to the persisted cwd: absolute, or
-relative to /workspace.<br>
+relative to /workspace. It is lexical: Place chooses the key, but cannot
+confine what Deposit reads, as through a symlink.<br>
 
 json_name: path
 go_name: Path</pre></td>
@@ -3348,7 +3349,8 @@ go_name: Truncated</pre></td>
 <td>string</td>
 <td><pre>
 path is the file to deposit, joined to the persisted cwd: absolute, or
-relative to /workspace.<br>
+relative to /workspace. It is lexical: Place chooses the key, but cannot
+confine what Deposit reads, as through a symlink.<br>
 
 json_name: path
 go_name: Path</pre></td>
