@@ -31,7 +31,8 @@ func poppler(t *testing.T) {
 }
 
 // testPDF is a PDF of pages pages, each w x h points, drawn with rects random
-// colored rectangles and lines of 8-point text down its height, titled title.
+// colored rectangles, titled title. It holds no text, so what it renders to
+// does not depend on the fonts the machine has.
 func testPDF(pages int, w, h float64, rects int, title string) []byte {
 	rng := rand.New(rand.NewPCG(1, 2))
 	var objs []string
@@ -41,27 +42,16 @@ func testPDF(pages int, w, h float64, rects int, title string) []byte {
 		kids[i] = fmt.Sprintf("%d 0 R", 3+2*i)
 	}
 	objs = append(objs, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), pages))
-	words := strings.Fields("the quick brown fox jumps over a lazy dog while sixty zippers were quietly picked from the woven jute bag")
 	for i := range pages {
 		var s strings.Builder
 		for range rects {
 			fmt.Fprintf(&s, "%.2f %.2f %.2f rg %.1f %.1f %.1f %.1f re f\n",
 				rng.Float64(), rng.Float64(), rng.Float64(), rng.Float64()*w, rng.Float64()*h, 1+rng.Float64()*20, 1+rng.Float64()*20)
 		}
-		s.WriteString("0 g BT /F1 8 Tf 10 TL 36 " + fmt.Sprint(h-36) + " Td\n")
-		for range int(h-72) / 10 {
-			line := make([]string, int(w-72)/28)
-			for j := range line {
-				line[j] = words[rng.IntN(len(words))]
-			}
-			fmt.Fprintf(&s, "(%s) '\n", strings.Join(line, " "))
-		}
-		s.WriteString("ET\n")
 		objs = append(objs,
-			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %g %g] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", w, h, 3+2*pages, 4+2*i),
+			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %g %g] /Contents %d 0 R >>", w, h, 4+2*i),
 			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", s.Len(), s.String()))
 	}
-	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
 	objs = append(objs, fmt.Sprintf("<< /Title (%s) >>", title))
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
