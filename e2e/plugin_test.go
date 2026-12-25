@@ -149,8 +149,8 @@ func TestPlugin(t *testing.T) {
 }
 
 // guardedHistory is the workflow's history, the count calls the model made,
-// the tool outputs it last read, and how many of the tool's CountWords
-// activities completed.
+// the tool outputs it read, each in the call it was appended to, and how many
+// of the tool's CountWords activities completed.
 func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (events []*historypb.HistoryEvent, calls []*agentv1.ToolCall, outputs []*agentv1.ToolOutput, counted int) {
 	t.Helper()
 	decode := func(payloads *commonpb.Payloads, into proto.Message) {
@@ -159,7 +159,7 @@ func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (event
 		}
 	}
 	activities := map[int64]string{}
-	last := &agentv1.CallModelInput{}
+	var read []*agentv1.Message
 	iter := s.Temporal().GetWorkflowHistory(t.Context(), workflowID, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for iter.HasNext() {
 		e, err := iter.Next()
@@ -170,7 +170,9 @@ func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (event
 		if a := e.GetActivityTaskScheduledEventAttributes(); a != nil {
 			activities[e.GetEventId()] = a.GetActivityType().GetName()
 			if activities[e.GetEventId()] == agentv1.CallModelActivityName {
-				decode(a.GetInput(), last)
+				in := &agentv1.CallModelInput{}
+				decode(a.GetInput(), in)
+				read = append(read, in.GetAppend()...)
 			}
 		} else if a := e.GetActivityTaskCompletedEventAttributes(); a != nil {
 			switch activities[a.GetScheduledEventId()] {
@@ -187,5 +189,5 @@ func guardedHistory(t *testing.T, s *harness.Scenario, workflowID string) (event
 			}
 		}
 	}
-	return events, calls, toolOutputs(last.GetContext()), counted
+	return events, calls, toolOutputs(&agentv1.Context{Messages: read}), counted
 }

@@ -184,7 +184,7 @@ func TestOperant_Budget(t *testing.T) {
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
-			agentv1.RegisterAgentsActivities(env, agents)
+			registerModel(env, agents)
 			if tt.closes {
 				commands := sandboxmocks.NewMockCommandsActivities(t)
 				sandboxv1.RegisterCommandsActivities(env, commands)

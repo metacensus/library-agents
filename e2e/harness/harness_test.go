@@ -51,6 +51,8 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 	}
 	t.Setenv("MODEL_PROVIDERS", model.Name())
 	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	t.Setenv("TRANSCRIPT_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("TRANSCRIPT_BUCKET", "transcripts")
 	app := App{
 		Operants: func(worker.WorkflowRegistry) {},
 		Activities: func(r worker.ActivityRegistry) {

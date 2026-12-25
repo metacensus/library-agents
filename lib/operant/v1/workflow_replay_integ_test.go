@@ -35,6 +35,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
 // TestOperant_Record records the histories the replay directory lacks, on the
@@ -213,6 +214,16 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
 		},
 		{
+			// From transcript-v1: each call sends its increment, and the call
+			// the lost sandbox left open is answered from the reply held apart.
+			name:    "transcribed-lease-lost",
+			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`), call("c2", "run", `{"command": "make build"}`)), quit("again")},
+			message: "once more",
+			lost:    true,
+			relet:   true,
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "again" },
+		},
+		{
 			name:    "one-shot-finished",
 			oneShot: true,
 			turns:   []*agentv1.CallModelOutput{reply("", finish("done"))},
@@ -371,7 +382,7 @@ func TestOperant_Record(t *testing.T) {
 		case scenario == "gate-timing-out" && command == "make test" && first:
 			hold(ctx, 30*time.Second) // Run's default wait
 			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
-		case (scenario == "lease-lost" || scenario == "one-shot-relets-run-out") && command == "make build":
+		case (scenario == "lease-lost" || scenario == "transcribed-lease-lost" || scenario == "one-shot-relets-run-out") && command == "make build":
 			closed := &sandboxv1.SandboxLeaseDenyInput{SandboxId: sandboxID, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"}
 			if err := c.SignalWorkflow(ctx, scenario, "", sandboxv1.SandboxLeaseDenySignalName, closed); err != nil {
 				return nil, err
@@ -457,7 +468,8 @@ func TestOperant_Record(t *testing.T) {
 			if tt.lead || tt.offering || tt.messaging || tt.waiting {
 				serveStandIn(operants, c)
 			}
-			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+			// The script reads each call whole, as a provider does.
+			agentv1.RegisterAgentsActivities(operants, agent.Transcribed(callModel(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				turns := tt.turns
 				if id := activity.GetInfo(ctx).WorkflowExecution.ID; strings.Contains(id, "/review/") {
 					turns = tt.review
@@ -485,7 +497,7 @@ func TestOperant_Record(t *testing.T) {
 					}
 				}
 				return turns[replies], nil
-			})
+			}), transcript.New(transcript.NewMemory())))
 			if err := operants.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -622,6 +634,13 @@ func TestOperant_Record(t *testing.T) {
 			write(t, c, started, file)
 		})
 	}
+}
+
+// callModel is a CallModel of one function.
+type callModel func(context.Context, *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
+
+func (f callModel) CallModel(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	return f(ctx, in)
 }
 
 // TestDelegator_Record records fan's history where the replay directory

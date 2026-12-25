@@ -8,12 +8,13 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
-// RegisterActivities registers activities, heartbeating for each call while
-// its provider works, so no provider does.
-func RegisterActivities(w worker.Worker, activities pb.AgentsActivities) {
-	pb.RegisterAgentsActivities(w, heartbeating{activities})
+// RegisterActivities registers activities over t, heartbeating for each call
+// while it reads, its provider works and it writes, so no provider does.
+func RegisterActivities(w worker.Worker, activities pb.AgentsActivities, t *transcript.Transcript) {
+	pb.RegisterAgentsActivities(w, heartbeating{Transcribed(activities, t)})
 }
 
 type heartbeating struct{ pb.AgentsActivities }

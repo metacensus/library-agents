@@ -19,9 +19,14 @@ type Session struct {
 	Sandbox *sandboxv1.Handle
 	// Provider and Model are the Agent's; an empty Provider is anthropic.
 	Provider, Model string
-	// Context is the Agent's, holding every answer given so far.
+	// Context is the Agent's messages its workflow holds: every answer given
+	// so far, or, once the Agent keeps a transcript, those since its last
+	// model call.
 	Context *agentv1.Context
-	state   map[string]*anypb.Any
+	// Transcribed is the base64 bytes of the images the Agent's transcript
+	// holds, which Context does not.
+	Transcribed int
+	state       map[string]*anypb.Any
 }
 
 // NewSession's state must not be nil.

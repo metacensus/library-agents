@@ -491,7 +491,7 @@ func TestMessaging_EscalationFromASub(t *testing.T) {
 				t.Fatalf("want continue-as-new, got %v", got.err)
 			}
 			want := "Escalation from Test-1/Worker-1:\nwhich item?\nAnswer it with answer(to: \"Test-1/Worker-1\")."
-			if read := said(got.resume.GetAgent().GetContext()); !strings.Contains(read, want) {
+			if read := said(conversation(got.resume.GetAgent())); !strings.Contains(read, want) {
 				t.Errorf("the Agent read %q, want %q", read, want)
 			}
 			sub := subsHeld(t, got.resume)["Test-1/Worker-1"]
@@ -517,7 +517,7 @@ func TestMessaging_DisagreementFromASub(t *testing.T) {
 	if got.resume == nil {
 		t.Fatalf("want continue-as-new, got %v", got.err)
 	}
-	if read, want := said(got.resume.GetAgent().GetContext()), "Escalation from "+worker+":\n"+disputedText; !strings.Contains(read, want) {
+	if read, want := said(conversation(got.resume.GetAgent())), "Escalation from "+worker+":\n"+disputedText; !strings.Contains(read, want) {
 		t.Errorf("the Agent read %q, want %q", read, want)
 	}
 	sub := subsHeld(t, got.resume)[worker]

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.temporal.io/sdk/activity"
@@ -41,6 +42,8 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 	writeKey("first")
 	t.Setenv("MODEL_PROVIDERS", "scripted")
 	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	t.Setenv("TRANSCRIPT_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("TRANSCRIPT_BUCKET", "transcripts")
 
 	var models agentv1.AgentsActivities
 	fxtest.New(t,
@@ -66,5 +69,26 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 	var appErr *temporal.ApplicationError
 	if !errors.As(err, &appErr) || appErr.Type() != "ProviderNotServed" || !appErr.NonRetryable() {
 		t.Errorf("an unlisted provider failed with %v, want a non-retryable ProviderNotServed", err)
+	}
+}
+
+func TestModule_RefusesToStartWithoutATranscriptStore(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODEL_PROVIDERS", "scripted")
+	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
+	t.Setenv("TRANSCRIPT_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("TRANSCRIPT_BUCKET", "")
+
+	err := fx.New(
+		fx.NopLogger,
+		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
+		Module,
+		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
+	).Err()
+	if err == nil || !strings.Contains(err.Error(), "TRANSCRIPT_BUCKET") {
+		t.Errorf("the worker started with %v, want it refused for want of TRANSCRIPT_BUCKET", err)
 	}
 }
