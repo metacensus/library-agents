@@ -134,7 +134,11 @@ func runTests(m *testing.M, app App) (code int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	objects = ObjectStore{Endpoint: endpoint, AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
+	storeIP, err := store.ContainerIP(ctx)
+	if err != nil {
+		return 1, err
+	}
+	objects = ObjectStore{Endpoint: endpoint, PodEndpoint: "http://" + storeIP + ":9000", AccessKeyID: objectStoreUser, SecretAccessKey: objectStorePassword, Buckets: objectStoreBuckets, container: store}
 	if _, err := objects.MC(ctx, "alias", "set", "local", "http://localhost:9000", objectStoreUser, objectStorePassword); err != nil {
 		return 1, err
 	}
@@ -209,6 +213,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"MODEL_PROVIDER_SCRIPTED_KEY_FILE": modelKeyFile,
 		"SANDBOX_NAMESPACE":                sandboxNamespace,
 		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
+		"SANDBOX_STORE_ADDRESS":            storeIP + ":9000",
 		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
 	} {

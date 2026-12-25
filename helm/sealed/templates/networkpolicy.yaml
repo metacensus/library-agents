@@ -29,5 +29,33 @@ spec:
     matchLabels:
       app.kubernetes.io/component: sidecar
       agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: sandbox
+              agents.metacensus.org/sandbox-id: {{ .Values.sandboxId | quote }}
+      ports:
+        - port: {{ .Values.execdPort }}
+    # Temporal by its port alone: its address may be a name, which no policy matches.
+    - ports:
+        - port: {{ regexReplaceAll "^.*:" .Values.temporal.address "" | int }}
+    {{- with .Values.store.cidr }}
+    - to:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - port: {{ $.Values.store.port }}
+    {{- end }}

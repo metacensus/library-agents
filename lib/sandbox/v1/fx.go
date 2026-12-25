@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.temporal.io/sdk/worker"
@@ -32,11 +35,40 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	if pods.SidecarImage == "" {
 		return Workflows{}, errors.New("SANDBOX_SIDECAR_IMAGE is required")
 	}
+	var err error
+	if pods.StoreCIDR, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
+		return Workflows{}, err
+	}
 	types, err := parseTypes(cmp.Or(os.Getenv("SANDBOX_TYPES"), defaultType))
 	if err != nil {
 		return Workflows{}, err
 	}
 	return Workflows{pods: pods, types: types}, nil
+}
+
+// parseStore reads host:port, the host an IP or a CIDR, as NetworkPolicy
+// matches addresses and no names; empty is no store.
+func parseStore(address string) (string, int, error) {
+	if address == "" {
+		return "", 0, nil
+	}
+	host, rawPort, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %w", err)
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || port == 0 {
+		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: port %q is not 1 to 65535", rawPort)
+	}
+	prefix, err := netip.ParsePrefix(host)
+	if err != nil {
+		ip, ipErr := netip.ParseAddr(host)
+		if ipErr != nil {
+			return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+		}
+		prefix = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	return prefix.Masked().String(), int(port), nil
 }
 
 // PodNamespace is where sandbox pods run.

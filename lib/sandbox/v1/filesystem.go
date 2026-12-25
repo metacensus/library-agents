@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 const (
 	// stdinWrite keeps each write under execd's 4 MiB request.
 	stdinWrite = 1 << 20
+	// closeWait bounds closing a stdin whose source failed.
+	closeWait = 10 * time.Second
 )
 
 // resolved starts every Filesystem script: stderr dropped, and $p the path in
@@ -46,6 +49,7 @@ var refusals = map[int32]struct{ code, format string }{
 	15: {"CODE_FAILED_PRECONDITION", "%s cannot be written; check it and its parents with run"},
 	16: {"CODE_FAILED_PRECONDITION", "%s changed since edit read it; edit it again"},
 	17: {"CODE_FAILED_PRECONDITION", "%s is not a regular file"},
+	18: {"CODE_FAILED_PRECONDITION", "%s arrived at another size or sha256 than named, so it was not written"},
 }
 
 // pruned are the directories list and search never enter below their path.
@@ -53,8 +57,8 @@ var pruned = []string{".git", "node_modules", ".venv", "__pycache__"}
 
 // script runs body after resolved, as exec does, its args from $2, and
 // returns path made absolute and what body printed.
-func (a *Activities) script(ctx context.Context, step, cwd, path string, stdin []byte, body string, args ...string) (string, []byte, error) {
-	out, exit, err := a.Exec(ctx, step, cwd, stdin, append([]string{"bash", "-c", resolved + body, "bash", path}, args...)...)
+func (a *Activities) script(ctx context.Context, step, cwd, path string, stdin io.Reader, body string, args ...string) (string, []byte, error) {
+	out, exit, err := a.stream(ctx, step, cwd, stdin, append([]string{"bash", "-c", resolved + body, "bash", path}, args...)...)
 	if err != nil {
 		return "", nil, err
 	}
@@ -79,7 +83,16 @@ func exitError(step string, exit int32, path string) error {
 // returns its output and exit code. It spawns with no holder, keyed so that a
 // retry of the calling activity finds the process its first attempt spawned
 // at step. execd's refusals fail the activity unretried.
-func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin []byte, argv ...string) (_ []byte, _ int32, err error) {
+func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin []byte, argv ...string) ([]byte, int32, error) {
+	var r io.Reader
+	if stdin != nil {
+		r = bytes.NewReader(stdin)
+	}
+	return a.stream(ctx, step, cwd, r, argv...)
+}
+
+// stream is Exec, its stdin read from r unless nil.
+func (a *Activities) stream(ctx context.Context, step, cwd string, stdin io.Reader, argv ...string) (_ []byte, _ int32, err error) {
 	defer func() { err = refusal(err) }()
 	info := activity.GetInfo(ctx)
 	client := execd.Client(a.address)
@@ -119,20 +132,34 @@ func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin []byte, a
 }
 
 // feed writes stdin to process, closing it with the last write. A process
-// that ends first has read what it wanted.
-func feed(ctx context.Context, client execd.Client, process string, stdin []byte) error {
-	for i := 0; stdin != nil; i++ {
-		n := min(len(stdin), stdinWrite)
-		_, err := client.Write(ctx, &execdv1.WriteRequest{Process: process, Key: strconv.Itoa(i), Bytes: stdin[:n], Eof: n == len(stdin)})
+// that ends first has read what it wanted. A failure closes stdin too, past
+// the activity's end, so the process ends rather than waits.
+func feed(ctx context.Context, client execd.Client, process string, stdin io.Reader) (err error) {
+	if stdin == nil {
+		return nil
+	}
+	defer func() {
+		if err != nil {
+			closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+			defer cancel()
+			_, _ = client.Write(closing, &execdv1.WriteRequest{Process: process, Eof: true})
+		}
+	}()
+	buf := make([]byte, stdinWrite)
+	for i := 0; ; i++ {
+		n, err := io.ReadFull(stdin, buf)
+		last := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+		if err != nil && !last {
+			return err
+		}
+		_, err = client.Write(ctx, &execdv1.WriteRequest{Process: process, Key: strconv.Itoa(i), Bytes: buf[:n], Eof: last})
 		switch {
-		case errors.As(err, new(*execd.Error)), err == nil && n == len(stdin):
+		case errors.As(err, new(*execd.Error)), err == nil && last:
 			return nil
 		case err != nil:
 			return err
 		}
-		stdin = stdin[n:]
 	}
-	return nil
 }
 
 func field(b []byte) (string, []byte) {
