@@ -59,12 +59,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # k3s evicts pods once the runner's disk passes its threshold.
-      - name: Free runner disk
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
-          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -101,10 +95,11 @@ jobs:
         env:
           REQUIRE_KATA_FC: 1
 
-  # Each image builds for both platforms without pushing, then the amd64 build
-  # is loaded, held to what the README promises, and scanned.
+  # Main and the weekly run build each image for both platforms without pushing, then the amd64
+  # build is loaded, held to what the README promises, and scanned. An arm64-only break shows here.
   images:
     name: Image ${{ matrix.image }}
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -159,3 +154,70 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-scan.sh "$IMAGE:ci"
+
+  # A pull request builds the four images one after another in one job, for amd64 only, each from
+  # its own layer cache: one runner's setup, and no QEMU.
+  images-pr:
+    name: Images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: cmd/workers/sandboxes/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: worker-agents-sandboxes:ci
+          cache-to: type=gha,scope=worker-agents-sandboxes-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=worker-agents-sandboxes-${{ steps.day.outputs.day }}
+      - name: Check what worker-agents-sandboxes promises
+        run: scripts/image-check.sh worker-agents-sandboxes worker-agents-sandboxes:ci
+      - name: Fail on a HIGH or CRITICAL finding with a fix in worker-agents-sandboxes
+        run: scripts/image-scan.sh worker-agents-sandboxes:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: cmd/workers/infra/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: worker-agents-infra:ci
+          cache-to: type=gha,scope=worker-agents-infra-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=worker-agents-infra-${{ steps.day.outputs.day }}
+      - name: Check what worker-agents-infra promises
+        run: scripts/image-check.sh worker-agents-infra worker-agents-infra:ci
+      - name: Fail on a HIGH or CRITICAL finding with a fix in worker-agents-infra
+        run: scripts/image-scan.sh worker-agents-infra:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: cmd/workers/sidecar/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: worker-agents-sidecar:ci
+          cache-to: type=gha,scope=worker-agents-sidecar-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=worker-agents-sidecar-${{ steps.day.outputs.day }}
+      - name: Check what worker-agents-sidecar promises
+        run: scripts/image-check.sh worker-agents-sidecar worker-agents-sidecar:ci
+      - name: Fail on a HIGH or CRITICAL finding with a fix in worker-agents-sidecar
+        run: scripts/image-scan.sh worker-agents-sidecar:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: lib/sandbox/v1
+          file: lib/sandbox/v1/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: sandbox-base:ci
+          cache-to: type=gha,scope=sandbox-base-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=sandbox-base-${{ steps.day.outputs.day }}
+      - name: Check what sandbox-base promises
+        run: scripts/image-check.sh sandbox-base sandbox-base:ci
+      - name: Fail on a HIGH or CRITICAL finding with a fix in sandbox-base
+        run: scripts/image-scan.sh sandbox-base:ci
