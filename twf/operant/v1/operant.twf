@@ -238,6 +238,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							# falls through to what follows, exactly as before. Each relet that leases logs one line: outcome warm, new, or lost where the
 							# lease was lost, the sandbox id, and the time since the release or the loss, held in memory: a wake after continue-as-new
 							# logs new with no time. The give-up path logs one lost line. The notices are text, in no command's shape.
+							# pseudo-twf: workflow.GetVersion "warm-needs-prepare", DefaultVersion to 1, read once per run, at its start. From it,
+							# only a sandbox whose Prepare completed is relet warm: the release of a failed relet's sandbox, whose Prepare never
+							# completed, leaves no sandbox for the next relet to ask for first, so it leases a new sandbox and prepares it.
 							# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
 							# dropped and a deny naming another sandbox ignored, of definition.kind with readWrite set from
 							# definition.reviews, then prepared; on a failure, it
