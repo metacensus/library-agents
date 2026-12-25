@@ -48,6 +48,7 @@ const (
 	toolsetsChange = "toolsets"
 	stagesChange   = "stages-v1"
 	warmChange     = "warm-relet"
+	preparedChange = "warm-needs-prepare"
 	// leaseTimeoutType fails a lease with no answer in time.
 	leaseTimeoutType = "SandboxLeaseTimeout"
 	// warmWait is how long a warm relet waits for its grant before it asks for a new sandbox.
@@ -76,6 +77,8 @@ type run[C, O proto.Message] struct {
 	leftAt   time.Time
 	lostLast bool
 	warms    bool
+	// warmsPrepared is set from preparedChange: a sandbox is relet warm only where its Prepare completed.
+	warmsPrepared bool
 	// late is a sandbox a warm relet gave up on after no grant, and lateGranted is set where it granted.
 	late        string
 	lateGranted bool
@@ -214,6 +217,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.bounds = workflow.GetVersion(ctx, boundChange, workflow.DefaultVersion, 1) == 1
 	r.namesToolsets = workflow.GetVersion(ctx, toolsetsChange, workflow.DefaultVersion, 1) == 1
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
+	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
 	if resume == nil {
 		if err := r.start(ctx); err != nil {
 			return err
@@ -452,6 +456,10 @@ func (r *run[C, O]) sleepsThrough(err error) bool {
 func (r *run[C, O]) sleepOn(ctx workflow.Context, failure error) {
 	if r.sandboxID != "" {
 		r.release(ctx)
+		// A failed relet's Prepare never completed, so no warm relet may take its sandbox.
+		if r.warmsPrepared {
+			r.released = ""
+		}
 	}
 	r.leave("No new sandbox was ready for the input above, so it waited for your next Message: " + reason(failure))
 }

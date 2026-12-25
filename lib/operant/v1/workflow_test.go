@@ -324,6 +324,8 @@ func TestOperant_Workflow(t *testing.T) {
 		beforeToolsets bool
 		// warm runs as a run started with warm-relet.
 		warm bool
+		// beforePrepared runs as a run started before warm-needs-prepare.
+		beforePrepared bool
 		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
 		goneAt int
 		// extraReleases counts the releases of a sandbox beyond its first.
@@ -1295,6 +1297,83 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:  []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
 		},
 		{
+			name: "success - a warm run's relet whose Prepare fails leaves no sandbox to relet warm, and the next Message prepares a new one",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if steps = append(steps, "prepare "+sandbox.GetSandboxId()); sandbox.GetSandboxId() == "sb-2" {
+						return temporal.NewApplicationError("clone failed", "PrepareBroke")
+					}
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:       time.Hour,
+			deniedAt:    2,
+			deniedCause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			again:       2 * time.Hour,
+			wantSaid:    map[int][]string{1: {slept("clone failed"), "This is a new sandbox", "Prepare ran again."}},
+			notSaid:     "This is the same sandbox",
+			wantWakes:   []string{"new"},
+			wantRelets:  2,
+			wantResult:  &operantv1.Result{Quit: "second"},
+			wantSteps:   []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "prepare sb-3", "release sb-3"},
+		},
+		{
+			name: "success - a warm run's relet whose lease is never granted leaves no sandbox to relet warm, and the next Message prepares a new one",
+			warm: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+sandbox.GetSandboxId())
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:        time.Hour,
+			deniedAt:     2,
+			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			unansweredAt: 3,
+			again:        2 * time.Hour,
+			wantSaid:     map[int][]string{1: {slept("sandbox lease timed out: no answer to the lease request"), "This is a new sandbox", "Prepare ran again."}},
+			notSaid:      "This is the same sandbox",
+			wantWakes:    []string{"new"},
+			wantRelets:   2,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			wantSteps:    []string{"prepare sb-1", "release sb-1", "release sb-2", "prepare sb-3", "release sb-3"},
+		},
+		{
+			name: "success - a run started before warm-needs-prepare relets warm the sandbox whose Prepare failed, as its history records",
+			warm: true, beforePrepared: true,
+			edit: func(op *testOperant) {
+				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+					if steps = append(steps, "prepare "+sandbox.GetSandboxId()); sandbox.GetSandboxId() == "sb-2" {
+						return temporal.NewApplicationError("clone failed", "PrepareBroke")
+					}
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			deniedAt:      2,
+			deniedCause:   sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			again:         2 * time.Hour,
+			extraReleases: 1,
+			wantSaid:      map[int][]string{1: {slept("clone failed"), "This is the same sandbox"}},
+			wantWakes:     []string{"warm"},
+			wantRelets:    1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2", "release sb-2"},
+		},
+		{
 			name: "success - a Message during a failing relet retries it at once",
 			edit: func(op *testOperant) {
 				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
@@ -1853,6 +1932,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if !tt.warm {
 				env.OnGetVersion(warmChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforePrepared {
+				env.OnGetVersion(preparedChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 
 			var heard []*agentv1.CallModelInput
