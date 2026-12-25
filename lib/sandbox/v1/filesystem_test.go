@@ -112,7 +112,7 @@ func TestActivities_Exec(t *testing.T) {
 			}
 			cwd := cmp.Or(tt.cwd, dir)
 			if tt.held != nil {
-				_, _, _ = attempt(t, a, cwd, nil, tt.held)
+				_, _, _ = attempt(t, a, cwd, nil, tt.held) //nolint:errcheck // a held run may fail, as one past the buffer does; the test reads what it left
 			}
 			if tt.restarted {
 				a = newExecd(t)

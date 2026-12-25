@@ -111,7 +111,9 @@ func assertSchemaSent(t *testing.T, schema string) {
 		if err := json.Compact(&g, got[k]); err != nil {
 			t.Fatalf("%s: %v", k, err)
 		}
-		_ = json.Compact(&wc, w)
+		if err := json.Compact(&wc, w); err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
 		if g.String() != wc.String() {
 			t.Errorf("%s: sent %s, want %s", k, g.String(), wc.String())
 		}
@@ -155,7 +157,11 @@ func TestToTools_stableBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 100 {
-		if _, sent, _ := sentSchema(t, schema); !bytes.Equal(sent, first) {
+		_, sent, err := sentSchema(t, schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(sent, first) {
 			t.Fatalf("sent %s, then %s", first, sent)
 		}
 	}
@@ -229,26 +235,26 @@ func TestAnthropic_CallModel(t *testing.T) {
 		{
 			name: "success - a tool_use reply carries its calls",
 			req:  everyRole(),
-			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
+			reply: `{"usage": {"input_tokens": 1840, "cache_creation_input_tokens": 512, "cache_read_input_tokens": 12288, "output_tokens": 212}, "model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
 				{"type": "text", "text": "listing again"},
 				{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {"command":"ls -a"}}
 			]}`,
 			want: &pb.CallModelOutput{Reply: &pb.Message{
 				Role: "assistant", Content: "listing again",
 				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
-			}},
+			}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
 		},
 		{
 			name:  "success - an end_turn reply carries its text",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "success - a snapshot of the requested model is a match",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "error - a dropped connection retries as it is",
@@ -357,11 +363,17 @@ func TestAnthropic_CallModel(t *testing.T) {
 					t.Errorf("the API was sent key %q and authorization %q, want key from-file alone", key, auth)
 				}
 				var body any
-				_ = json.NewDecoder(r.Body).Decode(&body)
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode the request: %v", err)
+				}
 				sent = append(sent, body)
 				switch tt.fault {
 				case dropped:
-					conn, _, _ := w.(http.Hijacker).Hijack()
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Errorf("hijack the connection: %v", err)
+						return
+					}
 					_ = conn.Close()
 					return
 				case hung:
@@ -373,7 +385,7 @@ func TestAnthropic_CallModel(t *testing.T) {
 					w.Header().Set("Retry-After", tt.retryAfter)
 				}
 				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
-				_, _ = io.WriteString(w, tt.reply)
+				_, _ = io.WriteString(w, tt.reply) //nolint:errcheck // a client that cannot read the reply fails on its side
 			}))
 			a := newAnthropic(time.Second, option.WithBaseURL(api.URL))
 
@@ -450,8 +462,12 @@ func TestToMessages_image(t *testing.T) {
 		{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "cG5n"}}
 	]}]}]`
 	var got, wantJSON any
-	_ = json.Unmarshal(sent, &got)
-	_ = json.Unmarshal([]byte(want), &wantJSON)
+	if err := json.Unmarshal(sent, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(want), &wantJSON); err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(got, wantJSON) {
 		t.Errorf("sent %s, want %s", sent, want)
 	}

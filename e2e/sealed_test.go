@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	enumspb "go.temporal.io/api/enums/v1"
-	"go.temporal.io/sdk/converter"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/metacensus/library-agents/e2e/harness"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 )
 
 const restricted = "sealed-restricted"
@@ -87,7 +87,7 @@ func sealProbe(t *testing.T, s *harness.Scenario, sandboxID string) string {
 			runs[e.GetEventId()] = a.GetActivityType().GetName() == sandboxv1.RunActivityName
 		} else if a := e.GetActivityTaskCompletedEventAttributes(); a != nil && runs[a.GetScheduledEventId()] {
 			var r sandboxv1.RunResult
-			if err := converter.GetDefaultDataConverter().FromPayloads(a.GetResult(), &r); err != nil {
+			if err := codec.Converter().FromPayloads(a.GetResult(), &r); err != nil {
 				t.Fatal(err)
 			}
 			return r.GetOutput()

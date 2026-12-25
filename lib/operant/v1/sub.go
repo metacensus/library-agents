@@ -179,7 +179,8 @@ func (s *scope) take(in *operantv1.OperantResult) {
 // its Charter or its last Influence, and it is not closed, as one that failed is.
 func (s *scope) owed() []string {
 	var ids []string
-	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+	subs := slices.Sorted(maps.Keys(s.subs)) //workflowcheck:ignore the keys are sorted, so every replay lists them in one order
+	for _, id := range subs {
 		if sub := s.subs[id]; sub.GetOffered() && !sub.GetConcluded() && !sub.GetClosed() {
 			ids = append(ids, id)
 		}
@@ -189,6 +190,7 @@ func (s *scope) owed() []string {
 
 func (s *scope) live() int {
 	n := 0
+	//workflowcheck:ignore live counts the subs not yet closed; the count is the same in any order
 	for _, sub := range s.subs {
 		if !sub.GetClosed() {
 			n++
@@ -369,7 +371,8 @@ func (s Sub[O]) Close(ctx workflow.Context) error {
 // close ends a delegator: each sub not closed is request-cancelled, by its ID.
 func (s *scope) close(ctx workflow.Context) {
 	s.drain()
-	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+	subs := slices.Sorted(maps.Keys(s.subs)) //workflowcheck:ignore the keys are sorted, so every replay cancels in one order
+	for _, id := range subs {
 		s.cancel(ctx, id)
 	}
 }
@@ -377,8 +380,7 @@ func (s *scope) close(ctx workflow.Context) {
 // cancel request-cancels the sub id where it is held and not closed, and marks it closed.
 func (s *scope) cancel(ctx workflow.Context, id string) {
 	if sub := s.subs[id]; sub != nil && !sub.GetClosed() {
-		// One that has ended holds nothing to cancel.
-		_ = workflow.RequestCancelExternalWorkflow(ctx, id, "").Get(ctx, nil)
+		_ = workflow.RequestCancelExternalWorkflow(ctx, id, "").Get(ctx, nil) //nolint:errcheck // one that has ended holds nothing to cancel
 		sub.Closed = true
 	}
 }

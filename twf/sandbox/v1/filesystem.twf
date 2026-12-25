@@ -71,3 +71,32 @@ activity GetFile(path: Path) -> (GetFileResult):
 		retry_policy:
 			maximum_attempts: 3
 	return getFile(path)
+
+# Files past 1 MiB, by a URL Grant mints for one object: history holds the URL, key, digest and size, never the bytes.
+# Fetch streams the object to a file beside path, renamed over path once its size and sha256 match.
+activity Fetch(url: URL, path: Path, sha256: Digest, size: Size) -> (FetchResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 10m
+		heartbeat_timeout: 30s
+		retry_policy:
+			maximum_attempts: 3
+	return fetch(url, path, sha256, size)
+
+activity Deposit(path: Path, url: URL, key: Key) -> (DepositResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 10m
+		heartbeat_timeout: 30s
+		retry_policy:
+			maximum_attempts: 3
+	return deposit(path, url, key)
+
+# On a worker of the application's that holds the store's credential, never a sidecar: a URL for one object and one access, valid 5m.
+activity Grant(key: Key, access: Access) -> (GrantResult):
+	default_options:
+		schedule_to_start_timeout: 1m
+		start_to_close_timeout: 30s
+		retry_policy:
+			maximum_attempts: 3
+	return grant(key, access)

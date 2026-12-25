@@ -68,7 +68,7 @@ func (d Def) skillTool() *agentv1.Tool {
 		names = append(names, s.name)
 		fmt.Fprintf(&description, "\n- %s: %s", s.name, s.description)
 	}
-	schema, _ := json.Marshal(map[string]any{
+	schema, _ := json.Marshal(map[string]any{ //nolint:errcheck // a map of strings, slices and maps always marshals
 		"type": "object",
 		"properties": map[string]any{
 			"name":   map[string]any{"type": "string", "enum": names},

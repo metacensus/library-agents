@@ -35,7 +35,7 @@ type Tool struct {
 func New[A proto.Message](name, description, schema string,
 	call func(workflow.Context, *Session, A) (*agentv1.ToolOutput, error)) Tool {
 	var top map[string]json.RawMessage
-	_ = json.Unmarshal([]byte(schema), &top) // Validate refuses a schema that is not an object
+	_ = json.Unmarshal([]byte(schema), &top) //nolint:errcheck // Validate refuses a schema that is not an object
 	var required []protoreflect.Name
 	if list, ok := top["required"]; ok {
 		if err := json.Unmarshal(list, &required); err != nil || required == nil {
@@ -50,7 +50,7 @@ type presence func(input string, args protoreflect.Message) func(protoreflect.Fi
 
 func inInput(input string, _ protoreflect.Message) func(protoreflect.FieldDescriptor) bool {
 	var keys map[string]json.RawMessage
-	_ = json.Unmarshal([]byte(input), &keys) // protojson decoded it
+	_ = json.Unmarshal([]byte(input), &keys) //nolint:errcheck // protojson decoded it
 	return func(f protoreflect.FieldDescriptor) bool {
 		for _, key := range []string{string(f.Name()), f.JSONName()} {
 			if value, ok := keys[key]; ok && string(value) != "null" {

@@ -415,7 +415,7 @@ func TestHeartbeats_Keep(t *testing.T) {
 	if details := <-sent; len(details) != 0 {
 		t.Fatalf("before a record, beat %v; want no details", details)
 	}
-	go func() { _ = h.record(ctx, "r") }()
+	go func() { _ = h.record(ctx, "r") }() //nolint:errcheck // the test reads the beats record sends, not its return
 	for beats := 0; beats < 3; {
 		switch details := <-sent; {
 		case len(details) == 1 && details[0] == "r":

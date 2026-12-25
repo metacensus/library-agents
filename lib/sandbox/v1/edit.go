@@ -266,7 +266,7 @@ func hiddenLine(diff []byte, kept int) int {
 	for i := linesOn(diff, 0, 2); i < len(diff); i = linesOn(diff, i, 1) {
 		switch diff[i] {
 		case '@':
-			_, _ = fmt.Sscanf(string(diff[i:linesOn(diff, i, 1)]), "@@ -%d,%d +%d,", &skip, &skip, &line)
+			_, _ = fmt.Sscanf(string(diff[i:linesOn(diff, i, 1)]), "@@ -%d,%d +%d,", &skip, &skip, &line) //nolint:errcheck // a header that does not parse leaves line where the last one put it
 		case ' ', '+':
 			if i >= kept {
 				return line
@@ -371,7 +371,7 @@ func (h *heartbeats) keep(ctx context.Context, beat time.Duration) {
 			return
 		case <-tick.C:
 			h.mu.Lock()
-			_ = h.send(ctx, h.details...)
+			_ = h.send(ctx, h.details...) //nolint:errcheck // a beat lost is resent on the next tick
 			h.mu.Unlock()
 		}
 	}

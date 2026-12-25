@@ -59,12 +59,15 @@ func TaskQueue(sandboxID string) string {
 }
 
 // Pods is where sandbox pods run, the sidecar image a type runs unless it
-// names one, and how pods reach Temporal.
+// names one, how pods reach Temporal, and the addresses and port a sealed
+// sidecar reaches the store at, none where StoreCIDR is empty.
 type Pods struct {
 	Namespace         string
 	SidecarImage      string
 	TemporalAddress   string
 	TemporalNamespace string
+	StoreCIDR         string
+	StorePort         int
 }
 
 type Workflows struct {
@@ -665,8 +668,7 @@ func identifiers(rendered []*kubev1.Resource) []*kubev1.ResourceIdentifier {
 				Namespace string `json:"namespace"`
 			} `json:"metadata"`
 		}
-		// RenderChart parsed each manifest already.
-		_ = yaml.Unmarshal(r.GetManifestYaml(), &head)
+		_ = yaml.Unmarshal(r.GetManifestYaml(), &head) //nolint:errcheck // RenderChart parsed each manifest already
 		ids = append(ids, &kubev1.ResourceIdentifier{Id: r.GetId(), ApiVersion: head.APIVersion, Kind: head.Kind, Name: head.Metadata.Name, Namespace: head.Metadata.Namespace})
 	}
 	return ids

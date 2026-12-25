@@ -394,12 +394,12 @@ func reviewerStopTools() []*agentv1.Tool {
 		"required":             []string{"text"},
 		"additionalProperties": false,
 	}
-	finish, _ := json.Marshal(map[string]any{
+	finish, _ := json.Marshal(map[string]any{ //nolint:errcheck // a map of strings, slices and maps always marshals
 		"type":       "object",
 		"properties": map[string]any{"findings": map[string]any{"type": "array", "items": finding}},
 		"required":   []string{"findings"},
 	})
-	quit, _ := json.Marshal(map[string]any{
+	quit, _ := json.Marshal(map[string]any{ //nolint:errcheck // a map of strings, slices and maps always marshals
 		"type":       "object",
 		"properties": map[string]any{"reason": map[string]any{"type": "string"}},
 		"required":   []string{"reason"},

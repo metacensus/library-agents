@@ -202,11 +202,12 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 	if total > maxImageFile {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is %d bytes, over the %d an image read takes; inspect it with run", abs, total, maxImageFile)
 	}
-	data, err := a.readRanges(ctx, "read", abs, total)
-	if err != nil {
+	var buf bytes.Buffer
+	buf.Grow(total)
+	if err := a.chunks(ctx, "read", abs, int64(total), &buf); err != nil {
 		return nil, err
 	}
-	s, err := sizeFetched(abs, mediaType, data, limits)
+	s, err := sizeFetched(abs, mediaType, buf.Bytes(), limits)
 	if err != nil {
 		return nil, err
 	}

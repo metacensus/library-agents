@@ -128,6 +128,7 @@ func (s Stage[C, O]) run(ctx workflow.Context, r *run[C, O], round *Round[C, O])
 	if len(feedback) == 0 {
 		before := maps.Clone(round.Notes)
 		for _, gated := range rounds {
+			//workflowcheck:ignore each key is written once per gate, so the Notes come out the same in any order
 			for k, v := range gated.Notes {
 				if was, ok := before[k]; !ok || was != v {
 					round.Notes[k] = v

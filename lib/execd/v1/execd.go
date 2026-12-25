@@ -45,7 +45,7 @@ func Listen(address string) (net.Listener, error) {
 	if network != "unix" {
 		return net.Listen(network, addr)
 	}
-	_ = os.Remove(addr)
+	_ = os.Remove(addr) //nolint:errcheck // clears a socket a prior run left; Listen reports one that remains
 	ln, err := net.Listen(network, addr)
 	if err != nil {
 		return nil, err

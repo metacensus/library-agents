@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	enumspb "go.temporal.io/api/enums/v1"
-	"go.temporal.io/sdk/converter"
 
 	"github.com/metacensus/library-agents/e2e/harness"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 )
 
 func TestLease_QueuesAWriterBehindReaders(t *testing.T) {
@@ -117,7 +117,7 @@ func (g *grantee) granted() sandboxv1.Mode {
 		if seen++; seen > g.grants {
 			g.grants = seen
 			var in sandboxv1.SandboxLeaseGrantInput
-			if err := converter.GetDefaultDataConverter().FromPayloads(a.GetInput(), &in); err != nil {
+			if err := codec.Converter().FromPayloads(a.GetInput(), &in); err != nil {
 				g.t.Fatal(err)
 			}
 			return in.GetLease().GetMode()

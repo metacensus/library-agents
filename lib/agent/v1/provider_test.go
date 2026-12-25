@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,7 +155,9 @@ func TestProviders_CallModel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.key == "" {
-				_ = os.Remove(keyFile)
+				if err := os.Remove(keyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
 			} else if err := os.WriteFile(keyFile, []byte(tt.key+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}

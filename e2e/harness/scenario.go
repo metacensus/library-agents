@@ -19,7 +19,6 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
 	"google.golang.org/protobuf/proto"
 
@@ -27,6 +26,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
@@ -74,11 +74,12 @@ func (s *Scenario) Temporal() client.Client {
 }
 
 // ObjectStore is the S3-compatible store the suite runs, its Buckets created.
-// The endpoint is the port published to this host, which the in-process
-// workers reach.
+// Endpoint is the port published to this host, which the in-process workers
+// reach, and PodEndpoint the store's own address, which pods reach and a
+// sealed sidecar's policy admits.
 type ObjectStore struct {
-	// Endpoint is a URL, http://host:port.
-	Endpoint                     string
+	// Endpoint and PodEndpoint are URLs, http://host:port.
+	Endpoint, PodEndpoint        string
 	AccessKeyID, SecretAccessKey string
 	Buckets                      []string
 
@@ -92,7 +93,10 @@ func (o ObjectStore) MC(ctx context.Context, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, _ := io.ReadAll(out)
+	text, err := io.ReadAll(out)
+	if err != nil {
+		return "", err
+	}
 	if code != 0 {
 		return "", fmt.Errorf("mc %s exited %d: %s", strings.Join(args, " "), code, text)
 	}
@@ -112,7 +116,7 @@ func (s *Scenario) SandboxesWorker() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { _ = running.Stop(context.Background()) })
+	s.t.Cleanup(func() { _ = running.Stop(context.Background()) }) //nolint:errcheck // the test is over; a worker that stops uncleanly ends with it
 }
 
 // OperantWorker starts an application's operant worker, which serves its own
@@ -130,11 +134,11 @@ func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 	waited := make(chan struct{})
 	go func() {
 		defer close(waited)
-		_ = cmd.Wait()
+		_ = cmd.Wait() //nolint:errcheck // the exit is read from ProcessState, which the error restates
 		exited(fmt.Errorf("the worker exited: %v", cmd.ProcessState))
 	}()
 	s.t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		_ = cmd.Process.Kill() //nolint:errcheck // a worker that has exited already needs no kill
 		<-waited
 	})
 	return running, queue
@@ -148,7 +152,7 @@ func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	stop = sync.OnceFunc(func() { _ = running.Stop(context.Background()) })
+	stop = sync.OnceFunc(func() { _ = running.Stop(context.Background()) }) //nolint:errcheck // the test is over; a worker that stops uncleanly ends with it
 	s.t.Cleanup(stop)
 	return stop
 }
@@ -193,8 +197,8 @@ func (s *Scenario) Operant(name string, charter proto.Message, replies ...Reply)
 	s.t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), WaitLimit)
 		defer cancel()
-		_ = server.CancelWorkflow(ctx, id, "")
-		_ = server.GetWorkflow(ctx, id, "").Get(ctx, nil)
+		_ = server.CancelWorkflow(ctx, id, "")            //nolint:errcheck // a workflow that has ended already has nothing to cancel
+		_ = server.GetWorkflow(ctx, id, "").Get(ctx, nil) //nolint:errcheck // the wait is for the cancel to land, however the workflow ends
 	})
 	return Run{Script: script, t: s.t, step: new(int)}
 }
@@ -226,7 +230,7 @@ func (s *Scenario) Holder(name string) Holder {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { _ = server.TerminateWorkflow(context.Background(), id, "", "the test ended") })
+	s.t.Cleanup(func() { _ = server.TerminateWorkflow(context.Background(), id, "", "the test ended") }) //nolint:errcheck // the workflow may have ended already; the dev server ends with the test
 	return Holder{id: id, t: s.t}
 }
 
@@ -418,7 +422,7 @@ func (r Run) Results(into ...proto.Message) []int32 {
 		r.t.Fatalf("the run completed %d tool calls, not %d", len(results), len(into))
 	}
 	for i, result := range results {
-		if err := converter.GetDefaultDataConverter().FromPayloads(result, into[i]); err != nil {
+		if err := codec.Converter().FromPayloads(result, into[i]); err != nil {
 			r.t.Fatal(err)
 		}
 	}
@@ -464,7 +468,7 @@ func received(t *testing.T, workflowID, signal string, into proto.Message) {
 
 func decode(t *testing.T, payloads *commonpb.Payloads, into proto.Message) {
 	t.Helper()
-	if err := converter.GetDefaultDataConverter().FromPayloads(payloads, into); err != nil {
+	if err := codec.Converter().FromPayloads(payloads, into); err != nil {
 		t.Fatal(err)
 	}
 }

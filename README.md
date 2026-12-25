@@ -51,7 +51,7 @@ A Def names its provider and model; the operant worker calls them.
 A type takes it with `SANDBOX_TYPE_<NAME>_CHART=sealed`, on the default runtime. Its two pods are the sandbox pod and its sidecar pod, behind a headless Service at execd's port.
 
 - Policy `sandbox-<id>` selects the sandbox pod for ingress and egress: it admits its own sidecar at execd's port, and lets nothing out, DNS included.
-- Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress, and admits nothing. Its egress, to Temporal, DNS and its sandbox, stays open.
+- Policy `sandbox-<id>-sidecar` selects the sidecar pod for ingress and egress: it admits nothing, and lets out only cluster DNS (`k8s-app: kube-dns`, port 53), its own sandbox pod at execd's port, Temporal's port to any address, since a name matches no policy, and the store at `SANDBOX_STORE_ADDRESS`, `<ip or CIDR>:<port>`, where the sandboxes worker sets it.
 - The policies render before the pods. A cluster enforces them only through a CNI that enforces NetworkPolicy.
 - Teardown deletes the pods, and the policies and Service once the pods are gone. What a failed or terminated run leaves, the infra worker reaps at start and every 10 minutes once its workflow has been closed for 10 minutes: its pods first, then, on a later pass, its NetworkPolicies and Service. A sandbox stays sealed until its pods are gone. A workflow its Temporal namespace no longer holds counts as closed, so a `SANDBOX_NAMESPACE` shared by two Temporal namespaces has each infra worker delete the other's live sandboxes; the deploy keeps them one to one.
 - Once its pods are ready, and before any lease, execd tries three ways out from the sandbox pod: a lookup of `kubernetes.default.svc.cluster.local` through the pod's resolver, TCP to the kube API at `KUBERNETES_SERVICE_HOST:KUBERNETES_SERVICE_PORT`, and TCP to `1.1.1.1:443`. Only a timeout, refusal or unreachable network counts as blocked. If any attempt gets out, the sandbox is torn down and its workflow fails with a non-retryable `ApplicationError` of type `SandboxNotSealed`; a holder waiting on it is denied with cause `DENY_CAUSE_NOT_SEALED`, its message naming each attempt that got out. If an attempt fails any other way, or execd cannot run them, the start fails without that type.
@@ -102,6 +102,8 @@ The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its 
 ## Reaching a sandbox
 
 Workflow code reaches a leased sandbox through a `sandbox.v1.Handle`, with the functions in `lib/sandbox/v1/handle`: `Run` runs a command to its end, `Put` writes a file and `Get` reads one, each file at most `handle.MaxFileBytes`. A relative path is under `/workspace`. No tool wraps `Put` or `Get`, so no Agent reaches them.
+
+A larger file moves by URL, up to the workspace's size, its bytes never in history. `sandbox.v1.Grant`, on a worker of the application's that holds the store's credential, mints a URL to one object, a read or a write, good for 5 minutes; `grant.S3` in `lib/sandbox/v1/grant` presigns them for an S3-compatible bucket. On the sandbox's queue, `sandbox.v1.Fetch` streams a read URL's object to a path, renaming it in only once its size and sha256 match, and `sandbox.v1.Deposit` uploads a path to a write URL and returns the key, sha256 and size. The sidecar holds no credential.
 
 An Operant's definition takes the handle at two points:
 
@@ -265,7 +267,7 @@ A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6
 **Rolling back**
 
 - The sandboxes worker, once one at v0.3.0 or later has run, rolls back no further than v0.3.0. An older one fails the orchestrator and the sandboxes the newer one started.
-- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached.
+- The operant worker, once one at v0.2.4, v0.2.6 or v0.3.0 or later has run, rolls back no further than the latest of those it reached; once one carrying `budget-v1` has run, no further than the first release carrying it.
 
 ## Threat model
 

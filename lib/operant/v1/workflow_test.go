@@ -33,6 +33,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
@@ -98,10 +99,18 @@ func finish(text string) *agentv1.ToolCall {
 	return call("f-"+text, "finish", `{"output": {"text": "`+text+`"}, "artifacts": ["/work/notes.md"]}`)
 }
 
+// wrapped is m in an Any, which a literal message always marshals to.
+func wrapped(m proto.Message) *anypb.Any {
+	out, err := anypb.New(m)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // finished is the Result of finish(text) once the gates pass.
 func finished(text string) *operantv1.Result {
-	out, _ := anypb.New(&agentv1.Instructions{Text: text})
-	return &operantv1.Result{Output: out, Artifacts: []string{"/work/notes.md"}}
+	return &operantv1.Result{Output: wrapped(&agentv1.Instructions{Text: text}), Artifacts: []string{"/work/notes.md"}}
 }
 
 // said flattens a context into what the model reads.
@@ -411,6 +420,19 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				if want := []string{"run", "output", "send", "stop", "processes", "skill", "finish", "quit"}; !slices.Equal(names, want) || r.GetAgent().GetProvider() != "test" || r.GetAgent().GetModel() != "claude-test" {
 					t.Errorf("resume offers %v on %q of %q, want %v on claude-test of test", names, r.GetAgent().GetModel(), r.GetAgent().GetProvider(), want)
+				}
+			},
+		},
+		{
+			name:       "success - a charter of 16 KiB or more travels compressed through the run and its continue-as-new",
+			charter:    `{"scope": "fix #7 ` + strings.Repeat("and the rest ", 2000) + `"}`,
+			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
+			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},
+			wantSaid:   map[int][]string{0: {"Task: fix #7 and the rest"}},
+			wantResult: finished("done"),
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if r.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
+					t.Errorf("resume carries %v", r)
 				}
 			},
 		},
@@ -942,7 +964,7 @@ func TestOperant_Workflow(t *testing.T) {
 			edit: func(op *testOperant) {
 				op.OneShot = true
 				op.After = func(ctx workflow.Context, _ *agentv1.Task, _ *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
-					_ = workflow.Sleep(ctx, 2*time.Hour)
+					_ = workflow.Sleep(ctx, 2*time.Hour) //nolint:errcheck // a cancelled sleep ends this After the same as a finished one
 					steps = append(steps, "after")
 					return nil
 				}
@@ -1969,6 +1991,7 @@ func TestOperant_Workflow(t *testing.T) {
 			suite := &testsuite.WorkflowTestSuite{}
 			suite.SetLogger(wakes)
 			env := suite.NewTestWorkflowEnvironment()
+			env.SetDataConverter(codec.Converter())
 			env.SetStartTime(start)
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
@@ -2278,11 +2301,15 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				var next converter.RawValue
 				var resume *operantv1.Resume
-				if err := converter.GetDefaultDataConverter().FromPayloads(can.Input, &next, &resume); err != nil {
+				if err := codec.Converter().FromPayloads(can.Input, &next, &resume); err != nil {
 					t.Fatal(err)
 				}
 				if !proto.Equal(next.Payload(), raw.Payload()) {
 					t.Errorf("the next run's Charter is %v", next.Payload())
+				}
+				marked := string(can.Input.GetPayloads()[0].GetMetadata()[converter.MetadataEncoding]) == codec.Encoding
+				if large := proto.Size(raw.Payload()) >= codec.Threshold; marked != large {
+					t.Errorf("the next run's Charter is compressed = %v, want %v", marked, large)
 				}
 				if tt.wantResume != nil {
 					tt.wantResume(t, resume)
@@ -2345,9 +2372,7 @@ func offers(count func(workflow.Context, *agent.Session, *emptypb.Empty) (*agent
 }
 
 func session(cwd *agentv1.WorkingDirectory, cursors *agentv1.Cursors) map[string]*anypb.Any {
-	heldCwd, _ := anypb.New(cwd)
-	heldCursors, _ := anypb.New(cursors)
-	return map[string]*anypb.Any{agent.CwdKey: heldCwd, "command": heldCursors}
+	return map[string]*anypb.Any{agent.CwdKey: wrapped(cwd), "command": wrapped(cursors)}
 }
 
 // message is the entry a Message from alice leaves.

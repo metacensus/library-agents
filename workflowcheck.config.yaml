@@ -1,0 +1,20 @@
+# Functions outside the module that workflowcheck flags, each of which returns
+# the same output for the same input.
+decls:
+  # An allocation may start a collection, whose mark workers order nothing a
+  # workflow computes. The check reaches them through any allocation, such as
+  # reflect's.
+  runtime.gcStart: false
+  # Renders a generated child workflow's ID from its input: the input's
+  # protojson is decoded into a map and queried, so only the map's contents,
+  # never its order, reach the ID. An ID expression in proto/ reads only input
+  # fields; one that calls a bloblang function is not covered.
+  github.com/cludden/protoc-gen-go-temporal/pkg/expression.EvalExpression: false
+  # The JSON encoder and decoder build each type's field table over a map, and
+  # their output depends only on the value.
+  encoding/json.Marshal: false
+  (*encoding/json.Decoder).Decode: false
+  # The YAML decoder fills a value from the bytes, whatever order it walks them in.
+  sigs.k8s.io/yaml.Unmarshal: false
+  # Each key of the source lands once, so the copy is the same in any order.
+  maps.Copy: false

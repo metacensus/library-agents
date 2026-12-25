@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strconv"
@@ -62,11 +63,12 @@ func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limit
 	if total > maxImageFile {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "page %d of %s renders to %d bytes, over the %d an image read takes; read its text with run (pdftotext for a PDF)", page, abs, total, maxImageFile)
 	}
-	data, err := a.readRanges(ctx, "read/page", dir+"/"+name, total)
-	if err != nil {
+	var data bytes.Buffer
+	data.Grow(total)
+	if err := a.chunks(ctx, "read/page", dir+"/"+name, int64(total), &data); err != nil {
 		return nil, err
 	}
-	s, err := sizeFetched(abs, "image/png", data, limits)
+	s, err := sizeFetched(abs, "image/png", data.Bytes(), limits)
 	if err != nil {
 		return nil, err
 	}

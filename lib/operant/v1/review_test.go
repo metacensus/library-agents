@@ -561,7 +561,7 @@ func TestRun_EscalateDisputes(t *testing.T) {
 	told := func(d ...*operantv1.Standing) []*operantv1.MessageInput {
 		var out []*operantv1.MessageInput
 		for _, s := range d {
-			payload, _ := anypb.New(s)
+			payload := wrapped(s)
 			out = append(out, &operantv1.MessageInput{From: workflowID, Text: disputed(s) + "\nNot waiting: the Result is set with this line in LeftOut.", Kind: operantv1.Kind_KIND_ESCALATION, Payload: payload})
 		}
 		return out

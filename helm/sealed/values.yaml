@@ -26,4 +26,8 @@ temporal:
   address: ""
   namespace: ""
 execdPort: null
+# The addresses and port the sidecar reaches the store at; no cidr, no store.
+store:
+  cidr: ""
+  port: null
 terminationGracePeriodSeconds: null

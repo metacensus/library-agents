@@ -105,7 +105,10 @@ func TestGuard_interface(t *testing.T) {
 }
 
 func TestScope(t *testing.T) {
-	held, _ := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	held, err := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	state := map[string]*anypb.Any{CwdKey: held}
 	scope := NewScope("op", "wf", nil, nil, NewSession(nil, state))
 	tests := []struct {

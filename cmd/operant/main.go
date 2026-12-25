@@ -31,6 +31,7 @@ import (
 	temporallog "go.temporal.io/sdk/log"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 )
 
@@ -61,9 +62,10 @@ func main() {
 // that start prints.
 func clientOptions(w io.Writer) client.Options {
 	return client.Options{
-		HostPort:  cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
-		Namespace: cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-		Logger:    temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+		HostPort:      cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
+		Namespace:     cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
+		DataConverter: codec.Converter(),
+		Logger:        temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	}
 }
 
@@ -179,7 +181,7 @@ func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.W
 		if n.Escalation != "" {
 			line += fmt.Sprintf("\tescalation: %q", n.Escalation)
 		}
-		_, _ = fmt.Fprintln(w, line) // a tabwriter reports its sink's error on Flush
+		_, _ = fmt.Fprintln(w, line) //nolint:errcheck // a tabwriter reports its sink's error on Flush
 		for _, s := range n.Subs {
 			print(s, depth+1)
 		}

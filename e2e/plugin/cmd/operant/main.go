@@ -20,6 +20,7 @@ import (
 	"example.com/plugin"
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	operantworker "github.com/metacensus/library-agents/lib/workers/operant"
@@ -85,9 +86,12 @@ func replay(id, file string) error {
 		that   string
 		policy []agent.Rule
 	}{{"ran", plugin.Rules}, {"always refuses", []agent.Rule{refuses}}, {"always allows", []agent.Rule{allows}}} {
-		replayer := worker.NewWorkflowReplayer()
+		replayer, err := worker.NewWorkflowReplayerWithOptions(worker.WorkflowReplayerOptions{DataConverter: codec.Converter()})
+		if err != nil {
+			return err
+		}
 		operant.Register(replayer, definition("guarded", "plugin", guard.policy))
-		err := replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: id}})
+		err = replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: id}})
 		if err != nil {
 			return fmt.Errorf("replaying under the guard that %s: %w", guard.that, err)
 		}

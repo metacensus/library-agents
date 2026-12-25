@@ -8,7 +8,6 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
-	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -33,7 +32,7 @@ func TestOperant_Replay(t *testing.T) {
 			if strings.Contains(file, "/Staged/") {
 				checkStaged(t, h)
 			}
-			replayer := worker.NewWorkflowReplayer()
+			replayer := histories.Replayer(t)
 			Register(replayer, recorded(false))
 			Register(replayer, recorded(true))
 			Register(replayer, staged())
@@ -68,7 +67,7 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			histories.Read(t, file)
-			replayer := worker.NewWorkflowReplayer()
+			replayer := histories.Replayer(t)
 			Register(replayer, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)

@@ -16,6 +16,8 @@ $(error could not read BaseImage from lib/sandbox/v1/types.go)
 endif
 
 GOLANGCI_LINT_VERSION := v2.14.0
+WORKFLOWCHECK := go.temporal.io/sdk/contrib/tools/workflowcheck
+WORKFLOWCHECK_VERSION := v0.7.0
 TWF_VERSION := 0.16.0
 KATA_VERSION := 4.3.1
 KATA_SHA256 := 66b35b06f6b41b56f8606ddf3ed3e5660b0971d1e309d903457c4056a0b9eff0
@@ -33,11 +35,13 @@ install-tools-gen:
 	@mkdir -p .bin
 	@cd tools && GOWORK=off GOBIN=$(CURDIR)/.bin go install tool
 
-## install-tools-lint — install golangci-lint into .bin
-# Rebuilt when the version or Go changes: a build with older Go refuses the module.
+## install-tools-lint — install golangci-lint and workflowcheck into .bin
+# Each is rebuilt when its version or Go changes: a build with older Go refuses the module.
 install-tools-lint:
 	@$(CURDIR)/.bin/golangci-lint version 2>/dev/null | grep -qF "version $(GOLANGCI_LINT_VERSION:v%=%) built with $(GOTOOLCHAIN) " || \
 		GOBIN=$(CURDIR)/.bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	@go version -m $(CURDIR)/.bin/workflowcheck 2>/dev/null | awk 'NR == 1 { ok = $$2 == "$(GOTOOLCHAIN)" } $$1 == "mod" { ok = ok && $$3 == "$(WORKFLOWCHECK_VERSION)" } END { exit !ok }' || \
+		GOBIN=$(CURDIR)/.bin go install $(WORKFLOWCHECK)@$(WORKFLOWCHECK_VERSION)
 
 ## install-tools-helm — install helm, at the version go.mod renders the charts with, into .bin
 install-tools-helm:
@@ -141,11 +145,12 @@ versions-check:
 		[ "$$lib" = "$$gen" ] || { echo "$$m is $$lib in go.mod but $$gen in tools/go.mod"; exit 1; }; \
 	done
 
-## lint — proto lint, fmt check, vet, golangci-lint
+## lint — proto lint, fmt check, vet, golangci-lint, workflowcheck
 lint: lint-proto-check install-tools-lint vet
 	@test -z "$$(gofmt -l $(GO_SRC) | tee /dev/stderr)"
 	@$(TOOL_PATH) golangci-lint run ./...
 	@cd e2e/plugin && $(TOOL_PATH) golangci-lint run ./...
+	@$(TOOL_PATH) workflowcheck -config workflowcheck.config.yaml ./...
 
 ## check — proto and mock freshness, twf, helm lint, tidy, versions, lint, unit tests
 check: gen lint tidy-check versions-check install-tools-helm

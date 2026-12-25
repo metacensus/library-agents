@@ -63,7 +63,7 @@ func reapWhileServing() {
 				log.Fatalf("find the server's descendants: %v", err) // ending PID 1 ends them all
 			}
 			for _, pid := range descendants(ppids) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				_ = syscall.Kill(pid, syscall.SIGKILL) //nolint:errcheck // a descendant that has exited already needs no kill
 			}
 			pid, _, err := reap(0)
 			for pid > 0 {

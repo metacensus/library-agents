@@ -345,7 +345,15 @@ type podPair struct {
 	order            []string
 }
 
+// pairPods reach Temporal by a name, and a sealed sidecar the store at one address.
+var pairPods = Pods{TemporalAddress: "temporal-1:7233", StoreCIDR: "10.0.0.5/32", StorePort: 9000}
+
 func renderPodPair(t *testing.T, chart, id string) podPair {
+	t.Helper()
+	return renderPodPairOn(t, chart, id, pairPods)
+}
+
+func renderPodPairOn(t *testing.T, chart, id string, pods Pods) podPair {
 	t.Helper()
 	p := podPair{policies: map[string]networkingv1.NetworkPolicySpec{}}
 	into := map[string]any{
@@ -353,7 +361,7 @@ func renderPodPair(t *testing.T, chart, id string) podPair {
 		"pod-sandbox-" + id + "-sidecar": &p.sidecar,
 		"service-sandbox-" + id:          &p.service,
 	}
-	for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, id, Pods{}) {
+	for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, id, pods) {
 		p.order = append(p.order, r.GetId())
 		if name, ok := strings.CutPrefix(r.GetId(), "networkpolicy-"); ok {
 			var policy networkingv1.NetworkPolicy
@@ -410,6 +418,50 @@ func admits(policy networkingv1.NetworkPolicySpec, pod corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// egressTo writes each of policy's egress rules as its peers, then its ports:
+// "pod k=v,…" for a pod in the policy's namespace, "any-namespace pod k=v,…",
+// a CIDR, or "anywhere" for a rule with none.
+func egressTo(policy networkingv1.NetworkPolicySpec) []string {
+	var rules []string
+	for _, rule := range policy.Egress {
+		var peers, ports []string
+		for _, peer := range rule.To {
+			switch {
+			case peer.IPBlock != nil:
+				peers = append(peers, peer.IPBlock.CIDR)
+			case peer.PodSelector != nil && len(peer.PodSelector.MatchExpressions) == 0:
+				labels := slices.Sorted(maps.Keys(peer.PodSelector.MatchLabels))
+				for i, k := range labels {
+					labels[i] = k + "=" + peer.PodSelector.MatchLabels[k]
+				}
+				where := "pod "
+				if peer.NamespaceSelector != nil {
+					where = "any-namespace pod "
+				}
+				peers = append(peers, where+strings.Join(labels, ","))
+			default:
+				peers = append(peers, "unread peer")
+			}
+		}
+		if len(peers) == 0 {
+			peers = []string{"anywhere"}
+		}
+		for _, port := range rule.Ports {
+			ports = append(ports, string(cmp.Or(ptrValue(port.Protocol), corev1.ProtocolTCP))+"/"+port.Port.String())
+		}
+		rules = append(rules, strings.Join(peers, " ")+" at "+strings.Join(ports, " "))
+	}
+	return rules
+}
+
+func ptrValue[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }
 
 func atPortAlone(policy networkingv1.NetworkPolicySpec, port string) bool {
@@ -499,7 +551,13 @@ func TestSealedChart_Pods(t *testing.T) {
 
 func TestSealedChart_Policies(t *testing.T) {
 	own, other := renderPodPair(t, "sealed", "sb-1"), renderPodPair(t, "sealed", "sb-2")
+	storeless := renderPodPairOn(t, "sealed", "sb-1", Pods{TemporalAddress: pairPods.TemporalAddress})
 	sandbox, sidecar := own.policies["sandbox-sb-1"], own.policies["sandbox-sb-1-sidecar"]
+	sidecarNeeds := []string{
+		"any-namespace pod k8s-app=kube-dns at UDP/53 TCP/53",
+		"pod agents.metacensus.org/sandbox-id=sb-1,app.kubernetes.io/component=sandbox at TCP/" + execdPort(own.sandbox),
+		"anywhere at TCP/7233",
+	}
 	everyPod := []corev1.Pod{own.sandbox, own.sidecar, other.sandbox, other.sidecar}
 	admitsAny := func(policy networkingv1.NetworkPolicySpec, pods ...corev1.Pod) bool {
 		return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return admits(policy, pod) })
@@ -516,7 +574,9 @@ func TestSealedChart_Policies(t *testing.T) {
 		{"success - sandbox-<id> admits at execd's port alone", atPortAlone(sandbox, execdPort(own.sandbox))},
 		{"success - sandbox-<id> lets nothing out, DNS included", len(sandbox.Egress) == 0},
 		{"success - sandbox-<id>-sidecar guards its sidecar pod alone", guards(sidecar, own.sidecar) && !guards(sidecar, own.sandbox) && !guards(sidecar, other.sidecar)},
-		{"success - sandbox-<id>-sidecar governs Ingress alone, so its egress stays open", slices.Equal(sidecar.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress})},
+		{"success - sandbox-<id>-sidecar governs Ingress and Egress", slices.Equal(sidecar.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress})},
+		{"success - sandbox-<id>-sidecar lets out cluster DNS, its own sandbox at execd's port, Temporal's port and the store alone", slices.Equal(egressTo(sidecar), append(sidecarNeeds, "10.0.0.5/32 at TCP/9000"))},
+		{"success - sandbox-<id>-sidecar lets out no store where none is configured", slices.Equal(egressTo(storeless.policies["sandbox-sb-1-sidecar"]), sidecarNeeds)},
 		{"success - sandbox-<id>-sidecar admits nothing", len(sidecar.Ingress) == 0 && !admitsAny(sidecar, everyPod...)},
 		{"success - both policies are created before either pod", strings.HasPrefix(own.order[0], "networkpolicy-") && strings.HasPrefix(own.order[1], "networkpolicy-")},
 	}
