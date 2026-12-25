@@ -665,8 +665,7 @@ func identifiers(rendered []*kubev1.Resource) []*kubev1.ResourceIdentifier {
 				Namespace string `json:"namespace"`
 			} `json:"metadata"`
 		}
-		// RenderChart parsed each manifest already.
-		_ = yaml.Unmarshal(r.GetManifestYaml(), &head)
+		_ = yaml.Unmarshal(r.GetManifestYaml(), &head) //nolint:errcheck // RenderChart parsed each manifest already
 		ids = append(ids, &kubev1.ResourceIdentifier{Id: r.GetId(), ApiVersion: head.APIVersion, Kind: head.Kind, Name: head.Metadata.Name, Namespace: head.Metadata.Namespace})
 	}
 	return ids

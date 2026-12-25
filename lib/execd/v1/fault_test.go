@@ -103,7 +103,7 @@ func TestClient_Faults(t *testing.T) {
 // copyFailing copies all of src, then fails with err.
 func copyFailing(err error) func(io.Writer, io.Reader) (int64, error) {
 	return func(dst io.Writer, src io.Reader) (int64, error) {
-		n, _ := io.Copy(dst, src)
+		n, _ := io.Copy(dst, src) //nolint:errcheck // the fault replaces whatever the copy returns
 		return n, err
 	}
 }

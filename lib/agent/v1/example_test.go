@@ -22,7 +22,7 @@ var skills embed.FS
 
 // A definition rendered for one Charter, and the tools it offers.
 func ExampleDef() {
-	skill, _ := fs.Sub(skills, "testdata/skill")
+	skill, _ := fs.Sub(skills, "testdata/skill") //nolint:errcheck // fs.Sub fails only on an invalid path, and this one is valid
 	def := agent.Def{
 		Provider: "anthropic",
 		Model:    "claude-example",
@@ -66,7 +66,7 @@ func ExampleGuard() {
 		return nil
 	})
 	session := agent.NewSession(nil, map[string]*anypb.Any{})
-	_ = session.Save(agent.CwdKey, &agentv1.WorkingDirectory{Path: "/work"})
+	_ = session.Save(agent.CwdKey, &agentv1.WorkingDirectory{Path: "/work"}) //nolint:errcheck // a WorkingDirectory always marshals
 	scope := agent.NewScope("author", "wf-1", nil, nil, session)
 	for _, p := range []string{"/work/main.go", "/work/../etc/passwd"} {
 		err := agent.Check([]agent.Rule{rule}, scope, "write", &sandboxv1.WriteArgs{Path: p})

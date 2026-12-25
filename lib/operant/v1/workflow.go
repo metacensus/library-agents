@@ -524,7 +524,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	state := r.agent.State()
-	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) })
+	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) }) //workflowcheck:ignore the predicate reads only the key, so the same keys go in any order
 	r.agent = loop.NewAgent(r.op.Agent, state, r.handle(), r.guardScope)
 	note := newSandbox
 	if r.op.Prepare != nil {

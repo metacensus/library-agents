@@ -97,7 +97,8 @@ func tell(ctx workflow.Context, to string, kind Kind, text string) (*agentv1.Too
 // addresses lists the sub-Operants a message may name.
 func (s *scope) addresses() string {
 	var open []string
-	for _, id := range slices.Sorted(maps.Keys(s.subs)) {
+	subs := slices.Sorted(maps.Keys(s.subs)) //workflowcheck:ignore the keys are sorted, so every replay lists them in one order
+	for _, id := range subs {
 		if !s.subs[id].GetClosed() {
 			open = append(open, id)
 		}

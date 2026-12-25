@@ -45,8 +45,12 @@ func stopTools[O proto.Message](reviews bool) []*agentv1.Tool {
 		}
 		properties["declined"] = map[string]any{"type": "array", "items": decline, "description": "Standing findings you will not apply, each with your reason, which its reviewer reconsiders. One you do not decline is taken as addressed."}
 	}
-	finish, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "required": []string{"output"}})
-	quit, _ := json.Marshal(map[string]any{
+	finish, _ := json.Marshal(map[string]any{ //nolint:errcheck // a map of strings, slices and maps always marshals
+		"type":       "object",
+		"properties": properties,
+		"required":   []string{"output"},
+	})
+	quit, _ := json.Marshal(map[string]any{ //nolint:errcheck // a map of strings, slices and maps always marshals
 		"type":       "object",
 		"properties": map[string]any{"reason": map[string]any{"type": "string"}},
 		"required":   []string{"reason"},

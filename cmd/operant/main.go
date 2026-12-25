@@ -181,7 +181,7 @@ func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.W
 		if n.Escalation != "" {
 			line += fmt.Sprintf("\tescalation: %q", n.Escalation)
 		}
-		_, _ = fmt.Fprintln(w, line) // a tabwriter reports its sink's error on Flush
+		_, _ = fmt.Fprintln(w, line) //nolint:errcheck // a tabwriter reports its sink's error on Flush
 		for _, s := range n.Subs {
 			print(s, depth+1)
 		}

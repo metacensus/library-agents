@@ -11,7 +11,10 @@ import (
 )
 
 func TestSession_Load(t *testing.T) {
-	held, _ := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	held, err := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name    string
 		state   map[string]*anypb.Any

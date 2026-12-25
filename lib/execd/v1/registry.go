@@ -118,7 +118,7 @@ func (r *record) kill(sig syscall.Signal, reason pb.Reason) (*pb.State, error) {
 		r.state.Reason = reason
 	}
 	if r.pgid != 0 {
-		_ = r.reg.kill(-r.pgid, sig)
+		_ = r.reg.kill(-r.pgid, sig) //nolint:errcheck // a group that has exited already needs no signal
 	}
 	return proto.CloneOf(r.state), nil
 }
@@ -217,7 +217,7 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 	}
 	stop := func() bool { return false }
 	if t := req.GetTimeout(); t != nil {
-		stop = time.AfterFunc(t.AsDuration(), func() { _, _ = r.kill(syscall.SIGKILL, pb.Reason_REASON_TIMEOUT) }).Stop
+		stop = time.AfterFunc(t.AsDuration(), func() { _, _ = r.kill(syscall.SIGKILL, pb.Reason_REASON_TIMEOUT) }).Stop //nolint:errcheck // the kill's outcome reaches the client through the record's state
 	}
 	copied := make(chan struct{})
 	var copyErr error
@@ -229,13 +229,13 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 	go func() {
 		leader, waitErr := g.peekExit(cmd.Process.Pid)
 		if req.GetStdin() == pb.Stdin_STDIN_PIPE {
-			_ = r.stdin.Close()
+			_ = r.stdin.Close() //nolint:errcheck // an unbuffered pipe's write end; what was written has reached the child
 		}
 		select {
 		case <-copied:
 		case <-time.After(drain):
 		}
-		_ = out.Close()
+		_ = out.Close() //nolint:errcheck // the read end, drained or given up on, holds nothing more
 		<-copied
 		r.exit(leader, errors.Join(waitErr, copyErr))
 		g.holdGroup(r, cmd.Process.Pid)
@@ -301,7 +301,7 @@ func (r *record) start(cmd *exec.Cmd, mode pb.Stdin) (out *os.File, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = child.Close() }()
+	defer func() { _ = child.Close() }() //nolint:errcheck // the started process holds its own copy of the child's end
 	cmd.Stdout, cmd.Stderr = child, child
 	switch mode {
 	case pb.Stdin_STDIN_PTY:
@@ -313,7 +313,7 @@ func (r *record) start(cmd *exec.Cmd, mode pb.Stdin) (out *os.File, err error) {
 		err = cmd.Start()
 	}
 	if err != nil {
-		_ = out.Close()
+		_ = out.Close() //nolint:errcheck // the error returned is the one that ended the start
 		return nil, err
 	}
 	return out, nil

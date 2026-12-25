@@ -4,3 +4,22 @@ run:
   timeout: 5m
   build-tags:
     - integration
+
+linters:
+  default: standard
+  enable:
+    - nolintlint
+  settings:
+    errcheck:
+      check-blank: true
+      exclude-functions:
+        # A socket's Close once its exchange is done or abandoned: the peer sees
+        # the hangup, and nothing written waits on it.
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (net.PacketConn).Close
+        # A process record's Write, which appends to memory and never fails.
+        - (*github.com/metacensus/library-agents/lib/execd/v1.record).Write
+    nolintlint:
+      require-explanation: true
+      require-specific: true

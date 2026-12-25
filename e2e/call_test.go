@@ -78,7 +78,7 @@ func TestCallModel_HeartbeatsWhileItsProviderWorks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = s.Temporal().TerminateWorkflow(context.Background(), run.GetID(), "", "the test ended") })
+			t.Cleanup(func() { _ = s.Temporal().TerminateWorkflow(context.Background(), run.GetID(), "", "the test ended") }) //nolint:errcheck // the workflow may have ended already; the dev server ends with the test
 			called(t, first, harness.WaitLimit)
 
 			if tt.stop {
