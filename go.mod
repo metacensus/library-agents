@@ -15,6 +15,7 @@ require (
 	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0
 	go.uber.org/fx v1.24.0
+	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 	k8s.io/api v0.37.4
@@ -200,7 +201,7 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/api v0.215.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260817212433-ac3dfec99bb1 // indirect

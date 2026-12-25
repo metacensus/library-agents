@@ -127,5 +127,5 @@ func TestRead_Result(t *testing.T) {
 }
 
 func readResult(output string, first, last, total uint32, truncated bool) *pb.ReadResult {
-	return &pb.ReadResult{Output: output, Path: "/w/f", Lines: &pb.Lines{First: first, Last: last, Total: total}, Truncated: truncated}
+	return &pb.ReadResult{Output: output, Path: "/w/f", Lines: &pb.Lines{First: first, Last: last, Total: total}, Truncated: truncated, Kind: pb.ReadKind_READ_KIND_TEXT}
 }
