@@ -1,6 +1,9 @@
 package main
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -55,6 +58,46 @@ func TestParent(t *testing.T) {
 			got, ok := parent([]byte(tt.stat))
 			if got != tt.want || ok != tt.wantOK {
 				t.Errorf("got %d, %t, want %d, %t", got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestParents(t *testing.T) {
+	tests := []struct {
+		name    string
+		stats   map[string]string // a directory per entry, holding stat where the value is set
+		missing bool
+		want    map[int]int
+		wantErr bool
+	}{
+		{
+			name:  "success - each process's ppid, past entries that are no process or exited mid-read",
+			stats: map[string]string{"1": "1 (init) S 0 1 1", "7": "7 (sh) S 1 7 7", "self": "", "9": ""},
+			want:  map[int]int{1: 0, 7: 1},
+		},
+		{name: "error - a process table that cannot be read", missing: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			proc := t.TempDir()
+			if tt.missing {
+				proc = filepath.Join(proc, "absent")
+			}
+			for name, stat := range tt.stats {
+				if err := os.Mkdir(filepath.Join(proc, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if stat == "" {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(proc, name, "stat"), []byte(stat), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := parents(proc)
+			if (err != nil) != tt.wantErr || !maps.Equal(got, tt.want) {
+				t.Errorf("got %v, %v; want %v, error %t", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}

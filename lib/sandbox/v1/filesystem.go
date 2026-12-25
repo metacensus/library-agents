@@ -112,6 +112,8 @@ func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin []byte, a
 			return out, state.GetExit(), nil
 		case state.GetStatus() == execdv1.Status_STATUS_SIGNALED:
 			return nil, 0, internal("%s was signaled %s", step, state.GetSignal())
+		case state.GetStatus() == execdv1.Status_STATUS_FAULTED:
+			return nil, 0, internal("execd could not observe %s's end or output", step)
 		default:
 			return nil, 0, fmt.Errorf("execd lost %s's process %s", step, process)
 		}

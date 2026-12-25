@@ -26,7 +26,7 @@ Notation: as in Filesystem Toolset. `duration` = seconds. Class `exec`: effect i
 #### terminal_run
 
 ```
-terminal_run(command: string, terminal?: string, wait?: duration, background?: bool, interactive?: bool, timeout?: duration) -> {process: string, terminal: string, status: running|exited|signaled|lost, exit?: int, signal?: string, reason?: stop|timeout, output: string, cursor: cursor, truncated: bool, cwd: Path, terminal_state: idle|busy}
+terminal_run(command: string, terminal?: string, wait?: duration, background?: bool, interactive?: bool, timeout?: duration) -> {process: string, terminal: string, status: running|exited|signaled|faulted|lost, exit?: int, signal?: string, reason?: stop|timeout, output: string, cursor: cursor, truncated: bool, cwd: Path, terminal_state: idle|busy}
 ```
 
 - **What:** run a command in the terminal's shell; wait up to `wait`
