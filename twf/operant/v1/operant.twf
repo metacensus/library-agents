@@ -71,12 +71,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
 			sub.closed = sub.closed or result.failed != ""
+			# A sub that ends is no longer held at the provider's limit; a closed sub never holds the run waiting.
+			if (sub.closed):
+				atLimit = atLimit.without(result.from)
 			# The report that ends a sub, failed or a one-shot sub's Result, returns its slice, and what it reports spent is charged.
 			if ((result.failed != "" or ends[result.from] and result.result != null) and result.from in spend.slices):
 				spend.reserved = spend.reserved - spend.slices[result.from]
 				spend.spent = spend.spent + result.spent
 				spend.slices = spend.slices.without(result.from)
 				pending = pending.without(result.from)
+				atLimit = atLimit.without(result.from)
 				# A one-shot sub's Result ends it, so it is closed.
 				sub.closed = sub.closed or result.failed == ""
 				ends = ends.without(result.from)
@@ -728,7 +732,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 				# A wait on a grant asks the delegator as it begins, and again after each grant that leaves it waiting;
 				# a root waits for a person, who reads Status.spend.requested.
 				if (spend.requested and not asked and delegator != null):
-					signal Operant.BudgetRequest(BudgetRequest{workflow.id, spend.spent + spend.reserved})
+					# From budget-v1's version 3, a run short of tokens, at zero or holding a sub's request it cannot fund, asks with
+					# at least its whole budget plus each pending sub's draw past its slice; one held only by the provider's limit, with
+					# what it has drawn.
+					asking = spend.spent + spend.reserved
+					if (limits and spend.budget != null and (asking >= spend.budget.tokens or pending != [])):
+						asking = max(asking, spend.budget.tokens) + deficits(pending, drawn, spend.slices)
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking})
 						id: delegator
 				asked = spend.requested
 		await all:

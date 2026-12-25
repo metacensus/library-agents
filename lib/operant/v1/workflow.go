@@ -517,7 +517,11 @@ func (r *run[C, O]) leave(note string) {
 	r.inbox.add(feedbackEntry(note))
 }
 
+// reason is err's text for an Agent, and none of the provider's at its spend limit.
 func reason(err error) string {
+	if spendLimited(err) {
+		return "it stopped"
+	}
 	if app := (*temporal.ApplicationError)(nil); errors.As(err, &app) {
 		return app.Message()
 	}

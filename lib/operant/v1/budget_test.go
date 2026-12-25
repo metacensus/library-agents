@@ -635,6 +635,23 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
 		},
 		{
+			// Root, this run as the middle, and a leaf: the middle asks with its whole budget plus the leaf's deficit,
+			// at or past the slice the root holds for it, so the root funds it as short of tokens, not lifts it.
+			name:    "success - a middle delegator short of tokens for its leaf asks past its own slice, and the root's grant funds the leaf",
+			origin:  sub,
+			replies: []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half + 3001}},
+				{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: delegatorID, Tokens: granted}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: budget + 3001}},
+			// What it drew past its slice, 3001, plus the new remainder, 107369, over the two live subs and the middle.
+			wantGranted: map[string][]uint64{w1: {3001 + 35789}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: half + third + 3001 + 35789, Slices: held(half+3001+35789, third)},
+		},
+		{
 			name:    "success - a request under the sub's slice, at the provider's limit, is never funded, and a person's grant lifts it with none",
 			origin:  root,
 			replies: []*agentv1.CallModelOutput{starts, reply("")},
@@ -660,6 +677,29 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: half + third}},
 			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
+		},
+		{
+			name:    "success - a sub held at the provider's limit that ends no longer holds the run waiting",
+			origin:  root,
+			replies: []*agentv1.CallModelOutput{starts, reply(""), reply("")},
+			signals: []timed{
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: 1}},
+				{3 * time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Failed: "cancelled"}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: third, Slices: map[string]uint64{w2: third}},
+		},
+		{
+			name:    "success - an unlimited delegator's sub held at the provider's limit that ends no longer holds it waiting",
+			replies: []*agentv1.CallModelOutput{starts, reply(""), reply("")},
+			signals: []timed{
+				asking(w1),
+				{3 * time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Failed: "cancelled"}},
+			},
+			wantBudgets: []*operantv1.Budget{nil, nil},
+			wantAt:      &operantv1.Spend{Requested: true},
+			wantSpend:   &operantv1.Spend{},
 		},
 		{
 			name:    "success - an unlimited delegator holds a sub's request, which a grant lifts",
@@ -933,10 +973,17 @@ func TestRenderSubResult_HoldsNoFigure(t *testing.T) {
 	for _, in := range []*operantv1.OperantResult{
 		{From: "Lead-1/Worker-1", Result: &operantv1.Result{Quit: "worked"}, Spent: 15326},
 		{From: "Lead-1/Worker-1", Failed: "cancelled", Spent: 15326},
+		// A sub that ends at the provider's spend limit, as it does before budget-v1's version 3.
+		{From: "Lead-1/Worker-1", Failed: reason(atLimit()), Spent: 15326},
 	} {
 		text := render(&operantv1.Entry{Kind: operantv1.Kind_KIND_SUB_RESULT, From: in.GetFrom(), Payload: wrapped(in)})
-		if strings.Contains(text, "15326") || strings.Contains(strings.ToLower(text), "spent") {
+		if strings.Contains(text, "15326") || strings.Contains(text, limitedText) {
 			t.Errorf("the entry reads %q", text)
+		}
+		for _, word := range []string{"spent", "spend", "limit", "usage", "grant"} {
+			if strings.Contains(strings.ToLower(text), word) {
+				t.Errorf("the entry reads %q", text)
+			}
 		}
 	}
 }

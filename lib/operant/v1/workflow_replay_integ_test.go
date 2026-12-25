@@ -108,6 +108,8 @@ func TestOperant_Record(t *testing.T) {
 		budgeted bool
 		// limited has the provider refuse the run's first model call at its spend limit, and grants once it waits.
 		limited bool
+		// subLimited, with funded, has the sub ask as one at the provider's limit, under its slice, and grants once the run waits.
+		subLimited bool
 		// funded makes the definition offering("recorded") at a root with a budget, beside standIn as Worker.
 		funded bool
 	}{
@@ -294,6 +296,13 @@ func TestOperant_Record(t *testing.T) {
 			want:   func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			name:       "sub-limited",
+			funded:     true,
+			subLimited: true,
+			turns:      []*agentv1.CallModelOutput{reply("", call("s1", "start_worker", `{"scope": "item"}`)), reply(""), reply("", finish("done"))},
+			want:       func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:      "sub-messaged",
 			messaging: true,
 			turns: []*agentv1.CallModelOutput{
@@ -471,7 +480,7 @@ func TestOperant_Record(t *testing.T) {
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
 			if tt.lead || tt.offering || tt.messaging || tt.waiting || tt.funded {
-				serveStandIn(operants, c)
+				serveStandIn(operants, c, tt.subLimited)
 			}
 			agentv1.RegisterCallModelActivity(operants, func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				if tt.limited && count(activity.GetInfo(ctx).WorkflowExecution.ID+"/limited") == 1 {
@@ -574,7 +583,7 @@ func TestOperant_Record(t *testing.T) {
 				assign(1, sandboxID)
 			}
 			grant(1, sandboxID)
-			if tt.budgeted || tt.limited {
+			if tt.budgeted || tt.limited || tt.subLimited {
 				requested(t, c, run)
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}); err != nil {
 					t.Fatal(err)
@@ -669,7 +678,7 @@ func TestDelegator_Record(t *testing.T) {
 	c := server.Client()
 	w := worker.New(c, "operant", worker.Options{Identity: replay})
 	w.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
-	serveStandIn(w, c)
+	serveStandIn(w, c, false)
 	if err := w.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -686,23 +695,24 @@ func TestDelegator_Record(t *testing.T) {
 
 // serveStandIn registers standIn as Worker, over the Charter and Output Start
 // checks, reading its delegator's Status through c.
-func serveStandIn(w worker.Worker, c client.Client) {
+func serveStandIn(w worker.Worker, c client.Client, limited bool) {
 	registered.Store("Worker", typesOf[*agentv1.Task, *agentv1.Instructions]())
-	w.RegisterWorkflowWithOptions(standIn(c), workflow.RegisterOptions{Name: "Worker"})
+	w.RegisterWorkflowWithOptions(standIn(c, limited), workflow.RegisterOptions{Name: "Worker"})
 }
 
 // standIn is a sub-Operant's stand-in: it signals its delegator one Result,
 // a quit of worked, and waits to be closed. Charter scope asks has it
 // escalate first, and wait for the answer; late has it wait until its
 // delegator waits on it. One started with a budget asks its delegator for a
-// grant first, and waits for it.
-func standIn(c client.Client) func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
+// grant first, and waits for it; limited, it asks as one at the provider's
+// spend limit, having drawn nothing.
+func standIn(c client.Client, limited bool) func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 	return func(ctx workflow.Context, raw converter.RawValue, _ *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
-		return standingIn(ctx, c, raw, origin)
+		return standingIn(ctx, c, raw, origin, limited)
 	}
 }
 
-func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, origin *operantv1.Origin) (*operantv1.Result, error) {
+func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, origin *operantv1.Origin, limited bool) (*operantv1.Result, error) {
 	charter := &agentv1.Task{}
 	if err := converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter); err != nil {
 		return nil, err
@@ -726,6 +736,9 @@ func standingIn(ctx workflow.Context, c client.Client, raw converter.RawValue, o
 	}
 	if origin.GetBudget() != nil {
 		ask := &operantv1.BudgetRequest{From: workflow.GetInfo(ctx).WorkflowExecution.ID, Spent: origin.GetBudget().GetTokens()}
+		if limited {
+			ask.Spent = 0
+		}
 		if err := workflow.SignalExternalWorkflow(ctx, origin.GetDelegator(), "", BudgetRequestSignalName, ask).Get(ctx, nil); err != nil {
 			return nil, err
 		}

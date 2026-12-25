@@ -496,7 +496,12 @@ func (x *Spend) GetRequested() bool {
 type BudgetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	From  string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	// As `OperantResult.spent`.
+	// spent is what the sub has drawn, as `OperantResult.spent`, where only
+	// the provider's spend limit holds it. Where it is short of tokens, at zero
+	// or holding a sub's request it cannot fund, it is at least its whole
+	// budget, plus what each sub it holds drew past its slice, so the
+	// delegator reads a request under the slice it holds as not short of
+	// tokens.
 	Spent         uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

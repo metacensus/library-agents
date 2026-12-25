@@ -86,7 +86,12 @@ message Spend {
 // wait on a grant begins.
 message BudgetRequest {
   string from = 1;
-  // As `OperantResult.spent`.
+  // spent is what the sub has drawn, as `OperantResult.spent`, where only
+  // the provider's spend limit holds it. Where it is short of tokens, at zero
+  // or holding a sub's request it cannot fund, it is at least its whole
+  // budget, plus what each sub it holds drew past its slice, so the
+  // delegator reads a request under the slice it holds as not short of
+  // tokens.
   uint64 spent = 2;
 }
 

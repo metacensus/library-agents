@@ -62,7 +62,20 @@ func spendLimited(err error) bool {
 
 // need holds while the run waits on a grant, for itself or for a sub's request.
 func (r *run[C, O]) need() bool {
-	return r.atZero || len(r.pending) > 0 || len(r.lifts) > 0
+	return r.atZero || len(r.pending) > 0 || r.holdsLifts()
+}
+
+// holdsLifts is whether a sub this run holds at the provider's limit is still open.
+func (r *run[C, O]) holdsLifts() bool {
+	return slices.ContainsFunc(r.lifts, func(id string) bool {
+		sub := r.scope.subs[id]
+		return sub != nil && !sub.GetClosed()
+	})
+}
+
+// dropLift lets go of a sub held at the provider's limit.
+func (r *run[C, O]) dropLift(id string) {
+	r.lifts = slices.DeleteFunc(r.lifts, func(l string) bool { return l == id })
 }
 
 // readGrants adds each pending BudgetGrant to the budget. Any grant, of no
@@ -71,8 +84,8 @@ func (r *run[C, O]) need() bool {
 func (r *run[C, O]) readGrants(ctx workflow.Context) {
 	var grant *operantv1.BudgetGrant
 	for r.grants.ReceiveAsync(&grant) {
-		lifts := r.limited || len(r.lifts) > 0
-		r.limited, r.lifted = false, r.lifted || len(r.lifts) > 0
+		lifts := r.limited || r.holdsLifts()
+		r.limited, r.lifted = false, r.lifted || r.holdsLifts()
 		if budget := r.spend.GetBudget(); budget != nil {
 			budget.Tokens += grant.GetTokens()
 			// A grant that leaves the run waiting asks again.
@@ -169,6 +182,7 @@ func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.B
 		r.spend.Spent += held
 		// The earlier start's request goes with its slice.
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
+		r.dropLift(id)
 	}
 	if r.spend.Slices == nil {
 		r.spend.Slices = map[string]uint64{}
@@ -229,6 +243,7 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	r.spend.Reserved -= held
 	r.spend.Spent += in.GetSpent()
 	r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
+	r.dropLift(id)
 	r.dirty = true
 	return oneShotEnd
 }
@@ -294,7 +309,7 @@ func (r *run[C, O]) readRequests() {
 			continue
 		}
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
-		r.lifts = slices.DeleteFunc(r.lifts, func(l string) bool { return l == id })
+		r.dropLift(id)
 		switch {
 		case r.limits && (!funded || in.GetSpent() < held):
 			r.lifts = append(r.lifts, id)
@@ -303,6 +318,25 @@ func (r *run[C, O]) readRequests() {
 			r.dirty = true
 		}
 	}
+}
+
+// asking is the BudgetRequest's spent: what the run has drawn where only the
+// provider's limit holds it; short of tokens, from limitsVersion, at least
+// its whole budget plus what each pending sub drew past its slice, so its
+// delegator never reads it as at the provider's limit.
+func (r *run[C, O]) asking() uint64 {
+	drawn := r.spend.GetSpent() + r.spend.GetReserved()
+	budget := r.spend.GetBudget()
+	if !r.limits || budget == nil || r.funded() && len(r.pending) == 0 {
+		return drawn
+	}
+	drawn = max(drawn, budget.GetTokens())
+	for _, p := range r.pending {
+		if held := r.spend.GetSlices()[p.id]; p.drawn > held {
+			drawn += p.drawn - held
+		}
+	}
+	return drawn
 }
 
 // lift answers each sub held at the provider's limit with a grant of no
@@ -365,7 +399,7 @@ func (r *run[C, O]) ask(ctx workflow.Context) error {
 	if r.origin.GetDelegator() == "" {
 		return nil
 	}
-	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.spend.GetSpent() + r.spend.GetReserved()})
+	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.asking()})
 	if ended {
 		workflow.GetLogger(ctx).Warn("the delegator has ended and took no BudgetRequest", "delegator", r.origin.GetDelegator())
 	}
