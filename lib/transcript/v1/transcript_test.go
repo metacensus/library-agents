@@ -2,6 +2,7 @@ package transcript_test
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -11,6 +12,8 @@ import (
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 	"github.com/metacensus/library-agents/lib/transcript/v1/transcripttest"
 )
+
+var _ transcript.Store = (*transcript.Memory)(nil)
 
 func TestMemory(t *testing.T) {
 	transcripttest.Run(t, func() transcript.Store { return transcript.NewMemory() })
@@ -59,4 +62,59 @@ func TestWarmReadFetchesNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 	require.EqualValues(t, 2, c.calls.Load())
+}
+
+func TestCacheHoldsItsOwnMessages(t *testing.T) {
+	ctx := context.Background()
+	tr := transcript.New(transcript.NewMemory())
+	in := []*pb.Message{{Content: "a"}}
+	ref, err := tr.Append(ctx, transcript.FirstRef("wf", "run"), in)
+	require.NoError(t, err)
+	in[0].Content = "changed after append"
+
+	got, err := tr.Read(ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, "a", got[0].Content)
+	got[0].Content = "changed after read"
+
+	got, err = tr.Read(ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, "a", got[0].Content)
+}
+
+func TestConcurrentReads(t *testing.T) {
+	ctx := context.Background()
+	mem := transcript.NewMemory()
+	ref, err := transcript.New(mem).Append(ctx, transcript.FirstRef("wf", "run"), []*pb.Message{{Content: "a"}})
+	require.NoError(t, err)
+	tr := transcript.New(mem)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := tr.Read(ctx, ref)
+			if err == nil {
+				got[0].Content = "mine"
+			}
+		}()
+	}
+	wg.Wait()
+	got, err := tr.Read(ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, "a", got[0].Content)
+}
+
+func TestCacheIsPerTranscript(t *testing.T) {
+	ctx := context.Background()
+	mem := transcript.NewMemory()
+	tr := transcript.New(mem)
+	a, err := tr.Append(ctx, transcript.FirstRef("wf", "runA"), []*pb.Message{{Content: "same"}})
+	require.NoError(t, err)
+	b := &pb.TranscriptRef{Id: transcript.FirstRef("wf", "runB").Id, Length: a.Length, Head: a.Head}
+
+	_, err = tr.Read(ctx, a)
+	require.NoError(t, err)
+	_, err = tr.Read(ctx, b)
+	require.ErrorIs(t, err, transcript.ErrMissing)
 }

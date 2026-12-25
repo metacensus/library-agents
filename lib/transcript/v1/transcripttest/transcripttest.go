@@ -58,7 +58,8 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 	})
 
 	t.Run("appends read back as prefixes", func(t *testing.T) {
-		tr := transcript.New(newStore())
+		s := newStore()
+		tr := transcript.New(s)
 		first := transcript.FirstRef("wf/1", "run")
 		empty, err := tr.Read(ctx, first)
 		require.NoError(t, err)
@@ -70,10 +71,10 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 		require.NoError(t, err)
 		require.EqualValues(t, 3, r2.Length)
 
-		got, err := tr.Read(ctx, r2)
+		got, err := transcript.New(s).Read(ctx, r2)
 		require.NoError(t, err)
 		require.Equal(t, []string{"a", "b", "c"}, contents(got))
-		got, err = tr.Read(ctx, r1)
+		got, err = transcript.New(s).Read(ctx, r1)
 		require.NoError(t, err)
 		require.Equal(t, []string{"a", "b"}, contents(got))
 	})
@@ -136,7 +137,7 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 		forged := &pb.TranscriptRef{Id: r1.Id, Length: 1, Head: "0000000000000000000000000000000000000000000000000000000000000000"}
 		require.NoError(t, s.Put(ctx, r1.Id+"/0-"+forged.Head, real))
 		_, err = transcript.New(s).Read(ctx, forged)
-		require.Error(t, err)
+		require.ErrorIs(t, err, transcript.ErrTampered)
 	})
 
 	t.Run("a missing page is an error", func(t *testing.T) {
@@ -146,7 +147,7 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 		require.NoError(t, err)
 		ref := &pb.TranscriptRef{Id: r1.Id, Length: 1, Head: "ffff"}
 		_, err = transcript.New(s).Read(ctx, ref)
-		require.Error(t, err)
+		require.ErrorIs(t, err, transcript.ErrMissing)
 	})
 
 	t.Run("a wrong length is an error", func(t *testing.T) {
@@ -156,9 +157,48 @@ func Run(t *testing.T, newStore func() transcript.Store) {
 		require.NoError(t, err)
 		for _, n := range []uint32{0, 1, 3} {
 			_, err = transcript.New(s).Read(ctx, &pb.TranscriptRef{Id: r1.Id, Length: n, Head: r1.Head})
-			require.Error(t, err, "length %d", n)
+			require.ErrorIs(t, err, transcript.ErrLength, "length %d", n)
 		}
 		_, err = transcript.New(s).Read(ctx, &pb.TranscriptRef{Id: r1.Id, Length: 2})
+		require.ErrorIs(t, err, transcript.ErrLength)
+	})
+
+	t.Run("a tampered middle page is an error", func(t *testing.T) {
+		s := newStore()
+		tr := transcript.New(s)
+		r1, err := tr.Append(ctx, transcript.FirstRef("wf", "run"), msgs("a"))
+		require.NoError(t, err)
+		r2, err := tr.Append(ctx, r1, msgs("b"))
+		require.NoError(t, err)
+		// A third page after a middle page whose bytes are not the ones its key names.
+		fake := "1111111111111111111111111111111111111111111111111111111111111111"
+		r3, err := tr.Append(ctx, &pb.TranscriptRef{Id: r2.Id, Length: 2, Head: fake}, msgs("c"))
+		require.NoError(t, err)
+		real, err := s.Get(ctx, r2.Id+"/1-"+r2.Head)
+		require.NoError(t, err)
+		require.NoError(t, s.Put(ctx, r2.Id+"/1-"+fake, real))
+
+		_, err = transcript.New(s).Read(ctx, r3)
+		require.ErrorIs(t, err, transcript.ErrTampered)
+	})
+
+	t.Run("an empty ref id is refused", func(t *testing.T) {
+		_, err := transcript.New(newStore()).Append(ctx, &pb.TranscriptRef{}, msgs("a"))
 		require.Error(t, err)
+	})
+
+	t.Run("a workflow id with a slash is one segment", func(t *testing.T) {
+		s := newStore()
+		tr := transcript.New(s)
+		parent := transcript.FirstRef("op", "run")
+		child := transcript.FirstRef("op/review/x/done", "run")
+		_, err := tr.Append(ctx, parent, msgs("p"))
+		require.NoError(t, err)
+		_, err = tr.Append(ctx, child, msgs("c"))
+		require.NoError(t, err)
+		keys, err := s.List(ctx, parent.Id+"/")
+		require.NoError(t, err)
+		require.Len(t, keys, 1)
+		require.NotContains(t, child.Id[:len(child.Id)-len("/run")], "/")
 	})
 }

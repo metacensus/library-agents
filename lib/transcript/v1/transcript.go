@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -17,21 +16,27 @@ import (
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-// FirstRef is the ref of an empty transcript: its id is the workflow id,
-// escaped into one segment so that a reviewer's `<operant id>/review/...` never
-// lists under its Operant's, then the first run id of the chain.
+var (
+	// ErrMissing is a page the chain names that the store does not hold.
+	ErrMissing = errors.New("transcript: page missing")
+	// ErrTampered is a page whose bytes or key do not match its hash.
+	ErrTampered = errors.New("transcript: page tampered")
+	// ErrLength is a chain that does not hold the ref's length.
+	ErrLength = errors.New("transcript: wrong length")
+)
+
+// FirstRef is the ref of an empty transcript.
 func FirstRef(workflowID, firstRunID string) *pb.TranscriptRef {
 	return &pb.TranscriptRef{Id: url.PathEscape(workflowID) + "/" + firstRunID}
 }
 
-// Transcript reads and appends pages through a Store. It is held per worker:
-// it keeps the pages it has verified, so a Read of a head it has seen
-// fetches nothing.
+// Transcript is held per worker. It caches the pages it has verified, by their
+// keys, unbounded for now.
 type Transcript struct {
 	store Store
 
 	mu    sync.Mutex
-	pages map[string]*pb.Page // verified, by hash
+	pages map[string]*pb.Page // never handed out
 }
 
 func New(store Store) *Transcript {
@@ -42,10 +47,10 @@ func key(id string, start uint32, hash string) string {
 	return fmt.Sprintf("%s/%d-%s", id, start, hash)
 }
 
-// Append writes the messages as one page after ref's prefix and returns the
-// ref through them. A retry that carries other messages writes another key,
-// and the earlier page is never read.
 func (t *Transcript) Append(ctx context.Context, ref *pb.TranscriptRef, messages []*pb.Message) (*pb.TranscriptRef, error) {
+	if ref.GetId() == "" {
+		return nil, errors.New("transcript: empty ref id")
+	}
 	page := &pb.Page{Prev: ref.GetHead(), Start: ref.GetLength(), Messages: messages}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(page)
 	if err != nil {
@@ -56,8 +61,13 @@ func (t *Transcript) Append(ctx context.Context, ref *pb.TranscriptRef, messages
 	if err := t.store.Put(ctx, key(ref.GetId(), page.Start, hash), data); err != nil {
 		return nil, fmt.Errorf("transcript: put page: %w", err)
 	}
+	// The cache holds its own copy, never the caller's messages.
+	own := &pb.Page{}
+	if err := proto.Unmarshal(data, own); err != nil {
+		return nil, fmt.Errorf("transcript: unmarshal page: %w", err)
+	}
 	t.mu.Lock()
-	t.pages[hash] = page
+	t.pages[ref.GetId()+"/"+hash] = own
 	t.mu.Unlock()
 	return &pb.TranscriptRef{
 		Id:     ref.GetId(),
@@ -66,14 +76,11 @@ func (t *Transcript) Append(ctx context.Context, ref *pb.TranscriptRef, messages
 	}, nil
 }
 
-// Read returns exactly the prefix ref names. It walks back from the head by
-// each page's prev and checks every page against its key, and the chain
-// against the length; pages off the chain are ignored. A page that is missing
-// or altered, or a chain of another length, is an error.
+// Read returns copies of the prefix's messages.
 func (t *Transcript) Read(ctx context.Context, ref *pb.TranscriptRef) ([]*pb.Message, error) {
 	if ref.GetHead() == "" {
 		if ref.GetLength() != 0 {
-			return nil, fmt.Errorf("transcript: %d messages named with no head", ref.GetLength())
+			return nil, fmt.Errorf("%w: %d messages named with no head", ErrLength, ref.GetLength())
 		}
 		return nil, nil
 	}
@@ -88,25 +95,30 @@ func (t *Transcript) Read(ctx context.Context, ref *pb.TranscriptRef) ([]*pb.Mes
 		if err != nil {
 			return nil, err
 		}
-		n := uint32(len(page.Messages))
-		if page.Start+n != end {
-			return nil, fmt.Errorf("transcript: page %s holds messages %d to %d, want to end at %d", hash, page.Start, page.Start+n, end)
+		if page.Start+uint32(len(page.Messages)) != end {
+			return nil, fmt.Errorf("%w: page %s ends at %d, want %d", ErrLength, hash, page.Start+uint32(len(page.Messages)), end)
 		}
 		chain = append(chain, page.Messages)
 		end = page.Start
 		hash = page.Prev
 	}
 	if end != 0 {
-		return nil, fmt.Errorf("transcript: the first page starts at %d, not 0", end)
+		return nil, fmt.Errorf("%w: the first page starts at %d, not 0", ErrLength, end)
 	}
 	slices.Reverse(chain)
-	return slices.Concat(chain...), nil
+	var out []*pb.Message
+	for _, ms := range chain {
+		for _, m := range ms {
+			out = append(out, proto.Clone(m).(*pb.Message))
+		}
+	}
+	return out, nil
 }
 
 // page returns the verified page with hash, from the cache or the store.
 func (t *Transcript) page(ctx context.Context, id, hash string, keys *map[string]string) (*pb.Page, error) {
 	t.mu.Lock()
-	page, ok := t.pages[hash]
+	page, ok := t.pages[id+"/"+hash]
 	t.mu.Unlock()
 	if ok {
 		return page, nil
@@ -125,27 +137,27 @@ func (t *Transcript) page(ctx context.Context, id, hash string, keys *map[string
 	}
 	k, ok := (*keys)[hash]
 	if !ok {
-		return nil, fmt.Errorf("transcript: page %s is missing", hash)
+		return nil, fmt.Errorf("%w: %s", ErrMissing, hash)
 	}
 	data, err := t.store.Get(ctx, k)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrMissing, hash)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("transcript: get page %s: %w", hash, err)
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != hash {
-		return nil, fmt.Errorf("transcript: page %s does not match its hash", hash)
+		return nil, fmt.Errorf("%w: %s does not match its bytes", ErrTampered, hash)
 	}
 	page = &pb.Page{}
 	if err := proto.Unmarshal(data, page); err != nil {
-		return nil, fmt.Errorf("transcript: unmarshal page %s: %w", hash, err)
+		return nil, fmt.Errorf("%w: %s: %v", ErrTampered, hash, err)
 	}
-	startText := strings.TrimPrefix(k, id+"/")
-	startText, _, _ = strings.Cut(startText, "-")
-	start, err := strconv.ParseUint(startText, 10, 32)
-	if err != nil || uint32(start) != page.Start {
-		return nil, errors.New("transcript: page " + hash + " does not match its key's start")
+	if k != key(id, page.Start, hash) {
+		return nil, fmt.Errorf("%w: %s does not match its key", ErrTampered, hash)
 	}
 	t.mu.Lock()
-	t.pages[hash] = page
+	t.pages[id+"/"+hash] = page
 	t.mu.Unlock()
 	return page, nil
 }
