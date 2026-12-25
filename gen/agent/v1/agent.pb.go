@@ -468,8 +468,7 @@ type TranscriptRef struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// length is the count of messages in the prefix.
 	Length uint32 `protobuf:"varint,2,opt,name=length,proto3" json:"length,omitempty"`
-	// head is the sha256 of the last Page, hashed over its deterministic
-	// marshal. Empty at length 0.
+	// head is the sha256 of the last Page; empty at length 0.
 	Head          string `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -529,7 +528,7 @@ func (x *TranscriptRef) GetHead() string {
 // Page is one call's append, then its reply.
 type Page struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// prev is the sha256 of the Page before. Empty at start 0.
+	// prev is the sha256 of the Page before.
 	Prev string `protobuf:"bytes,1,opt,name=prev,proto3" json:"prev,omitempty"`
 	// start is the count of messages before this Page.
 	Start         uint32     `protobuf:"varint,2,opt,name=start,proto3" json:"start,omitempty"`

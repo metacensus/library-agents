@@ -2,9 +2,7 @@ package agent
 
 # One request to the run's recorded provider, with the key its key file holds at the call.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
-# With a transcript, the prompt is the transcript's prefix then append: the activity reads the prefix, calls the provider,
-# and writes one Page, append then reply, returning the new ref. A failed call writes nothing.
-# Without one, as in a run recorded before transcript-v1, context is the whole prompt and nothing is stored.
+# Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
 activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message]) -> (Reply, TranscriptRef):
 	# stream? later.
 	if (transcript == null):

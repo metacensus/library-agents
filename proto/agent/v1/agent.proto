@@ -89,14 +89,13 @@ message TranscriptRef {
   string id = 1;
   // length is the count of messages in the prefix.
   uint32 length = 2;
-  // head is the sha256 of the last Page, hashed over its deterministic
-  // marshal. Empty at length 0.
+  // head is the sha256 of the last Page; empty at length 0.
   string head = 3;
 }
 
 // Page is one call's append, then its reply.
 message Page {
-  // prev is the sha256 of the Page before. Empty at start 0.
+  // prev is the sha256 of the Page before.
   string prev = 1;
   // start is the count of messages before this Page.
   uint32 start = 2;

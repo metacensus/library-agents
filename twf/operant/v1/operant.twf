@@ -295,11 +295,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								unset unread
 
 							# Waits out rate limits and overloads up to 10m.
-							activity agent.CallModel(provider, model, context, tools) -> reply
-								options:
-									schedule_to_close_timeout: 10m
-									heartbeat_timeout: 30s
-							context = context + reply
+							if (transcriptV1):
+								if (transcript == null):
+									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
+								activity agent.CallModel(provider, model, null, tools, transcript, context) -> reply, transcript
+									options:
+										schedule_to_close_timeout: 10m
+										heartbeat_timeout: 30s
+								context = []
+							else:
+								activity agent.CallModel(provider, model, context, tools) -> reply
+									options:
+										schedule_to_close_timeout: 10m
+										heartbeat_timeout: 30s
+								context = context + reply
 
 							if (reply.toolCalls == []):
 								if (waits and (owed(subs) != [] or escalation != null)):
@@ -704,17 +713,29 @@ workflow Review(input: ReviewInput) -> (Review):
 	model = workflow.sideEffect(definition.agent.model)
 	tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
 	# pseudo-twf: one user message, the brief and, where standing or settled holds any, the library's section on them.
+	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
+	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	transcript = null
 	context = [workflow.sideEffect(definition.agent.prompt.fixed), Brief{input.brief, input.standing, input.settled}]
 	review = null
 	turns = 0
 	await one:
 		await all:
 			for (review == null):
-				activity agent.CallModel(provider, model, context, tools) -> reply
-					options:
-						schedule_to_close_timeout: 10m
-						heartbeat_timeout: 30s
-				context = context + reply
+				if (transcriptV1):
+					if (transcript == null):
+						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
+					activity agent.CallModel(provider, model, null, tools, transcript, context) -> reply, transcript
+						options:
+							schedule_to_close_timeout: 10m
+							heartbeat_timeout: 30s
+					context = []
+				else:
+					activity agent.CallModel(provider, model, context, tools) -> reply
+						options:
+							schedule_to_close_timeout: 10m
+							heartbeat_timeout: 30s
+					context = context + reply
 				# pseudo-twf: each call is dispatched as an Operant's Agent dispatches it, to tools that only read.
 				for (call in reply.toolCalls):
 					if (call.name == "finish"):

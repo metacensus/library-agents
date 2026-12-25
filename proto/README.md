@@ -590,8 +590,7 @@ kept in the transcript store.
 <td>head</td>
 <td>string</td>
 <td><pre>
-head is the sha256 of the last Page, hashed over its deterministic
-marshal. Empty at length 0.<br>
+head is the sha256 of the last Page; empty at length 0.<br>
 
 json_name: head
 go_name: Head</pre></td>
