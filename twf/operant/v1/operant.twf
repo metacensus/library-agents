@@ -5,7 +5,7 @@ package operant
 import "github.com/metacensus/library-agents/twf/agent/v1"
 import "github.com/metacensus/library-agents/twf/sandbox/v1"
 
-# origin is the third input: nil at a root, whatever cmd/operant started, or holding only the budget an application started it with; the delegator and depth in a sub-Operant (spec Inbox and Sub-Operants).
+# origin is the third input: nil at a root, or holding only the budget an application or cmd/operant start -budget started it with; the delegator and depth in a sub-Operant (spec Inbox and Sub-Operants).
 workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	state:
 		condition unread
@@ -818,13 +818,18 @@ workflow Delegator():
 	signal Message(message: Message):
 		dropped = message
 
+	# A plain workflow answers no BudgetRequest: its sub at zero waits, as a root does, for a person's BudgetGrant.
+	signal BudgetRequest(request: BudgetRequest):
+		dropped = request
+
 	subs = {}
 	# pseudo-twf: the client's workflow code, starting each sub with operant.Start, the key its own, in [A-Za-z0-9._-]{1,64};
 	# at most maxLiveSubs not closed (spec Sub-Operants), so a delegator that closes each after its Result works through any number.
 	for (key in keys):
 		# pseudo-twf: the start's workflow ID, which no id_scheme can state.
 		id = "{workflow.id}/{name}-{key}"
-		workflow Operant(charters[key], null, Origin{workflow.id, 1})
+		# The client's StartOptions.Budget, null for an unlimited sub; an Operant refuses one, its Slice sizing each sub.
+		workflow Operant(charters[key], null, Origin{workflow.id, 1, budget: budgets[key]})
 			options:
 				parent_close_policy: ABANDON
 		subs[id] = Sub{name, charters[key], null, false, "", false, false, false}

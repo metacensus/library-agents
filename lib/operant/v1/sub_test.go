@@ -74,6 +74,10 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart() - 1, Failed: "late"})
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart(), Result: &operantv1.Result{Quit: "worked"}})
 			}
+			if charter.GetScope() == "short" {
+				env.SignalWorkflow(BudgetRequestSignalName, &operantv1.BudgetRequest{From: id, Spent: budget})
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
+			}
 			if charter.GetScope() == "asks" {
 				env.SignalWorkflow(MessageSignalName, escalation(id, "which item?"))
 			}
@@ -124,6 +128,39 @@ func TestStart_ChildOptions(t *testing.T) {
 	}
 	if len(child.args) != 3 || child.args[1].(*operantv1.Resume) != nil || !proto.Equal(child.args[2].(*operantv1.Origin), &operantv1.Origin{Delegator: fanID, Depth: 1, Start: 1}) {
 		t.Errorf("child input %v, want a Charter, a nil Resume and Origin{%s, 1, 1}", child.args, fanID)
+	}
+}
+
+func TestStart_PlainBudget(t *testing.T) {
+	_, signals, err := runFan(t, func(ctx workflow.Context) (bool, error) {
+		_, err := Start[*agentv1.Task, *agentv1.Instructions](Delegator(ctx), "Worker", &agentv1.Task{Scope: "a"}, StartOptions{Key: "a", Budget: &operantv1.Budget{Tokens: budget}})
+		return true, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &operantv1.Origin{Delegator: fanID, Depth: 1, Start: 1, Budget: &operantv1.Budget{Tokens: budget}}
+	if len(signals.children) != 1 || !proto.Equal(signals.children[0].args[2].(*operantv1.Origin), want) {
+		t.Errorf("started %v, want one child with Origin %v", signals.children, want)
+	}
+}
+
+func TestDelegator_DropsABudgetRequest(t *testing.T) {
+	unread, _, err := runFan(t, func(ctx workflow.Context) (int, error) {
+		sub, err := startWorker(Delegator(ctx), "short")
+		if err != nil {
+			return 0, err
+		}
+		if _, err := sub.Result(ctx); err != nil {
+			return 0, err
+		}
+		return workflow.GetSignalChannel(ctx, BudgetRequestSignalName).Len(), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unread != 0 {
+		t.Errorf("%d BudgetRequests unread, want each dropped", unread)
 	}
 }
 
@@ -290,6 +327,14 @@ func TestStart_Refusals(t *testing.T) {
 				return err
 			},
 			want: SubLimitType,
+		},
+		{
+			name: "error - an Operant given a Budget",
+			start: func(ctx workflow.Context) error {
+				_, err := Start[*agentv1.Task, *agentv1.Instructions](workflow.WithValue(ctx, scopeKey{}, newScope(workflowID, 0, nil)), "Worker", &agentv1.Task{}, StartOptions{Key: "a", Budget: &operantv1.Budget{Tokens: budget}})
+				return err
+			},
+			want: SubBudgetType,
 		},
 		{
 			name: "error - a depth past 4",

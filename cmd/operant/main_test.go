@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/mocks"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -63,6 +64,18 @@ func TestRun(t *testing.T) {
 			args:  []string{"start", "Author", charter},
 			setup: started(regexp.MustCompile(`^Author-\d{8}-\d{6}$`)),
 			want:  regexp.MustCompile(`^Author-\d{8}-\d{6}\n$`),
+		},
+		{
+			name: "success - start with a budget starts a root whose Origin holds only it",
+			args: []string{"start", "Author", charter, "-id", "author-7", "-budget", "50000"},
+			setup: func(c *mocks.Client) {
+				c.On("ExecuteWorkflow", mock.Anything, mock.Anything, "Author", mock.MatchedBy(func(raw converter.RawValue) bool {
+					return string(raw.Payload().GetData()) == `{"scope": "fix #7"}`
+				}), nil, mock.MatchedBy(func(o *operantv1.Origin) bool {
+					return proto.Equal(o, &operantv1.Origin{Budget: &operantv1.Budget{Tokens: 50000}})
+				})).Return(&mocks.WorkflowRun{}, nil).Once()
+			},
+			want: regexp.MustCompile(`^author-7\n$`),
 		},
 		{
 			name: "success - result prints the Result as the worker encoded it",
@@ -117,6 +130,7 @@ func TestRun(t *testing.T) {
 		{name: "error - send with empty text", args: []string{"send", "author-7", ""}, wantErr: "usage"},
 		{name: "error - a file that is not JSON starts nothing", args: []string{"start", "Author", notJSON}, wantErr: "is not JSON"},
 		{name: "error - start with an argument past the flags starts nothing", args: []string{"start", "Author", charter, "-id", "author-7", "extra"}, wantErr: "usage"},
+		{name: "error - a budget that is not a count starts nothing", args: []string{"start", "Author", charter, "-budget", "-1"}, wantErr: "invalid value"},
 		{name: "error - a missing file starts nothing", args: []string{"start", "Author", "nope.json"}, wantErr: "no such file"},
 		{name: "error - no command", wantErr: "usage"},
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},

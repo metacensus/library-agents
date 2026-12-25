@@ -53,6 +53,7 @@ const (
 	SubDepthType          = "SubDepth"
 	SubMessageKindType    = "SubMessageKind"
 	SubEndedType          = "SubEnded"
+	SubBudgetType         = "SubBudget"
 )
 
 type Kind = operantv1.Kind
@@ -118,16 +119,17 @@ func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
 
 // Delegator makes a plain workflow able to start sub-Operants: it returns a
 // context holding the receiver of their signals, which takes the workflow's
-// OperantResult and Message signals and drops every Message. An Operant's own
-// workflow has one already. Call it once, before the first Start. A plain
-// delegator Closes each sub before it returns, as an Operant's end closes its own.
+// OperantResult, Message and BudgetRequest signals and drops every Message
+// and BudgetRequest. An Operant's own workflow has one already. Call it once,
+// before the first Start. A plain delegator Closes each sub before it
+// returns, as an Operant's end closes its own.
 func Delegator(ctx workflow.Context) workflow.Context {
 	if _, ok := ctx.Value(scopeKey{}).(*scope); ok {
 		return ctx
 	}
 	s := newScope(workflow.GetInfo(ctx).WorkflowExecution.ID, 0, nil)
 	s.plain = true
-	results, messages := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName)
+	results, messages, requests := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName), workflow.GetSignalChannel(ctx, BudgetRequestSignalName)
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		sel := workflow.NewSelector(ctx)
 		sel.AddReceive(results, func(c workflow.ReceiveChannel, _ bool) {
@@ -137,6 +139,8 @@ func Delegator(ctx workflow.Context) workflow.Context {
 		})
 		// An escalation waits in the sub's own Status (spec Sub-Operants).
 		sel.AddReceive(messages, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, nil) })
+		// A sub at zero waits, as a root does, for a person's grant (spec Sub-Operants).
+		sel.AddReceive(requests, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, nil) })
 		for {
 			sel.Select(ctx)
 		}
@@ -215,6 +219,9 @@ func (s *scope) live() int {
 type StartOptions struct {
 	// Key ends the sub's ID, <delegator ID>/<name>-<key>: [A-Za-z0-9._-]{1,64}.
 	Key string
+	// Budget is a plain workflow's sub's Origin.budget; an Operant refuses
+	// it, since its definition's Slice sizes each sub it starts.
+	Budget *operantv1.Budget
 }
 
 // Start starts the registered Operant name on charter as a sub-Operant of
@@ -229,6 +236,9 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	s.drain()
 	if strings.Contains(name, "/") || !subKey.MatchString(opts.Key) {
 		return Sub[O]{}, refuse(SubKeyType, fmt.Sprintf("name %q or key %q: a name holds no /, and a key matches %s", name, opts.Key, subKey))
+	}
+	if opts.Budget != nil && !s.plain {
+		return Sub[O]{}, refuse(SubBudgetType, "an Operant funds each sub with the slice its Slice sizes, and takes no StartOptions.Budget")
 	}
 	// Recorded, so a worker that stops serving name never reaches a run in flight.
 	var unserved string
@@ -262,7 +272,7 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return Sub[O]{}, err
 	}
-	var budget *operantv1.Budget
+	budget := opts.Budget
 	undo := func() {}
 	if s.fund != nil {
 		if budget, undo, err = s.fund(ctx, id, name); err != nil {
