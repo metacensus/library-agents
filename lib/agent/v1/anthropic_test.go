@@ -229,14 +229,14 @@ func TestAnthropic_CallModel(t *testing.T) {
 		{
 			name: "success - a tool_use reply carries its calls",
 			req:  everyRole(),
-			reply: `{"usage": {"input_tokens": 1840, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 12288, "output_tokens": 212}, "model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
+			reply: `{"usage": {"input_tokens": 1840, "cache_creation_input_tokens": 512, "cache_read_input_tokens": 12288, "output_tokens": 212}, "model": "claude-sonnet-5-5", "stop_reason": "tool_use", "content": [
 				{"type": "text", "text": "listing again"},
 				{"type": "tool_use", "id": "toolu_2", "name": "run", "input": {"command":"ls -a"}}
 			]}`,
 			want: &pb.CallModelOutput{Reply: &pb.Message{
 				Role: "assistant", Content: "listing again",
 				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
-			}, Usage: &pb.Usage{InputTokens: 1840, CacheReadInputTokens: 12288, OutputTokens: 212}},
+			}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
 		},
 		{
 			name:  "success - an end_turn reply carries its text",

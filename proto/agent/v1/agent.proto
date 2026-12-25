@@ -175,6 +175,7 @@ message Usage {
   uint64 cache_creation_input_tokens = 2;
   // cache_read_input_tokens are the input tokens read from the cache.
   uint64 cache_read_input_tokens = 3;
+  // output_tokens are the tokens the model generated.
   uint64 output_tokens = 4;
 }
 

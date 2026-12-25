@@ -674,6 +674,8 @@ go_name: InputTokens</pre></td>
 <td>output_tokens</td>
 <td>uint64</td>
 <td><pre>
+output_tokens are the tokens the model generated.<br>
+
 json_name: outputTokens
 go_name: OutputTokens</pre></td>
 </tr>
