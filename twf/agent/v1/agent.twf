@@ -5,3 +5,6 @@ package agent
 activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools) -> (Reply):
 	# stream? later.
 	return providers[provider].call(read(keyFiles[provider]), model, context, tools)
+
+# A tool result may carry an image beside its output: ToolOutput.image, kept in the context and sent to the model with the call's result.
+# The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as an error output.

@@ -1,12 +1,22 @@
 # Filesystem toolset: one activity per tool.
 package sandbox
 
-activity Read(args: ReadArgs, cwd: Path) -> (ReadResult):
+# Text by lines. An image, or a PDF page, is scaled to the model's limits here, in the sidecar, before it is returned; zero limits are the standard tier's.
+# A PDF is read only at a page, rendered by one exec of pdftoppm after pdfinfo gives the count; Poppler missing is FAILED_PRECONDITION.
+# The Agent, not the sidecar, holds the imageBudget over what a context carries.
+activity Read(args: ReadArgs, cwd: Path, imageLimits: ImageLimits) -> (ReadResult):
 	default_options:
 		schedule_to_start_timeout: 1m
 		start_to_close_timeout: 1m
 		retry_policy:
 			maximum_attempts: 3
+	head = exec(["head", "-c", "16", path], cwd)
+	if (kind(head) == pdf):
+		pages = exec(["pdfinfo", path], cwd)
+		page = exec(["pdftoppm", "-f", args.page, "-l", args.page, "-png", path], cwd)
+		return ReadResult{kind: pdf, image: scale(page, imageLimits), pages}
+	if (kind(head) == image):
+		return ReadResult{kind: image, image: scale(exec(["cat", path], cwd), imageLimits)}
 	return read(args, cwd)
 
 activity List(args: ListArgs, cwd: Path) -> (ListResult):

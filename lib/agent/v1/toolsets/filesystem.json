@@ -1,13 +1,14 @@
 [
   {
     "name": "read",
-    "description": "Reads a run of a text file's lines, whole and unnumbered, within 32 KiB.",
+    "description": "Reads a run of a text file's lines, whole and unnumbered, within 32 KiB; or an image, scaled to the model's limits; or one page of a PDF, as an image.",
     "input_schema": {
       "type": "object",
       "properties": {
         "path": {"type": "string", "description": "The file, relative to the working directory."},
         "offset": {"type": "integer", "description": "The first line, from 1; 1 when unset."},
-        "limit": {"type": "integer", "description": "How many lines; to the end when unset."}
+        "limit": {"type": "integer", "description": "How many lines; to the end when unset."},
+        "page": {"type": "integer", "description": "The page of a PDF, from 1; a PDF is read only with it, and nothing else is."}
       },
       "required": ["path"]
     }
