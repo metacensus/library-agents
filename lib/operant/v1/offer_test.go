@@ -3,6 +3,7 @@ package operant
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -10,10 +11,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
@@ -91,23 +92,114 @@ func TestOffer_Decode(t *testing.T) {
 
 func TestOffer_Panics(t *testing.T) {
 	op := Operant[*agentv1.Task, *agentv1.Instructions]{Name: "Worker"}
+	standing := Operant[*operantv1.Standing, *agentv1.Instructions]{Name: "Fixer"}
+	review := Operant[*operantv1.Review, *agentv1.Instructions]{Name: "Fixer"}
+	status := Operant[*operantv1.Status, *agentv1.Instructions]{Name: "Fixer"}
+	lease := Operant[*sandboxv1.Lease, *agentv1.Instructions]{Name: "Fixer"}
 	tests := []struct {
 		name  string
+		panic string
 		offer func()
 	}{
-		{name: "error - a nil prefill", offer: func() { Offer(op, nil, "scope") }},
-		{name: "error - an unknown field", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "goal") }},
-		{name: "error - a nested field", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope.text") }},
-		{name: "error - a field given twice", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope", "scope") }},
+		{name: "error - a nil prefill", panic: "no prefill", offer: func() { Offer(op, nil, "scope") }},
+		{name: "error - an unknown field", panic: "goal is not a field of agent.v1.Task", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "goal") }},
+		{name: "error - a path through a string", panic: "scope.text passes through scope", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope.text") }},
+		{name: "error - a field given twice", panic: "scope overlaps scope", offer: func() { Offer(op, Fixed(&agentv1.Task{}), "scope", "scope") }},
+		{name: "error - an unknown nested field", panic: "finding.number is not a field of operant.v1.Finding", offer: func() { Offer(standing, Fixed(&operantv1.Standing{}), "finding.number") }},
+		{name: "error - a path through a repeated field", panic: "findings.id passes through findings", offer: func() { Offer(review, Fixed(&operantv1.Review{}), "findings.id") }},
+		{name: "error - a path through a map", panic: "subs.subs.name passes through subs, which", offer: func() { Offer(status, Fixed(&operantv1.Status{}), "subs.subs.name") }},
+		{name: "error - a path through a Timestamp", panic: "expiry.seconds passes through expiry", offer: func() { Offer(lease, Fixed(&sandboxv1.Lease{}), "expiry.seconds") }},
+		{name: "error - a message and a field inside it", panic: "finding.id overlaps finding", offer: func() { Offer(standing, Fixed(&operantv1.Standing{}), "finding", "finding.id") }},
+		{name: "error - a field inside a message and the message", panic: "finding overlaps finding.id", offer: func() { Offer(standing, Fixed(&operantv1.Standing{}), "finding.id", "finding") }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
-					t.Error("want a panic")
+				if p := recover(); !strings.Contains(fmt.Sprint(p), tt.panic) {
+					t.Errorf("panicked %v, want %q", p, tt.panic)
 				}
 			}()
 			tt.offer()
+		})
+	}
+}
+
+// The Agent fills finding.id alone; the pre-fill sets the rest of finding.
+func TestOffer_NestedFill(t *testing.T) {
+	op := Operant[*operantv1.Standing, *agentv1.Instructions]{Name: "Fixer"}
+	prefill := Fixed(&operantv1.Standing{Finding: &operantv1.Finding{Id: "pre", Where: "x.go:3", Text: "pre"}, Declined: true})
+	tool := Offer(op, prefill, "finding.id", "reviewer")
+	if want := "Starts a Fixer sub-Operant: you fill its Charter's finding.id, reviewer, and the rest is set for you. Its Result arrives as input."; tool.Description != want {
+		t.Errorf("description %q, want %q", tool.Description, want)
+	}
+	want := `{"additionalProperties":false,"properties":{` +
+		`"finding":{"additionalProperties":false,"properties":{"id":{"type":"string"}},"required":["id"],"type":"object"},` +
+		`"reviewer":{"type":"string"}},"required":["finding","reviewer"],"type":"object"}`
+	if tool.Schema != want {
+		t.Errorf("schema\n%s, want\n%s", tool.Schema, want)
+	}
+	md := (&operantv1.Standing{}).ProtoReflect().Descriptor()
+	var fills []fillPath
+	for _, field := range []string{"finding.id", "reviewer"} {
+		path, err := parsePath(md, field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fills = append(fills, path)
+	}
+	o := offer[*operantv1.Standing, *agentv1.Instructions]{name: "Fixer", prefill: prefill, fills: fills}
+	tests := []struct {
+		name    string
+		prefill func(proto.Message, *operantv1.Standing) *operantv1.Standing
+		input   string
+		want    *operantv1.Standing
+		err     string
+	}{
+		{name: "error - a field beside the one filled", input: `{"finding": {"id": "a", "text": "mine"}, "reviewer": "r"}`, err: "finding.text is not yours to fill"},
+		{name: "error - the nested field left out", input: `{"finding": {}, "reviewer": "r"}`, err: "needs finding.id"},
+		{name: "error - its message null", input: `{"finding": null, "reviewer": "r"}`, err: "needs finding"},
+		{
+			name:  "success - the Agent's id over the pre-fill's, the rest of finding kept",
+			input: `{"finding": {"id": "a"}, "reviewer": "r"}`,
+			want:  &operantv1.Standing{Finding: &operantv1.Finding{Id: "a", Where: "x.go:3", Text: "pre"}, Reviewer: "r", Declined: true},
+		},
+		{
+			name:  "success - an Agent's empty id over the pre-fill's",
+			input: `{"finding": {"id": ""}, "reviewer": "r"}`,
+			want:  &operantv1.Standing{Finding: &operantv1.Finding{Where: "x.go:3", Text: "pre"}, Reviewer: "r", Declined: true},
+		},
+		{
+			name:    "success - an empty id where the pre-fill set no finding sets none",
+			prefill: Fixed(&operantv1.Standing{}),
+			input:   `{"finding": {"id": ""}, "reviewer": "r"}`,
+			want:    &operantv1.Standing{Reviewer: "r"},
+		},
+		{
+			name:    "success - the Agent's id where the pre-fill set no finding",
+			prefill: Fixed(&operantv1.Standing{}),
+			input:   `{"finding": {"id": "a"}, "reviewer": "r"}`,
+			want:    &operantv1.Standing{Finding: &operantv1.Finding{Id: "a"}, Reviewer: "r"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fill, err := tool.Decode(tt.input)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("Decode errs %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := o
+			if tt.prefill != nil {
+				o.prefill = tt.prefill
+			}
+			if got := o.fill(&agentv1.Task{}, fill.(*operantv1.Standing)); !proto.Equal(got, tt.want) {
+				t.Errorf("filled %v, want %v", got, tt.want)
+			}
 		})
 	}
 }
@@ -124,7 +216,7 @@ func TestOffer_FillSelectsByTheAgentsKey(t *testing.T) {
 			}
 			return nil
 		},
-		fills: []protoreflect.FieldDescriptor{(&operantv1.Finding{}).ProtoReflect().Descriptor().Fields().ByName("id")},
+		fills: []fillPath{{(&operantv1.Finding{}).ProtoReflect().Descriptor().Fields().ByName("id")}},
 	}
 	review := &operantv1.Review{Findings: []*operantv1.Finding{{Id: "a-1", Text: "first"}, {Id: "a-2", Where: "x.go:3", Text: "second"}}}
 	got := o.fill(review, &operantv1.Finding{Id: "a-2"})
