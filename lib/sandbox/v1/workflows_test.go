@@ -54,7 +54,17 @@ func identity(workflowID string) *pb.Identity {
 	return &pb.Identity{WorkflowId: workflowID}
 }
 
+// setRequestsPerRun sets the orchestrator's requests per run for the test,
+// which must not run in parallel with another that reads it.
+func setRequestsPerRun(t *testing.T, n int) {
+	t.Helper()
+	old := requestsPerRun
+	requestsPerRun = n
+	t.Cleanup(func() { requestsPerRun = old })
+}
+
 func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
+	setRequestsPerRun(t, 3)
 	containers := map[string]sandboxType{"container": builtinTypes["container"]}
 	microVMs := map[string]sandboxType{"microvm": builtinTypes["microvm"]}
 	apps := map[string]sandboxType{"app": {chart: "microvm", image: "app:1", sidecarImage: "sidecar:1"}}
@@ -195,6 +205,7 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 
 // A redeploy that adds a toolset to a type reaches the requests after it alone.
 func TestSandboxOrchestratorWorkflow_Execute_redeployChangesToolsets(t *testing.T) {
+	setRequestsPerRun(t, 3)
 	types := map[string]sandboxType{"app": {chart: defaultChart, image: "app:1", toolsets: defaultToolsets}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	client := pb.NewTestSandboxesClient(env, Workflows{types: types}, nil)
@@ -211,7 +222,7 @@ func TestSandboxOrchestratorWorkflow_Execute_redeployChangesToolsets(t *testing.
 	env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", pb.SandboxLeaseDenySignalName, mock.Anything).
 		Return(func(_, _, _, _ string, _ any) error { denied++; return nil })
 
-	const redeploy = requestsPerRun / 2
+	redeploy := requestsPerRun / 2
 	var send func(i int)
 	send = func(i int) {
 		if i == redeploy {
