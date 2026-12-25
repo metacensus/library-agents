@@ -157,6 +157,8 @@ type signalsSent struct {
 	children        []started
 	// told is each Message sent, by the ID it went to.
 	told map[string][]*operantv1.MessageInput
+	// granted is the tokens of each BudgetGrant sent, by the ID it went to.
+	granted map[string][]uint64
 
 	// sideEffects counts the SideEffects the workflow records.
 	sideEffects int
@@ -201,6 +203,12 @@ func (o *signalsSentOutbound) SignalExternalWorkflow(ctx workflow.Context, workf
 			o.sent.told = map[string][]*operantv1.MessageInput{}
 		}
 		o.sent.told[workflowID] = append(o.sent.told[workflowID], in)
+	}
+	if g, ok := arg.(*operantv1.BudgetGrant); ok && signalName == BudgetGrantSignalName {
+		if o.sent.granted == nil {
+			o.sent.granted = map[string][]uint64{}
+		}
+		o.sent.granted[workflowID] = append(o.sent.granted[workflowID], g.GetTokens())
 	}
 	o.sent.log = append(o.sent.log, signalName+" to "+workflowID)
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)

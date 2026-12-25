@@ -62,6 +62,9 @@ var subKey = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // registered is each Operant's Charter and Output type, by name, as Register records them.
 var registered sync.Map
 
+// oneShots is each Operant's OneShot, by name, as Register records them.
+var oneShots sync.Map
+
 type types struct{ charter, output string }
 
 func typesOf[C, O proto.Message]() types {
@@ -97,6 +100,13 @@ type scope struct {
 	// OperantResult as an entry.
 	read  func()
 	inbox func(*operantv1.Entry)
+	// fund and settle are an Operant's, from budget-v1 version 2: fund
+	// reserves the slice the sub id of Operant name starts with, nil where it is unlimited,
+	// and undo gives it back if the start fails; settle returns a
+	// sub's slice at the report that ends it, charging what it reports spent,
+	// and ended closes a one-shot sub its Result ends.
+	fund   func(ctx workflow.Context, id, name string) (budget *operantv1.Budget, undo func(), err error)
+	settle func(*operantv1.OperantResult) (ended bool)
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -163,6 +173,9 @@ func (s *scope) take(in *operantv1.OperantResult) {
 	}
 	sub.Concluded, sub.Failed = in.GetFailed() == "", in.GetFailed()
 	sub.Closed = sub.Closed || in.GetFailed() != ""
+	if s.settle != nil && s.settle(in) {
+		sub.Closed = true
+	}
 	if err := s.save(); err != nil {
 		panic(err) // a marshal of a message just decoded
 	}
@@ -249,6 +262,13 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	if err := anypb.MarshalFrom(held, charter, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return Sub[O]{}, err
 	}
+	var budget *operantv1.Budget
+	undo := func() {}
+	if s.fund != nil {
+		if budget, undo, err = s.fund(ctx, id, name); err != nil {
+			return Sub[O]{}, err
+		}
+	}
 	// Disconnected, so the delegator's own cancel reaches its subs only as its end sends it.
 	child, _ := workflow.NewDisconnectedContext(ctx)
 	child = workflow.WithChildOptions(child, workflow.ChildWorkflowOptions{
@@ -261,8 +281,9 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 	s.starts[id] = max(starts, was.GetStart()) + 1
 	s.subs[id], s.heard[id] = &operantv1.Sub{Name: name, Charter: held, Start: s.starts[id]}, 0
 	var resume *operantv1.Resume
-	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1, Start: s.starts[id]})
+	started := workflow.ExecuteChildWorkflow(child, name, charter, resume, &operantv1.Origin{Delegator: s.id, Depth: s.depth + 1, Start: s.starts[id], Budget: budget})
 	if err := started.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+		undo()
 		s.starts[id] = starts
 		if was != nil {
 			s.subs[id], s.heard[id] = was, heard
@@ -330,7 +351,7 @@ func (s Sub[O]) Message(ctx workflow.Context, kind Kind, text string) error {
 // subs. A sub that has ended is marked closed, and ended is true.
 func (s *scope) message(ctx workflow.Context, id string, kind Kind, text string) (ended bool, err error) {
 	in := &operantv1.MessageInput{From: s.id, Text: text, Kind: kind}
-	if ended, err = signal(ctx, id, in); err != nil {
+	if ended, err = signal(ctx, id, MessageSignalName, in); err != nil {
 		return false, err
 	}
 	sub := s.subs[id]
@@ -346,9 +367,9 @@ func (s *scope) message(ctx workflow.Context, id string, kind Kind, text string)
 	return ended, s.save()
 }
 
-// signal sends in as a Message to id. ended is true where no such workflow is running.
-func signal(ctx workflow.Context, id string, in *operantv1.MessageInput) (ended bool, err error) {
-	err = workflow.SignalExternalWorkflow(ctx, id, "", MessageSignalName, in).Get(ctx, nil)
+// signal sends in to id as the signal name. ended is true where no such workflow is running.
+func signal(ctx workflow.Context, id, name string, in proto.Message) (ended bool, err error) {
+	err = workflow.SignalExternalWorkflow(ctx, id, "", name, in).Get(ctx, nil)
 	var gone *temporal.UnknownExternalWorkflowExecutionError
 	if errors.As(err, &gone) {
 		return true, nil
