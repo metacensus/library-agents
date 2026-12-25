@@ -78,6 +78,16 @@ jobs:
       # Its own step, so a registry failure isn't read as a test failure.
       - run: docker pull "$(sed -n 's/^[[:space:]]*temporalImage *= *"\([^"]*\)"/\1/p' e2e/harness/harness.go)"
       - run: docker pull "$(sed -n 's/^[[:space:]]*objectStoreImage *= *"\([^"]*\)"/\1/p' e2e/harness/harness.go)"
+      # The tarball alone, not .bin; make kata-fc downloads it only when the restored file is missing
+      # or fails its sha256, and checks the sha256 of whatever it installs.
+      - id: kata
+        run: |
+          echo "sha256=$(sed -n 's/^KATA_SHA256 := //p' Makefile)" >> "$GITHUB_OUTPUT"
+          echo "tarball=$(make -s --eval 'kata-tarball: ; @echo $(KATA_TARBALL)' kata-tarball)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.kata.outputs.tarball }}
+          key: kata-${{ runner.os }}-${{ steps.kata.outputs.sha256 }}
       - run: make kata-fc
       - run: make test-integration
         env:
