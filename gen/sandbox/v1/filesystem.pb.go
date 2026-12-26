@@ -134,9 +134,9 @@ type ReadInput struct {
 	Cwd   string                 `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	// image_limits are the model's; an image read is scaled to them.
 	ImageLimits *ImageLimits `protobuf:"bytes,3,opt,name=image_limits,json=imageLimits,proto3" json:"image_limits,omitempty"`
-	// image_budget_left is the base64 bytes of images the caller's context has
-	// room for; an image read is scaled to fit it. Zero is the whole budget.
-	ImageBudgetLeft uint32 `protobuf:"varint,4,opt,name=image_budget_left,json=imageBudgetLeft,proto3" json:"image_budget_left,omitempty"`
+	// image_budget_held is the base64 bytes of images the caller's context
+	// holds; an image read is scaled to fit what is left of the budget.
+	ImageBudgetHeld uint32 `protobuf:"varint,4,opt,name=image_budget_held,json=imageBudgetHeld,proto3" json:"image_budget_held,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -192,9 +192,9 @@ func (x *ReadInput) GetImageLimits() *ImageLimits {
 	return nil
 }
 
-func (x *ReadInput) GetImageBudgetLeft() uint32 {
+func (x *ReadInput) GetImageBudgetHeld() uint32 {
 	if x != nil {
-		return x.ImageBudgetLeft
+		return x.ImageBudgetHeld
 	}
 	return 0
 }
@@ -1894,7 +1894,7 @@ const file_sandbox_v1_filesystem_proto_rawDesc = "" +
 	"\x04args\x18\x01 \x01(\v2\x14.sandbox.v1.ReadArgsR\x04args\x12\x10\n" +
 	"\x03cwd\x18\x02 \x01(\tR\x03cwd\x12:\n" +
 	"\fimage_limits\x18\x03 \x01(\v2\x17.sandbox.v1.ImageLimitsR\vimageLimits\x12*\n" +
-	"\x11image_budget_left\x18\x04 \x01(\rR\x0fimageBudgetLeft\"O\n" +
+	"\x11image_budget_held\x18\x04 \x01(\rR\x0fimageBudgetHeld\"O\n" +
 	"\vImageLimits\x12\x1b\n" +
 	"\tlong_edge\x18\x01 \x01(\rR\blongEdge\x12#\n" +
 	"\rvisual_tokens\x18\x02 \x01(\rR\fvisualTokens\"`\n" +

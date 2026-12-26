@@ -47,30 +47,19 @@ func pick(set Toolset, names ...string) []Tool {
 
 const filesystemName = "filesystem"
 
-const (
-	// imageBudget is the base64 bytes of every image one context holds.
-	imageBudget = 491520
+// imageBudget is the base64 bytes of every image one context holds.
+const imageBudget = 491520
 
-	// fullBudgetChange refuses a read before the sidecar's call once the
-	// context holds the whole imageBudget.
-	fullBudgetChange = "image-budget-full"
-)
-
-// read passes the sidecar what is left of imageBudget after the images in
-// s.Context and its transcript, both of which survive continue-as-new and a
-// new sandbox, and refuses an image that would take them past it.
+// read passes the sidecar the base64 bytes of the images in s.Context and its
+// transcript, both of which survive continue-as-new and a new sandbox, and
+// refuses an image that would take them past imageBudget.
 func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) {
 	cwd, err := workingDirectory(s)
 	if err != nil {
 		return nil, err
 	}
 	held := s.Transcribed + ImageBytes(s.Context)
-	if held >= imageBudget && workflow.GetVersion(ctx, fullBudgetChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
-			"image budget exceeded: this context holds %d of %d base64 bytes of images; read the text with run instead (pdftotext for a PDF)",
-			held, imageBudget), "CODE_FAILED_PRECONDITION", nil)
-	}
-	in := &sandboxv1.ReadInput{Args: args, Cwd: cwd, ImageLimits: imageLimits(s.Provider, s.Model), ImageBudgetLeft: uint32(max(imageBudget-held, 0))}
+	in := &sandboxv1.ReadInput{Args: args, Cwd: cwd, ImageLimits: imageLimits(s.Provider, s.Model), ImageBudgetHeld: uint32(held)}
 	r, err := sandboxv1.Read(ctx, in, sandboxv1.NewReadActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
 	if err != nil {
 		return nil, err

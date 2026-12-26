@@ -136,13 +136,10 @@ func (e overBudget) Error() string {
 	return fmt.Sprintf("it fits the %d base64 bytes of images this context has left at no size with a long edge of %d pixels or more", e.budget, e.edge)
 }
 
-// budgetLeft is the base64 bytes an image read may return: left, the caller's
-// ReadInput.imageBudgetLeft, or imageBudget where left is zero or past it.
-func budgetLeft(left uint32) int {
-	if left == 0 || left > imageBudget {
-		return imageBudget
-	}
-	return int(left)
+// budgetLeft is the base64 bytes an image read may return: imageBudget less
+// held, the caller's ReadInput.imageBudgetHeld, taken as at most imageBudget.
+func budgetLeft(held uint32) int {
+	return imageBudget - int(min(held, imageBudget))
 }
 
 // size scales data, an image of mediaType, to limits and to budget, in base64

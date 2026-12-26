@@ -176,7 +176,7 @@ func TestActivities_ReadImage(t *testing.T) {
 		data        []byte
 		args        *pb.ReadArgs
 		limits      *pb.ImageLimits
-		left        uint32
+		held        uint32
 		wantOutput  string
 		wantMedia   string
 		wantW       int
@@ -203,7 +203,7 @@ func TestActivities_ReadImage(t *testing.T) {
 		},
 		{
 			name: "error - an image past what the context has left of the budget is refused", file: "s.png", data: encodePNG(t, 64, 48), args: &pb.ReadArgs{Path: "s.png"},
-			limits: standard, left: 100, wantErrType: "CODE_FAILED_PRECONDITION",
+			limits: standard, held: imageBudget - 100, wantErrType: "CODE_FAILED_PRECONDITION",
 			wantMessage: "s.png: it fits the 100 base64 bytes of images this context has left at no size with a long edge of 64 pixels or more; read the text with run instead (pdftotext for a PDF)",
 		},
 		{
@@ -222,6 +222,10 @@ func TestActivities_ReadImage(t *testing.T) {
 			name: "success - text reads as before", file: "t.txt", data: []byte("a\nb\n"), args: &pb.ReadArgs{Path: "t.txt"},
 			wantOutput: "a\nb\n[lines 1-2 of 2]",
 		},
+		{
+			name: "success - text reads with the whole budget held", file: "t.txt", data: []byte("a\nb\n"), args: &pb.ReadArgs{Path: "t.txt"},
+			held: imageBudget, wantOutput: "a\nb\n[lines 1-2 of 2]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -232,7 +236,7 @@ func TestActivities_ReadImage(t *testing.T) {
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			pb.RegisterFilesActivities(env, a)
-			val, err := env.ExecuteActivity(pb.ReadActivityName, &pb.ReadInput{Args: tt.args, Cwd: dir, ImageLimits: tt.limits, ImageBudgetLeft: tt.left})
+			val, err := env.ExecuteActivity(pb.ReadActivityName, &pb.ReadInput{Args: tt.args, Cwd: dir, ImageLimits: tt.limits, ImageBudgetHeld: tt.held})
 			if tt.wantErrType != "" {
 				err = unW(err, dir)
 				if err == nil || !strings.Contains(err.Error(), tt.wantMessage) || !strings.Contains(err.Error(), tt.wantErrType) {
@@ -395,6 +399,7 @@ func TestSize_OverBudget(t *testing.T) {
 	}{
 		{name: "error - a page that fits only under the floor is refused", data: bandPNG(t, 800, 600, 200), budget: 100000, wantEdge: minBudgetEdge},
 		{name: "error - an image natively under the floor that does not fit at its own size is refused", data: small, budget: 200000, wantEdge: 300},
+		{name: "error - with nothing left any image is refused", data: encodePNG(t, 8, 8), budget: 0, wantEdge: 8},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -416,16 +421,17 @@ func TestSize_OverBudget(t *testing.T) {
 func TestBudgetLeft(t *testing.T) {
 	tests := []struct {
 		name string
-		left uint32
+		held uint32
 		want int
 	}{
-		{name: "success - zero is the whole budget", left: 0, want: imageBudget},
-		{name: "success - what is left is the budget", left: 1000, want: 1000},
-		{name: "success - past the whole budget is the whole budget", left: imageBudget + 1, want: imageBudget},
+		{name: "success - none held leaves the whole budget", held: 0, want: imageBudget},
+		{name: "success - some held leaves the rest", held: imageBudget - 1000, want: 1000},
+		{name: "success - the whole budget held leaves none", held: imageBudget, want: 0},
+		{name: "success - past the whole budget leaves none", held: imageBudget + 1, want: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := budgetLeft(tt.left); got != tt.want {
+			if got := budgetLeft(tt.held); got != tt.want {
 				t.Errorf("got %d, want %d", got, tt.want)
 			}
 		})
