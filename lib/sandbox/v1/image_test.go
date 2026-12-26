@@ -169,7 +169,8 @@ func TestSized_Status(t *testing.T) {
 
 func TestActivities_ReadImage(t *testing.T) {
 	gnuTools(t)
-	noise := noisePNG(t, 1000, 1000) // about 3 MiB: past getChunk
+	noise := noisePNG(t, 1000, 1000)    // about 3 MiB: past getChunk
+	page := bandPNG(t, 1000, 1000, 300) // about 900 KB: past the budget, which it fits above minBudgetEdge
 	tests := []struct {
 		name        string
 		file        string
@@ -198,8 +199,13 @@ func TestActivities_ReadImage(t *testing.T) {
 			limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307,
 		},
 		{
-			name: "success - an image whose base64 after scaling passes the budget is scaled to fit it", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
+			name: "success - an image whose base64 after scaling passes the budget is scaled to fit it", file: "p.png", data: page, args: &pb.ReadArgs{Path: "p.png"},
 			limits: standard, wantMedia: "image/png", wantW: -1, wantH: -1,
+		},
+		{
+			name: "error - noise that fits the budget only under minBudgetEdge is refused", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
+			limits: standard, wantErrType: "CODE_FAILED_PRECONDITION",
+			wantMessage: "n.png: it fits the 491520 base64 bytes of images this context has left at no size with a long edge of 512 pixels or more",
 		},
 		{
 			name: "error - an image past what the context has left of the budget is refused", file: "s.png", data: encodePNG(t, 64, 48), args: &pb.ReadArgs{Path: "s.png"},
