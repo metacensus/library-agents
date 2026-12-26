@@ -3,9 +3,10 @@ package sandbox
 
 # Text by lines. An image, or a PDF page, is scaled to the model's limits here, in the sidecar, before it is returned; zero limits are the standard tier's.
 # A PDF is read only at a page, rendered by one exec of pdftoppm after pdfinfo gives the count; Poppler missing is FAILED_PRECONDITION.
-# After scaling, an image whose base64 would pass imageBudget is scaled further, aspect kept, to the largest size whose PNG fits.
-# The Agent, not the sidecar, holds the imageBudget over what a context carries.
-activity Read(args: ReadArgs, cwd: Path, imageLimits: ImageLimits) -> (ReadResult):
+# After scaling, an image whose base64 would pass imageBudget less imageBudgetHeld, the images the caller's context holds,
+# is scaled further, aspect kept, to the largest size whose PNG fits; one that fits only with its long edge under 512 pixels, or under its own where that is shorter, is FAILED_PRECONDITION.
+# With nothing left every image is refused; a text read never is. The Agent, not the sidecar, counts what a context carries.
+activity Read(args: ReadArgs, cwd: Path, imageLimits: ImageLimits, imageBudgetHeld: int) -> (ReadResult):
 	default_options:
 		schedule_to_start_timeout: 1m
 		start_to_close_timeout: 1m
@@ -15,9 +16,9 @@ activity Read(args: ReadArgs, cwd: Path, imageLimits: ImageLimits) -> (ReadResul
 	if (kind(head) == pdf):
 		pages = exec(["pdfinfo", path], cwd)
 		page = exec(["pdftoppm", "-f", args.page, "-l", args.page, "-png", path], cwd)
-		return ReadResult{kind: pdf, image: scale(page, imageLimits), pages}
+		return ReadResult{kind: pdf, image: scale(page, imageLimits, imageBudgetHeld), pages}
 	if (kind(head) == image):
-		return ReadResult{kind: image, image: scale(exec(["cat", path], cwd), imageLimits)}
+		return ReadResult{kind: image, image: scale(exec(["cat", path], cwd), imageLimits, imageBudgetHeld)}
 	return read(args, cwd)
 
 activity List(args: ListArgs, cwd: Path) -> (ListResult):

@@ -64,6 +64,9 @@ message ReadInput {
   string cwd = 2;
   // image_limits are the model's; an image read is scaled to them.
   ImageLimits image_limits = 3;
+  // image_budget_held is the base64 bytes of images the caller's context
+  // holds; an image read is scaled to fit what is left of the budget.
+  uint32 image_budget_held = 4;
 }
 
 // ImageLimits bound an image the model takes in: its long edge in pixels, and

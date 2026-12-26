@@ -1552,6 +1552,15 @@ go_name: Args</pre></td>
 json_name: cwd
 go_name: Cwd</pre></td>
 </tr><tr>
+<td>image_budget_held</td>
+<td>uint32</td>
+<td><pre>
+image_budget_held is the base64 bytes of images the caller's context
+holds; an image read is scaled to fit what is left of the budget.<br>
+
+json_name: imageBudgetHeld
+go_name: ImageBudgetHeld</pre></td>
+</tr><tr>
 <td>image_limits</td>
 <td><a href="#sandbox-v1-imagelimits">sandbox.v1.ImageLimits</a></td>
 <td><pre>
@@ -3525,6 +3534,15 @@ go_name: Args</pre></td>
 <td><pre>
 json_name: cwd
 go_name: Cwd</pre></td>
+</tr><tr>
+<td>image_budget_held</td>
+<td>uint32</td>
+<td><pre>
+image_budget_held is the base64 bytes of images the caller's context
+holds; an image read is scaled to fit what is left of the budget.<br>
+
+json_name: imageBudgetHeld
+go_name: ImageBudgetHeld</pre></td>
 </tr><tr>
 <td>image_limits</td>
 <td><a href="#sandbox-v1-imagelimits">sandbox.v1.ImageLimits</a></td>

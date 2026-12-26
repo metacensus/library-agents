@@ -32,36 +32,44 @@ func TestRead_image(t *testing.T) {
 		held       []*agentv1.Message
 		result     *sandboxv1.ReadResult
 		wantLimits *sandboxv1.ImageLimits
-		want       *agentv1.ToolOutput
-		wantErr    string
+		// wantHeld is the ReadInput's imageBudgetHeld.
+		wantHeld uint32
+		want     *agentv1.ToolOutput
+		wantErr  string
 	}{
 		{
-			name: "error - an image past the budget", model: "claude-sonnet-5-5",
+			name: "success - a context holding no image passes the whole budget", model: "claude-sonnet-5-5",
+			result:     &sandboxv1.ReadResult{Output: status, Image: png},
+			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}, wantHeld: 0,
+			want: &agentv1.ToolOutput{Output: status, Image: &agentv1.Image{MediaType: "image/png", Width: 924, Height: 1307, Data: png.GetData()}},
+		},
+		{
+			name: "error - an image past what is left", model: "claude-sonnet-5-5",
 			held:       []*agentv1.Message{heldImage(366000)},
 			result:     &sandboxv1.ReadResult{Output: status, Image: png},
-			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784},
-			wantErr:    "image budget exceeded: this context holds 488000 of 491520 base64 bytes of images and this one adds 4000; read the text with run instead (pdftotext for a PDF)",
+			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}, wantHeld: 488000,
+			wantErr: "image budget exceeded: this context holds 488000 of 491520 base64 bytes of images and this one adds 4000; read the text with run instead (pdftotext for a PDF)",
 		},
 		{
 			name: "error - images held across messages and outputs count together", model: "claude-sonnet-5-5",
 			held:       []*agentv1.Message{heldImage(183000), {Role: "user", Content: "go on"}, heldImage(183000)},
 			result:     &sandboxv1.ReadResult{Output: status, Image: png},
-			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784},
-			wantErr:    "holds 488000 of 491520",
+			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}, wantHeld: 488000,
+			wantErr: "holds 488000 of 491520",
 		},
 		{
-			name: "success - an image that fills the budget exactly", model: "claude-sonnet-4-6",
+			name: "success - an image that fills what is left exactly", model: "claude-sonnet-4-6",
 			held:       []*agentv1.Message{heldImage(365640)},
 			result:     &sandboxv1.ReadResult{Output: status, Image: png},
-			wantLimits: &sandboxv1.ImageLimits{LongEdge: 1568, VisualTokens: 1568},
-			want:       &agentv1.ToolOutput{Output: status, Image: &agentv1.Image{MediaType: "image/png", Width: 924, Height: 1307, Data: png.GetData()}},
+			wantLimits: &sandboxv1.ImageLimits{LongEdge: 1568, VisualTokens: 1568}, wantHeld: 487520,
+			want: &agentv1.ToolOutput{Output: status, Image: &agentv1.Image{MediaType: "image/png", Width: 924, Height: 1307, Data: png.GetData()}},
 		},
 		{
 			name: "success - text past the budget carries no image", model: "claude-sonnet-5-5",
 			held:       []*agentv1.Message{heldImage(368640)},
 			result:     &sandboxv1.ReadResult{Output: "package a"},
-			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784},
-			want:       &agentv1.ToolOutput{Output: "package a"},
+			wantLimits: &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}, wantHeld: 491520,
+			want: &agentv1.ToolOutput{Output: "package a"},
 		},
 	}
 	for _, set := range []Toolset{Filesystem, FilesystemRead} {
@@ -71,7 +79,7 @@ func TestRead_image(t *testing.T) {
 				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 				files := sandboxmocks.NewMockFilesActivities(t)
 				sandboxv1.RegisterFilesActivities(env, files)
-				files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.png"}, ImageLimits: tt.wantLimits})).
+				files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.png"}, ImageLimits: tt.wantLimits, ImageBudgetHeld: tt.wantHeld})).
 					Run(onQueue[*sandboxv1.ReadInput](t)).Return(tt.result, nil).Once()
 
 				var got *agentv1.ToolOutput

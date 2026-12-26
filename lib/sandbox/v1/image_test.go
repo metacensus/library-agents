@@ -102,7 +102,7 @@ func TestSize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := size(tt.media, tt.data, tt.limits)
+			got, err := size(tt.media, tt.data, tt.limits, imageBudget)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("want an error")
@@ -169,13 +169,15 @@ func TestSized_Status(t *testing.T) {
 
 func TestActivities_ReadImage(t *testing.T) {
 	gnuTools(t)
-	noise := noisePNG(t, 1000, 1000) // about 3 MiB: past getChunk
+	noise := noisePNG(t, 1000, 1000)    // about 3 MiB: past getChunk
+	page := bandPNG(t, 1000, 1000, 300) // about 900 KB: past the budget, which it fits above minBudgetEdge
 	tests := []struct {
 		name        string
 		file        string
 		data        []byte
 		args        *pb.ReadArgs
 		limits      *pb.ImageLimits
+		held        uint32
 		wantOutput  string
 		wantMedia   string
 		wantW       int
@@ -197,8 +199,18 @@ func TestActivities_ReadImage(t *testing.T) {
 			limits: standard, wantMedia: "image/png", wantW: 924, wantH: 1307,
 		},
 		{
-			name: "success - an image whose base64 after scaling passes the budget is scaled to fit it", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
+			name: "success - an image whose base64 after scaling passes the budget is scaled to fit it", file: "p.png", data: page, args: &pb.ReadArgs{Path: "p.png"},
 			limits: standard, wantMedia: "image/png", wantW: -1, wantH: -1,
+		},
+		{
+			name: "error - noise that fits the budget only under minBudgetEdge is refused", file: "n.png", data: noise, args: &pb.ReadArgs{Path: "n.png"},
+			limits: standard, wantErrType: "CODE_FAILED_PRECONDITION",
+			wantMessage: "n.png: it fits the 491520 base64 bytes of images this context has left at no size with a long edge of 512 pixels or more",
+		},
+		{
+			name: "error - an image past what the context has left of the budget is refused", file: "s.png", data: encodePNG(t, 64, 48), args: &pb.ReadArgs{Path: "s.png"},
+			limits: standard, held: imageBudget - 100, wantErrType: "CODE_FAILED_PRECONDITION",
+			wantMessage: "s.png: it fits the 100 base64 bytes of images this context has left at no size with a long edge of 64 pixels or more; read the text with run instead (pdftotext for a PDF)",
 		},
 		{
 			name: "error - offset on a PDF is invalid", file: "d.pdf", data: []byte("%PDF-1.4\n"), args: &pb.ReadArgs{Path: "d.pdf", Offset: 1},
@@ -216,6 +228,10 @@ func TestActivities_ReadImage(t *testing.T) {
 			name: "success - text reads as before", file: "t.txt", data: []byte("a\nb\n"), args: &pb.ReadArgs{Path: "t.txt"},
 			wantOutput: "a\nb\n[lines 1-2 of 2]",
 		},
+		{
+			name: "success - text reads with the whole budget held", file: "t.txt", data: []byte("a\nb\n"), args: &pb.ReadArgs{Path: "t.txt"},
+			held: imageBudget, wantOutput: "a\nb\n[lines 1-2 of 2]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,7 +242,7 @@ func TestActivities_ReadImage(t *testing.T) {
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			pb.RegisterFilesActivities(env, a)
-			val, err := env.ExecuteActivity(pb.ReadActivityName, &pb.ReadInput{Args: tt.args, Cwd: dir, ImageLimits: tt.limits})
+			val, err := env.ExecuteActivity(pb.ReadActivityName, &pb.ReadInput{Args: tt.args, Cwd: dir, ImageLimits: tt.limits, ImageBudgetHeld: tt.held})
 			if tt.wantErrType != "" {
 				err = unW(err, dir)
 				if err == nil || !strings.Contains(err.Error(), tt.wantMessage) || !strings.Contains(err.Error(), tt.wantErrType) {
@@ -288,9 +304,20 @@ func encodeJPEG(t *testing.T, w, h int) []byte {
 // noisePNG is an incompressible PNG, so its bytes are about 3 bytes a pixel.
 func noisePNG(t *testing.T, w, h int) []byte {
 	t.Helper()
+	return bandPNG(t, w, h, h)
+}
+
+// bandPNG is a w x h PNG whose first rows are noise and the rest white, like
+// a page holding a figure: its bytes are about 3 for each pixel of the band.
+func bandPNG(t *testing.T, w, h, rows int) []byte {
+	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	if _, err := rand.Read(img.Pix); err != nil {
+	band := img.Pix[:rows*img.Stride]
+	if _, err := rand.Read(band); err != nil {
 		t.Fatal(err)
+	}
+	for i := len(band); i < len(img.Pix); i++ {
+		img.Pix[i] = 0xff
 	}
 	for i := 3; i < len(img.Pix); i += 4 {
 		img.Pix[i] = 0xff
@@ -327,35 +354,98 @@ func pngHeader(w, h uint32) []byte {
 
 func TestSize_BudgetFit(t *testing.T) {
 	const w, h = 800, 600
-	noise := noisePNG(t, w, h)
-	got, err := size("image/png", noise, highRes)
+	page := bandPNG(t, w, h, 200) // about 480 KB, past the whole budget
+	src, _, err := image.Decode(bytes.NewReader(page))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := base64Len(len(got.data)); n > imageBudget {
-		t.Errorf("got %d base64 bytes, over %d", n, imageBudget)
+	tests := []struct {
+		name   string
+		budget int
+	}{
+		{name: "success - the whole budget", budget: imageBudget},
+		{name: "success - what a context holding a 45 KB figure has left", budget: imageBudget - base64Len(45000)},
 	}
-	// The height is the width's, floored to a whole pixel: the aspect is kept.
-	if got.height != got.width*h/w {
-		t.Errorf("got %dx%d, want a height of %d for the aspect %dx%d", got.width, got.height, got.width*h/w, w, h)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := size("image/png", page, highRes, tt.budget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := base64Len(len(got.data)); n > tt.budget {
+				t.Errorf("got %d base64 bytes, over %d", n, tt.budget)
+			}
+			if got.width < minBudgetEdge {
+				t.Errorf("got %dx%d, under the floor of %d", got.width, got.height, minBudgetEdge)
+			}
+			// The height is the width's, floored to a whole pixel: the aspect is kept.
+			if got.height != got.width*h/w {
+				t.Errorf("got %dx%d, want a height of %d for the aspect %dx%d", got.width, got.height, got.width*h/w, w, h)
+			}
+			// One more pixel on the long edge passes the budget: the size is the largest.
+			nw, nh := got.width+1, (got.width+1)*h/w
+			next, err := scalePNG(src, nw, nh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := base64Len(len(next)); n <= tt.budget {
+				t.Errorf("%dx%d fits (%d base64 bytes), so %dx%d is not the largest", nw, nh, n, got.width, got.height)
+			}
+		})
 	}
-	// One more pixel on the long edge passes the budget: the size is the largest.
-	src, _, err := image.Decode(bytes.NewReader(noise))
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestSize_OverBudget(t *testing.T) {
+	small := noisePNG(t, 300, 200) // about 180 KB: 240,000 base64 bytes or so
+	tests := []struct {
+		name     string
+		data     []byte
+		budget   int
+		wantEdge int
+	}{
+		{name: "error - a page that fits only under the floor is refused", data: bandPNG(t, 800, 600, 200), budget: 100000, wantEdge: minBudgetEdge},
+		{name: "error - an image natively under the floor that does not fit at its own size is refused", data: small, budget: 200000, wantEdge: 300},
+		{name: "error - with nothing left any image is refused", data: encodePNG(t, 8, 8), budget: 0, wantEdge: 8},
 	}
-	nw, nh := got.width+1, (got.width+1)*h/w
-	next, err := scalePNG(src, nw, nh)
-	if err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := size("image/png", tt.data, highRes, tt.budget)
+			var over overBudget
+			if !errors.As(err, &over) || over.budget != tt.budget || over.edge != tt.wantEdge {
+				t.Errorf("got %v, want overBudget{%d, %d}", err, tt.budget, tt.wantEdge)
+			}
+		})
 	}
-	if n := base64Len(len(next)); n <= imageBudget {
-		t.Errorf("%dx%d fits (%d base64 bytes), so %dx%d is not the largest", nw, nh, n, got.width, got.height)
+	t.Run("success - an image natively under the floor that fits keeps its size", func(t *testing.T) {
+		got, err := size("image/png", small, highRes, imageBudget)
+		if err != nil || got.width != 300 || got.height != 200 || !bytes.Equal(got.data, small) {
+			t.Errorf("got %dx%d, kept %v, %v; want 300x200 unchanged", got.width, got.height, bytes.Equal(got.data, small), err)
+		}
+	})
+}
+
+func TestBudgetLeft(t *testing.T) {
+	tests := []struct {
+		name string
+		held uint32
+		want int
+	}{
+		{name: "success - none held leaves the whole budget", held: 0, want: imageBudget},
+		{name: "success - some held leaves the rest", held: imageBudget - 1000, want: 1000},
+		{name: "success - the whole budget held leaves none", held: imageBudget, want: 0},
+		{name: "success - past the whole budget leaves none", held: imageBudget + 1, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := budgetLeft(tt.held); got != tt.want {
+				t.Errorf("got %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestSize_TooManyPixels(t *testing.T) {
-	_, err := size("image/png", pngHeader(50000, 50000), highRes)
+	_, err := size("image/png", pngHeader(50000, 50000), highRes, imageBudget)
 	var big tooManyPixels
 	if !errors.As(err, &big) || big.w != 50000 {
 		t.Errorf("got %v, want tooManyPixels", err)
