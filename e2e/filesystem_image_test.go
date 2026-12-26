@@ -15,30 +15,37 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
 
-// stageFigures writes, in the sandbox, two noise PNGs (incompressible, so
-// their size is their pixels') and a three-page PDF, each generated from
-// fixed seeds and text.
+// stageFigures writes, in the sandbox, a noise PNG of about 45 KB
+// (incompressible, so its size is its pixels') and a three-page PDF whose
+// pages each render to 1000x1000 with a 1000x300 band of noise, about 900 KB,
+// each generated from fixed seeds and text.
 const stageFigures = `mkdir -p /workspace/figs && cd /workspace/figs && python3 - <<'EOF'
 import random, struct, zlib
 
-def png(path, w, h, seed):
+def noise(w, h, seed):
     rng = random.Random(seed)
-    raw = b"".join(b"\0" + rng.getrandbits(8 * w * 3).to_bytes(w * 3, "big") for _ in range(h))
+    return [rng.getrandbits(8 * w * 3).to_bytes(w * 3, "big") for _ in range(h)]
+
+def png(path, w, h, seed):
+    raw = b"".join(b"\0" + row for row in noise(w, h, seed))
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
     open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
-png("small.png", 256, 192, 1)
-png("large.png", 360, 270, 2)
+png("small.png", 128, 120, 1)
 
-objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+# A 480-point page renders at pdftoppm's 150 dpi to 1000 pixels; the band is
+# drawn a pixel to a sample across its top 144 points.
+band = zlib.compress(b"".join(noise(1000, 300, 2)))
+objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    b"<< /Type /XObject /Subtype /Image /Width 1000 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % len(band) + band + b"\nendstream"]
 kids = []
 for n in (1, 2, 3):
-    page, content = 4 + 2 * (n - 1), 5 + 2 * (n - 1)
+    page, content = 5 + 2 * (n - 1), 6 + 2 * (n - 1)
     kids.append("%d 0 R" % page)
-    stream = ("BT /F1 32 Tf 20 90 Td (Page %d) Tj ET" % n).encode()
-    objects.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % content).encode())
+    stream = ("q 480 0 0 144 0 336 cm /Im1 Do Q BT /F1 32 Tf 20 90 Td (Page %d) Tj ET" % n).encode()
+    objects.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 480] /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >> /Contents %d 0 R >>" % content).encode())
     objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
 objects[1] = ("<< /Type /Pages /Kids [%s] /Count 3 >>" % " ".join(kids)).encode()
 pdf, offsets = b"%PDF-1.4\n", []
@@ -67,7 +74,7 @@ func TestFilesystem_ReadsImagesIntoTheModel(t *testing.T) {
 		harness.Sh(stageFigures),
 		read("/workspace/figs/small.png"),
 		read("/workspace/figs/doc.pdf").With("page", 2),
-		read("/workspace/figs/large.png"),
+		read("/workspace/figs/doc.pdf").With("page", 3),
 		harness.Sh("echo still running"),
 		harness.Done(),
 	)
@@ -89,18 +96,19 @@ func TestFilesystem_ReadsImagesIntoTheModel(t *testing.T) {
 			t.Errorf("the image is %d base64 bytes, past the budget of %d", got, imageBudget)
 		}
 	}
+	figure := base64.StdEncoding.EncodedLen(len(outputs[1].GetImage().GetData()))
 
 	t.Run("success - a figure's tool output carries its image", func(t *testing.T) {
 		got := outputs[1]
 		if got.GetError() {
 			t.Fatalf("got error %q", got.GetOutput())
 		}
-		if want := regexp.MustCompile(`^\[image image/png 256x192, \d+ bytes\]$`); !want.MatchString(got.GetOutput()) {
+		if want := regexp.MustCompile(`^\[image image/png 128x120, \d+ bytes\]$`); !want.MatchString(got.GetOutput()) {
 			t.Errorf("got status %q", got.GetOutput())
 		}
 		img := got.GetImage()
-		if img.GetMediaType() != "image/png" || img.GetWidth() != 256 || img.GetHeight() != 192 {
-			t.Errorf("got image %s %dx%d, want image/png 256x192", img.GetMediaType(), img.GetWidth(), img.GetHeight())
+		if img.GetMediaType() != "image/png" || img.GetWidth() != 128 || img.GetHeight() != 120 {
+			t.Errorf("got image %s %dx%d, want image/png 128x120", img.GetMediaType(), img.GetWidth(), img.GetHeight())
 		}
 		if len(img.GetData()) == 0 {
 			t.Error("the image has no data")
@@ -108,40 +116,40 @@ func TestFilesystem_ReadsImagesIntoTheModel(t *testing.T) {
 		fits(t, img)
 	})
 
-	t.Run("success - page 2 of a PDF arrives as its rendered image", func(t *testing.T) {
+	t.Run("success - a page read after the figure is scaled to fit what is left", func(t *testing.T) {
 		got := outputs[2]
 		if got.GetError() {
 			t.Fatalf("got error %q", got.GetOutput())
 		}
-		want := regexp.MustCompile(`^\[page 2 of 3; image image/png \d+x\d+, \d+ bytes; next: read\(path: "/workspace/figs/doc\.pdf", page: 3\)\]$`)
-		if !want.MatchString(got.GetOutput()) {
-			t.Errorf("got status %q", got.GetOutput())
+		m := regexp.MustCompile(`^\[page 2 of 3; image image/png (\d+)x(\d+), scaled from (\d+)x(\d+), \d+ bytes; next: read\(path: "/workspace/figs/doc\.pdf", page: 3\)\]$`).FindStringSubmatch(got.GetOutput())
+		if m == nil {
+			t.Fatalf("got status %q, not a page scaled for the budget", got.GetOutput())
 		}
-		if got.GetImage().GetMediaType() != "image/png" {
-			t.Errorf("got media type %q, want image/png", got.GetImage().GetMediaType())
+		w, from := atoi(t, m[1]), atoi(t, m[3])
+		img := got.GetImage()
+		page := base64.StdEncoding.EncodedLen(len(img.GetData()))
+		t.Logf("the page arrived at %dx%d, scaled from %sx%s, in %d base64 bytes beside the figure's %d", w, atoi(t, m[2]), m[3], m[4], page, figure)
+		if img.GetMediaType() != "image/png" || w >= from || w < 512 {
+			t.Errorf("got %s %d wide from %d; want a PNG scaled down to no less than 512", img.GetMediaType(), w, from)
 		}
-		fits(t, got.GetImage())
+		if figure+page > imageBudget {
+			t.Errorf("the page adds %d to the figure's %d, past the budget of %d", page, figure, imageBudget)
+		}
+		fits(t, img)
 	})
 
-	t.Run("error - a read whose image would pass the budget is refused, and the run goes on", func(t *testing.T) {
-		held := 0
-		for _, out := range outputs[1:3] {
-			held += base64.StdEncoding.EncodedLen(len(out.GetImage().GetData()))
-		}
+	t.Run("error - a page that fits what is left only below 512 pixels is refused, and the run goes on", func(t *testing.T) {
+		held := imageBase64(&agentv1.Context{Messages: []*agentv1.Message{{ToolOutputs: outputs[1:3]}}})
 		got := outputs[3]
 		if !got.GetError() || got.GetImage() != nil {
 			t.Fatalf("got error %v, image %v; want a refusal with no image: %q", got.GetError(), got.GetImage(), got.GetOutput())
 		}
-		m := regexp.MustCompile(`^image budget exceeded: this context holds (\d+) of (\d+) base64 bytes of images and this one adds (\d+); read the text with run instead \(pdftotext for a PDF\)$`).FindStringSubmatch(got.GetOutput())
+		m := regexp.MustCompile(`^/workspace/figs/doc\.pdf: it fits the (\d+) base64 bytes of images this context has left at no size with a long edge of 512 pixels or more; read the text with run instead \(pdftotext for a PDF\)$`).FindStringSubmatch(got.GetOutput())
 		if m == nil {
 			t.Fatalf("got %q, not the budget refusal", got.GetOutput())
 		}
-		heldSaid, budget, adds := atoi(t, m[1]), atoi(t, m[2]), atoi(t, m[3])
-		if heldSaid != held || budget != imageBudget {
-			t.Errorf("the refusal says the context holds %d of %d; it holds %d of %d", heldSaid, budget, held, imageBudget)
-		}
-		if adds > imageBudget || held+adds <= imageBudget {
-			t.Errorf("the refused image adds %d to %d held: it should fit the budget alone and pass it with the rest", adds, held)
+		if left := atoi(t, m[1]); left != imageBudget-held {
+			t.Errorf("the refusal says %d is left; the context holds %d of %d", left, held, imageBudget)
 		}
 		if got := outputs[4]; got.GetError() || !strings.HasPrefix(got.GetOutput(), "still running\n") {
 			t.Errorf("the run after the refusal got %q, error %v", got.GetOutput(), got.GetError())

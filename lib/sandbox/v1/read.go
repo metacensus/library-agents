@@ -40,12 +40,12 @@ func (a *Activities) Read(ctx context.Context, input *pb.ReadInput) (*pb.ReadRes
 		if args := input.GetArgs(); args.GetOffset() != 0 || args.GetLimit() != 0 {
 			return nil, refuse("CODE_INVALID_ARGUMENT", "%s is a PDF; offset and limit read text, so call read with page", abs)
 		}
-		return a.readPDF(ctx, abs, input.GetArgs().GetPage(), input.GetImageLimits())
+		return a.readPDF(ctx, abs, input.GetArgs().GetPage(), input.GetImageLimits(), budgetLeft(input.GetImageBudgetLeft()))
 	case mediaType != "":
 		if args := input.GetArgs(); args.GetPage() != 0 || args.GetOffset() != 0 || args.GetLimit() != 0 {
 			return nil, refuse("CODE_INVALID_ARGUMENT", "%s is an image; offset, limit and page read other kinds, so call read with the path alone", abs)
 		}
-		return a.readImage(ctx, abs, mediaType, total, input.GetImageLimits())
+		return a.readImage(ctx, abs, mediaType, total, input.GetImageLimits(), budgetLeft(input.GetImageBudgetLeft()))
 	}
 	if input.GetArgs().GetPage() != 0 {
 		return nil, refuse("CODE_INVALID_ARGUMENT", "%s is text; page reads a PDF, so call read with offset and limit", abs)

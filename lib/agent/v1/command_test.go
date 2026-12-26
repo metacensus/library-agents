@@ -43,7 +43,7 @@ func TestToolsets_Session(t *testing.T) {
 		Return(&sandboxv1.OutputResult{Cursor: 9, Output: "built"}, nil).Once()
 	commands.EXPECT().Send(mock.Anything, equals(&sandboxv1.SendInput{Args: &sandboxv1.SendArgs{Process: "p1", Input: "y"}, Since: 9})).Run(onQueue[*sandboxv1.SendInput](t)).
 		Return(&sandboxv1.OutputResult{Cursor: 12, Output: "sent"}, nil).Once()
-	files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.go"}, Cwd: "/work/lib", ImageLimits: imageLimits("", "")})).Run(onQueue[*sandboxv1.ReadInput](t)).
+	files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.go"}, Cwd: "/work/lib", ImageLimits: imageLimits("", ""), ImageBudgetLeft: imageBudget})).Run(onQueue[*sandboxv1.ReadInput](t)).
 		Return(&sandboxv1.ReadResult{Output: "package a"}, nil).Once()
 	commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd .."}, Cwd: "/work/lib"})).Run(onQueue[*sandboxv1.RunInput](t)).
 		Return(&sandboxv1.RunResult{Process: "p2", Cwd: "/work", Cursor: 2, Output: "done"}, nil).Once()

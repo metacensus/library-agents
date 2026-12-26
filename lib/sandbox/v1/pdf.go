@@ -26,8 +26,9 @@ pdftoppm -f "$2" -l "$2" -png "$p" "$d/page" 2>/dev/null || exit 21
 f=$(ls "$d") && n=$(wc -c < "$d/$f") || exit 1
 printf '%s\0%s\0%s' "$d" "$f" "$((n))"`
 
-// readPDF reads page of the PDF at abs as an image scaled to limits.
-func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limits *pb.ImageLimits) (*pb.ReadResult, error) {
+// readPDF reads page of the PDF at abs as an image scaled to limits and to
+// budget.
+func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limits *pb.ImageLimits, budget int) (*pb.ReadResult, error) {
 	out, err := a.pdfScript(ctx, "read/pages", abs, pdfPages)
 	if err != nil {
 		return nil, err
@@ -68,7 +69,7 @@ func (a *Activities) readPDF(ctx context.Context, abs string, page uint32, limit
 	if err := a.chunks(ctx, "read/page", dir+"/"+name, int64(total), &data); err != nil {
 		return nil, err
 	}
-	s, err := sizeFetched(abs, "image/png", data.Bytes(), limits)
+	s, err := sizeFetched(abs, "image/png", data.Bytes(), limits, budget)
 	if err != nil {
 		return nil, err
 	}

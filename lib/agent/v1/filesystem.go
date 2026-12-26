@@ -47,17 +47,30 @@ func pick(set Toolset, names ...string) []Tool {
 
 const filesystemName = "filesystem"
 
-// imageBudget is the base64 bytes of every image one context holds.
-const imageBudget = 491520
+const (
+	// imageBudget is the base64 bytes of every image one context holds.
+	imageBudget = 491520
 
-// read refuses an image that would take the images in s.Context and its
-// transcript past imageBudget; both survive continue-as-new and a new sandbox.
+	// fullBudgetChange refuses a read before the sidecar's call once the
+	// context holds the whole imageBudget.
+	fullBudgetChange = "image-budget-full"
+)
+
+// read passes the sidecar what is left of imageBudget after the images in
+// s.Context and its transcript, both of which survive continue-as-new and a
+// new sandbox, and refuses an image that would take them past it.
 func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.ToolOutput, error) {
 	cwd, err := workingDirectory(s)
 	if err != nil {
 		return nil, err
 	}
-	in := &sandboxv1.ReadInput{Args: args, Cwd: cwd, ImageLimits: imageLimits(s.Provider, s.Model)}
+	held := s.Transcribed + ImageBytes(s.Context)
+	if held >= imageBudget && workflow.GetVersion(ctx, fullBudgetChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"image budget exceeded: this context holds %d of %d base64 bytes of images; read the text with run instead (pdftotext for a PDF)",
+			held, imageBudget), "CODE_FAILED_PRECONDITION", nil)
+	}
+	in := &sandboxv1.ReadInput{Args: args, Cwd: cwd, ImageLimits: imageLimits(s.Provider, s.Model), ImageBudgetLeft: uint32(max(imageBudget-held, 0))}
 	r, err := sandboxv1.Read(ctx, in, sandboxv1.NewReadActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
 	if err != nil {
 		return nil, err
@@ -66,8 +79,7 @@ func read(ctx workflow.Context, s *Session, args *sandboxv1.ReadArgs) (*agentv1.
 	if img == nil {
 		return &agentv1.ToolOutput{Output: r.GetOutput()}, nil
 	}
-	held, adds := s.Transcribed+ImageBytes(s.Context), base64.StdEncoding.EncodedLen(len(img.GetData()))
-	if held+adds > imageBudget {
+	if adds := base64.StdEncoding.EncodedLen(len(img.GetData())); held+adds > imageBudget {
 		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
 			"image budget exceeded: this context holds %d of %d base64 bytes of images and this one adds %d; read the text with run instead (pdftotext for a PDF)",
 			held, imageBudget, adds), "CODE_FAILED_PRECONDITION", nil)

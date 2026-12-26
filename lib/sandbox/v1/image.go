@@ -18,9 +18,13 @@ import (
 
 const (
 	// imageBudget is the base64 bytes of images one context holds; the
-	// sidecar scales a single image to fit it, so no result passes Temporal's
-	// payload limit.
+	// sidecar scales an image to fit what the caller's context has left of it,
+	// so no result passes Temporal's payload limit.
 	imageBudget = 491520
+
+	// minBudgetEdge is the shortest long edge, in pixels, an image is scaled to
+	// for the budget; one that fits only below it is refused.
+	minBudgetEdge = 512
 
 	// maxImageFile is the largest image file read, in bytes.
 	maxImageFile = 32 << 20
@@ -124,10 +128,28 @@ func (e tooManyPixels) Error() string {
 	return fmt.Sprintf("it is %dx%d pixels, over the %d an image read takes", e.w, e.h, maxImagePixels)
 }
 
-// size scales data, an image of mediaType, to limits and to imageBudget:
-// within both it keeps its bytes and format; over either it is resampled and
-// re-encoded as PNG, at the largest size whose base64 fits the budget.
-func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) {
+// overBudget is the error of an image that fits budget at no long edge of
+// edge pixels or more: minBudgetEdge, or its own where that is shorter.
+type overBudget struct{ budget, edge int }
+
+func (e overBudget) Error() string {
+	return fmt.Sprintf("it fits the %d base64 bytes of images this context has left at no size with a long edge of %d pixels or more", e.budget, e.edge)
+}
+
+// budgetLeft is the base64 bytes an image read may return: left, the caller's
+// ReadInput.imageBudgetLeft, or imageBudget where left is zero or past it.
+func budgetLeft(left uint32) int {
+	if left == 0 || left > imageBudget {
+		return imageBudget
+	}
+	return int(left)
+}
+
+// size scales data, an image of mediaType, to limits and to budget, in base64
+// bytes: within both it keeps its bytes and format; over either it is
+// resampled and re-encoded as PNG, at the largest size whose base64 fits the
+// budget, its long edge no shorter than minBudgetEdge or its own.
+func size(mediaType string, data []byte, limits *pb.ImageLimits, budget int) (sized, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return sized{}, err
@@ -142,24 +164,26 @@ func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) 
 	}
 	w, h := fit(cfg.Width, cfg.Height, limits)
 	out := sized{mediaType: mediaType, data: data, width: w, height: h, fromWidth: cfg.Width, fromHeight: cfg.Height}
-	if !out.scaled() && base64Len(len(data)) <= imageBudget {
+	if !out.scaled() && base64Len(len(data)) <= budget {
 		return out, nil
 	}
 	out.mediaType = "image/png"
 	if out.data, err = scalePNG(src, w, h); err != nil {
 		return sized{}, err
 	}
-	if base64Len(len(out.data)) <= imageBudget {
+	if base64Len(len(out.data)) <= budget {
 		return out, nil
 	}
 	// The PNG's bytes grow with the long edge, so the largest edge that fits is
-	// found by bisection, keeping the aspect.
+	// found by bisection, keeping the aspect; lo starts just under the floor,
+	// untried, and stays there if no edge from the floor up fits.
 	long := max(w, h)
 	edged := func(edge int) (int, int) {
 		return max(w*edge/long, 1), max(h*edge/long, 1)
 	}
 	var best []byte
-	lo, hi := 1, long
+	floor := min(minBudgetEdge, long)
+	lo, hi := floor-1, long
 	for hi-lo > 1 {
 		mid := (lo + hi) / 2
 		sw, sh := edged(mid)
@@ -167,18 +191,17 @@ func size(mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) 
 		if err != nil {
 			return sized{}, err
 		}
-		if base64Len(len(data)) <= imageBudget {
+		if base64Len(len(data)) <= budget {
 			lo, best = mid, data
 		} else {
 			hi = mid
 		}
 	}
-	out.width, out.height = edged(lo)
-	if out.data = best; best == nil {
-		if out.data, err = scalePNG(src, out.width, out.height); err != nil {
-			return sized{}, err
-		}
+	if best == nil {
+		return sized{}, overBudget{budget, floor}
 	}
+	out.width, out.height = edged(lo)
+	out.data = best
 	return out, nil
 }
 
@@ -197,8 +220,8 @@ func scalePNG(src image.Image, w, h int) ([]byte, error) {
 func base64Len(n int) int { return 4 * ceilDiv(n, 3) }
 
 // readImage reads the image of size bytes at abs in ranges under execd's
-// buffer, and returns it scaled to limits and to imageBudget.
-func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total int, limits *pb.ImageLimits) (*pb.ReadResult, error) {
+// buffer, and returns it scaled to limits and to budget.
+func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total int, limits *pb.ImageLimits, budget int) (*pb.ReadResult, error) {
 	if total > maxImageFile {
 		return nil, refuse("CODE_FAILED_PRECONDITION", "%s is %d bytes, over the %d an image read takes; inspect it with run", abs, total, maxImageFile)
 	}
@@ -207,7 +230,7 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 	if err := a.chunks(ctx, "read", abs, int64(total), &buf); err != nil {
 		return nil, err
 	}
-	s, err := sizeFetched(abs, mediaType, buf.Bytes(), limits)
+	s, err := sizeFetched(abs, mediaType, buf.Bytes(), limits, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -215,11 +238,15 @@ func (a *Activities) readImage(ctx context.Context, abs, mediaType string, total
 }
 
 // sizeFetched is size, its failures refusals naming abs.
-func sizeFetched(abs, mediaType string, data []byte, limits *pb.ImageLimits) (sized, error) {
-	s, err := size(mediaType, data, limits)
+func sizeFetched(abs, mediaType string, data []byte, limits *pb.ImageLimits, budget int) (sized, error) {
+	s, err := size(mediaType, data, limits, budget)
 	var big tooManyPixels
 	if errors.As(err, &big) {
 		return sized{}, refuse("CODE_FAILED_PRECONDITION", "%s: %v; inspect it with run", abs, err)
+	}
+	var over overBudget
+	if errors.As(err, &over) {
+		return sized{}, refuse("CODE_FAILED_PRECONDITION", "%s: %v; read the text with run instead (pdftotext for a PDF)", abs, err)
 	}
 	if err != nil {
 		return sized{}, refuse("CODE_FAILED_PRECONDITION", "%s is not an image that can be decoded (%v); inspect it with run", abs, err)
