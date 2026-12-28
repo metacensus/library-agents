@@ -49,7 +49,7 @@ func (j Job) validate(provider string) error {
 		}
 	}
 	if len(j.Allow) > 0 && !slices.Contains(j.Allow, provider) {
-		return fmt.Errorf("job allows no %s, the pinned provider", provider)
+		return fmt.Errorf("job's allow leaves out %s, the pinned provider", provider)
 	}
 	return nil
 }

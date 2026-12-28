@@ -64,9 +64,10 @@ func TestDef_Validate(t *testing.T) {
 		{name: "error - a job type outside its pattern", def: valid(func(d *Def) { d.Job.Type = "Review" }), wantErr: `job type "Review" is not`},
 		{name: "error - a job allowing what is not a provider name", def: valid(func(d *Def) { d.Job.Allow = []string{"p", "a b"} }), wantErr: `job allows "a b", which is not a provider name`},
 		{name: "error - a job allowing a provider twice", def: valid(func(d *Def) { d.Job.Allow = []string{"p", "q", "p"} }), wantErr: "job allows p twice"},
-		{name: "error - a job allowing other providers than the pinned one", def: valid(func(d *Def) { d.Job.Allow = []string{"q"} }), wantErr: "job allows no p, the pinned provider"},
+		{name: "error - a job allowing other providers than the pinned one", def: valid(func(d *Def) { d.Job.Allow = []string{"q"} }), wantErr: "job's allow leaves out p, the pinned provider"},
 		{name: "success - the required parts", def: valid(nil)},
 		{name: "success - a job that allows every provider", def: valid(func(d *Def) { d.Job.Type = "review-2" })},
+		{name: "success - a job allowing providers with no type", def: valid(func(d *Def) { d.Job.Allow = []string{"p"} })},
 		{name: "success - a job allowing the pinned provider", def: valid(func(d *Def) { d.Job = Job{Type: "author", Allow: []string{"q", "p"}} })},
 		{
 			name: "success - every part",

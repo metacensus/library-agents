@@ -339,10 +339,10 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Job
-// Type outside ^[a-z][a-z0-9-]*$, a Job Allow entry that is not a provider
-// name or is listed twice, a non-empty Allow that leaves out Provider, a Charter
-// template that does not parse, a skill without a name or description,
+// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a
+// non-empty Job Type outside ^[a-z][a-z0-9-]*$, a Job Allow entry that is not
+// a provider name or is listed twice, a non-empty Allow that leaves out
+// Provider, a Charter template that does not parse, a skill without a name or description,
 // an empty or duplicate toolset name, a Tool with no name, schema, Decode or
 // Call, a tool or skill named twice, a tool named skill, finish or quit, and a
 // rule that is zero, names skill, finish or quit or a tool no toolset offers,
