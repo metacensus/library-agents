@@ -87,7 +87,7 @@ sandbox-image:
 # Tagged per checkout, so worktrees testing at once never load each other's images.
 # The e2e run stops at its first failure so a red run ends in minutes; a rerun shows later failures.
 # E2E_PARALLEL is the -parallel the e2e tests share; every one calls t.Parallel.
-test-integration: E2E_PARALLEL ?= 8
+test-integration: E2E_PARALLEL ?= 12
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
 test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
