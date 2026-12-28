@@ -342,6 +342,13 @@ func (r Run) Message(text string) {
 	*r.step++
 }
 
+// Resumed counts steps that ended with no Message of the test's: a closing
+// Operant's wrap-up turn, and a revived run's, which its Revive starts.
+func (r Run) Resumed(steps int) Run {
+	*r.step += steps
+	return r
+}
+
 // Result waits for the step's Result: the Output its Done gave.
 func (r Run) Result() *operant.Result[*agentv1.Instructions] {
 	r.t.Helper()
