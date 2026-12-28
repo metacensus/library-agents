@@ -33,7 +33,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 ## Model providers
 
-A Def names its provider and model; the operant worker calls them.
+A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record; the operant worker calls them.
 
 - `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
 - `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
@@ -322,6 +322,7 @@ A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6
 - The operant worker, once any run has called `Sub.Close`, received a `Close`, or been given a definition that sets `Close` or `Idle`, rolls back no further than the first release carrying `close-v1`.
 - The operant worker, once any closable run has been closed, rolls back no further than the first release carrying `closing-v1`.
 - The operant worker, once any Operant has been revived, rolls back no further than the first release carrying `revive-v1`.
+- The operant worker, once any definition names a job and pins no model, rolls back no further than the first release carrying `model-choice-v1`.
 
 ## Threat model
 

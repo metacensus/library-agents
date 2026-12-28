@@ -26,8 +26,8 @@ const (
 	// reviveChange gates what a revived run records at its start (spec Closing).
 	reviveChange = "revive-v1"
 	// ProviderChangedType is the type of the ApplicationError a revived run
-	// fails with when the running definition names another provider than the
-	// archived run used.
+	// fails with when the running definition names, or its model config
+	// chooses, another provider than the archived run used.
 	ProviderChangedType = "ProviderChanged"
 	// reviver is who a revival's Message is from where ReviveOptions names none.
 	reviver = "operator"
@@ -102,9 +102,10 @@ func Revive(ctx context.Context, c client.Client, store transcript.Store, id str
 
 // revive is the start of a revived run, resume being its Resume: the running
 // definition's provider, model, tools, Close and Idle, recorded once, replace
-// the archived run's, and a Revived entry names the time away before the
-// revival's Message, the last entry resume holds. A provider that changed
-// fails the run, which no reply of the other's reads back.
+// the archived run's, the provider and model chosen where it pins none, and a
+// Revived entry names the time away before the revival's Message, the last
+// entry resume holds. A provider that changed fails the run, which no reply
+// of the other's reads back.
 func (r *run[C, O]) revive(ctx workflow.Context, resume *operantv1.Resume) error {
 	var picked *operantv1.Resume
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -122,10 +123,22 @@ func (r *run[C, O]) revive(ctx workflow.Context, resume *operantv1.Resume) error
 		return err
 	}
 	state := resume.GetAgent()
-	if was, now := state.GetProvider(), picked.GetAgent().GetProvider(); was != now {
-		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("the archived run used provider %q, and the definition names %q", was, now), ProviderChangedType, nil)
+	provider, model := picked.GetAgent().GetProvider(), picked.GetAgent().GetModel()
+	// A pick that holds no provider, as recorded, chooses as a first run does; a pinned one leaves the run no choice.
+	if r.chooses {
+		state.ModelChoice = nil
+		if provider == "" {
+			choice, err := chooseModel(ctx, r.op.Agent.Job)
+			if err != nil {
+				return err
+			}
+			provider, model, state.ModelChoice = choice.GetOrder()[0].GetProvider(), choice.GetOrder()[0].GetModel(), choice
+		}
 	}
-	state.Model, state.Tools = picked.GetAgent().GetModel(), picked.GetAgent().GetTools()
+	if was := state.GetProvider(); was != provider {
+		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("the archived run used provider %q, and the revived run's is %q", was, provider), ProviderChangedType, nil)
+	}
+	state.Model, state.Tools = model, picked.GetAgent().GetTools()
 	resume.Close, resume.Idle = picked.GetClose(), picked.GetIdle()
 	text := "You were archived " + ago(workflow.Now(ctx).Sub(resume.GetRevivedFrom().AsTime()))
 	if len(r.reaches.GetAssets()) > 0 {

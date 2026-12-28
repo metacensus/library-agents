@@ -100,6 +100,11 @@ func definition() testOperant {
 	}
 }
 
+// naming makes the definition name job and pin no model.
+func naming(job string) func(*testOperant) {
+	return func(op *testOperant) { op.Agent.Provider, op.Agent.Model, op.Agent.Job.Type = "", "", job }
+}
+
 // gated adds a stage of gates after the definition's.
 func gated(gates ...testGate) func(*testOperant) {
 	return func(op *testOperant) {

@@ -437,6 +437,11 @@ type subsCase struct {
 	during func(n int, signal func(name string, arg any))
 	// refuseAt is the model call, 1 the first, the provider refuses at its spend limit.
 	refuseAt int
+	// choices answer each ChooseModel in turn, and chooseErr, where set, fails
+	// the one after them. beforeModelChoice is a run before model-choice-v1.
+	choices           []*agentv1.ModelChoice
+	chooseErr         error
+	beforeModelChoice bool
 }
 
 type subsRun struct {
@@ -462,6 +467,8 @@ type subsRun struct {
 	// GetVersion answered.
 	commands []string
 	versions map[string]workflow.Version
+	// chose is each ChooseModel's input.
+	chose []*agentv1.ChooseModelInput
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -508,6 +515,22 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	if c.beforeClosing {
 		env.OnGetVersion(closingChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if c.beforeModelChoice {
+		env.OnGetVersion(modelChoiceChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	answers := append(slices.Clone(c.choices), nil)
+	if c.chooseErr == nil {
+		answers = answers[:len(c.choices)]
+	}
+	for _, choice := range answers {
+		agents.EXPECT().ChooseModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+			out.chose = append(out.chose, proto.CloneOf(in))
+			if choice == nil {
+				return nil, c.chooseErr
+			}
+			return choice, nil
+		}).Once()
 	}
 	for _, in := range c.signals {
 		env.RegisterDelayedCallback(func() { env.SignalWorkflow(in.name, in.arg) }, in.at)

@@ -194,6 +194,8 @@ type run[C, O proto.Message] struct {
 	// grant's kinds where it holds, in the order the grant first names them.
 	deliverV1 bool
 	kinds     []data.Kind
+	// chooses is modelChoiceChange.
+	chooses bool
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -299,6 +301,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.wraps = workflow.GetVersion(ctx, closingChange, workflow.DefaultVersion, 1) == 1
 	r.revives = workflow.GetVersion(ctx, reviveChange, workflow.DefaultVersion, 1) == 1
 	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
+	r.chooses = workflow.GetVersion(ctx, modelChoiceChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -326,8 +329,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if err := r.findProviders(); err != nil {
 			return err
 		}
-		if r.revives && resume.GetRevivedFrom() != nil {
+		switch {
+		case r.revives && resume.GetRevivedFrom() != nil:
 			if err := r.revive(ctx, resume); err != nil {
+				return err
+			}
+		case r.chooses && resume.GetAgent().GetModelChoice() != nil:
+			if err := r.rechoose(ctx, resume.GetAgent()); err != nil {
 				return err
 			}
 		}
@@ -698,19 +706,23 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	return nil
 }
 
-// start renders the brief and resolves the grant before any sandbox, so a
-// Charter its template rejects, a narrowing outside Grants, or a Place pick
-// outside what the run holds, costs none, then leases a new sandbox and
+// start renders the brief, resolves the grant and, where the definition names
+// a job and pins no model, chooses one, before any sandbox, so a Charter its
+// template rejects, a narrowing outside Grants, a Place pick outside what the
+// run holds, or a job with no route, costs none, then leases a new sandbox and
 // records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
-	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 and close-v1 say.
+	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are
+	// recorded, as spec Conventions grant-v1, close-v1 and model-choice-v1 say.
+	// Job is the definition's Job.Type where it pins no model.
 	type rendered struct {
 		Text, Err string
 		Grant     []byte        `json:"Grant,omitempty"`
 		Refused   string        `json:"Refused,omitempty"`
 		Close     string        `json:"Close,omitempty"`
 		Idle      time.Duration `json:"Idle,omitempty"`
+		Job       string        `json:"Job,omitempty"`
 	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -719,6 +731,9 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 			return rendered{Err: err.Error()}
 		}
 		out := rendered{Text: text}
+		if r.chooses && def.Provider == "" {
+			out.Job = def.Job.Type
+		}
 		if r.scope.closes {
 			out.Close, out.Idle = r.op.Close, r.op.Idle
 		}
@@ -745,6 +760,13 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 			return err
 		}
 	}
+	// The recorded job, never the running definition, decides whether a run chooses.
+	var choice *agentv1.ModelChoice
+	if brief.Job != "" {
+		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}); err != nil {
+			return err
+		}
+	}
 	if err := r.findProviders(); err != nil {
 		return err
 	}
@@ -759,11 +781,16 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	// Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
 	var state *agentv1.State
 	err = workflow.SideEffect(ctx, func(workflow.Context) any {
+		provider, model := def.Provider, def.Model
+		if choice != nil {
+			provider, model = choice.GetOrder()[0].GetProvider(), choice.GetOrder()[0].GetModel()
+		}
 		return &agentv1.State{
-			Provider: def.Provider,
-			Model:    def.Model,
-			Tools:    &agentv1.Tools{Tools: append(r.def().Offered().GetTools(), stopTools[O](r.op.reviews())...)},
-			Context:  &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
+			Provider:    provider,
+			Model:       model,
+			Tools:       &agentv1.Tools{Tools: append(r.def().Offered().GetTools(), stopTools[O](r.op.reviews())...)},
+			Context:     &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
+			ModelChoice: choice,
 		}
 	}).Get(&state)
 	if err != nil {
