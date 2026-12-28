@@ -301,6 +301,7 @@ A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6
 - The operant worker, once any run has called `Sub.Close`, received a `Close`, or been given a definition that sets `Close` or `Idle`, rolls back no further than the first release carrying `close-v1`.
 - The operant worker, once any closable run has been closed, rolls back no further than the first release carrying `closing-v1`.
 - The operant worker, once any Operant has been revived, rolls back no further than the first release carrying `revive-v1`.
+- The operant worker, once any definition names a job and pins no model, rolls back no further than the first release carrying `model-choice-v1`.
 
 ## Threat model
 

@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -98,22 +99,29 @@ func TestOperant_ModelChoice(t *testing.T) {
 	t.Run("success - a run continued as new chooses again for its recorded job, takes the new first route on its own provider and records the answer", func(t *testing.T) {
 		answer := chosen("author", routeOf("test", "claude-new"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
-		if len(got.chose) != 1 || got.chose[0].GetJob() != "author" {
-			t.Fatalf("ChooseModel took %v, want the recorded job once", got.chose)
+		if len(got.chose) != 1 || got.chose[0].GetJob() != "author" || !slices.Equal(got.chose[0].GetAllow(), []string{"test", "other"}) {
+			t.Fatalf("ChooseModel took %v, want the recorded job and the running definition's Allow once", got.chose)
 		}
 		if got.heard[0].GetModel() != "claude-new" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), answer) {
 			t.Errorf("called %s and carried %v, want claude-new and the new answer", got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
 		}
 	})
 
-	t.Run("success - a run continued as new whose new first route is another provider's keeps its route and records the answer", func(t *testing.T) {
+	t.Run("success - a run continued as new whose new first route is another provider's keeps its route and its recorded choice", func(t *testing.T) {
 		answer := chosen("author", routeOf("other", "open-large"), routeOf("test", "claude-new"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if p, m := got.heard[0].GetProvider(), got.heard[0].GetModel(); p != "test" || m != "claude-old" {
 			t.Errorf("the model call went to %s %s, want the recorded test claude-old", p, m)
 		}
-		if !proto.Equal(got.resume.GetAgent().GetModelChoice(), answer) {
-			t.Errorf("carried %v, want the new answer", got.resume.GetAgent().GetModelChoice())
+		if !proto.Equal(got.resume.GetAgent().GetModelChoice(), author) {
+			t.Errorf("carried %v, want the recorded choice", got.resume.GetAgent().GetModelChoice())
+		}
+	})
+
+	t.Run("success - a run continued as new under a definition that now pins a model asks nothing, and keeps its recorded choice and route", func(t *testing.T) {
+		got := subsCase{resume: resumedWith(t, author), replies: quit}.run(t)
+		if len(got.chose) != 0 || got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), author) {
+			t.Errorf("chose %v, called %s and carried %v, want nothing chosen, claude-old and the recorded choice", got.chose, got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
 		}
 	})
 
@@ -172,61 +180,68 @@ func placingThen(edit func(*testOperant)) func(*testOperant) {
 	}
 }
 
+// reviewerRun runs reader's workflow over one verdict, its definition edited
+// where edit is set, choice answering its ChooseModel where set, and before a
+// run before model-choice-v1. It returns each ChooseModel input, the model
+// call's input and the commands asked for.
+func reviewerRun(t *testing.T, edit func(*testReviewer), choice *agentv1.ModelChoice, before bool) ([]*agentv1.ChooseModelInput, *agentv1.CallModelInput, []string) {
+	t.Helper()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID + "/review/reader/1"})
+	signals := &signalsSent{}
+	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+	agents := agentmocks.NewMockAgentsActivities(t)
+	registerModel(env, agents)
+	t.Setenv("MODEL_PROVIDERS", "")
+	op := reviewed()
+	if edit != nil {
+		reviewedBy(edit)(&op)
+	}
+	Register(env, op)
+	if before {
+		env.OnGetVersion(modelChoiceChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	var chose []*agentv1.ChooseModelInput
+	if choice != nil {
+		agents.EXPECT().ChooseModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+			chose = append(chose, in)
+			return choice, nil
+		}).Once()
+	}
+	var heard *agentv1.CallModelInput
+	agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+		heard = proto.CloneOf(in)
+		return verdict(), nil
+	}).Once()
+	serveSandbox(t, env, signals, &[]*sandboxv1.RequestInput{})
+	env.ExecuteWorkflow(reviewWorkflow("Test", "reader"), &operantv1.ReviewInput{OperantId: workflowID, Reviewer: "reader", Conclusion: 1, SandboxId: "sb-1", Brief: "Read it."})
+	signals.Wait()
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	return chose, heard, signals.commands
+}
+
 func TestReviewer_ModelChoice(t *testing.T) {
-	tests := []struct {
-		name      string
-		edit      func(*testReviewer)
-		choice    *agentv1.ModelChoice
-		wantChose bool
-		want      *agentv1.Route
-	}{
-		{name: "success - a pinned reviewer chooses nothing", want: routeOf("test", "claude-review")},
-		{
-			name:      "success - a reviewer that names a job chooses for its workflow type, and calls the first route",
-			edit:      func(r *testReviewer) { r.Agent.Provider, r.Agent.Model, r.Agent.Job.Type = "", "", "review" },
-			choice:    chosen("review", routeOf("other", "open-small")),
-			wantChose: true,
-			want:      routeOf("other", "open-small"),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID + "/review/reader/1"})
-			signals := &signalsSent{}
-			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
-			agents := agentmocks.NewMockAgentsActivities(t)
-			registerModel(env, agents)
-			t.Setenv("MODEL_PROVIDERS", "")
-			op := reviewed()
-			if tt.edit != nil {
-				reviewedBy(tt.edit)(&op)
-			}
-			Register(env, op)
-			var chose []*agentv1.ChooseModelInput
-			if tt.choice != nil {
-				agents.EXPECT().ChooseModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
-					chose = append(chose, in)
-					return tt.choice, nil
-				}).Once()
-			}
-			var heard *agentv1.CallModelInput
-			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-				heard = proto.CloneOf(in)
-				return verdict(), nil
-			}).Once()
-			serveSandbox(t, env, signals, &[]*sandboxv1.RequestInput{})
-			env.ExecuteWorkflow(reviewWorkflow("Test", "reader"), &operantv1.ReviewInput{OperantId: workflowID, Reviewer: "reader", Conclusion: 1, SandboxId: "sb-1", Brief: "Read it."})
-			signals.Wait()
-			if err := env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
-			if tt.wantChose && (len(chose) != 1 || chose[0].GetOperant() != "Test/review/reader" || chose[0].GetJob() != "review") {
-				t.Errorf("ChooseModel took %v, want Test/review/reader's job once", chose)
-			}
-			if heard.GetProvider() != tt.want.GetProvider() || heard.GetModel() != tt.want.GetModel() {
-				t.Errorf("the model call went to %s %s, want %v", heard.GetProvider(), heard.GetModel(), tt.want)
-			}
-		})
-	}
+	t.Run("success - a pinned reviewer chooses nothing, calls its model and asks for the commands of a reviewer before model-choice-v1", func(t *testing.T) {
+		_, heard, commands := reviewerRun(t, nil, nil, false)
+		_, _, before := reviewerRun(t, nil, nil, true)
+		if heard.GetProvider() != "test" || heard.GetModel() != "claude-review" {
+			t.Errorf("the model call went to %s %s, want test claude-review", heard.GetProvider(), heard.GetModel())
+		}
+		if !slices.Equal(commands, before) {
+			t.Errorf("commands %v, want %v", commands, before)
+		}
+	})
+
+	t.Run("success - a reviewer that names a job chooses for its workflow type, and calls the first route", func(t *testing.T) {
+		job := func(r *testReviewer) { r.Agent.Provider, r.Agent.Model, r.Agent.Job.Type = "", "", "review" }
+		chose, heard, _ := reviewerRun(t, job, chosen("review", routeOf("other", "open-small")), false)
+		if len(chose) != 1 || chose[0].GetOperant() != "Test/review/reader" || chose[0].GetJob() != "review" {
+			t.Errorf("ChooseModel took %v, want Test/review/reader's job once", chose)
+		}
+		if heard.GetProvider() != "other" || heard.GetModel() != "open-small" {
+			t.Errorf("the model call went to %s %s, want other open-small", heard.GetProvider(), heard.GetModel())
+		}
+	})
 }

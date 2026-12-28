@@ -29,13 +29,28 @@ func chooseModel(ctx workflow.Context, job agent.Job) (*agentv1.ModelChoice, err
 	return choice, nil
 }
 
-// rechoose asks again for the job state's choice records, and records the
-// answer. The run takes the new first route only on the provider it holds, as
-// a change of provider fails a revived run. A choice that fails other than by
-// a cancel leaves the recorded one and its route.
+// rechoose asks again for the job state's choice records, with the running
+// definition's Allow, and takes the answer only where its first route is on
+// the provider the run holds, as a change of provider fails a revived run, so
+// the recorded choice's first route is always the run's. A definition that now
+// pins a model asks nothing, so an empty Allow never widens a run, and a
+// choice that fails other than by a cancel leaves the recorded one.
 func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
 	job := state.GetModelChoice().GetJob()
-	choice, err := chooseModel(ctx, agent.Job{Type: job, Allow: r.op.Agent.Job.Allow})
+	// Recorded, so a definition that changes while the run is in flight never reaches its replay.
+	var ask *agentv1.ChooseModelInput
+	if err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		if r.op.Agent.Provider != "" {
+			return &agentv1.ChooseModelInput{}
+		}
+		return &agentv1.ChooseModelInput{Job: job, Allow: r.op.Agent.Job.Allow}
+	}).Get(&ask); err != nil {
+		return err
+	}
+	if ask.GetJob() == "" {
+		return nil
+	}
+	choice, err := chooseModel(ctx, agent.Job{Type: ask.GetJob(), Allow: ask.GetAllow()})
 	if err != nil {
 		if temporal.IsCanceledError(err) || ctx.Err() != nil {
 			return err
@@ -44,8 +59,7 @@ func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
 		return nil
 	}
 	if first := choice.GetOrder()[0]; first.GetProvider() == state.GetProvider() {
-		state.Model = first.GetModel()
+		state.Model, state.ModelChoice = first.GetModel(), choice
 	}
-	state.ModelChoice = choice
 	return nil
 }
