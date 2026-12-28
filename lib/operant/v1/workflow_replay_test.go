@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
@@ -51,11 +52,34 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, guarded("rm -rf /"))
 			Register(replayer, canariedRecorded(netrc, metadata))
 			Register(replayer, grantedRecorded(placing))
+			Register(replayer, closableRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// The Close and Idle a run records are the ones it replays under, whatever the
+// definition says now.
+func TestOperant_ReplayClosable(t *testing.T) {
+	for _, file := range []string{"testdata/replay-1.53/Closable/closed.json", "testdata/replay-1.53/Closable/idle-closed.json"} {
+		for name, edit := range map[string]func(*testOperant){
+			"the definition that recorded it": func(*testOperant) {},
+			"neither field":                   func(op *testOperant) { op.Close, op.Idle = "", 0 },
+			"other fields":                    func(op *testOperant) { op.Close, op.Idle = "other", 7*time.Hour },
+		} {
+			t.Run(file+" - "+name, func(t *testing.T) {
+				op := closableRecorded()
+				edit(&op)
+				replayer := histories.Replayer(t)
+				Register(replayer, op)
+				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 
@@ -280,6 +304,14 @@ func canariedRecorded(canaries ...*operantv1.Canary) testOperant {
 	op := recorded(false)
 	op.Name = "Canaried"
 	canaried(canaries...)(&op)
+	return op
+}
+
+// closableRecorded is recorded's, setting Close; it is named Closable. The
+// recorded histories carry the Idle each was run with.
+func closableRecorded() testOperant {
+	op := recorded(false)
+	op.Name, op.Close = "Closable", "wrap up"
 	return op
 }
 

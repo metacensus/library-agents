@@ -7,11 +7,14 @@
 package operantv1
 
 import (
+	_ "github.com/cludden/protoc-gen-go-temporal/gen/temporal/v1"
 	v1 "github.com/metacensus/library-agents/gen/agent/v1"
 	v11 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	anypb "google.golang.org/protobuf/types/known/anypb"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -447,7 +450,10 @@ type OperantResult struct {
 	Start int32 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
 	// spent is the sub's Spend.spent plus its Spend.reserved: what it has
 	// drawn on its budget, the slices its open sub-Operants hold included.
-	Spent         uint64 `protobuf:"varint,5,opt,name=spent,proto3" json:"spent,omitempty"`
+	Spent uint64 `protobuf:"varint,5,opt,name=spent,proto3" json:"spent,omitempty"`
+	// closed is set by a sub that archived: this report ends it, and its
+	// delegator may start its key again.
+	Closed        bool `protobuf:"varint,6,opt,name=closed,proto3" json:"closed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -515,6 +521,13 @@ func (x *OperantResult) GetSpent() uint64 {
 		return x.Spent
 	}
 	return 0
+}
+
+func (x *OperantResult) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
 }
 
 // Budget is tokens: the four counts of agent.v1.Usage summed, unweighted.
@@ -2307,8 +2320,16 @@ type Resume struct {
 	// phase is Working or Asleep: no run continues as new while Concluding.
 	// Unset, as in recorded histories, it is Asleep; any other fails the run
 	// as BadResume.
-	Phase         Phase  `protobuf:"varint,13,opt,name=phase,proto3,enum=operant.v1.Phase" json:"phase,omitempty"`
-	Spend         *Spend `protobuf:"bytes,14,opt,name=spend,proto3" json:"spend,omitempty"`
+	Phase Phase  `protobuf:"varint,13,opt,name=phase,proto3,enum=operant.v1.Phase" json:"phase,omitempty"`
+	Spend *Spend `protobuf:"bytes,14,opt,name=spend,proto3" json:"spend,omitempty"`
+	// asleep_since is when the run began to idle, unset while it does not: Idle
+	// counts from it, through continue-as-new.
+	AsleepSince *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=asleep_since,json=asleepSince,proto3" json:"asleep_since,omitempty"`
+	// close is the definition's Close, recorded at the first run's start.
+	Close string `protobuf:"bytes,16,opt,name=close,proto3" json:"close,omitempty"`
+	// idle is the definition's Idle, recorded at the first run's start; unset
+	// for never.
+	Idle          *durationpb.Duration `protobuf:"bytes,17,opt,name=idle,proto3" json:"idle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2435,12 +2456,177 @@ func (x *Resume) GetSpend() *Spend {
 	return nil
 }
 
+func (x *Resume) GetAsleepSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AsleepSince
+	}
+	return nil
+}
+
+func (x *Resume) GetClose() string {
+	if x != nil {
+		return x.Close
+	}
+	return ""
+}
+
+func (x *Resume) GetIdle() *durationpb.Duration {
+	if x != nil {
+		return x.Idle
+	}
+	return nil
+}
+
+// Archive is what a closed Operant keeps beside its transcript.
+type Archive struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// name is the definition's registered name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// charter is the Charter the run received, as the Temporal payload that
+	// carried it, packed in an Any.
+	Charter   *anypb.Any `protobuf:"bytes,2,opt,name=charter,proto3" json:"charter,omitempty"`
+	TaskQueue string     `protobuf:"bytes,3,opt,name=task_queue,json=taskQueue,proto3" json:"task_queue,omitempty"`
+	Origin    *Origin    `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	// resume is the run's Resume, normalized: asleep, not waiting, no lease,
+	// every sub closed and the slices it held returned.
+	Resume *Resume `protobuf:"bytes,5,opt,name=resume,proto3" json:"resume,omitempty"`
+	// result is the last Result, if any.
+	Result        *Result                `protobuf:"bytes,6,opt,name=result,proto3" json:"result,omitempty"`
+	ArchivedAt    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=archived_at,json=archivedAt,proto3" json:"archived_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Archive) Reset() {
+	*x = Archive{}
+	mi := &file_operant_v1_operant_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Archive) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Archive) ProtoMessage() {}
+
+func (x *Archive) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Archive.ProtoReflect.Descriptor instead.
+func (*Archive) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *Archive) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Archive) GetCharter() *anypb.Any {
+	if x != nil {
+		return x.Charter
+	}
+	return nil
+}
+
+func (x *Archive) GetTaskQueue() string {
+	if x != nil {
+		return x.TaskQueue
+	}
+	return ""
+}
+
+func (x *Archive) GetOrigin() *Origin {
+	if x != nil {
+		return x.Origin
+	}
+	return nil
+}
+
+func (x *Archive) GetResume() *Resume {
+	if x != nil {
+		return x.Resume
+	}
+	return nil
+}
+
+func (x *Archive) GetResult() *Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *Archive) GetArchivedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ArchivedAt
+	}
+	return nil
+}
+
+// WriteArchiveOutput names the key the record was written under.
+type WriteArchiveOutput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteArchiveOutput) Reset() {
+	*x = WriteArchiveOutput{}
+	mi := &file_operant_v1_operant_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteArchiveOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteArchiveOutput) ProtoMessage() {}
+
+func (x *WriteArchiveOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_operant_v1_operant_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteArchiveOutput.ProtoReflect.Descriptor instead.
+func (*WriteArchiveOutput) Descriptor() ([]byte, []int) {
+	return file_operant_v1_operant_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *WriteArchiveOutput) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
 var File_operant_v1_operant_proto protoreflect.FileDescriptor
 
 const file_operant_v1_operant_proto_rawDesc = "" +
 	"\n" +
 	"\x18operant/v1/operant.proto\x12\n" +
-	"operant.v1\x1a\x14agent/v1/agent.proto\x1a\x19google/protobuf/any.proto\x1a\x18sandbox/v1/sandbox.proto\"\x8c\x01\n" +
+	"operant.v1\x1a\x14agent/v1/agent.proto\x1a\x19google/protobuf/any.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18sandbox/v1/sandbox.proto\x1a\x1atemporal/v1/temporal.proto\"\x8c\x01\n" +
 	"\fMessageInput\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12$\n" +
@@ -2450,13 +2636,14 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\x0e2\x10.operant.v1.KindR\x04kind\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12.\n" +
-	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"\x93\x01\n" +
+	"\apayload\x18\x04 \x01(\v2\x14.google.protobuf.AnyR\apayload\"\xab\x01\n" +
 	"\rOperantResult\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12*\n" +
 	"\x06result\x18\x02 \x01(\v2\x12.operant.v1.ResultR\x06result\x12\x16\n" +
 	"\x06failed\x18\x03 \x01(\tR\x06failed\x12\x14\n" +
 	"\x05start\x18\x04 \x01(\x05R\x05start\x12\x14\n" +
-	"\x05spent\x18\x05 \x01(\x04R\x05spent\" \n" +
+	"\x05spent\x18\x05 \x01(\x04R\x05spent\x12\x16\n" +
+	"\x06closed\x18\x06 \x01(\bR\x06closed\" \n" +
 	"\x06Budget\x12\x16\n" +
 	"\x06tokens\x18\x01 \x01(\x04R\x06tokens\"\xf5\x01\n" +
 	"\x05Spend\x12*\n" +
@@ -2595,7 +2782,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04next\x18\x06 \x03(\v2 .operant.v1.Concluding.NextEntryR\x04next\x1a7\n" +
 	"\tNextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xff\x03\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x83\x05\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
@@ -2615,7 +2802,22 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"read_write\x18\v \x01(\bR\treadWrite\x12+\n" +
 	"\aentries\x18\f \x03(\v2\x11.operant.v1.EntryR\aentries\x12'\n" +
 	"\x05phase\x18\r \x01(\x0e2\x11.operant.v1.PhaseR\x05phase\x12'\n" +
-	"\x05spend\x18\x0e \x01(\v2\x11.operant.v1.SpendR\x05spendJ\x04\b\x05\x10\x06R\arunning*\xa0\x01\n" +
+	"\x05spend\x18\x0e \x01(\v2\x11.operant.v1.SpendR\x05spend\x12=\n" +
+	"\fasleep_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\vasleepSince\x12\x14\n" +
+	"\x05close\x18\x10 \x01(\tR\x05close\x12-\n" +
+	"\x04idle\x18\x11 \x01(\v2\x19.google.protobuf.DurationR\x04idleJ\x04\b\x05\x10\x06R\arunning\"\xad\x02\n" +
+	"\aArchive\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
+	"\acharter\x18\x02 \x01(\v2\x14.google.protobuf.AnyR\acharter\x12\x1d\n" +
+	"\n" +
+	"task_queue\x18\x03 \x01(\tR\ttaskQueue\x12*\n" +
+	"\x06origin\x18\x04 \x01(\v2\x12.operant.v1.OriginR\x06origin\x12*\n" +
+	"\x06resume\x18\x05 \x01(\v2\x12.operant.v1.ResumeR\x06resume\x12*\n" +
+	"\x06result\x18\x06 \x01(\v2\x12.operant.v1.ResultR\x06result\x12;\n" +
+	"\varchived_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"archivedAt\"&\n" +
+	"\x12WriteArchiveOutput\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key*\xa0\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2645,7 +2847,10 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x13DELIVER_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eDELIVER_PLACED\x10\x01\x12\x16\n" +
 	"\x12DELIVER_ON_REQUEST\x10\x02\x12\x13\n" +
-	"\x0fDELIVER_CUSTODY\x10\x03B\xa6\x01\n" +
+	"\x0fDELIVER_CUSTODY\x10\x032\x86\x01\n" +
+	"\bArchives\x12k\n" +
+	"\fWriteArchive\x12\x13.operant.v1.Archive\x1a\x1e.operant.v1.WriteArchiveOutput\"&\x92\xc4\x03\"\x12\x03\b\x90\x1c\"\x02\b<:\x17operant.v1.WriteArchive\x1a\r\x8a\xc4\x03\t\n" +
+	"\aoperantB\xa6\x01\n" +
 	"\x0ecom.operant.v1B\fOperantProtoP\x01Z=github.com/metacensus/library-agents/gen/operant/v1;operantv1\xa2\x02\x03OXX\xaa\x02\n" +
 	"Operant.V1\xca\x02\n" +
 	"Operant\\V1\xe2\x02\x16Operant\\V1\\GPBMetadata\xea\x02\vOperant::V1b\x06proto3"
@@ -2663,73 +2868,77 @@ func file_operant_v1_operant_proto_rawDescGZIP() []byte {
 }
 
 var file_operant_v1_operant_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_operant_v1_operant_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_operant_v1_operant_proto_goTypes = []any{
-	(Kind)(0),                // 0: operant.v1.Kind
-	(Phase)(0),               // 1: operant.v1.Phase
-	(Tag)(0),                 // 2: operant.v1.Tag
-	(Level)(0),               // 3: operant.v1.Level
-	(Deliver)(0),             // 4: operant.v1.Deliver
-	(*MessageInput)(nil),     // 5: operant.v1.MessageInput
-	(*Entry)(nil),            // 6: operant.v1.Entry
-	(*OperantResult)(nil),    // 7: operant.v1.OperantResult
-	(*Budget)(nil),           // 8: operant.v1.Budget
-	(*Spend)(nil),            // 9: operant.v1.Spend
-	(*BudgetRequest)(nil),    // 10: operant.v1.BudgetRequest
-	(*BudgetGrant)(nil),      // 11: operant.v1.BudgetGrant
-	(*Origin)(nil),           // 12: operant.v1.Origin
-	(*Subs)(nil),             // 13: operant.v1.Subs
-	(*Sub)(nil),              // 14: operant.v1.Sub
-	(*Status)(nil),           // 15: operant.v1.Status
-	(*Ledger)(nil),           // 16: operant.v1.Ledger
-	(*Canary)(nil),           // 17: operant.v1.Canary
-	(*LedgerEntry)(nil),      // 18: operant.v1.LedgerEntry
-	(*Detection)(nil),        // 19: operant.v1.Detection
-	(*Grant)(nil),            // 20: operant.v1.Grant
-	(*Set)(nil),              // 21: operant.v1.Set
-	(*Access)(nil),           // 22: operant.v1.Access
-	(*Asset)(nil),            // 23: operant.v1.Asset
-	(*EscalateArgs)(nil),     // 24: operant.v1.EscalateArgs
-	(*AnswerArgs)(nil),       // 25: operant.v1.AnswerArgs
-	(*InfluenceArgs)(nil),    // 26: operant.v1.InfluenceArgs
-	(*Result)(nil),           // 27: operant.v1.Result
-	(*Finding)(nil),          // 28: operant.v1.Finding
-	(*Review)(nil),           // 29: operant.v1.Review
-	(*Decline)(nil),          // 30: operant.v1.Decline
-	(*Standing)(nil),         // 31: operant.v1.Standing
-	(*ReviewInput)(nil),      // 32: operant.v1.ReviewInput
-	(*Concluding)(nil),       // 33: operant.v1.Concluding
-	(*Resume)(nil),           // 34: operant.v1.Resume
-	nil,                      // 35: operant.v1.Spend.SlicesEntry
-	nil,                      // 36: operant.v1.Subs.SubsEntry
-	nil,                      // 37: operant.v1.Concluding.NextEntry
-	(*anypb.Any)(nil),        // 38: google.protobuf.Any
-	(*v1.TranscriptRef)(nil), // 39: agent.v1.TranscriptRef
-	(*v1.State)(nil),         // 40: agent.v1.State
-	(*v11.Lease)(nil),        // 41: sandbox.v1.Lease
+	(Kind)(0),                     // 0: operant.v1.Kind
+	(Phase)(0),                    // 1: operant.v1.Phase
+	(Tag)(0),                      // 2: operant.v1.Tag
+	(Level)(0),                    // 3: operant.v1.Level
+	(Deliver)(0),                  // 4: operant.v1.Deliver
+	(*MessageInput)(nil),          // 5: operant.v1.MessageInput
+	(*Entry)(nil),                 // 6: operant.v1.Entry
+	(*OperantResult)(nil),         // 7: operant.v1.OperantResult
+	(*Budget)(nil),                // 8: operant.v1.Budget
+	(*Spend)(nil),                 // 9: operant.v1.Spend
+	(*BudgetRequest)(nil),         // 10: operant.v1.BudgetRequest
+	(*BudgetGrant)(nil),           // 11: operant.v1.BudgetGrant
+	(*Origin)(nil),                // 12: operant.v1.Origin
+	(*Subs)(nil),                  // 13: operant.v1.Subs
+	(*Sub)(nil),                   // 14: operant.v1.Sub
+	(*Status)(nil),                // 15: operant.v1.Status
+	(*Ledger)(nil),                // 16: operant.v1.Ledger
+	(*Canary)(nil),                // 17: operant.v1.Canary
+	(*LedgerEntry)(nil),           // 18: operant.v1.LedgerEntry
+	(*Detection)(nil),             // 19: operant.v1.Detection
+	(*Grant)(nil),                 // 20: operant.v1.Grant
+	(*Set)(nil),                   // 21: operant.v1.Set
+	(*Access)(nil),                // 22: operant.v1.Access
+	(*Asset)(nil),                 // 23: operant.v1.Asset
+	(*EscalateArgs)(nil),          // 24: operant.v1.EscalateArgs
+	(*AnswerArgs)(nil),            // 25: operant.v1.AnswerArgs
+	(*InfluenceArgs)(nil),         // 26: operant.v1.InfluenceArgs
+	(*Result)(nil),                // 27: operant.v1.Result
+	(*Finding)(nil),               // 28: operant.v1.Finding
+	(*Review)(nil),                // 29: operant.v1.Review
+	(*Decline)(nil),               // 30: operant.v1.Decline
+	(*Standing)(nil),              // 31: operant.v1.Standing
+	(*ReviewInput)(nil),           // 32: operant.v1.ReviewInput
+	(*Concluding)(nil),            // 33: operant.v1.Concluding
+	(*Resume)(nil),                // 34: operant.v1.Resume
+	(*Archive)(nil),               // 35: operant.v1.Archive
+	(*WriteArchiveOutput)(nil),    // 36: operant.v1.WriteArchiveOutput
+	nil,                           // 37: operant.v1.Spend.SlicesEntry
+	nil,                           // 38: operant.v1.Subs.SubsEntry
+	nil,                           // 39: operant.v1.Concluding.NextEntry
+	(*anypb.Any)(nil),             // 40: google.protobuf.Any
+	(*v1.TranscriptRef)(nil),      // 41: agent.v1.TranscriptRef
+	(*v1.State)(nil),              // 42: agent.v1.State
+	(*v11.Lease)(nil),             // 43: sandbox.v1.Lease
+	(*timestamppb.Timestamp)(nil), // 44: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 45: google.protobuf.Duration
 }
 var file_operant_v1_operant_proto_depIdxs = []int32{
 	0,  // 0: operant.v1.MessageInput.kind:type_name -> operant.v1.Kind
-	38, // 1: operant.v1.MessageInput.payload:type_name -> google.protobuf.Any
+	40, // 1: operant.v1.MessageInput.payload:type_name -> google.protobuf.Any
 	0,  // 2: operant.v1.Entry.kind:type_name -> operant.v1.Kind
-	38, // 3: operant.v1.Entry.payload:type_name -> google.protobuf.Any
+	40, // 3: operant.v1.Entry.payload:type_name -> google.protobuf.Any
 	27, // 4: operant.v1.OperantResult.result:type_name -> operant.v1.Result
 	8,  // 5: operant.v1.Spend.budget:type_name -> operant.v1.Budget
-	35, // 6: operant.v1.Spend.slices:type_name -> operant.v1.Spend.SlicesEntry
+	37, // 6: operant.v1.Spend.slices:type_name -> operant.v1.Spend.SlicesEntry
 	8,  // 7: operant.v1.Origin.budget:type_name -> operant.v1.Budget
-	36, // 8: operant.v1.Subs.subs:type_name -> operant.v1.Subs.SubsEntry
-	38, // 9: operant.v1.Sub.charter:type_name -> google.protobuf.Any
+	38, // 8: operant.v1.Subs.subs:type_name -> operant.v1.Subs.SubsEntry
+	40, // 9: operant.v1.Sub.charter:type_name -> google.protobuf.Any
 	27, // 10: operant.v1.Sub.result:type_name -> operant.v1.Result
 	1,  // 11: operant.v1.Status.phase:type_name -> operant.v1.Phase
 	27, // 12: operant.v1.Status.result:type_name -> operant.v1.Result
 	13, // 13: operant.v1.Status.subs:type_name -> operant.v1.Subs
 	6,  // 14: operant.v1.Status.escalation:type_name -> operant.v1.Entry
-	39, // 15: operant.v1.Status.transcript:type_name -> agent.v1.TranscriptRef
+	41, // 15: operant.v1.Status.transcript:type_name -> agent.v1.TranscriptRef
 	9,  // 16: operant.v1.Status.spend:type_name -> operant.v1.Spend
 	17, // 17: operant.v1.Ledger.canaries:type_name -> operant.v1.Canary
 	18, // 18: operant.v1.Ledger.entries:type_name -> operant.v1.LedgerEntry
 	2,  // 19: operant.v1.Canary.tag:type_name -> operant.v1.Tag
-	38, // 20: operant.v1.LedgerEntry.args:type_name -> google.protobuf.Any
+	40, // 20: operant.v1.LedgerEntry.args:type_name -> google.protobuf.Any
 	19, // 21: operant.v1.LedgerEntry.detections:type_name -> operant.v1.Detection
 	2,  // 22: operant.v1.Detection.tag:type_name -> operant.v1.Tag
 	21, // 23: operant.v1.Grant.sets:type_name -> operant.v1.Set
@@ -2737,28 +2946,37 @@ var file_operant_v1_operant_proto_depIdxs = []int32{
 	22, // 25: operant.v1.Set.access:type_name -> operant.v1.Access
 	3,  // 26: operant.v1.Access.level:type_name -> operant.v1.Level
 	4,  // 27: operant.v1.Access.deliver:type_name -> operant.v1.Deliver
-	38, // 28: operant.v1.Result.output:type_name -> google.protobuf.Any
+	40, // 28: operant.v1.Result.output:type_name -> google.protobuf.Any
 	28, // 29: operant.v1.Review.findings:type_name -> operant.v1.Finding
 	28, // 30: operant.v1.Standing.finding:type_name -> operant.v1.Finding
 	31, // 31: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
 	31, // 32: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
 	31, // 33: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
 	31, // 34: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
-	37, // 35: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
-	40, // 36: operant.v1.Resume.agent:type_name -> agent.v1.State
-	41, // 37: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	39, // 35: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
+	42, // 36: operant.v1.Resume.agent:type_name -> agent.v1.State
+	43, // 37: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
 	27, // 38: operant.v1.Resume.result:type_name -> operant.v1.Result
 	6,  // 39: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
 	33, // 40: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
 	6,  // 41: operant.v1.Resume.entries:type_name -> operant.v1.Entry
 	1,  // 42: operant.v1.Resume.phase:type_name -> operant.v1.Phase
 	9,  // 43: operant.v1.Resume.spend:type_name -> operant.v1.Spend
-	14, // 44: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
-	45, // [45:45] is the sub-list for method output_type
-	45, // [45:45] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	44, // 44: operant.v1.Resume.asleep_since:type_name -> google.protobuf.Timestamp
+	45, // 45: operant.v1.Resume.idle:type_name -> google.protobuf.Duration
+	40, // 46: operant.v1.Archive.charter:type_name -> google.protobuf.Any
+	12, // 47: operant.v1.Archive.origin:type_name -> operant.v1.Origin
+	34, // 48: operant.v1.Archive.resume:type_name -> operant.v1.Resume
+	27, // 49: operant.v1.Archive.result:type_name -> operant.v1.Result
+	44, // 50: operant.v1.Archive.archived_at:type_name -> google.protobuf.Timestamp
+	14, // 51: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
+	35, // 52: operant.v1.Archives.WriteArchive:input_type -> operant.v1.Archive
+	36, // 53: operant.v1.Archives.WriteArchive:output_type -> operant.v1.WriteArchiveOutput
+	53, // [53:54] is the sub-list for method output_type
+	52, // [52:53] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }
@@ -2772,9 +2990,9 @@ func file_operant_v1_operant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_operant_v1_operant_proto_rawDesc), len(file_operant_v1_operant_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   33,
+			NumMessages:   35,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_operant_v1_operant_proto_goTypes,
 		DependencyIndexes: file_operant_v1_operant_proto_depIdxs,

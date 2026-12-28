@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/mocks"
@@ -135,6 +136,10 @@ func TestRegister(t *testing.T) {
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Package}}")),
 			wantPanic: "gate vet",
 		},
+		{name: "success - a Close and an Idle", edit: func(op *testOperant) { op.Close, op.Idle = "closing", time.Hour }},
+		{name: "error - a negative Idle", edit: func(op *testOperant) { op.Idle = -time.Second }, wantPanic: "a negative Idle"},
+		{name: "error - a Close on a one-shot Operant", edit: func(op *testOperant) { op.OneShot, op.Close = true, "closing" }, wantPanic: "Close or Idle on a one-shot Operant"},
+		{name: "error - an Idle on a one-shot Operant", edit: func(op *testOperant) { op.OneShot, op.Idle = true, time.Hour }, wantPanic: "Close or Idle on a one-shot Operant"},
 		{name: "error - a zero Gate", edit: gated(testGate{}), wantPanic: `gate "" has neither a command nor a check`},
 		{name: "error - a Check with no check", edit: gated(Check[*agentv1.Task, *agentv1.Instructions]("push", nil)), wantPanic: `gate "push" has neither a command nor a check`},
 		{

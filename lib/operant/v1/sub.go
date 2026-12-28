@@ -82,6 +82,8 @@ type scope struct {
 	subs  map[string]*operantv1.Sub
 	// plain is a plain workflow's scope, which drops a closed sub and has no lifetime cap.
 	plain bool
+	// closes is closeChange: Sub.Close signals Close, where before it request-cancelled.
+	closes bool
 	// charter is an Operant's Charter, which an offered sub's pre-fill reads.
 	charter proto.Message
 	// results is an Operant's signal channel, drained wherever it decides;
@@ -130,6 +132,7 @@ func Delegator(ctx workflow.Context) workflow.Context {
 	}
 	s := newScope(workflow.GetInfo(ctx).WorkflowExecution.ID, 0, nil)
 	s.plain = true
+	s.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
 	results, messages, requests := workflow.GetSignalChannel(ctx, ResultSignalName), workflow.GetSignalChannel(ctx, MessageSignalName), workflow.GetSignalChannel(ctx, BudgetRequestSignalName)
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		sel := workflow.NewSelector(ctx)
@@ -177,7 +180,7 @@ func (s *scope) take(in *operantv1.OperantResult) {
 		sub.Result = in.GetResult()
 	}
 	sub.Concluded, sub.Failed = in.GetFailed() == "", in.GetFailed()
-	sub.Closed = sub.Closed || in.GetFailed() != ""
+	sub.Closed = sub.Closed || in.GetFailed() != "" || in.GetClosed()
 	if s.settle != nil && s.settle(in) {
 		sub.Closed = true
 	}
@@ -388,11 +391,20 @@ func signal(ctx workflow.Context, id, name string, in proto.Message) (ended bool
 	return false, err
 }
 
-// Close request-cancels the sub, which cancels its own subs and releases its lease.
+// Close asks the sub to close and marks it closed. From close-v1 it signals
+// Close, which archives a sub that holds a Close or an Idle and ends any other
+// as a cancel does; before it, it request-cancels the sub, which cancels its
+// own subs and releases its lease.
 func (s Sub[O]) Close(ctx workflow.Context) error {
 	s.scope.drain()
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	s.scope.cancel(ctx, s.id)
+	if s.scope.closes {
+		if err := s.scope.shut(ctx, s.id); err != nil {
+			return err
+		}
+	} else {
+		s.scope.cancel(ctx, s.id)
+	}
 	if s.scope.plain {
 		delete(s.scope.subs, s.id)
 		delete(s.scope.heard, s.id)

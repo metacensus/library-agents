@@ -54,6 +54,12 @@ type Operant[C, O proto.Message] struct {
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result.
 	OneShot bool
+	// Close is the notice the wrap-up turn reads when the Operant closes; set, or
+	// with Idle, the Operant archives on a close and not as a cancel (spec Closing).
+	Close string
+	// Idle closes the Operant once it has been asleep with a Result, and none
+	// owed, this long; zero never closes it so.
+	Idle time.Duration
 	// Canaries are what the run detects its Agent's calls by (spec Ledger).
 	Canaries []*operantv1.Canary
 	// Grants are the sets this Operant may reach, resolved once at a run's start.
@@ -210,7 +216,7 @@ An `agentFills` entry is a path: proto field names joined by dots, each after th
 
 A messaging call runs in the Operant's workflow, refused as `NotDelegator` in any other. `answer` and `influence` take `to`, a sub's ID: an ID that is not a key of `Subs`, or names a closed sub, is the call's error output listing the addresses that are open, and nothing is sent. `answer` is refused unless that sub is `escalated`, and clears the mark; `influence` needs no escalation and sets `concluded` false, since a new Result is owed. A sub that has ended takes nothing, and is marked closed. `escalate` sends `Message{kind: ESCALATION}` to the delegator; with none, or one that has ended, it sends nothing and its output says a person must answer; a plain-workflow delegator drops it, so only a person answers. Either way the escalation stays in the Operant's `Status` until the next ANSWER, INFLUENCE or MESSAGE it receives, unless the run sent it while Concluding.
 
-`Register` panics on a definition its workflow cannot run: an Agent whose `Def.Validate` refuses, each rule check among its refusals; a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`, or lists a `Policy`; a canary without a name, a canary name used twice, a canary whose tag is unspecified, or one with no marks or an empty mark; a set of `Grants` with no name, a name used twice, or no `Access`, an `Access` with no `Kind` or no `Scope`, a `Level` or `Deliver` outside its constants, the zero value included, or `Write` delivered `Placed`, as `grant.Validate` refuses them; a `Place` without a set that delivers an `Access` placed. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
+`Register` panics on a definition its workflow cannot run: an Agent whose `Def.Validate` refuses, each rule check among its refusals; a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`, or lists a `Policy`; a negative `Idle`, a `Close` or `Idle` on a `OneShot` Operant; a canary without a name, a canary name used twice, a canary whose tag is unspecified, or one with no marks or an empty mark; a set of `Grants` with no name, a name used twice, or no `Access`, an `Access` with no `Kind` or no `Scope`, a `Level` or `Deliver` outside its constants, the zero value included, or `Write` delivered `Placed`, as `grant.Validate` refuses them; a `Place` without a set that delivers an `Access` placed. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
 ```go
 package agent // lib/agent/v1
@@ -355,13 +361,14 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 | `Message` | `MessageInput`, kind unset | a person or `cmd/operant` → any Operant |
 | `Message` | `MessageInput{ESCALATION}` | sub → its delegator: the Agent's `escalate`, or a held disagreement |
 | `Message` | `MessageInput{ANSWER or INFLUENCE}` | delegator → a sub it started |
-| `OperantResult` | `OperantResult` | sub → its delegator: every Result, and once more with `failed` set if it ends without one |
+| `OperantResult` | `OperantResult` | sub → its delegator: every Result, once more with `failed` set if it ends without one, and with `closed` set when it archives |
 | `BudgetGrant` | `BudgetGrant` | the application → any Operant, or a delegator → a sub it funds or holds at the provider's limit: raises its budget and lifts a wait at the provider's limit, on the workflow, never through the inbox |
 | `BudgetRequest` | `BudgetRequest` | sub → its delegator: each time a wait on a grant begins, on the workflow, never through the inbox |
+| `Close` | none | a person, `operant.Close` or `cmd/operant close` → any Operant; a delegator → a sub by ID, `Sub.Close` from `close-v1` |
 | `GetResult` query | `Result` | a person or `cmd/operant` |
 | `GetVerdicts` query | `agent.v1.Verdicts` | a person or `cmd/operant verdicts` |
 | `GetStatus` query | `Status` | `cmd/operant tree`, `operant.GetStatus`; closed runs included |
-| request-cancel | none | delegator → each sub by ID: `Sub.Close`, and any end of the delegator but continue-as-new |
+| request-cancel | none | delegator → each sub by ID: `Sub.Close` before `close-v1`, and any end of the delegator but continue-as-new |
 
 | Thing | Form | Example |
 |---|---|---|
@@ -562,6 +569,26 @@ The grant is the seam delivery reads: what an Operant may reach, resolved once a
 - Prepare, a `Check` and After read the grant's `Access`, every set's in order, through `grant.Of(ctx)`; a Tool's `Call` reads nil, as does a run that holds none
 - The Agent never sees its grant: no input to it carries the grant, a set's name or a scope. It sees only what delivery derives from the grant. An operator reads it through `GetGrant`
 
+## Closing
+
+An Operant closes when a `Close` signal reaches it, through `operant.Close(ctx, c, id)`, `cmd/operant close` or its delegator's `Sub.Close`, or when its `Idle` is over. What a close keeps is the Operant's last state, written once as an `operant.v1.Archive`.
+
+| Name | Form | Value |
+|---|---|---|
+| `Close` signal | no payload | `operant.CloseSignalName` |
+| Archive key | `<escaped workflow ID>/archive/<archived_at>` in the transcript store | `operant.ArchiveKey`; `archived_at` is UTC at nanosecond width, so one ID's keys sort in time order |
+| Archive activity | `operant.v1.WriteArchive` | on the Operant's own task queue; the operant worker registers it through `operant.RegisterActivities` |
+| Change ID | `close-v1`, to version 1 | |
+
+- A first run records the definition's `Close` and `Idle` in the brief's `SideEffect`, beside the grant, each omitted where unset, and carries them in `Resume`; a later definition never reaches a run in flight
+- An Operant whose recorded `Close` and `Idle` are both unset, a one-shot Operant, and a run before `close-v1` end on a `Close` as a cancel ends them
+- A closable Operant acts on a `Close` where it is asleep, at a turn boundary where it works, and after the conclusion where it concludes; a continue-as-new never carries a `Close` over, the run closes in its place
+- The idle clock runs only while the Operant is asleep with a Result set and none owed. It does not run while its own escalation is open, a sub has escalated and not closed, or `Spend.requested` holds, and starts again when each ends. It rides continue-as-new as `Resume.asleep_since`, which a run sets from `workflow.Now` where the clock starts and clears where it stops
+- A close ends the run's open sub-Operants as any end does, then writes the `Archive`: the Charter's raw Temporal payload as an `Any` in `charter`, so a later start sends it as it arrived; the Origin; the Result; and a `Resume` normalized to the state a reader finds: phase Asleep, not waiting, no lease, every sub closed, its slices returned. Archives of one ID each have a key of their own, a second close writing a second
+- The workflow then completes with its last Result, releasing its sandbox. A sub that archives first signals its delegator the `OperantResult` that ends it, `closed` set: the delegator marks it closed, settles its slice and drops it from its live count, so a `Start` under the same key succeeds
+- From `close-v1`, `Sub.Close` always signals `Close`, whatever the sub's definition, and marks the sub closed at once; before it, it request-cancels
+- How long an archive is kept is the bucket's lifecycle rule
+
 ## Possible Additions
 
 - Offering tools by stage or by lease mode, which `Def.Possible` is named for
@@ -605,5 +632,6 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - From `budget-v1`'s version 2, a delegator funds its subs and a run waiting on a grant asks its delegator: `Start` records each slice, and whether the sub is one-shot, in a `SideEffect` before its child starts, a run resumed holding slices records the latter once more, and a coroutine answers `BudgetRequest` and `BudgetGrant` as they arrive, recording each grant's slice and signalling it. A run at version 1 starts unlimited subs and asks nothing, so its recorded history replays; a worker older than the first release carrying version 2 does not replay a run at it, so an operant worker rolls back no further than that release
 - From `budget-v1`'s version 3, a call the provider refuses at its spend limit waits on a grant, and a delegator holds a request not short of tokens until a grant reaches it. A run at version 2 fails on the refusal and funds every request it holds, so its recorded history replays; a worker older than the first release carrying version 3 does not replay a run at it, so an operant worker rolls back no further than that release
 - Each run reads the `ledger-v1` version once, at its start: from it, a first run records its canaries, the loop appends to the [ledger](#ledger), and a consequential detection opens the escalation, which holds a turn with no tool call; a run started before it deployed keeps none, and `GetLedger` answers it empty, so its recorded history replays. A worker older than the first release carrying `ledger-v1` does not replay a run at it, so an operant worker rolls back no further than that release
+- Each run, and `operant.Delegator`, reads the `close-v1` version once, at its start, whatever its definition holds, and adds no command beyond its marker where the definition sets neither `Close` nor `Idle`: from it, a first run's brief `SideEffect` records those fields where set, `Sub.Close` signals `Close`, and a `Close` signal archives a closable run; a run recorded before it ends on a `Close` as a cancel, and its recorded history replays. A worker older than the first release carrying `close-v1` cannot decode `Resume.close`, `idle` or `asleep_since`, nor replay an archive, so an operant worker rolls back no further than that release once a definition sets `Close` or `Idle`
 - Each run reads the `grant-v1` version once, at its start, whatever its definition holds, and adds no command beyond its marker: from it, a first run's brief `SideEffect` resolves the [grant](#grant) where the definition has `Grants`, its recorded fields `Grant` and `Refused` omitted where it has none, so such a run records what it recorded before. A run recorded before it holds no grant, and `GetGrant` answers it empty, so its recorded history replays; a resumed run reads its grant from the Session whatever its version, and the recorded grant, never the running definition, decides whether a replay holds one. A worker older than the first release carrying `grant-v1` replays a first run recorded under it but drops its grant at continue-as-new, and fails a resumed run whose Session holds `operant/grant`, a type it cannot decode; so once a definition holds `Grants` an operant worker rolls back no further than that release
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

@@ -118,6 +118,9 @@ func TestOperant_Record(t *testing.T) {
 		canaried bool
 		// granted makes the definition grantedRecorded(placing).
 		granted bool
+		// closable makes the definition closableRecorded() with idle, and closes the run once it has a Result.
+		closable bool
+		idle     time.Duration
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -399,6 +402,21 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
 		},
 		{
+			// From close-v1: the Close signal archives the run once its Result stands, and it completes with it.
+			name:     "closed",
+			closable: true,
+			turns:    []*agentv1.CallModelOutput{quit("blocked")},
+			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			// From close-v1: the Idle recorded in the brief closes the run once it has slept that long with a Result.
+			name:     "idle-closed",
+			closable: true,
+			idle:     5 * time.Second, // the dev server skips no time
+			turns:    []*agentv1.CallModelOutput{quit("blocked")},
+			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -512,6 +530,10 @@ func TestOperant_Record(t *testing.T) {
 			if tt.granted {
 				op = grantedRecorded(placing)
 			}
+			if tt.closable {
+				op = closableRecorded()
+				op.Idle = tt.idle
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -532,6 +554,7 @@ func TestOperant_Record(t *testing.T) {
 
 			operants := worker.New(c, "operant", options)
 			Register(operants, op)
+			RegisterActivities(operants, transcript.NewMemory())
 			if tt.lead || tt.offering || tt.messaging || tt.waiting || tt.funded {
 				serveStandIn(operants, c, tt.subLimited)
 			}
@@ -686,7 +709,19 @@ func TestOperant_Record(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tt.oneShot {
+			if tt.closable {
+				resulted(t, c, run, tt.want)
+				if tt.idle == 0 {
+					if err := Close(ctx, c, run.GetID()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The archive is written and the run completes with its Result.
+				var result *operantv1.Result
+				if err := run.Get(ctx, &result); err != nil || !tt.want(result) {
+					t.Fatalf("want completed with the Result, got %v and %v", result, err)
+				}
+			} else if tt.oneShot {
 				// A completed run still answers GetResult.
 				if err := run.Get(ctx, nil); err != nil {
 					t.Fatalf("want completed, got %v", err)
@@ -722,7 +757,7 @@ func TestDelegator_Record(t *testing.T) {
 	if os.Getenv("REPLAY_RECORD") != "1" {
 		t.Skip("REPLAY_RECORD=1 records the missing histories")
 	}
-	file := filepath.Join(cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53"), "Fan", "sub-closed.json")
+	file := filepath.Join(cmp.Or(os.Getenv("REPLAY_DIR"), "testdata/replay-1.53"), "Fan", "sub-closed-signalled.json")
 	if _, err := os.Stat(file); err == nil {
 		t.Skipf("%s is recorded", file)
 	}

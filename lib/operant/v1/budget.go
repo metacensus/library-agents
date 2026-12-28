@@ -228,14 +228,14 @@ func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
 }
 
 // settle is the scope's: a sub's slice returns to the remainder at the
-// report that ends it, a failed one or a one-shot sub's Result, and what it
-// reports spent is charged. ended is set for a one-shot sub's Result, which
-// closes it.
+// report that ends it, a failed one, a one-shot sub's Result or a close, and
+// what it reports spent is charged. ended is set for a one-shot sub's Result
+// and a close, which close it.
 func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	id := in.GetFrom()
 	held, ok := r.spend.GetSlices()[id]
 	oneShotEnd := r.ends[id] && in.GetResult() != nil
-	if !ok || in.GetFailed() == "" && !oneShotEnd {
+	if !ok || in.GetFailed() == "" && !oneShotEnd && !in.GetClosed() {
 		return false
 	}
 	delete(r.spend.Slices, id)
@@ -245,7 +245,7 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 	r.dropLift(id)
 	r.dirty = true
-	return oneShotEnd
+	return oneShotEnd || in.GetClosed()
 }
 
 // serve, from slicesVersion, answers the run's budget signals whatever the

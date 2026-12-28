@@ -4,12 +4,31 @@ package operant.v1;
 
 import "agent/v1/agent.proto";
 import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
 import "sandbox/v1/sandbox.proto";
+import "temporal/v1/temporal.proto";
 
 option go_package = "github.com/metacensus/library-agents/gen/operant/v1;operantv1";
 
-// Messages only: each Operant's workflow is registered under its own name,
-// over its own Charter (spec/operant/v1/operant.md).
+// Messages, and the one activity every Operant that closes shares: each
+// Operant's workflow is registered under its own name, over its own Charter
+// (spec/operant/v1/operant.md).
+
+// Archives serves the archive records of the Operants that close.
+service Archives {
+  option (temporal.v1.service) = {task_queue: "operant"};
+
+  // WriteArchive writes an Operant's archive record beside its transcript, in
+  // the transcript store the operant worker alone writes.
+  rpc WriteArchive(Archive) returns (WriteArchiveOutput) {
+    option (temporal.v1.activity) = {
+      name: "operant.v1.WriteArchive"
+      start_to_close_timeout: {seconds: 60}
+      schedule_to_close_timeout: {seconds: 3600}
+    };
+  }
+}
 
 message MessageInput {
   string from = 1;
@@ -58,6 +77,9 @@ message OperantResult {
   // spent is the sub's Spend.spent plus its Spend.reserved: what it has
   // drawn on its budget, the slices its open sub-Operants hold included.
   uint64 spent = 5;
+  // closed is set by a sub that archived: this report ends it, and its
+  // delegator may start its key again.
+  bool closed = 6;
 }
 
 // Budget is tokens: the four counts of agent.v1.Usage summed, unweighted.
@@ -381,4 +403,34 @@ message Resume {
   // as BadResume.
   Phase phase = 13;
   Spend spend = 14;
+  // asleep_since is when the run began to idle, unset while it does not: Idle
+  // counts from it, through continue-as-new.
+  google.protobuf.Timestamp asleep_since = 15;
+  // close is the definition's Close, recorded at the first run's start.
+  string close = 16;
+  // idle is the definition's Idle, recorded at the first run's start; unset
+  // for never.
+  google.protobuf.Duration idle = 17;
+}
+
+// Archive is what a closed Operant keeps beside its transcript.
+message Archive {
+  // name is the definition's registered name.
+  string name = 1;
+  // charter is the Charter the run received, as the Temporal payload that
+  // carried it, packed in an Any.
+  google.protobuf.Any charter = 2;
+  string task_queue = 3;
+  Origin origin = 4;
+  // resume is the run's Resume, normalized: asleep, not waiting, no lease,
+  // every sub closed and the slices it held returned.
+  Resume resume = 5;
+  // result is the last Result, if any.
+  Result result = 6;
+  google.protobuf.Timestamp archived_at = 7;
+}
+
+// WriteArchiveOutput names the key the record was written under.
+message WriteArchiveOutput {
+  string key = 1;
 }

@@ -72,6 +72,12 @@ type Operant[C, O proto.Message] struct {
 	Grants []grant.Set
 	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
 	Place func(charter C) []data.Asset
+	// Close is the notice the Agent reads on its wrap-up turn, once the run is
+	// closed. Empty with Idle zero, a Close ends the run as a cancel does.
+	Close string
+	// Idle is how long a run sleeps with its Result set and no escalation
+	// open before it closes itself. Zero never closes it.
+	Idle time.Duration
 
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
@@ -99,7 +105,8 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
-// placed, or, where MODEL_PROVIDERS lists the providers this worker
+// placed, a negative Idle, Close or Idle on a one-shot Operant, or, where
+// MODEL_PROVIDERS lists the providers this worker
 // serves, a provider it leaves out. Each reviewer's workflow is registered
 // beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
 // over C and O, which Start checks.
@@ -170,6 +177,12 @@ func (op Operant[C, O]) validate() error {
 	}
 	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
+	}
+	if op.Idle < 0 {
+		return errors.New("a negative Idle")
+	}
+	if op.OneShot && (op.Close != "" || op.Idle != 0) {
+		return errors.New("Close or Idle on a one-shot Operant")
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {

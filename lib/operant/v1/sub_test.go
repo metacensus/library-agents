@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
+	opmocks "github.com/metacensus/library-agents/mocks/operant/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
@@ -420,6 +422,12 @@ type subsCase struct {
 	subResult *operantv1.OperantResult
 	// unreadable is a run whose Subs cannot be marshalled, which Status cannot answer.
 	unreadable bool
+	// edit, where set, edits the definition, and signals are sent the run at their times.
+	edit    func(*testOperant)
+	signals []timed
+	// beforeClose is a run before close-v1, and resume, where set, resumes the run.
+	beforeClose bool
+	resume      *operantv1.Resume
 }
 
 type subsRun struct {
@@ -433,6 +441,8 @@ type subsRun struct {
 	toolsets [][]string
 	// told is each Message the Operant sent, by the ID it went to.
 	told map[string][]*operantv1.MessageInput
+	// archives is each Archive the run wrote.
+	archives []*operantv1.Archive
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -455,8 +465,24 @@ func (c subsCase) run(t *testing.T) subsRun {
 		op.Agent.Tools = c.tools
 	}
 	op.Agent.Policy = c.policy
+	if c.edit != nil {
+		c.edit(&op)
+	}
 	Register(env, op)
 	fakeWorker(env)
+	var out subsRun
+	archived := opmocks.NewMockArchivesActivities(t)
+	archived.EXPECT().WriteArchive(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *operantv1.Archive) (*operantv1.WriteArchiveOutput, error) {
+		out.archives = append(out.archives, in)
+		return &operantv1.WriteArchiveOutput{Key: ArchiveKey(workflowID, in.GetArchivedAt().AsTime())}, nil
+	}).Maybe()
+	operantv1.RegisterArchivesActivities(env, archived)
+	if c.beforeClose {
+		env.OnGetVersion(closeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	for _, in := range c.signals {
+		env.RegisterDelayedCallback(func() { env.SignalWorkflow(in.name, in.arg) }, in.at)
+	}
 	if c.beforeSubs {
 		env.OnGetVersion(subsChange, workflow.DefaultVersion, echoesVersion).Return(workflow.DefaultVersion)
 	}
@@ -469,7 +495,6 @@ func (c subsCase) run(t *testing.T) subsRun {
 	for _, r := range c.replies {
 		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Return(r, nil).Once()
 	}
-	var out subsRun
 	requests := 0
 	signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
 		out.toolsets = append(out.toolsets, arg.(*sandboxv1.RequestInput).GetToolsets())
@@ -491,6 +516,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 		out.reports = append(out.reports, arg.(*operantv1.OperantResult))
 		return nil
 	}).Maybe()
+	signals.on(env, delegatorID, BudgetRequestSignalName, func(any) error { return nil }).Maybe()
 	signals.on(env, delegatorID, MessageSignalName, func(any) error {
 		if c.delegatorGone {
 			return &temporal.UnknownExternalWorkflowExecutionError{}
@@ -514,7 +540,17 @@ func (c subsCase) run(t *testing.T) subsRun {
 		env.RegisterDelayedCallback(env.CancelWorkflow, c.cancelAt)
 	}
 	args := []any{charter(cmpOr(c.charter, charterJSON))}
-	if c.origin != nil {
+	switch {
+	case c.resume != nil:
+		resume, err := converter.GetDefaultDataConverter().ToPayload(c.resume)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, converter.NewRawValue(resume))
+		if c.origin != nil {
+			args = append(args, c.origin)
+		}
+	case c.origin != nil:
 		args = append(args, nil, c.origin)
 	}
 	env.ExecuteWorkflow("Test", args...)
@@ -565,10 +601,10 @@ func subsHeld(t *testing.T, r *operantv1.Resume) map[string]*operantv1.Sub {
 	return subs.GetSubs()
 }
 
-// sent is the log's cancels, OperantResults and releases, in order.
+// sent is the log's cancels, Closes, OperantResults and releases, in order.
 func sent(log []string) []string {
 	return slices.DeleteFunc(slices.Clone(log), func(l string) bool {
-		return !strings.HasPrefix(l, "cancel ") && !strings.HasPrefix(l, ResultSignalName) && !strings.HasPrefix(l, sandboxv1.LeaseReleaseSignalName)
+		return !strings.HasPrefix(l, "cancel ") && !strings.HasPrefix(l, CloseSignalName+" ") && !strings.HasPrefix(l, ResultSignalName) && !strings.HasPrefix(l, sandboxv1.LeaseReleaseSignalName)
 	})
 }
 
@@ -622,7 +658,7 @@ func TestOperant_Subs(t *testing.T) {
 		if b.GetFailed() != "lease denied" || !b.GetClosed() || idle.GetClosed() {
 			t.Errorf("Subs %v, want Worker-broke failed and closed, Worker-idle open", subs)
 		}
-		want := []string{"cancel Test-1/Worker-done", ResultSignalName + " to " + delegatorID, sandboxv1.LeaseReleaseSignalName + " to sandbox/sb-1"}
+		want := []string{CloseSignalName + " to Test-1/Worker-done", ResultSignalName + " to " + delegatorID, sandboxv1.LeaseReleaseSignalName + " to sandbox/sb-1"}
 		if !slices.Equal(sent(got.log), want) {
 			t.Errorf("sent %q, want %q", sent(got.log), want)
 		}
