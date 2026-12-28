@@ -23,6 +23,8 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/data"
+	"github.com/metacensus/library-agents/lib/grant"
 )
 
 // The handlers every Operant's workflow holds, named plainly, as a person
@@ -66,6 +68,10 @@ type Operant[C, O proto.Message] struct {
 	Slice func(remainder uint64, live int) uint64
 	// Canaries are what the run detects its Agent's calls by (spec Ledger).
 	Canaries []*operantv1.Canary
+	// Grants are the sets this Operant may reach, resolved once at a run's start.
+	Grants []grant.Set
+	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
+	Place func(charter C) []data.Asset
 
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
@@ -92,10 +98,11 @@ type LeaseDenied struct {
 // a command nor a check, a gate name used twice, a template that does not
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
-// mark, or, where MODEL_PROVIDERS lists the providers this worker serves, a
-// provider it leaves out. Each reviewer's workflow is registered beside the
-// Operant's, as <Name>/review/<Reviewer.Name>. It records the name over C and
-// O, which Start checks.
+// mark, Grants grant.Validate refuses, a Place without a set that delivers
+// placed, or, where MODEL_PROVIDERS lists the providers this worker
+// serves, a provider it leaves out. Each reviewer's workflow is registered
+// beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
+// over C and O, which Start checks.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
@@ -157,6 +164,12 @@ func (op Operant[C, O]) validate() error {
 	}
 	if err := validateCanaries(op.Canaries); err != nil {
 		return err
+	}
+	if err := grant.Validate(op.Grants); err != nil {
+		return err
+	}
+	if op.Place != nil && !places(op.Grants) {
+		return errors.New("a Place without a set that delivers placed")
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {

@@ -56,6 +56,10 @@ type Operant[C, O proto.Message] struct {
 	OneShot bool
 	// Canaries are what the run detects its Agent's calls by (spec Ledger).
 	Canaries []*operantv1.Canary
+	// Grants are the sets this Operant may reach, resolved once at a run's start.
+	Grants []grant.Set
+	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
+	Place func(charter C) []data.Asset
 }
 
 // Quit set, Output and Artifacts are unset.
@@ -149,6 +153,13 @@ const LedgerKey = "operant/ledger"
 // GetLedger reads the Operant's Ledger, through continue-as-new.
 func GetLedger(ctx context.Context, c client.Client, workflowID string) (*operantv1.Ledger, error)
 
+// GrantKey is the Session key the Operant keeps its recorded grant under.
+const GrantKey = "operant/grant"
+
+// GetGrant reads the Operant's recorded grant, through continue-as-new;
+// empty where it holds none.
+func GetGrant(ctx context.Context, c client.Client, workflowID string) (*operantv1.Grant, error)
+
 func Delegator(ctx workflow.Context) workflow.Context
 
 type StartOptions struct {
@@ -199,7 +210,7 @@ An `agentFills` entry is a path: proto field names joined by dots, each after th
 
 A messaging call runs in the Operant's workflow, refused as `NotDelegator` in any other. `answer` and `influence` take `to`, a sub's ID: an ID that is not a key of `Subs`, or names a closed sub, is the call's error output listing the addresses that are open, and nothing is sent. `answer` is refused unless that sub is `escalated`, and clears the mark; `influence` needs no escalation and sets `concluded` false, since a new Result is owed. A sub that has ended takes nothing, and is marked closed. `escalate` sends `Message{kind: ESCALATION}` to the delegator; with none, or one that has ended, it sends nothing and its output says a person must answer; a plain-workflow delegator drops it, so only a person answers. Either way the escalation stays in the Operant's `Status` until the next ANSWER, INFLUENCE or MESSAGE it receives, unless the run sent it while Concluding.
 
-`Register` panics on a definition its workflow cannot run: an Agent whose `Def.Validate` refuses, each rule check among its refusals; a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`, or lists a `Policy`; a canary without a name, a canary name used twice, a canary whose tag is unspecified, or one with no marks or an empty mark. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
+`Register` panics on a definition its workflow cannot run: an Agent whose `Def.Validate` refuses, each rule check among its refusals; a Stage with no Gate; a Gate with neither a command nor a check, as a zero `Gate{}` or `Check(name, nil)` is; a gate name used twice in the Operant; a Command or Brief template that does not render over a filled Charter and a filled Output; a reviewer name outside `^[a-z][a-z0-9-]*$`; a reviewer whose Def sets `Sandbox` or `Prompt.Charter`, lacks `Model`, `Provider` or `Prompt.Fixed`, or offers a toolset that is not `ReadOnly`, or lists a `Policy`; a canary without a name, a canary name used twice, a canary whose tag is unspecified, or one with no marks or an empty mark; a set of `Grants` with no name, a name used twice, or no `Access`, an `Access` with no `Kind` or no `Scope`, a `Level` or `Deliver` outside its constants, the zero value included, or `Write` delivered `Placed`, as `grant.Validate` refuses them; a `Place` without a set that delivers an `Access` placed. The operant package validates a reviewer's Def, not `Def.Validate`, which requires a `Sandbox`. `Register` registers one workflow per reviewer, named `<Operant.Name>/review/<Reviewer.Name>`, on the Operant's worker.
 
 ```go
 package agent // lib/agent/v1
@@ -534,6 +545,23 @@ An Operant keeps two records of its Agent's calls, each for its own use:
 - Each canary a call touches is one `Detection` in its entry, in the order `canaries` lists them, with the canary's name and tag. The tag is what a detection does: a silent one is recorded only; a consequential one also opens the Operant's own escalation in its Status, `Detection: canary {name} (consequential), touched by {tool} call {id}.`, replacing one open, never signalled to a delegator nor added to any inbox; it holds the run as any open escalation does, and closes as one does. The call is answered as it would have been
 - A reviewer keeps none
 
+## Grant
+
+The grant is the seam delivery reads: what an Operant may reach, resolved once at its first run's start and recorded, so replay sees the same grant, and a set or `Place` edited later changes only later runs.
+
+| Name | Form | Value |
+|---|---|---|
+| `GetGrant` query | `operant.v1.Grant` | read by `operant.GetGrant` and `cmd/operant grant` |
+| Session key | `operant.GrantKey` | `operant/grant` |
+| Change ID | `grant-v1`, to version 1 | |
+
+- A set, `grant.Set`, is a name and its `Access`: a kind, the kind's provider's own scope pattern, a level, `Read` or `Write`, where `Write` implies no `Read`, and how it arrives: `Placed` before the first turn, `OnRequest` through a tool mid-turn, or by `Custody` to workflow code alone. Sets are Go values, edited in application code under review
+- A first run resolves its `Grants` and `Place` in the `SideEffect` that renders its brief, after the render and before its first lease is requested. It records each set with its `Access` under the set's name, and `Place`'s assets, each naming its set and kind, as one `operant.v1.Grant`
+- Resolution refuses an asset with no `Ref` or no `Path`, one naming a set not in `Grants`, and one whose set delivers no `Access` of its kind `Placed`, naming the asset by its place in `Place`'s order alone; a `Place` that panics is refused too. A refusal fails the run non-retryably as `BadCharter`, `place: <why>`, before any sandbox is requested: no sandbox, no turn. Whether a provider serves the kind, and whether `Ref` falls inside its set's scope, are the provider's, at staging
+- The Operant writes the grant to the Session once, under `operant/grant`, as it writes `operant/ledger`, so it rides continue-as-new in `agent.v1.State`, a new sandbox keeps it, and a guard reads it through `Scope.Load(operant.GrantKey, &operantv1.Grant{})`
+- Prepare, a `Check` and After read the grant's `Access`, every set's in order, through `grant.Of(ctx)`; a Tool's `Call` reads nil, as does a run that holds none
+- The Agent never sees its grant: no input to it carries the grant, a set's name or a scope. It sees only what delivery derives from the grant. An operator reads it through `GetGrant`
+
 ## Possible Additions
 
 - Offering tools by stage or by lease mode, which `Def.Possible` is named for
@@ -577,4 +605,5 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - From `budget-v1`'s version 2, a delegator funds its subs and a run waiting on a grant asks its delegator: `Start` records each slice, and whether the sub is one-shot, in a `SideEffect` before its child starts, a run resumed holding slices records the latter once more, and a coroutine answers `BudgetRequest` and `BudgetGrant` as they arrive, recording each grant's slice and signalling it. A run at version 1 starts unlimited subs and asks nothing, so its recorded history replays; a worker older than the first release carrying version 2 does not replay a run at it, so an operant worker rolls back no further than that release
 - From `budget-v1`'s version 3, a call the provider refuses at its spend limit waits on a grant, and a delegator holds a request not short of tokens until a grant reaches it. A run at version 2 fails on the refusal and funds every request it holds, so its recorded history replays; a worker older than the first release carrying version 3 does not replay a run at it, so an operant worker rolls back no further than that release
 - Each run reads the `ledger-v1` version once, at its start: from it, a first run records its canaries, the loop appends to the [ledger](#ledger), and a consequential detection opens the escalation, which holds a turn with no tool call; a run started before it deployed keeps none, and `GetLedger` answers it empty, so its recorded history replays. A worker older than the first release carrying `ledger-v1` does not replay a run at it, so an operant worker rolls back no further than that release
+- Each run reads the `grant-v1` version once, at its start, whatever its definition holds, and adds no command beyond its marker: from it, a first run's brief `SideEffect` resolves the [grant](#grant) where the definition has `Grants`, its recorded fields `Grant` and `Refused` omitted where it has none, so such a run records what it recorded before. A run recorded before it holds no grant, and `GetGrant` answers it empty, so its recorded history replays; a resumed run reads its grant from the Session whatever its version, and the recorded grant, never the running definition, decides whether a replay holds one. A worker older than the first release carrying `grant-v1` replays a first run recorded under it but drops its grant at continue-as-new, and fails a resumed run whose Session holds `operant/grant`, a type it cannot decode; so once a definition holds `Grants` an operant worker rolls back no further than that release
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

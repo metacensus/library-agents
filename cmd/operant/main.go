@@ -1,5 +1,5 @@
 // Command operant starts an Operant from a Charter file, messages it, reads
-// its Result, its guard Verdicts and its ledger, prints the tree of it and its
+// its Result, its guard Verdicts, its ledger and its grant, prints the tree of it and its
 // sub-Operants, and closes it. The Charter goes as the file's JSON, which the
 // Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in
 // TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default. The
@@ -44,7 +44,7 @@ import (
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
 
 func main() {
 	log.SetFlags(0)
@@ -105,6 +105,8 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 		return query(ctx, c, args[1], operant.GetVerdictsQueryName, out)
 	case len(args) == 2 && args[0] == "ledger":
 		return query(ctx, c, args[1], operant.GetLedgerQueryName, out)
+	case len(args) == 2 && args[0] == "grant":
+		return query(ctx, c, args[1], operant.GetGrantQueryName, out)
 	case len(args) == 2 && args[0] == "transcript":
 		return printTranscript(ctx, c, open, args[1], out)
 	case len(args) >= 2 && args[0] == "tree":
@@ -261,7 +263,8 @@ func result(ctx context.Context, c client.Client, id string, out io.Writer) erro
 }
 
 // query prints what the query answers, as the worker encoded it: the Verdicts
-// the Agent recorded, or the Ledger of the calls the workflow answered.
+// the Agent recorded, the Ledger of the calls the workflow answered, or the
+// grant it recorded at its start.
 func query(ctx context.Context, c client.Client, id, name string, out io.Writer) error {
 	value, err := c.QueryWorkflow(ctx, id, "", name)
 	if err != nil {

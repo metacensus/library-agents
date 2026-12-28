@@ -209,6 +209,57 @@ message Detection {
   Tag tag = 2;
 }
 
+// Grant is what one Operant may reach and what is placed within it: its
+// Grants and Place's assets, resolved at its first run's start and kept by
+// its workflow under Session key operant/grant, never by the Agent.
+message Grant {
+  // sets are the Operant's Grants, in the order it lists them.
+  repeated Set sets = 1;
+  // assets are Place's picks, in its order, each of a kind its set delivers placed.
+  repeated Asset assets = 2;
+}
+
+// Set is one named set of Access, as application code declares it.
+message Set {
+  string name = 1;
+  repeated Access access = 2;
+}
+
+// Access is one kind and scope a set reaches, at a level, delivered one way.
+message Access {
+  string kind = 1;
+  // scope is the kind's provider's own pattern.
+  string scope = 2;
+  Level level = 3;
+  Deliver deliver = 4;
+}
+
+// Level is what an Access permits. Write implies nothing.
+enum Level {
+  LEVEL_UNSPECIFIED = 0;
+  LEVEL_READ = 1;
+  LEVEL_WRITE = 2;
+}
+
+// Deliver is how an Access reaches the run.
+enum Deliver {
+  DELIVER_UNSPECIFIED = 0;
+  // DELIVER_PLACED is staged into the sandbox before the first turn.
+  DELIVER_PLACED = 1;
+  // DELIVER_ON_REQUEST is a tool the Agent calls mid-turn.
+  DELIVER_ON_REQUEST = 2;
+  // DELIVER_CUSTODY is read by workflow code alone, and is never a tool.
+  DELIVER_CUSTODY = 3;
+}
+
+// Asset is one file Place picks: from ref, under its set and kind, to path in the sandbox.
+message Asset {
+  string set = 1;
+  string kind = 2;
+  string ref = 3;
+  string path = 4;
+}
+
 // EscalateArgs is the input of the escalate tool.
 message EscalateArgs {
   string text = 1;

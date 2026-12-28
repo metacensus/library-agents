@@ -25,6 +25,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/grant"
 )
 
 // registry records the names workflows are registered under.
@@ -98,6 +99,12 @@ func TestRegister(t *testing.T) {
 		{name: "error - a canary with its tag unspecified", edit: canaried(&operantv1.Canary{Name: "netrc", Marks: []string{"x"}}), wantPanic: "canary netrc has no tag"},
 		{name: "error - a canary with no marks", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT}), wantPanic: "canary netrc has no marks"},
 		{name: "error - a canary with an empty mark", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"x", ""}}), wantPanic: "canary netrc has an empty mark"},
+		{name: "success - Grants without Place", edit: granting([]grant.Set{papers})},
+		{name: "success - Grants and a Place", edit: placing},
+		{name: "error - Grants grant.Validate refuses", edit: granting([]grant.Set{{Name: papersName}}), wantPanic: "set " + papersName + " has no Access"},
+		{name: "error - Write delivered Placed", edit: granting([]grant.Set{{Name: papersName, Access: []grant.Access{{Kind: papersKind, Scope: pushScope, Level: grant.Write, Deliver: grant.Placed}}}}), wantPanic: "Write is valid only on request or by custody"},
+		{name: "error - Place without Grants", edit: granting(nil, paper), wantPanic: "Place without a set that delivers placed"},
+		{name: "error - Place where no set delivers placed", edit: granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}}, paper), wantPanic: "Place without a set that delivers placed"},
 		{
 			name:      "error - a gate that does not parse",
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Scope")),
@@ -447,5 +454,22 @@ func TestGetLedger(t *testing.T) {
 	}
 	if !proto.Equal(got, held) {
 		t.Errorf("GetLedger = %v, want %v", got, held)
+	}
+}
+
+func TestGetGrant(t *testing.T) {
+	value := &mocks.Value{}
+	value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+		*args.Get(0).(**operantv1.Grant) = papersGrant
+	}).Return(nil)
+	c := mocks.NewClient(t)
+	c.On("QueryWorkflow", mock.Anything, workflowID, "", GetGrantQueryName).Return(value, nil)
+
+	got, err := GetGrant(context.Background(), c, workflowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(got, papersGrant) {
+		t.Errorf("GetGrant = %v, want %v", got, papersGrant)
 	}
 }
