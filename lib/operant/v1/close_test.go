@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -286,4 +287,65 @@ func TestArchives_WriteArchive(t *testing.T) {
 			t.Errorf("key %q lacks the escaped ID's archive prefix", keys[i])
 		}
 	}
+}
+
+func TestOperant_CloseBudget(t *testing.T) {
+	t.Run("success - a closing delegator charges a slice no sub reported back, whole, in its closed report", func(t *testing.T) {
+		got := subsCase{
+			origin:  &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
+			tools:   offerWorker(prefilledWorker),
+			replies: []*agentv1.CallModelOutput{reply("", call("s1", "start_worker", `{"scope": "idle"}`)), quitReply("started")},
+			edit:    closing("wrap up", 0),
+			signals: []timed{closeAt(time.Hour)},
+		}.run(t)
+		var closed *operantv1.OperantResult
+		for _, r := range got.reports {
+			if r.GetClosed() {
+				closed = r
+			}
+		}
+		const slice = budget / 2
+		if got.err != nil || closed == nil || closed.GetSpent() != slice {
+			t.Errorf("got %v and %v, want a closed report spending the slice, %d", got.err, got.reports, slice)
+		}
+		if s := got.archives[0].GetResume().GetSpend(); s.GetReserved() != 0 || len(s.GetSlices()) != 0 || s.GetSpent() != slice {
+			t.Errorf("Archive spend %v, want the slice charged and none reserved", s)
+		}
+	})
+
+	t.Run("success - a Close at a zero budget closes at once, not at the next run", func(t *testing.T) {
+		got := subsCase{
+			origin:  &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
+			replies: []*agentv1.CallModelOutput{spending(reply("", call("c1", "skill", `{"name": "review"}`)), overspent)},
+			edit:    closing("wrap up", 0),
+			signals: []timed{closeAt(time.Hour)},
+		}.run(t)
+		if got.err != nil || len(got.archives) != 1 || !got.archives[0].GetArchivedAt().AsTime().Equal(closeStart.Add(time.Hour)) {
+			t.Errorf("got %v and %v, want an archive an hour in", got.err, got.archives)
+		}
+	})
+
+	t.Run("success - a request a resumed run holds pauses the idle clock across continue-as-new, and a grant restarts it", func(t *testing.T) {
+		resume := func() *operantv1.Resume {
+			return &operantv1.Resume{
+				Agent:  &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered()},
+				Phase:  operantv1.Phase_PHASE_ASLEEP,
+				Result: &operantv1.Result{Quit: "done"},
+				Idle:   durationpb.New(2 * time.Hour),
+				Spend:  &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Requested: true},
+			}
+		}
+		origin := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}}
+		held := subsCase{origin: origin, resume: resume(), edit: closing("", 2*time.Hour)}.run(t)
+		if len(held.archives) != 0 || held.resume == nil || !held.resume.GetSpend().GetRequested() || held.resume.GetAsleepSince() != nil {
+			t.Errorf("got %v, %d archives and Resume %v, want the pause held through continue-as-new", held.err, len(held.archives), held.resume)
+		}
+		again := subsCase{
+			origin: origin, resume: held.resume, edit: closing("", 2*time.Hour),
+			signals: []timed{{at: 5 * time.Hour, name: BudgetGrantSignalName, arg: &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
+		}.run(t)
+		if len(again.archives) != 1 || !again.archives[0].GetArchivedAt().AsTime().Equal(closeStart.Add(7*time.Hour)) {
+			t.Errorf("got %v and %v, want an archive two hours after the grant", again.err, again.archives)
+		}
+	})
 }

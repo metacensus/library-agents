@@ -161,6 +161,8 @@ type run[C, O proto.Message] struct {
 	pending              []request
 	ends                 map[string]bool
 	atZero, asked, dirty bool
+	// held is a request a resumed run holds, which Spend.requested keeps until a grant or a sub's end.
+	held bool
 	// limits gates, from limitsVersion, the wait at the provider's spend
 	// limit: limited holds from a call the provider refused at its limit until
 	// the next grant, and lifts is each sub whose request the run holds as not
@@ -172,11 +174,10 @@ type run[C, O proto.Message] struct {
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
-	// closes is closeChange. closeNotice and idle are the definition's Close
+	// closeNotice and idle are the definition's Close
 	// and Idle as the first run recorded them, which only a run that closes
 	// holds. closer is its Close signals, heard once one is taken, and
 	// asleepSince is when the idle clock last started, zero while it does not run.
-	closes      bool
 	closeNotice string
 	idle        time.Duration
 	closer      workflow.ReceiveChannel
@@ -283,8 +284,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
-	r.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
-	r.scope.closes = r.closes
+	r.scope.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -312,6 +312,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
 			r.spend = resume.GetSpend()
+			r.held = r.spend.GetRequested()
 		}
 		r.closeNotice, r.idle = resume.GetClose(), resume.GetIdle().AsDuration()
 		if resume.GetAsleepSince() != nil {
@@ -667,9 +668,8 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		if err != nil {
 			return rendered{Err: err.Error()}
 		}
-		// Close and Idle are recorded with the brief, so a later definition never reaches a run in flight.
 		out := rendered{Text: text}
-		if r.closes {
+		if r.scope.closes {
 			out.Close, out.Idle = r.op.Close, r.op.Idle
 		}
 		if !r.resolves || len(r.op.Grants) == 0 {

@@ -72,8 +72,8 @@ type Operant[C, O proto.Message] struct {
 	Grants []grant.Set
 	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
 	Place func(charter C) []data.Asset
-	// Close is the notice the Agent reads on its wrap-up turn, once the run is
-	// closed. Empty with Idle zero, a Close ends the run as a cancel does.
+	// Close, set, or with Idle, makes the Operant archive on a close rather
+	// than end as a cancel; its text is the notice a later wrap-up turn reads.
 	Close string
 	// Idle is how long a run sleeps with its Result set and no escalation
 	// open before it closes itself. Zero never closes it.

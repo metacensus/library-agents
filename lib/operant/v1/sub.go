@@ -81,8 +81,7 @@ type scope struct {
 	depth int32
 	subs  map[string]*operantv1.Sub
 	// plain is a plain workflow's scope, which drops a closed sub and has no lifetime cap.
-	plain bool
-	// closes is closeChange: Sub.Close signals Close, where before it request-cancelled.
+	plain  bool
 	closes bool
 	// charter is an Operant's Charter, which an offered sub's pre-fill reads.
 	charter proto.Message

@@ -34,7 +34,7 @@ const (
 // failing or continuing as new, and completes with its last Result.
 var errClose = errors.New("the Operant closed")
 
-// Close asks the Operant id to wrap up, archive and end. One whose definition
+// Close asks the Operant id to archive and end. One whose definition
 // sets neither Close nor Idle ends as a cancel ends it.
 func Close(ctx context.Context, c client.Client, id string) error {
 	return c.SignalWorkflow(ctx, id, "", CloseSignalName, nil)
@@ -48,7 +48,6 @@ func ArchiveKey(workflowID string, archivedAt time.Time) string {
 	return url.PathEscape(workflowID) + "/archive/" + archivedAt.UTC().Format(archiveTime)
 }
 
-// archives is the WriteArchive activity over a store.
 type archives struct{ store transcript.Store }
 
 // RegisterActivities registers the activity an Operant that closes writes its
@@ -109,13 +108,18 @@ func (r *run[C, O]) idles() bool {
 }
 
 // rests is the sleep of an asleep run: until it wakes, or wait is over, or,
-// where the idle clock runs, until Idle is over, which reports idled. The
-// clock starts as eligibility begins and again each time it changes. A run
-// that never idles sleeps as sleep does.
+// where Idle is set, until the clock is over, which reports idled. The clock
+// starts as eligibility begins and again each time it changes; wait counts
+// from the call.
 func (r *run[C, O]) rests(ctx workflow.Context, wait time.Duration) (woke, idled bool, err error) {
+	if r.idle == 0 {
+		woke, err = sleep(ctx, wait, r.wakes)
+		return woke, false, err
+	}
+	deadline := workflow.Now(ctx).Add(wait)
 	for {
 		idling := r.idles()
-		d := wait
+		d := deadline.Sub(workflow.Now(ctx))
 		if idling {
 			if r.asleepSince.IsZero() {
 				r.asleepSince = workflow.Now(ctx)
@@ -128,26 +132,25 @@ func (r *run[C, O]) rests(ctx workflow.Context, wait time.Duration) (woke, idled
 		} else {
 			r.asleepSince = time.Time{}
 		}
-		// A run with no Idle starts its timer on ctx, as sleep does, so its history replays as recorded.
-		timerCtx, stop := ctx, func() {}
-		if r.idle > 0 {
-			timerCtx, stop = workflow.WithCancel(ctx)
+		if d <= 0 {
+			return false, false, nil
 		}
+		timerCtx, stop := workflow.WithCancel(ctx)
 		timer := workflow.NewTimerWithOptions(timerCtx, d, workflow.TimerOptions{Summary: "AwaitWithTimeout"})
-		if err := workflow.Await(ctx, func() bool { return r.wakes() || timer.IsReady() || r.idles() != idling }); err != nil {
+		err := workflow.Await(ctx, func() bool { return r.wakes() || timer.IsReady() || r.idles() != idling })
+		stop()
+		if err != nil {
 			return false, false, err
 		}
 		switch {
 		case r.wakes():
 			return true, false, nil
 		case timer.IsReady():
-			return false, idling && !r.asleepSince.Add(r.idle).After(workflow.Now(ctx)), ctx.Err()
+			return false, idling && !r.asleepSince.Add(r.idle).After(workflow.Now(ctx)), nil
 		}
-		stop()
 	}
 }
 
-// escalated is whether a sub has escalated and not closed.
 func (s *scope) escalated() bool {
 	//workflowcheck:ignore whether any sub escalated is the same in any order
 	for _, sub := range s.subs {
@@ -164,11 +167,11 @@ func (s *scope) escalated() bool {
 func (r *run[C, O]) archive(ctx workflow.Context, raw converter.RawValue) error {
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	record, err := r.archiveRecord(ctx, raw)
-	if err != nil {
-		return err
+	if err == nil {
+		options := operantv1.NewWriteArchiveActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
+		_, err = operantv1.WriteArchive(ctx, record, options)
 	}
-	options := operantv1.NewWriteArchiveActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
-	if _, err := operantv1.WriteArchive(ctx, record, options); err != nil {
+	if err != nil {
 		r.report(ctx, nil, reason(err))
 		return err
 	}
@@ -187,7 +190,6 @@ func (r *run[C, O]) archiveRecord(ctx workflow.Context, raw converter.RawValue) 
 	if err := anypb.MarshalFrom(charter, raw.Payload(), proto.MarshalOptions{Deterministic: true}); err != nil {
 		return nil, err
 	}
-	// Each sub is closed, and the slice it held is returned whole.
 	//workflowcheck:ignore every sub is marked, whatever the order
 	for _, sub := range r.scope.subs {
 		sub.Closed = true
@@ -196,6 +198,8 @@ func (r *run[C, O]) archiveRecord(ctx workflow.Context, raw converter.RawValue) 
 		return nil, err
 	}
 	if r.spend != nil {
+		// A slice not reported back is charged whole, as reserve charges one.
+		r.spend.Spent += r.spend.Reserved
 		r.spend.Reserved, r.spend.Slices, r.spend.Requested = 0, nil, false
 	}
 	resume := r.resume()
@@ -211,7 +215,6 @@ func (r *run[C, O]) archiveRecord(ctx workflow.Context, raw converter.RawValue) 
 	}, nil
 }
 
-// resume is the run's state as the next run, or an archive, carries it.
 func (r *run[C, O]) resume() *operantv1.Resume {
 	resume := &operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
