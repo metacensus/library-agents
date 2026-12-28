@@ -53,7 +53,7 @@ type Agent struct {
 // decode, whether it ran, and its output. It is not told of the stop's answer,
 // which its Operant gives through Answer. It runs as workflow code over
 // recorded state, and its error fails the turn.
-type Answered func(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error
+type Answered func(ctx workflow.Context, call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error
 
 // NewAgent takes state as its own; sandbox is the lease's. scope is what a
 // guard reads of a call; nil, the Agent takes no guard step. It reads
@@ -107,7 +107,7 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
 		if stopped != nil {
-			if err := a.refuse(call, a.decode(call), "not run: a stop came first"); err != nil {
+			if err := a.refuse(ctx, call, a.decode(call), "not run: a stop came first"); err != nil {
 				return nil, nil, err
 			}
 			continue
@@ -115,15 +115,15 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 		isStop, err := stop(call)
 		switch {
 		case err != nil:
-			err = a.refuse(call, nil, err.Error())
+			err = a.refuse(ctx, call, nil, err.Error())
 		case isStop:
 			stopped = call
 		case a.recorded(call.GetName()) == nil:
-			err = a.refuse(call, nil, fmt.Sprintf("unknown tool %q", call.GetName()))
+			err = a.refuse(ctx, call, nil, fmt.Sprintf("unknown tool %q", call.GetName()))
 		default:
 			var got outcome
 			if got, err = a.answer(ctx, call); err == nil {
-				err = a.tell(call, got.args, got.ran, got.out)
+				err = a.tell(ctx, call, got.args, got.ran, got.out)
 			}
 		}
 		if err != nil {
@@ -179,7 +179,7 @@ func (a *Agent) Answer(out *pb.ToolOutput) {
 // Interrupt answers each call of the last reply still unanswered with output.
 // From the Agent's first transcribed call, the reply is held apart and every
 // answer since is in the context; before it, both are in the context.
-func (a *Agent) Interrupt(output string) error {
+func (a *Agent) Interrupt(ctx workflow.Context, output string) error {
 	messages := a.state.GetContext().GetMessages()
 	if reply := a.state.GetReply(); reply != nil {
 		answered := map[string]bool{}
@@ -188,7 +188,7 @@ func (a *Agent) Interrupt(output string) error {
 				answered[out.GetToolCallId()] = true
 			}
 		}
-		return a.interrupt(reply.GetToolCalls(), answered, output)
+		return a.interrupt(ctx, reply.GetToolCalls(), answered, output)
 	}
 	answered := map[string]bool{}
 	for i := len(messages) - 1; i >= 0 && messages[i].GetRole() == "tool"; i-- {
@@ -200,15 +200,15 @@ func (a *Agent) Interrupt(output string) error {
 	if len(messages) == 0 {
 		return nil
 	}
-	return a.interrupt(messages[len(messages)-1].GetToolCalls(), answered, output)
+	return a.interrupt(ctx, messages[len(messages)-1].GetToolCalls(), answered, output)
 }
 
-func (a *Agent) interrupt(calls []*pb.ToolCall, answered map[string]bool, output string) error {
+func (a *Agent) interrupt(ctx workflow.Context, calls []*pb.ToolCall, answered map[string]bool, output string) error {
 	for _, call := range calls {
 		if answered[call.GetId()] {
 			continue
 		}
-		if err := a.refuse(call, a.decode(call), output); err != nil {
+		if err := a.refuse(ctx, call, a.decode(call), output); err != nil {
 			return err
 		}
 	}
@@ -234,17 +234,17 @@ func refusal(call *pb.ToolCall, output string) *pb.ToolOutput {
 }
 
 // refuse answers call with output, as not run.
-func (a *Agent) refuse(call *pb.ToolCall, args proto.Message, output string) error {
-	return a.tell(call, args, false, refusal(call, output))
+func (a *Agent) refuse(ctx workflow.Context, call *pb.ToolCall, args proto.Message, output string) error {
+	return a.tell(ctx, call, args, false, refusal(call, output))
 }
 
 // tell adds out, then tells answered of it.
-func (a *Agent) tell(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
+func (a *Agent) tell(ctx workflow.Context, call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
 	a.Answer(out)
 	if a.answered == nil {
 		return nil
 	}
-	return a.answered(call, args, ran, out)
+	return a.answered(ctx, call, args, ran, out)
 }
 
 // outcome is one call's answer, as answer gives it.

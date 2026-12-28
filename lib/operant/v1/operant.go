@@ -64,6 +64,9 @@ type Operant[C, O proto.Message] struct {
 	// divides the remainder by live plus one, this Operant's own share. A
 	// slice past the remainder is the remainder; one of 0 funds nothing.
 	Slice func(remainder uint64, live int) uint64
+	// Canaries are recorded at a first run's start: a touch of one is a
+	// Detection in its call's ledger entry.
+	Canaries []*operantv1.Canary
 
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
@@ -88,8 +91,9 @@ type LeaseDenied struct {
 // Register panics, as RegisterWorkflow does, on a definition its workflow
 // cannot run: one Validate refuses, a Stage with no Gate, a Gate with neither
 // a command nor a check, a gate name used twice, a template that does not
-// parse or names a field C or O lacks, a reviewer its workflow cannot run,
-// or, where MODEL_PROVIDERS lists the providers this worker serves, a
+// parse or names a field C or O lacks, a reviewer its workflow cannot run, a
+// canary without a name, a tag or a mark, a canary name used twice, an empty
+// mark, or, where MODEL_PROVIDERS lists the providers this worker serves, a
 // provider it leaves out. Each reviewer's workflow is registered beside the
 // Operant's, as <Name>/review/<Reviewer.Name>. It records the name over C and
 // O, which Start checks.
@@ -151,6 +155,9 @@ func (op Operant[C, O]) validate() error {
 	}
 	if op.PrepareWarm && op.Prepare == nil {
 		return errors.New("PrepareWarm without Prepare")
+	}
+	if err := validateCanaries(op.Canaries); err != nil {
+		return err
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {
