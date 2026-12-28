@@ -28,6 +28,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/data"
+	"github.com/metacensus/library-agents/lib/data/blob"
 	"github.com/metacensus/library-agents/lib/grant"
 )
 
@@ -122,6 +123,14 @@ func TestRegister(t *testing.T) {
 			delivering(op)
 			op.Agent.Tools = append(op.Agent.Tools, agent.Toolset{Name: "own", Tools: fake{}.Tools(nil)[0].Tools})
 		}, wantPanic: "agent: tool lookup offered twice"},
+		{name: "success - a blob scope its provider parses", edit: blobScoped(grant.Set{Name: papersName, Access: []grant.Access{blobAccess("papers/*", grant.Read, grant.Placed)}})},
+		{name: "error - a blob scope its provider cannot parse", edit: blobScoped(grant.Set{Name: papersName, Access: []grant.Access{blobAccess("p-*.pdf", grant.Read, grant.Placed)}}), wantPanic: "set " + papersName + `, access 1: scope "p-*.pdf" is no key pattern`},
+		{name: "error - a blob scope its provider cannot parse, delivered by custody", edit: blobScoped(grant.Set{Name: papersName, Access: []grant.Access{blobAccess("**/x", grant.Write, grant.Custody)}}), wantPanic: "set " + papersName + `, access 1: scope "**/x" is no key pattern`},
+		{name: "error - a blob scope its provider cannot parse, delivered on request", edit: blobScoped(grant.Set{Name: papersName, Access: []grant.Access{blobAccess("a//b", grant.Read, grant.OnRequest)}}), wantPanic: "set " + papersName + `, access 1: scope "a//b" is no key pattern`},
+		{name: "error - a blob scope its provider cannot parse, the second Access of the second set", edit: blobScoped(
+			grant.Set{Name: papersName, Access: []grant.Access{blobAccess("papers/*", grant.Read, grant.Placed)}},
+			grant.Set{Name: schemasName, Access: []grant.Access{blobAccess("schemas/*", grant.Read, grant.Placed), blobAccess("p-*.pdf", grant.Read, grant.Placed)}},
+		), wantPanic: "set " + schemasName + `, access 2: scope "p-*.pdf" is no key pattern`},
 		{name: "success - Grants and a Place", edit: placing},
 		{name: "error - Grants grant.Validate refuses", edit: granting([]grant.Set{{Name: papersName}}), wantPanic: "set " + papersName + " has no Access"},
 		{name: "error - Write delivered Placed", edit: granting([]grant.Set{{Name: papersName, Access: []grant.Access{{Kind: papersKind, Scope: pushScope, Level: grant.Write, Deliver: grant.Placed}}}}), wantPanic: "Write is valid only on request or by custody"},
@@ -232,6 +241,19 @@ func TestRegister(t *testing.T) {
 // dataKinds sets the definition's Data.
 func dataKinds(kinds ...data.Kind) func(*testOperant) {
 	return func(op *testOperant) { op.Data = kinds }
+}
+
+// blobScoped grants sets through the blob provider.
+func blobScoped(sets ...grant.Set) func(*testOperant) {
+	return func(op *testOperant) {
+		op.Grants = sets
+		op.Data = []data.Kind{blob.Kind("")}
+	}
+}
+
+// blobAccess is a blob Access of scope at level, delivered deliver.
+func blobAccess(scope string, level grant.Level, deliver grant.Deliver) grant.Access {
+	return grant.Access{Kind: blob.Name, Scope: scope, Level: level, Deliver: deliver}
 }
 
 // guarding sets the Agent's Policy.

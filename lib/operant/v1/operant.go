@@ -260,6 +260,19 @@ func (op Operant[C, O]) validateData(g *operantv1.Grant) ([]data.Kind, error) {
 	if missing != "" {
 		return nil, fmt.Errorf("kind %s in Grants has no provider in Data", missing)
 	}
+	for _, s := range op.Grants {
+		for j, a := range s.Access {
+			i := slices.IndexFunc(op.Data, func(k data.Kind) bool { return k.Name == a.Kind })
+			if i < 0 {
+				continue
+			}
+			if c, ok := op.Data[i].Provider.(data.Checker); ok {
+				if err := c.Check(a.Scope); err != nil {
+					return nil, fmt.Errorf("set %s, access %d: %w", s.Name, j+1, err)
+				}
+			}
+		}
+	}
 	for _, k := range op.Data {
 		held := slices.ContainsFunc(op.Grants, func(s grant.Set) bool {
 			return slices.ContainsFunc(s.Access, func(a grant.Access) bool { return a.Kind == k.Name })

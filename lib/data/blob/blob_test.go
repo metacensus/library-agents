@@ -1,8 +1,10 @@
 package blob
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -120,6 +122,21 @@ func TestProvider_Contains(t *testing.T) {
 	for _, pair := range [][2]string{{"a/**", "a/*"}, {"a/*", "a/**"}, {"a/*", "a/b"}, {"a/b", "a/*"}, {"p-*.pdf", "p-1.pdf"}} {
 		if got, want := c.Contains(pair[0], pair[1]), s3grant.Contains(pair[0], pair[1]); got != want {
 			t.Errorf("Contains(%q, %q) = %v, s3grant.Contains says %v", pair[0], pair[1], got, want)
+		}
+	}
+}
+
+func TestProvider_Check(t *testing.T) {
+	tests := []struct{ scope, wantErr string }{
+		{scope: "papers/*"},
+		{scope: "runs/op-1/**"},
+		{scope: "p-*.pdf", wantErr: `scope "p-*.pdf" is no key pattern`},
+		{scope: "**/x", wantErr: `scope "**/x" is no key pattern`},
+	}
+	c := Kind(appQueue).Provider.(data.Checker)
+	for _, tt := range tests {
+		if err := c.Check(tt.scope); fmt.Sprint(err) != cmp.Or(tt.wantErr, "<nil>") {
+			t.Errorf("Check(%q) = %v, want %s", tt.scope, err, cmp.Or(tt.wantErr, "<nil>"))
 		}
 	}
 }

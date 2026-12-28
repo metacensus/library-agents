@@ -425,7 +425,7 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
 		},
 		{
-			// The brief's SideEffect records papers narrowed to narrowScope and its push, schemas dropped, and sb-1 stages paper.
+			// The brief's SideEffect records papers narrowed to narrowScope and its push, schemas dropped, and sb-1 stages narrowedAsset.
 			name:     "granted-narrowed",
 			granted:  true,
 			narrowed: true,

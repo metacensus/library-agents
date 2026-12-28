@@ -20,7 +20,7 @@ func Data(queue string) Toolset {
 // read holds one, deposit where write does, each refused outside them by the
 // key-holder; neither scope reaches the Agent.
 func DataWithin(queue string, read, write []string) Toolset {
-	set := data{queue: queue, read: read, write: write}.toolset()
+	set := data{queue: queue, scoped: true, read: read, write: write}.toolset()
 	var names []string
 	if len(read) > 0 {
 		names = append(names, "fetch")
@@ -34,10 +34,11 @@ func DataWithin(queue string, read, write []string) Toolset {
 
 const dataName = "data"
 
-// data is a data toolset's calls; read and write are the scopes each Grant
-// carries, none in Data.
+// data is a data toolset's calls; scoped is DataWithin's, and read and write
+// the scopes each of its Grants carries.
 type data struct {
 	queue       string
+	scoped      bool
 	read, write []string
 }
 
@@ -57,7 +58,7 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	if err != nil {
 		return nil, err
 	}
-	url, err := GrantWithin(ctx, d.queue, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
+	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +79,7 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	if err != nil {
 		return nil, err
 	}
-	url, err := GrantWithin(ctx, d.queue, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
+	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
 	if err != nil {
 		return nil, err
 	}
@@ -90,10 +91,28 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
 }
 
+// grant is a URL for key at access: GrantWithin scopes where d is scoped, and
+// unscoped where it is Data's.
+func (d data) grant(ctx workflow.Context, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
+	if d.scoped {
+		return GrantWithin(ctx, d.queue, key, access, scopes)
+	}
+	return grantURL(ctx, d.queue, key, access, nil)
+}
+
 // GrantWithin is a URL for key at access, granted by Grant on queue within
-// scopes where any are given: a result the key-holder did not mark scoped is
-// refused, so a key-holder that ignores scopes fails closed.
+// scopes. It refuses an empty scope list before any Grant, so it never mints
+// a key unchecked, and refuses a result the key-holder did not mark scoped, so a
+// key-holder that ignores scopes fails closed.
 func GrantWithin(ctx workflow.Context, queue, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
+	if len(scopes) == 0 {
+		return "", temporal.NewNonRetryableApplicationError("a scoped grant carries no scope", "CODE_INVALID_ARGUMENT", nil)
+	}
+	return grantURL(ctx, queue, key, access, scopes)
+}
+
+// grantURL is GrantWithin where scopes may be none, as Data's are.
+func grantURL(ctx workflow.Context, queue, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
 	r, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: access, Scopes: scopes}, sandboxv1.NewGrantActivityOptions().WithTaskQueue(queue))
 	if err != nil {
 		return "", err

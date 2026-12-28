@@ -32,6 +32,7 @@ type provider struct{ queue string }
 
 // provider says when one key pattern lies within another, so a narrowing reshapes a blob Access.
 var _ data.Container = provider{}
+var _ data.Checker = provider{}
 
 // Tools is agent.DataWithin over g's Read and Write scopes.
 func (p provider) Tools(g []grant.Access) []agent.Toolset {
@@ -70,6 +71,14 @@ func (provider) Admit(workflow.Context, string, []grant.Access) error { return n
 // Contains holds where every key inner matches, outer matches, as
 // s3grant.Contains does.
 func (provider) Contains(outer, inner string) bool { return s3grant.Contains(outer, inner) }
+
+// Check refuses a scope s3grant cannot parse, which would match no key.
+func (provider) Check(scope string) error {
+	if !s3grant.Valid(scope) {
+		return fmt.Errorf("scope %q is no key pattern", scope)
+	}
+	return nil
+}
 
 // scopes is the Scope of each of g's Access at level, in g's order.
 func scopes(g []grant.Access, level grant.Level) []string {

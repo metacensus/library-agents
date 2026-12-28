@@ -39,6 +39,13 @@ type Container interface {
 	Contains(outer, inner string) bool
 }
 
+// Checker is a Provider that refuses a scope its kind's grammar cannot parse.
+// It is optional. Register runs Check over each Access of its kind in Grants,
+// so a malformed scope fails where its definition registers.
+type Checker interface {
+	Check(scope string) error
+}
+
 // Placed is where Stage put an asset: Path, absolute, in the sandbox.
 type Placed struct{ Path string }
 
