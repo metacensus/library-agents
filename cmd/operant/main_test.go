@@ -596,3 +596,67 @@ func TestArchivedReads(t *testing.T) {
 		})
 	}
 }
+
+// TestRevive covers revive: it starts the closed Operant from its latest archive record.
+func TestRevive(t *testing.T) {
+	ctx := context.Background()
+	store := transcript.NewMemory()
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	charter, err := anypb.New(&commonpb.Payload{Data: []byte(`{"scope": "fix #7"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := proto.Marshal(&operantv1.Archive{Name: "Author", Charter: charter, TaskQueue: "operant", ArchivedAt: timestamppb.New(at), Resume: &operantv1.Resume{Agent: &agentv1.State{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, operant.ArchiveKey("author-7", at), data); err != nil {
+		t.Fatal(err)
+	}
+	opened := func() (transcript.Store, error) { return store, nil }
+	tests := []struct {
+		name    string
+		args    []string
+		starts  bool // the start the archive's record leads to is made
+		start   error
+		open    func() (transcript.Store, error)
+		want    string
+		wantErr string
+	}{
+		{name: "success - revive starts the Operant again from its archive with the text as a Message from the person", args: []string{"revive", "author-7", "pick it up"}, starts: true, open: opened, want: "author-7\n"},
+		{name: "error - revive of an ID with no archive", args: []string{"revive", "nobody", "pick it up"}, open: opened, wantErr: "nobody: no archive record"},
+		{name: "error - revive of an ID that is running", args: []string{"revive", "author-7", "pick it up"}, open: opened, starts: true,
+			start: serviceerror.NewWorkflowExecutionAlreadyStarted("started", "author-7", "run-1"), wantErr: operant.ErrReviveRunning.Error()},
+		{name: "error - revive needs a store", args: []string{"revive", "author-7", "pick it up"}, open: func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") },
+			wantErr: "author-7: reading its archive: TRANSCRIPT_BUCKET"},
+		{name: "error - revive without text", args: []string{"revive", "author-7"}, open: opened, wantErr: "usage"},
+		{name: "error - revive with empty text", args: []string{"revive", "author-7", ""}, open: opened, wantErr: "usage"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mocks.NewClient(t)
+			if tt.starts {
+				run := &mocks.WorkflowRun{}
+				run.On("GetRunID").Return("run-2").Maybe()
+				c.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(o client.StartWorkflowOptions) bool {
+					return o.ID == "author-7" && o.TaskQueue == "operant" && o.WorkflowIDReusePolicy == enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE &&
+						o.WorkflowIDConflictPolicy == enumspb.WORKFLOW_ID_CONFLICT_POLICY_FAIL
+				}), "Author", mock.Anything, mock.MatchedBy(func(r *operantv1.Resume) bool {
+					last := r.GetEntries()[len(r.GetEntries())-1]
+					return r.GetRevivedFrom().AsTime().Equal(at) && last.GetFrom() == "alice" && last.GetText() == "pick it up"
+				}), mock.Anything).Return(run, tt.start).Once()
+			}
+			var out strings.Builder
+			err := run(ctx, c, "alice", tt.open, tt.args, &out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil || out.String() != tt.want {
+				t.Errorf("got %q and %v, want %q", out.String(), err, tt.want)
+			}
+		})
+	}
+}
