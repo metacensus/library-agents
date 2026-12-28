@@ -143,7 +143,7 @@ type run[C, O proto.Message] struct {
 	escalation *operantv1.Entry
 	// waiting is Working without model calls, until an entry arrives.
 	waiting bool
-	// broke is why a Message could not be read, which ends the run at its next step.
+	// broke is why a Message could not be read or a call not recorded, which ends the run at its next step.
 	broke error
 	// budgets gates the spend counted and the wait at zero; spend is what the
 	// run holds of its budget, and grants its BudgetGrant signals.
@@ -167,6 +167,8 @@ type run[C, O proto.Message] struct {
 	// short of tokens, answered at the next grant, lifted once it arrives.
 	limits, limited, lifted bool
 	lifts                   []string
+	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
+	ledger *operantv1.Ledger
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -205,6 +207,9 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		return nil, err
 	}
 	if err := workflow.SetQueryHandler(ctx, GetStatusQueryName, r.status); err != nil {
+		return nil, err
+	}
+	if err := workflow.SetQueryHandler(ctx, GetLedgerQueryName, r.ledgered); err != nil {
 		return nil, err
 	}
 	// Read first, so every command it gates follows its marker.
@@ -248,6 +253,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
 	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, limitsVersion)
 	r.budgets, r.funds, r.limits = budgets >= 1, budgets >= slicesVersion && r.subsV1, budgets >= limitsVersion
+	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
+		r.ledger = &operantv1.Ledger{}
+	}
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -268,17 +276,18 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.attempt, r.conclusions = c.GetAttempt(), c.GetConclusions()
 		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
-		a, err := loop.NewAgent(ctx, r.op.Agent, resume.GetAgent(), r.handle(), r.guardScope)
-		if err != nil {
+		if err := r.newAgent(ctx, resume.GetAgent()); err != nil {
 			return err
 		}
-		r.agent = a
 		r.owes = r.result == nil || r.phase == operantv1.Phase_PHASE_WORKING
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
 			r.spend = resume.GetSpend()
 		}
 		if err := r.loadSubs(); err != nil {
+			return err
+		}
+		if err := r.loadLedger(); err != nil {
 			return err
 		}
 	}
@@ -478,7 +487,9 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 		return false
 	}
 	r.lostWork, r.phase, r.waiting = nil, operantv1.Phase_PHASE_ASLEEP, false
-	r.agent.Interrupt("not run: the sandbox closed")
+	if err := r.agent.Interrupt("not run: the sandbox closed"); err != nil {
+		r.broke = err
+	}
 	if note != "" {
 		r.leave(note + reason(lost))
 	}
@@ -574,11 +585,9 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	}
 	state := r.agent.State()
 	maps.DeleteFunc(state.Session, func(key string, _ *anypb.Any) bool { return !strings.HasPrefix(key, sessionPrefix) }) //workflowcheck:ignore the predicate reads only the key, so the same keys go in any order
-	a, err := loop.NewAgent(ctx, r.op.Agent, state, r.handle(), r.guardScope)
-	if err != nil {
+	if err := r.newAgent(ctx, state); err != nil {
 		return err
 	}
-	r.agent = a
 	note := newSandbox
 	if r.op.Prepare != nil {
 		note += " Prepare ran again."
@@ -629,12 +638,24 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if err != nil {
 		return err
 	}
-	a, err := loop.NewAgent(ctx, def, state, r.handle(), r.guardScope)
+	if err := r.newAgent(ctx, state); err != nil {
+		return err
+	}
+	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
+	return nil
+}
+
+// newAgent makes the run's Agent over state, on the lease held, which tells
+// the run of each call it answers where the run keeps a ledger.
+func (r *run[C, O]) newAgent(ctx workflow.Context, state *agentv1.State) error {
+	a, err := loop.NewAgent(ctx, r.op.Agent, state, r.handle(), r.guardScope)
 	if err != nil {
 		return err
 	}
+	if r.ledger != nil {
+		a.OnAnswer(r.record)
+	}
 	r.agent = a
-	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
 	return nil
 }
 
@@ -849,6 +870,14 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 		args = append(args, converter.NewRawValue(origin))
 	}
 	return workflow.NewContinueAsNewError(ctx, r.op.Name, args...)
+}
+
+// ledgered is the run's Ledger, empty where it keeps none.
+func (r *run[C, O]) ledgered() (*operantv1.Ledger, error) {
+	if r.ledger == nil {
+		return &operantv1.Ledger{}, nil
+	}
+	return r.ledger, nil
 }
 
 // verdicts is the Agent's recorded Verdicts.

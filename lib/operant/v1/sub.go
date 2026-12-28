@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 )
 
 const (
@@ -27,7 +28,7 @@ const (
 	GetStatusQueryName = "GetStatus"
 	// sessionPrefix begins every Session key an Operant keeps for itself,
 	// which a new sandbox keeps; no toolset's name holds a /.
-	sessionPrefix = "operant/"
+	sessionPrefix = toolset.OperantPrefix
 	// SubsKey is the Session key an Operant holds its operantv1.Subs under.
 	SubsKey = sessionPrefix + "subs"
 	// subsChange gates every command sub-Operants add (spec Conventions),

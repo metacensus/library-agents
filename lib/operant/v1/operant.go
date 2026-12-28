@@ -1,5 +1,8 @@
 // Package operant is one Agent, harnessed to deliver one Charter, as
 // spec/operant/v1/operant.md pins it; its workflow is twf/operant/v1/operant.twf.
+// Its Ledger, under LedgerKey, is the surface for protection and control flow:
+// what the workflow acts on. The transcript is the surface for visibility and
+// history, and no decision is derived from it.
 package operant
 
 import (

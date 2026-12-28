@@ -426,3 +426,21 @@ func TestGetVerdicts(t *testing.T) {
 		})
 	}
 }
+
+func TestGetLedger(t *testing.T) {
+	held := &operantv1.Ledger{Entries: []*operantv1.LedgerEntry{{CallId: "c1", Tool: "run", OutputBytes: 3}}}
+	value := &mocks.Value{}
+	value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+		*args.Get(0).(**operantv1.Ledger) = held
+	}).Return(nil)
+	c := mocks.NewClient(t)
+	c.On("QueryWorkflow", mock.Anything, workflowID, "", GetLedgerQueryName).Return(value, nil)
+
+	got, err := GetLedger(context.Background(), c, workflowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(got, held) {
+		t.Errorf("GetLedger = %v, want %v", got, held)
+	}
+}

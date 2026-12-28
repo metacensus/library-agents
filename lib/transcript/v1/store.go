@@ -1,5 +1,7 @@
 // Package transcript keeps an Agent's conversation as an append-only chain of
-// immutable pages in a Store, as spec/operant/v1/operant.md describes.
+// immutable pages in a Store, as spec/operant/v1/operant.md describes. It is
+// the surface for visibility and history: no workflow decision reads it. What
+// a workflow acts on is its Operant's ledger.
 package transcript
 
 import (

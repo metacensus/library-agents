@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -366,6 +367,8 @@ func TestOperant_Workflow(t *testing.T) {
 		beforePrepared bool
 		// beforePrepareWarm runs as a run started before warm-prepare.
 		beforePrepareWarm bool
+		// beforeLedger runs as a run started before ledger-v1.
+		beforeLedger bool
 		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
 		goneAt int
 		// extraReleases counts the releases of a sandbox beyond its first.
@@ -431,8 +434,85 @@ func TestOperant_Workflow(t *testing.T) {
 		wantDenied   LeaseDenied
 		wantCancel   bool
 		wantComplete bool
+		// wantLedger, when set, is what GetLedger answers at the end.
+		wantLedger *operantv1.Ledger
+	}
+	// long is a command past headBytes, a two-byte character straddling the cut.
+	long := "echo " + strings.Repeat("é", 600)
+	skillOut, err := definition().Agent.LoadSkill(`{"name": "review"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	undecodable := refusedDecode(t, `{"nope": 1}`)
+	refusal := func(id, tool string, args proto.Message, text string) *operantv1.LedgerEntry {
+		e := &operantv1.LedgerEntry{CallId: id, Tool: tool, Refusal: text, Error: true, OutputBytes: uint32(len(text))}
+		if args != nil {
+			e.Args = wrapped(args)
+		}
+		return e
 	}
 	tests := []testCase{
+		{
+			name: "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
+			edit: func(op *testOperant) { op.Agent.Policy = guarded("rm -rf /").Agent.Policy },
+			replies: []*agentv1.CallModelOutput{
+				reply("",
+					call("c1", "run", `{"command": "rm -rf /"}`),
+					call("c2", "fetch", `{}`),
+					call("c3", "run", `{"nope": 1}`),
+					call("c4", "skill", `{"name": "review"}`),
+					call("c5", "run", `{"command": "`+long+`"}`),
+				),
+				reply("", call("q", "quit", `{"reason": "done"}`), call("c6", "run", `{"command": "ls"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: long}})).
+					Return(&sandboxv1.RunResult{Process: "p1", Output: "éé"}, nil).Once()
+			},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantLedger: &operantv1.Ledger{Entries: []*operantv1.LedgerEntry{
+				refusal("c1", "run", &sandboxv1.RunArgs{Command: "rm -rf /"}, "run refused: not rm -rf /"),
+				refusal("c2", "fetch", nil, `unknown tool "fetch"`),
+				refusal("c3", "run", nil, undecodable),
+				{CallId: "c4", Tool: "skill", Args: wrapped(must(structpb.NewStruct(map[string]any{"name": "review"}))), OutputBytes: uint32(len(skillOut))},
+				{CallId: "c5", Tool: "run", Args: wrapped(&sandboxv1.RunArgs{Command: "echo " + strings.Repeat("é", 509)}), OutputBytes: 4},
+				refusal("c6", "run", &sandboxv1.RunArgs{Command: "ls"}, "not run: a stop came first"),
+			}},
+		},
+		{
+			name:         "success - a run started before ledger-v1 keeps no ledger",
+			beforeLedger: true,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "fetch", `{}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantLedger: &operantv1.Ledger{},
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if _, ok := r.GetAgent().GetSession()[LedgerKey]; ok {
+					t.Error("a run before ledger-v1 left a ledger in its Session")
+				}
+			},
+		},
+		{
+			name: "success - a resumed run appends to the ledger its last run left",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[LedgerKey] = wrapped(&operantv1.Ledger{Entries: []*operantv1.LedgerEntry{refusal("c0", "fetch", nil, `unknown tool "fetch"`)}})
+				return r
+			}(),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "fetch", `{}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			wantLedger: &operantv1.Ledger{Entries: []*operantv1.LedgerEntry{
+				refusal("c0", "fetch", nil, `unknown tool "fetch"`),
+				refusal("c1", "fetch", nil, `unknown tool "fetch"`),
+			}},
+		},
 		{
 			name:       "success - finish passes the gates, sets the Result, and continues as new after a day asleep",
 			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
@@ -1054,7 +1134,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:     []string{"release sb-1"},
 		},
 		{
-			name: "success - a Message after the release leases a new sandbox, prepares it again, and clears the Session",
+			name: "success - a Message after the release leases a new sandbox, prepares it again, and clears the Session but the ledger, which continues as new holding both sandboxes' calls",
 			edit: func(op *testOperant) {
 				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
 					steps = append(steps, "prepare "+sandbox.GetSandboxId())
@@ -1086,6 +1166,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:    []string{"prepare sb-1", "release sb-1", "prepare sb-2", "release sb-2"},
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				want := session(&agentv1.WorkingDirectory{}, &agentv1.Cursors{Cursors: map[string]int64{"p2": 0}})
+				want[LedgerKey] = wrapped(ranCdThenPwd)
 				if got := r.GetAgent().GetSession(); !maps.EqualFunc(got, want, sameAny) || r.GetLease() != nil {
 					t.Errorf("resume carries session %v and lease %v", got, r.GetLease())
 				}
@@ -1124,6 +1205,7 @@ func TestOperant_Workflow(t *testing.T) {
 			extraReleases: 1,
 			wantResume: func(t *testing.T, r *operantv1.Resume) {
 				want := session(&agentv1.WorkingDirectory{}, &agentv1.Cursors{Cursors: map[string]int64{"p1": 3, "p2": 0}})
+				want[LedgerKey] = wrapped(ranCdThenPwd)
 				if got := r.GetAgent().GetSession(); !maps.EqualFunc(got, want, sameAny) || r.GetLease() != nil {
 					t.Errorf("resume carries session %v and lease %v", got, r.GetLease())
 				}
@@ -2063,6 +2145,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.beforePrepareWarm {
 				env.OnGetVersion(prepareChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeLedger {
+				env.OnGetVersion(ledgerChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -2343,9 +2428,18 @@ func TestOperant_Workflow(t *testing.T) {
 				if tt.wantResume != nil {
 					tt.wantResume(t, resume)
 				}
-				// The query answers what the next run resumes with.
+				// The queries answer what the next run resumes with.
 				if got := queryVerdicts(t, env); !slices.EqualFunc(got, resume.GetAgent().GetVerdicts(), func(a, b *agentv1.Verdict) bool { return proto.Equal(a, b) }) {
 					t.Errorf("GetVerdicts %v, want %v", got, resume.GetAgent().GetVerdicts())
+				}
+				kept := &operantv1.Ledger{}
+				if held := resume.GetAgent().GetSession()[LedgerKey]; held != nil {
+					if err := held.UnmarshalTo(kept); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := queryLedger(t, env); !proto.Equal(got, kept) {
+					t.Errorf("GetLedger %v, want the %v the next run resumes with", got, kept)
 				}
 			}
 
@@ -2360,8 +2454,48 @@ func TestOperant_Workflow(t *testing.T) {
 			if !proto.Equal(got, tt.wantResult) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
 			}
+			if tt.wantLedger != nil {
+				if got := queryLedger(t, env); !proto.Equal(got, tt.wantLedger) {
+					t.Errorf("GetLedger %v, want %v", got, tt.wantLedger)
+				}
+			}
 		})
 	}
+}
+
+// queryLedger reads GetLedger from the workflow under test.
+func queryLedger(t *testing.T, env *testsuite.TestWorkflowEnvironment) *operantv1.Ledger {
+	t.Helper()
+	value, err := env.QueryWorkflow(GetLedgerQueryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *operantv1.Ledger
+	if err := value.Get(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// refusedDecode is what Command's run answers input that it does not decode.
+func refusedDecode(t *testing.T, input string) string {
+	t.Helper()
+	for _, tool := range agent.Command.Tools {
+		if tool.Name == "run" {
+			if _, err := tool.Decode(input); err != nil {
+				return err.Error()
+			}
+		}
+	}
+	t.Fatalf("run decodes %s", input)
+	return ""
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 // guardedRun is a definition whose one rule refuses every run.
@@ -2403,6 +2537,12 @@ func offers(count func(workflow.Context, *agent.Session, *emptypb.Empty) (*agent
 func session(cwd *agentv1.WorkingDirectory, cursors *agentv1.Cursors) map[string]*anypb.Any {
 	return map[string]*anypb.Any{agent.CwdKey: wrapped(cwd), "command": wrapped(cursors)}
 }
+
+// ranCdThenPwd is the ledger of a run that ran "cd src", then "pwd", which printed /workspace.
+var ranCdThenPwd = &operantv1.Ledger{Entries: []*operantv1.LedgerEntry{
+	{CallId: "c1", Tool: "run", Args: wrapped(&sandboxv1.RunArgs{Command: "cd src"})},
+	{CallId: "c2", Tool: "run", Args: wrapped(&sandboxv1.RunArgs{Command: "pwd"}), OutputBytes: 10},
+}}
 
 // message is the entry a Message from alice leaves.
 func message(text string) *operantv1.Entry {

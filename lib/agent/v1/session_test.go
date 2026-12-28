@@ -63,3 +63,35 @@ func TestSession_Save(t *testing.T) {
 		t.Fatalf("loaded %v, %v; want %v", got, err, cursors)
 	}
 }
+
+// A key under operant/ is the Operant's own: no Tool reads or writes it, and
+// what the Operant keeps there stands.
+func TestSession_operantKeys(t *testing.T) {
+	held, err := anypb.New(&agentv1.WorkingDirectory{Path: "/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := map[string]*anypb.Any{"operant/ledger": held}
+	s := NewSession(nil, state)
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "error - Load refuses operant/ledger", err: s.Load("operant/ledger", &agentv1.WorkingDirectory{})},
+		{name: "error - Save refuses operant/ledger", err: s.Save("operant/ledger", &agentv1.WorkingDirectory{Path: "/forged"})},
+		{name: "error - Save refuses any key under operant/", err: s.Save("operant/new", &agentv1.WorkingDirectory{})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.err == nil || !strings.Contains(tt.err.Error(), "the Operant's own") {
+				t.Fatalf("want the key refused, got %v", tt.err)
+			}
+		})
+	}
+	if len(state) != 1 || state["operant/ledger"] != held {
+		t.Errorf("the Session holds %v, want only what the Operant kept", state)
+	}
+	if !NewScope("op", "wf", nil, nil, s).Load("operant/ledger", &agentv1.WorkingDirectory{}) {
+		t.Error("a guard's Scope does not read the Operant's key")
+	}
+}
