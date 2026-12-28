@@ -22,6 +22,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/grant"
@@ -72,6 +73,8 @@ type Operant[C, O proto.Message] struct {
 	Grants []grant.Set
 	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
 	Place func(charter C) []data.Asset
+	// Data are the providers of the kinds Grants hold, one per kind.
+	Data []data.Kind
 
 	// asleep, where set, is how long a sleeping run waits before it continues
 	// as new, in place of asleepPerRun.
@@ -99,7 +102,8 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
-// placed, or, where MODEL_PROVIDERS lists the providers this worker
+// placed, Data validateData refuses (spec Type), or, where
+// MODEL_PROVIDERS lists the providers this worker
 // serves, a provider it leaves out. Each reviewer's workflow is registered
 // beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
 // over C and O, which Start checks.
@@ -156,9 +160,6 @@ func (op Operant[C, O]) validate() error {
 	if op.Name == "" {
 		return errors.New("no name")
 	}
-	if err := op.Agent.Validate(); err != nil {
-		return err
-	}
 	if op.PrepareWarm && op.Prepare == nil {
 		return errors.New("PrepareWarm without Prepare")
 	}
@@ -170,6 +171,15 @@ func (op Operant[C, O]) validate() error {
 	}
 	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
+	}
+	// The Def a run offers: each provider's tools over its kind's OnRequest Access added.
+	g := setsOf(op.Grants)
+	kinds, err := op.validateData(g)
+	if err != nil {
+		return err
+	}
+	if err := withTools(op.Agent, provided(kinds, g)).Validate(); err != nil {
+		return err
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
 	if _, err := op.Agent.Prompt.Render(filled); err != nil {
@@ -203,6 +213,42 @@ func (op Operant[C, O]) validate() error {
 		}
 	}
 	return nil
+}
+
+// validateData refuses what Register refuses of Data (spec Type), and is the
+// providers of the kinds g delivers.
+func (op Operant[C, O]) validateData(g *operantv1.Grant) ([]data.Kind, error) {
+	names := map[string]bool{}
+	for i, k := range op.Data {
+		switch {
+		case k.Name == "":
+			return nil, fmt.Errorf("data kind %d has no name", i+1)
+		case names[k.Name]:
+			return nil, fmt.Errorf("data kind %s is named twice", k.Name)
+		case k.Provider == nil:
+			return nil, fmt.Errorf("data kind %s has no provider", k.Name)
+		}
+		names[k.Name] = true
+		if k.Needs == "" {
+			continue
+		}
+		if err := toolset.CheckName(k.Needs); err != nil {
+			return nil, fmt.Errorf("data kind %s: %w", k.Name, err)
+		}
+	}
+	kinds, missing := op.providers(g)
+	if missing != "" {
+		return nil, fmt.Errorf("kind %s in Grants has no provider in Data", missing)
+	}
+	for _, k := range op.Data {
+		held := slices.ContainsFunc(op.Grants, func(s grant.Set) bool {
+			return slices.ContainsFunc(s.Access, func(a grant.Access) bool { return a.Kind == k.Name })
+		})
+		if held && k.Needs != "" && slices.ContainsFunc(op.Agent.Tools, func(t agent.Toolset) bool { return t.Name == k.Needs }) {
+			return nil, fmt.Errorf("the Agent offers toolset %s, which kind %s's provider reaches its store through", k.Needs, k.Name)
+		}
+	}
+	return kinds, nil
 }
 
 // fill sets every message field, and gives every list one element and every

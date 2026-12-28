@@ -19,6 +19,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/operant/v1/internal/loop"
 )
 
@@ -172,6 +173,10 @@ type run[C, O proto.Message] struct {
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
+	// deliverV1 is deliverChange; kinds is each provider of the recorded
+	// grant's kinds where it holds, in the order the grant first names them.
+	deliverV1 bool
+	kinds     []data.Kind
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -264,6 +269,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
+	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -284,6 +290,13 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.attempt, r.conclusions = c.GetAttempt(), c.GetConclusions()
 		r.standing, r.settled, r.leftOut, r.next = c.GetStanding(), c.GetSettled(), c.GetLeftOut(), c.GetNext()
 		r.sandboxID, r.readWrite = r.lease.GetSandboxId(), resume.GetReadWrite()
+		// Read first, so the Agent is bound to what its providers deliver.
+		if err := r.loadGrant(resume.GetAgent()); err != nil {
+			return err
+		}
+		if err := r.findProviders(); err != nil {
+			return err
+		}
 		if err := r.newAgent(ctx, resume.GetAgent()); err != nil {
 			return err
 		}
@@ -296,9 +309,6 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 		if err := r.loadLedger(); err != nil {
-			return err
-		}
-		if err := r.loadGrant(); err != nil {
 			return err
 		}
 	}
@@ -329,9 +339,15 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if r.lease != nil {
 		r.keep(ctx, cancel)
 	}
+	// Under the lease's renewals, which a slow Admit would otherwise outlast.
+	if resume != nil {
+		if err := r.admit(ctx); err != nil {
+			return err
+		}
+	}
 
 	if resume == nil {
-		if err := r.prepare(ctx); !r.lostDuring(ctx, cutShort) && err != nil {
+		if err := r.setUp(ctx); !r.lostDuring(ctx, cutShort) && err != nil {
 			return err
 		}
 	}
@@ -470,6 +486,17 @@ func (r *run[C, O]) prepare(ctx workflow.Context) error {
 	return r.op.Prepare(r.working(ctx), r.charter, r.handle())
 }
 
+// setUp readies a new sandbox: each recorded asset staged, then Prepare,
+// which may read what was placed, each a step on the lease.
+func (r *run[C, O]) setUp(ctx workflow.Context) error {
+	if r.stages() {
+		if err := r.stage(r.working(ctx)); err != nil {
+			return err
+		}
+	}
+	return r.prepare(ctx)
+}
+
 // working is ctx for a step on the lease, cancelled if the lease is lost.
 func (r *run[C, O]) working(ctx workflow.Context) workflow.Context {
 	if !r.hearsLoss {
@@ -592,7 +619,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	r.keep(ctx, cancel)
-	if err := r.prepare(ctx); err != nil {
+	if err := r.setUp(ctx); err != nil {
 		return err
 	}
 	state := r.agent.State()
@@ -659,6 +686,12 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 			return err
 		}
 	}
+	if err := r.findProviders(); err != nil {
+		return err
+	}
+	if err := r.admit(ctx); err != nil {
+		return err
+	}
 
 	if err := r.leaseSandbox(ctx); err != nil {
 		return err
@@ -670,7 +703,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return &agentv1.State{
 			Provider: def.Provider,
 			Model:    def.Model,
-			Tools:    &agentv1.Tools{Tools: append(def.Offered().GetTools(), stopTools[O](r.op.reviews())...)},
+			Tools:    &agentv1.Tools{Tools: append(r.def().Offered().GetTools(), stopTools[O](r.op.reviews())...)},
 			Context:  &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: def.Prompt.Fixed}}},
 		}
 	}).Get(&state)
@@ -695,7 +728,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 // newAgent makes the run's Agent over state, on the lease held, which tells
 // the run of each call it answers where the run keeps a ledger.
 func (r *run[C, O]) newAgent(ctx workflow.Context, state *agentv1.State) error {
-	a, err := loop.NewAgent(ctx, r.op.Agent, state, r.handle(), r.guardScope)
+	a, err := loop.NewAgent(ctx, r.def(), state, r.handle(), r.guardScope)
 	if err != nil {
 		return err
 	}

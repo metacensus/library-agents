@@ -3,15 +3,20 @@ package operant
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"slices"
+	"strings"
 
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	grantkey "github.com/metacensus/library-agents/internal/granted"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/grant"
 )
@@ -23,6 +28,12 @@ const (
 	GetGrantQueryName = "GetGrant"
 	// grantChange gates the grant's resolution (spec Conventions).
 	grantChange = "grant-v1"
+	// deliverChange gates each provider's delivery of the grant (spec Conventions).
+	deliverChange = "deliver-v1"
+	// The error types delivery fails a run with (spec Grant).
+	StagingFailedType = "StagingFailed"
+	AdmitFailedType   = "AdmitFailed"
+	NoProviderType    = "NoProvider"
 )
 
 // GetGrant reads the Operant's recorded grant, through continue-as-new;
@@ -55,14 +66,7 @@ func (op Operant[C, O]) resolve(charter C) (g *operantv1.Grant, refused string) 
 			g, refused = nil, fmt.Sprintf("Place panicked: %v", p)
 		}
 	}()
-	g = &operantv1.Grant{}
-	for _, s := range op.Grants {
-		set := &operantv1.Set{Name: s.Name}
-		for _, a := range s.Access {
-			set.Access = append(set.Access, &operantv1.Access{Kind: a.Kind, Scope: a.Scope, Level: operantv1.Level(a.Level), Deliver: operantv1.Deliver(a.Deliver)})
-		}
-		g.Sets = append(g.Sets, set)
-	}
+	g = setsOf(op.Grants)
 	if op.Place == nil {
 		return g, ""
 	}
@@ -71,9 +75,30 @@ func (op Operant[C, O]) resolve(charter C) (g *operantv1.Grant, refused string) 
 		if why := placeable(op.Grants, a); why != "" {
 			return nil, fmt.Sprintf("asset %d %s", i+1, why)
 		}
+		if j := slices.IndexFunc(g.Assets, func(b *operantv1.Asset) bool { return overlaps(a.Path, b.GetPath()) }); j >= 0 {
+			return nil, fmt.Sprintf("asset %d places a path that overlaps asset %d's", i+1, j+1)
+		}
 		g.Assets = append(g.Assets, &operantv1.Asset{Set: a.Set, Kind: a.Kind, Ref: a.Ref, Path: a.Path})
 	}
 	return g, ""
+}
+
+// setsOf is sets as a grant records them, with no assets.
+func setsOf(sets []grant.Set) *operantv1.Grant {
+	g := &operantv1.Grant{}
+	for _, s := range sets {
+		set := &operantv1.Set{Name: s.Name}
+		for _, a := range s.Access {
+			set.Access = append(set.Access, &operantv1.Access{Kind: a.Kind, Scope: a.Scope, Level: operantv1.Level(a.Level), Deliver: operantv1.Deliver(a.Deliver)})
+		}
+		g.Sets = append(g.Sets, set)
+	}
+	return g
+}
+
+// overlaps holds where p and q are one path, or one lies under the other.
+func overlaps(p, q string) bool {
+	return p == q || strings.HasPrefix(p, q+"/") || strings.HasPrefix(q, p+"/")
 }
 
 // placeable is why a is outside sets, or "".
@@ -83,12 +108,131 @@ func placeable(sets []grant.Set, a data.Asset) string {
 		return "has no ref"
 	case a.Path == "":
 		return "has no path"
+	case !fs.ValidPath(a.Path) || a.Path == ".":
+		return "has a path that is not clean and relative"
 	case i < 0:
 		return "names a set not granted"
 	case !slices.ContainsFunc(sets[i].Access, func(g grant.Access) bool { return g.Kind == a.Kind && g.Deliver == grant.Placed }):
 		return "is of a kind its set does not deliver placed"
 	}
 	return ""
+}
+
+// providers is each kind g delivers placed or on request, in the order g
+// first names it, with its provider in op.Data; missing is the first kind
+// with none. A kind delivered only by custody needs no provider.
+func (op Operant[C, O]) providers(g *operantv1.Grant) (kinds []data.Kind, missing string) {
+	for _, s := range g.GetSets() {
+		for _, a := range s.GetAccess() {
+			named := func(k data.Kind) bool { return k.Name == a.GetKind() }
+			if a.GetDeliver() == operantv1.Deliver_DELIVER_CUSTODY || slices.ContainsFunc(kinds, named) {
+				continue
+			}
+			i := slices.IndexFunc(op.Data, named)
+			if i < 0 {
+				return nil, a.GetKind()
+			}
+			kinds = append(kinds, op.Data[i])
+		}
+	}
+	return kinds, ""
+}
+
+// accessOf is g's Access of kind delivered one of the ways given, every set's
+// in order, or only set's where set is not empty.
+func accessOf(g *operantv1.Grant, kind, set string, deliver ...grant.Deliver) []grant.Access {
+	var of []grant.Access
+	for _, s := range g.GetSets() {
+		for _, a := range s.GetAccess() {
+			access := grant.Access{Kind: a.GetKind(), Scope: a.GetScope(), Level: grant.Level(a.GetLevel()), Deliver: grant.Deliver(a.GetDeliver())}
+			if access.Kind == kind && (set == "" || s.GetName() == set) && slices.Contains(deliver, access.Deliver) {
+				of = append(of, access)
+			}
+		}
+	}
+	return of
+}
+
+// provided is each kind's toolsets over its OnRequest Access in g, in kinds' order.
+func provided(kinds []data.Kind, g *operantv1.Grant) []agent.Toolset {
+	var sets []agent.Toolset
+	for _, k := range kinds {
+		if on := accessOf(g, k.Name, "", grant.OnRequest); len(on) > 0 {
+			sets = append(sets, k.Tools(on)...)
+		}
+	}
+	return sets
+}
+
+// withTools is def, the toolsets given offered after its own.
+func withTools(def agent.Def, sets []agent.Toolset) agent.Def {
+	def.Tools = append(slices.Clone(def.Tools), sets...)
+	return def
+}
+
+// findProviders sets kinds to the providers of the recorded grant's kinds,
+// where deliver-v1 holds and the run holds a grant.
+func (r *run[C, O]) findProviders() error {
+	if !r.deliverV1 || r.reaches == nil {
+		return nil
+	}
+	kinds, missing := r.op.providers(r.reaches)
+	if missing != "" {
+		return temporal.NewNonRetryableApplicationError("a kind the grant holds has no provider", NoProviderType, nil)
+	}
+	r.kinds = kinds
+	return nil
+}
+
+// admit tells each provider's authority what the run's sandbox may reach:
+// its kind's Placed and OnRequest Access, never its Custody, and no grant through grant.Of.
+func (r *run[C, O]) admit(ctx workflow.Context) error {
+	for _, k := range r.kinds {
+		err := k.Admit(withoutGrant(ctx), r.me.GetWorkflowId(), accessOf(r.reaches, k.Name, "", grant.Placed, grant.OnRequest))
+		switch {
+		case err == nil:
+		case temporal.IsCanceledError(err):
+			return err
+		default:
+			return temporal.NewApplicationErrorWithCause("the grant was not admitted", AdmitFailedType, err)
+		}
+	}
+	return nil
+}
+
+// def is the Agent's Def, each provider's toolsets offered after its own.
+func (r *run[C, O]) def() agent.Def {
+	if len(r.kinds) == 0 {
+		return r.op.Agent
+	}
+	return withTools(r.op.Agent, provided(r.kinds, r.reaches))
+}
+
+// stages holds where a new sandbox stages assets.
+func (r *run[C, O]) stages() bool {
+	return len(r.kinds) > 0 && len(r.reaches.GetAssets()) > 0
+}
+
+// stage places each recorded asset on the leased sandbox, in order, through
+// its kind's Stage, which reads only its own set's Placed Access of its kind,
+// and no grant through grant.Of.
+func (r *run[C, O]) stage(ctx workflow.Context) error {
+	for i, a := range r.reaches.GetAssets() {
+		k := r.kinds[slices.IndexFunc(r.kinds, func(k data.Kind) bool { return k.Name == a.GetKind() })]
+		own := accessOf(r.reaches, a.GetKind(), a.GetSet(), grant.Placed)
+		placed, err := k.Stage(withoutGrant(ctx), r.handle(), own, data.Asset{Set: a.GetSet(), Kind: a.GetKind(), Ref: a.GetRef(), Path: a.GetPath()})
+		switch {
+		case err == nil:
+		case temporal.IsCanceledError(err):
+			return err
+		case ctx.Err() != nil:
+			return ctx.Err()
+		default:
+			return temporal.NewApplicationErrorWithCause(fmt.Sprintf("asset %d was not placed", i+1), StagingFailedType, err)
+		}
+		workflow.GetLogger(ctx).Info("the Operant placed an asset", "asset", i+1, "path", placed.Path)
+	}
+	return nil
 }
 
 // view is the recorded grant as grant.Grant: each set's name, and every
@@ -117,9 +261,9 @@ func withoutGrant(ctx workflow.Context) workflow.Context {
 	return workflow.WithValue(ctx, grantkey.Key{}, nil)
 }
 
-// loadGrant reads the grant the Session holds, whatever the version: the key's presence is itself recorded state.
-func (r *run[C, O]) loadGrant() error {
-	held := r.agent.State().GetSession()[GrantKey]
+// loadGrant reads the grant state's Session holds, whatever the version: the key's presence is itself recorded state.
+func (r *run[C, O]) loadGrant(state *agentv1.State) error {
+	held := state.GetSession()[GrantKey]
 	if held == nil {
 		return nil
 	}
