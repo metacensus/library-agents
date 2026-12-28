@@ -1,0 +1,17 @@
+# The operant worker's file model config, read where MODEL_CONFIG is file and
+# MODEL_CONFIG_FILE names this file. It is read again on each ChooseModel.
+jobs:
+  author:
+    flex: same-tier
+    order:
+      - {provider: anthropic, model: claude-opus-5-5}
+      - {provider: anthropic, model: claude-sonnet-5-5}
+  review:
+    flex: any-capable
+    order:
+      - {provider: anthropic, model: claude-sonnet-5-5}
+      - {provider: openai, model: gpt-5-mini}
+  check:
+    flex: pinned
+    order:
+      - {provider: anthropic, model: claude-haiku-5-5}

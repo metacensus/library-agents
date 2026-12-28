@@ -12,6 +12,7 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 # the application's Go adds, each keyed by MODEL_PROVIDER_<NAME>_KEY_FILE.
 # It refuses to start on an Operant whose provider MODEL_PROVIDERS leaves out.
 # It reads the model config MODEL_CONFIG names from the fx group model-configs, and refuses to start on a name the group lacks or a config given twice.
+# The built-in model config file reads the YAML file MODEL_CONFIG_FILE names, required where MODEL_CONFIG is file, on each ChooseModel.
 # It writes each Agent's transcript, and each closed Operant's archive record, to the bucket the README's Transcripts names.
 worker operant:
 	workflow operant.Operant
