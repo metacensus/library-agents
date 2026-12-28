@@ -1008,7 +1008,7 @@ func (x *Status) GetSpend() *Spend {
 // Session key operant/ledger and never by the Agent.
 type Ledger struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// canaries are the Operant's, recorded at its first run's start.
+	// canaries are what the run detects by (spec/operant/v1/operant.md, Ledger).
 	Canaries      []*Canary      `protobuf:"bytes,1,rep,name=canaries,proto3" json:"canaries,omitempty"`
 	Entries       []*LedgerEntry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields

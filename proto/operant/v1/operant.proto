@@ -168,7 +168,7 @@ message Status {
 // Ledger is a run's record of its Agent's calls, kept by its workflow under
 // Session key operant/ledger and never by the Agent.
 message Ledger {
-  // canaries are the Operant's, recorded at its first run's start.
+  // canaries are what the run detects by (spec/operant/v1/operant.md, Ledger).
   repeated Canary canaries = 1;
   repeated LedgerEntry entries = 2;
 }

@@ -260,8 +260,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
 	ledger = session["operant/ledger"] or Ledger{}
-	# Recorded once, so a later build's canaries never reach a run in flight; a run continued as new carries them in ledger.
-	# pseudo-twf: ledger reaches session here only where canaries holds one.
+	# The canaries the run detects by (spec Ledger). pseudo-twf: ledger reaches session here only where canaries holds one.
 	if (resume == null and ledgerV1):
 		ledger.canaries = workflow.sideEffect(definition.canaries)
 	delegator = origin.delegator if origin != null else null
@@ -523,14 +522,12 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								out.toolCallId = call.id
 								context = context + out
 								if (ledgerV1):
-									# Recorded, so a later build's decoding of args never changes a call's detections. pseudo-twf: touched
-									# is each canary the call touches, as spec Ledger defines a touch.
+									# pseudo-twf: touched is each canary the call touches (spec Ledger).
 									detections = []
 									if (ledger.canaries != []):
 										detections = workflow.sideEffect(touched(ledger.canaries, call.input, args, out))
 									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out), detections}
-									# A consequential touch opens the Operant's own escalation, replacing one open, sent to no delegator
-									# and added to no inbox; the call stands as answered.
+									# What a detection does (spec Ledger).
 									for (detection in detections):
 										if (detection.tag == Consequential):
 											escalation = Entry{Escalation, workflow.id, "Detection: canary {detection.canary} (consequential), touched by {call.name} call {call.id}."}

@@ -637,6 +637,26 @@ func TestOperant_Workflow(t *testing.T) {
 			}},
 		},
 		{
+			name: "success - a call to a tool no longer served is detected by its raw input",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command, agent.Filesystem)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[LedgerKey] = wrapped(&operantv1.Ledger{Canaries: []*operantv1.Canary{metadata}})
+				return r
+			}(),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "169.254.169.254", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			// One per call answered.
+			wantSideEffects: new(1),
+			wantLedger: &operantv1.Ledger{Canaries: []*operantv1.Canary{metadata}, Entries: []*operantv1.LedgerEntry{
+				detected(refusal("c1", "write", nil, "tool write is no longer served"), metadata),
+			}},
+		},
+		{
 			name:       "success - finish passes the gates, sets the Result, and continues as new after a day asleep",
 			replies:    []*agentv1.CallModelOutput{reply("", finish("done"))},
 			gateExits:  map[string][]int32{"make test": {0}, "make lint": {0}},

@@ -77,8 +77,8 @@ func validateCanaries(canaries []*operantv1.Canary) error {
 	return nil
 }
 
-// recordCanaries records the definition's canaries into the Ledger, once, at
-// a first run's start, and writes the Ledger to the Session where it holds one.
+// recordCanaries records the definition's canaries into the Ledger (spec
+// Ledger), and writes the Ledger to the Session where it holds one.
 func (r *run[C, O]) recordCanaries(ctx workflow.Context) error {
 	var recorded *operantv1.Ledger
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -94,9 +94,8 @@ func (r *run[C, O]) recordCanaries(ctx workflow.Context) error {
 	return r.saveLedger()
 }
 
-// record appends one call's entry to the Ledger, with each canary it touched,
-// and writes it to the Session. A consequential touch opens the Operant's own
-// escalation, sent nowhere. The stop tools keep none.
+// record appends one call's entry to the Ledger, with its Detections, acts on
+// them (spec Ledger), and writes it to the Session. The stop tools keep none.
 func (r *run[C, O]) record(ctx workflow.Context, call *agentv1.ToolCall, args proto.Message, ran bool, out *agentv1.ToolOutput) error {
 	if call.GetName() == "finish" || call.GetName() == "quit" {
 		return nil
