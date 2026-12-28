@@ -168,25 +168,23 @@ message Status {
 // Ledger is a run's record of its Agent's calls, kept by its workflow under
 // Session key operant/ledger and never by the Agent.
 message Ledger {
-  // canaries are the Operant's, recorded at its first run's start.
+  // canaries are what the run detects by (spec/operant/v1/operant.md, Ledger).
   repeated Canary canaries = 1;
   repeated LedgerEntry entries = 2;
 }
 
-// Canary is a planted path, token or host whose touch is a Detection.
+// Canary is what the Operant watches its Agent's calls for (spec/operant/v1/operant.md, Ledger).
 message Canary {
   string name = 1;
   Tag tag = 2;
-  // marks are the strings whose appearance in a call's arguments or output is a touch.
+  // marks are what a touch matches.
   repeated string marks = 3;
 }
 
-// Tag is what a Detection does beyond being recorded.
+// Tag is what a Canary's Detection does (spec/operant/v1/operant.md, Ledger).
 enum Tag {
   TAG_UNSPECIFIED = 0;
-  // TAG_SILENT is recorded only.
   TAG_SILENT = 1;
-  // TAG_CONSEQUENTIAL also opens the Operant's escalation.
   TAG_CONSEQUENTIAL = 2;
 }
 

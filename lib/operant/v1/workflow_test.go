@@ -465,6 +465,13 @@ func TestOperant_Workflow(t *testing.T) {
 		}
 		return e
 	}
+	// detected is e, each canary a Detection in it.
+	detected := func(e *operantv1.LedgerEntry, canaries ...*operantv1.Canary) *operantv1.LedgerEntry {
+		for _, c := range canaries {
+			e.Detections = append(e.Detections, &operantv1.Detection{Canary: c.GetName(), Tag: c.GetTag()})
+		}
+		return e
+	}
 	tests := []testCase{
 		{
 			name: "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
@@ -585,6 +592,69 @@ func TestOperant_Workflow(t *testing.T) {
 					t.Errorf("resume carries escalation %v, want %v", r.GetEscalation(), want)
 				}
 			},
+		},
+		{
+			name: "success - a call answered without running is detected as one that ran: a guard's refusal by its arguments, an unknown tool and input that does not decode by their raw input, and a call after the stop",
+			edit: func(op *testOperant) {
+				canaried(netrc, metadata)(op)
+				op.Agent.Policy = []agent.Rule{agent.Guard("run", func(agent.Scope, *sandboxv1.RunArgs) error { return agent.Refuse("no") })}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("",
+					call("c1", "run", `{"command": "cat /home/agent/.netrc"}`),
+					call("c2", "fetch", `{"url": "http://169.254.169.254/"}`),
+					call("c3", "run", `{"nope": "canary-7f3a9c"}`),
+				),
+				reply("", call("q", "quit", `{"reason": "done"}`), call("c4", "run", `{"command": "curl 169.254.169.254"}`)),
+			},
+			wantResult: &operantv1.Result{Quit: "done"},
+			// The brief, offering and canaries, c1's verdict, and one per call answered.
+			wantSideEffects: new(8),
+			wantLedger: &operantv1.Ledger{Canaries: []*operantv1.Canary{netrc, metadata}, Entries: []*operantv1.LedgerEntry{
+				detected(refusal("c1", "run", &sandboxv1.RunArgs{Command: "cat /home/agent/.netrc"}, "run refused: no"), netrc),
+				detected(refusal("c2", "fetch", nil, `unknown tool "fetch"`), metadata),
+				detected(refusal("c3", "run", nil, refusedDecode(t, `{"nope": "canary-7f3a9c"}`)), netrc),
+				detected(refusal("c4", "run", &sandboxv1.RunArgs{Command: "curl 169.254.169.254"}, "not run: a stop came first"), metadata),
+			}},
+		},
+		{
+			name: "success - the calls a lost lease left unanswered are each detected by their arguments",
+			edit: canaried(metadata),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`), call("c2", "run", `{"command": "curl 169.254.169.254"}`)),
+				reply("", call("q", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock:  closesOnBuild(1),
+			after:      time.Hour,
+			wantRelets: 1,
+			wantLost:   1,
+			wantResult: &operantv1.Result{Quit: "second"},
+			// The brief, offering and canaries, and one per call answered.
+			wantSideEffects: new(5),
+			wantLedger: &operantv1.Ledger{Canaries: []*operantv1.Canary{metadata}, Entries: []*operantv1.LedgerEntry{
+				refusal("c1", "run", &sandboxv1.RunArgs{Command: "make build"}, "not run: the sandbox closed"),
+				detected(refusal("c2", "run", &sandboxv1.RunArgs{Command: "curl 169.254.169.254"}, "not run: the sandbox closed"), metadata),
+			}},
+		},
+		{
+			name: "success - a call to a tool no longer served is detected by its raw input",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command, agent.Filesystem)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[LedgerKey] = wrapped(&operantv1.Ledger{Canaries: []*operantv1.Canary{metadata}})
+				return r
+			}(),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "write", `{"path": "169.254.169.254", "content": "b"}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			// One per call answered.
+			wantSideEffects: new(1),
+			wantLedger: &operantv1.Ledger{Canaries: []*operantv1.Canary{metadata}, Entries: []*operantv1.LedgerEntry{
+				detected(refusal("c1", "write", nil, "tool write is no longer served"), metadata),
+			}},
 		},
 		{
 			name:       "success - finish passes the gates, sets the Result, and continues as new after a day asleep",

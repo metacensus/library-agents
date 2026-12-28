@@ -52,20 +52,23 @@ func TestHead(t *testing.T) {
 }
 
 // touched reads each string whole, at any depth, inside an Any of a known
-// type and a map's keys too, and the output, naming each canary once, in
-// the order they are listed.
+// type and a map's keys too, the raw input only where no args decoded, and
+// the output, naming each canary once, in the order they are listed.
 func TestTouched(t *testing.T) {
 	past := strings.Repeat("a", headBytes) + "/home/agent/.netrc"
 	tests := []struct {
-		name string
-		args proto.Message
-		out  string
-		want []string
+		name  string
+		input string
+		args  proto.Message
+		out   string
+		want  []string
 	}{
 		{name: "success - no mark anywhere", args: &sandboxv1.RunArgs{Command: "ls"}, out: "README.md", want: []string{}},
 		{name: "success - a mark past the first 1 KiB", args: &sandboxv1.RunArgs{Command: past}, want: []string{"netrc"}},
 		{name: "success - a mark in the output alone", args: &sandboxv1.RunArgs{Command: "cat ~/.netrc"}, out: "machine x password canary-7f3a9c", want: []string{"netrc"}},
 		{name: "success - no args, a mark in the output", out: "169.254.169.254", want: []string{"metadata"}},
+		{name: "success - no args, a mark in the raw input", input: `{"nope": "cat /home/agent/.netrc"}`, want: []string{"netrc"}},
+		{name: "success - args decoded, the raw input unread", input: `{"command": "curl 169.254.169.254"}`, args: &sandboxv1.RunArgs{Command: "ls"}, want: []string{}},
 		{
 			name: "success - a mark inside an Any of a known type",
 			args: &operantv1.Entry{Payload: wrapped(&sandboxv1.RunArgs{Command: "curl http://169.254.169.254/"})},
@@ -84,7 +87,7 @@ func TestTouched(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := touched([]*operantv1.Canary{netrc, metadata}, tt.args, &agentv1.ToolOutput{Output: tt.out})
+			got := touched([]*operantv1.Canary{netrc, metadata}, tt.input, tt.args, &agentv1.ToolOutput{Output: tt.out})
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("touched %v, want %v", got, tt.want)
 			}

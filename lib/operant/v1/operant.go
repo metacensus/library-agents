@@ -64,8 +64,7 @@ type Operant[C, O proto.Message] struct {
 	// divides the remainder by live plus one, this Operant's own share. A
 	// slice past the remainder is the remainder; one of 0 funds nothing.
 	Slice func(remainder uint64, live int) uint64
-	// Canaries are recorded at a first run's start: a touch of one is a
-	// Detection in its call's ledger entry.
+	// Canaries are what the run detects its Agent's calls by (spec Ledger).
 	Canaries []*operantv1.Canary
 
 	// asleep, where set, is how long a sleeping run waits before it continues

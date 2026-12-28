@@ -77,8 +77,8 @@ func validateCanaries(canaries []*operantv1.Canary) error {
 	return nil
 }
 
-// recordCanaries records the definition's canaries into the Ledger, once, at
-// a first run's start, and writes the Ledger to the Session where it holds one.
+// recordCanaries records the definition's canaries into the Ledger (spec
+// Ledger), and writes the Ledger to the Session where it holds one.
 func (r *run[C, O]) recordCanaries(ctx workflow.Context) error {
 	var recorded *operantv1.Ledger
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -94,14 +94,13 @@ func (r *run[C, O]) recordCanaries(ctx workflow.Context) error {
 	return r.saveLedger()
 }
 
-// record appends one call's entry to the Ledger, with each canary it touched,
-// and writes it to the Session. A consequential touch opens the Operant's own
-// escalation, sent nowhere. The stop tools keep none.
+// record appends one call's entry to the Ledger, with its Detections, acts on
+// them (spec Ledger), and writes it to the Session. The stop tools keep none.
 func (r *run[C, O]) record(ctx workflow.Context, call *agentv1.ToolCall, args proto.Message, ran bool, out *agentv1.ToolOutput) error {
 	if call.GetName() == "finish" || call.GetName() == "quit" {
 		return nil
 	}
-	detections, err := r.detect(ctx, args, out)
+	detections, err := r.detect(ctx, call, args, out)
 	if err != nil {
 		return err
 	}
@@ -144,17 +143,14 @@ func (r *run[C, O]) saveLedger() error {
 	return nil
 }
 
-// detect is each recorded canary a call touched, in the order the Ledger
-// lists them. The touches are recorded where the run holds canaries, since
-// args are decoded by the running build, whose type registry a later build's
-// may not match.
-func (r *run[C, O]) detect(ctx workflow.Context, args proto.Message, out *agentv1.ToolOutput) ([]*operantv1.Detection, error) {
+// detect is call's Detections, recorded where the run holds canaries (spec Ledger).
+func (r *run[C, O]) detect(ctx workflow.Context, call *agentv1.ToolCall, args proto.Message, out *agentv1.ToolOutput) ([]*operantv1.Detection, error) {
 	if len(r.ledger.GetCanaries()) == 0 {
 		return nil, nil
 	}
 	var names []string
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
-		return touched(r.ledger.GetCanaries(), args, out)
+		return touched(r.ledger.GetCanaries(), call.GetInput(), args, out)
 	}).Get(&names)
 	if err != nil {
 		return nil, err
@@ -170,13 +166,14 @@ func (r *run[C, O]) detect(ctx workflow.Context, args proto.Message, out *agentv
 	return detections, nil
 }
 
-// touched is the name of each canary one of whose marks is in out's output,
-// or in a string of args, read whole, at any depth: a string field's value,
-// inside an Any of a type this worker knows too, or a map's string key.
-func touched(canaries []*operantv1.Canary, args proto.Message, out *agentv1.ToolOutput) []string {
+// touched is the name of each canary a call touched, of input decoded to args
+// and answered out, as spec Ledger defines a touch.
+func touched(canaries []*operantv1.Canary, input string, args proto.Message, out *agentv1.ToolOutput) []string {
 	read := []string{out.GetOutput()}
 	if args != nil {
 		read = stringsOf(args.ProtoReflect(), read)
+	} else {
+		read = append(read, input)
 	}
 	names := []string{}
 	for _, c := range canaries {

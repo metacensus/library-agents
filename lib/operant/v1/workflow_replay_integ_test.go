@@ -378,6 +378,18 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
 		},
 		{
+			// From ledger-v1: the one call touches netrc in its arguments alone, so its output holds no mark, and the turn with no tool call waits on the escalation.
+			name:     "canary-detected-in-args",
+			canaried: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls", "cwd": "/home/agent/.netrc"}`)),
+				reply("waiting"),
+				quit("answered"),
+			},
+			message: "answered",
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},

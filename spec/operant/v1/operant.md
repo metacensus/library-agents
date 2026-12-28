@@ -54,8 +54,7 @@ type Operant[C, O proto.Message] struct {
 	// OneShot completes the workflow once its Result is set, the workflow's
 	// value that Result.
 	OneShot bool
-	// Canaries are recorded at a first run's start: a touch of one is a
-	// Detection in its call's ledger entry.
+	// Canaries are what the run detects its Agent's calls by (spec Ledger).
 	Canaries []*operantv1.Canary
 }
 
@@ -529,9 +528,10 @@ An Operant keeps two records of its Agent's calls, each for its own use:
 - `refusal` is the output of a call that did not run: an unknown or no longer served tool, input that did not decode, a guard's refusal, a call after the stop, and one a lost lease left unanswered. A call whose Tool refused it, or whose output is an error, ran
 - `args` is the decoded arguments, a skill's as a `google.protobuf.Struct`, each string field at any depth, inside an `Any` of a type the worker knows too, cut to its first 1 KiB, ending on a whole UTF-8 character; unset where they did not decode. An `Any` of a type it does not know is kept whole. `output_bytes` counts the output and any image's bytes; the output itself is never kept
 - The Operant writes the ledger beside the Session, as it writes `operant/subs`, so it rides continue-as-new in `agent.v1.State` and a new sandbox keeps it. It grows with the Agent's context
+- A canary is a planted path, token or host whose touch the Operant records: a name, a tag, and its marks, the strings whose appearance is a touch
 - A first run records `Operant.Canaries` into `canaries` in one `SideEffect`, so a later build's canaries never reach a run in flight; a run continued as new carries them
-- A call touches a canary when one of its marks appears in its output, or in a string field of its decoded arguments, at any depth, inside an `Any` of a type the worker knows too, or in a map's string key, each read whole, before the cut. Matching keys on the marks alone, never on a field's name. Where the run holds canaries, each call's touches are recorded in a `SideEffect`, so a later build's `Decode`, or its type registry, never changes a recorded detection
-- Each canary a call touches is one `Detection` in its entry, in the order `canaries` lists them, with the canary's name and tag. A silent one is recorded only. A consequential one also opens the Operant's own escalation in its Status, `Detection: canary {name} (consequential), touched by {tool} call {id}.`, replacing one open, never signalled to a delegator nor added to any inbox; it holds the run as any open escalation does, and closes as one does. The call is answered as it would have been
+- A call touches a canary when one of its marks appears in its output, or in a string field of its decoded arguments, at any depth, inside an `Any` of a type the worker knows too, or in a map's string key, each read whole, before the cut. Where the arguments are unset, as for an unknown tool or input that did not decode, its raw input is read whole in their place, as the JSON text it is: a mark escaped there, such as `\/` for `/`, goes unmatched. Matching keys on the marks alone, never on a field's name. Where the run holds canaries, each call's touches are recorded in a `SideEffect`, so a later build's `Decode`, or its type registry, never changes a recorded detection
+- Each canary a call touches is one `Detection` in its entry, in the order `canaries` lists them, with the canary's name and tag. The tag is what a detection does: a silent one is recorded only; a consequential one also opens the Operant's own escalation in its Status, `Detection: canary {name} (consequential), touched by {tool} call {id}.`, replacing one open, never signalled to a delegator nor added to any inbox; it holds the run as any open escalation does, and closes as one does. The call is answered as it would have been
 - A reviewer keeps none
 
 ## Possible Additions
