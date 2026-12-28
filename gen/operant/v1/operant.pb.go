@@ -955,12 +955,11 @@ func (x *Status) GetSpend() *Spend {
 }
 
 // Ledger is a run's record of its Agent's calls, kept by its workflow under
-// Session key operant/ledger and never by the Agent. It is what the workflow
-// acts on, a pure function of recorded state; the transcript is the run's
-// whole history.
+// Session key operant/ledger.
 type Ledger struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Entries       []*LedgerEntry         `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Field 1 is held for the canaries an Operant declares.
+	Entries       []*LedgerEntry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1014,7 +1013,7 @@ type LedgerEntry struct {
 	Refusal string `protobuf:"bytes,4,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// error is set where the output was an error.
 	Error         bool   `protobuf:"varint,5,opt,name=error,proto3" json:"error,omitempty"`
-	OutputBytes   uint32 `protobuf:"varint,6,opt,name=output_bytes,json=outputBytes,proto3" json:"output_bytes,omitempty"`
+	OutputBytes   uint32 `protobuf:"varint,6,opt,name=output_bytes,json=outputBytes,proto3" json:"output_bytes,omitempty"` // Field 7 is held for the call's detections of those canaries.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

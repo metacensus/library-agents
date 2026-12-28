@@ -166,10 +166,9 @@ message Status {
 }
 
 // Ledger is a run's record of its Agent's calls, kept by its workflow under
-// Session key operant/ledger and never by the Agent. It is what the workflow
-// acts on, a pure function of recorded state; the transcript is the run's
-// whole history.
+// Session key operant/ledger.
 message Ledger {
+  // Field 1 is held for the canaries an Operant declares.
   repeated LedgerEntry entries = 2;
 }
 
@@ -185,6 +184,7 @@ message LedgerEntry {
   // error is set where the output was an error.
   bool error = 5;
   uint32 output_bytes = 6;
+  // Field 7 is held for the call's detections of those canaries.
 }
 
 // EscalateArgs is the input of the escalate tool.

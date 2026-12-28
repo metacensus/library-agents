@@ -13,9 +13,6 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 )
 
-// The ledger is the surface for protection and control flow: what the
-// workflow acts on, a pure function of recorded state, holding no output. The
-// transcript is the surface for visibility and history (spec Ledger).
 const (
 	// LedgerKey is the Session key an Operant holds its operantv1.Ledger
 	// under, which a new sandbox keeps and no Tool reads or writes.
@@ -76,6 +73,7 @@ func (r *run[C, O]) record(call *agentv1.ToolCall, args proto.Message, ran bool,
 		}
 	}
 	r.ledger.Entries = append(r.ledger.Entries, entry)
+	// Written at each append, so a guard's Scope.Load reads every call before its own.
 	held := &anypb.Any{}
 	if err := anypb.MarshalFrom(held, r.ledger, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return err
@@ -84,9 +82,15 @@ func (r *run[C, O]) record(call *agentv1.ToolCall, args proto.Message, ran bool,
 	return nil
 }
 
-// head cuts each string field of m, at any depth, to its first headBytes,
-// ending on a whole UTF-8 character.
+// head cuts each string field of m, at any depth, inside an Any of a type this
+// worker knows too, to its first headBytes, ending on a whole UTF-8 character.
+// An Any of a type it does not know is kept whole.
 func head(m protoreflect.Message) {
+	if held, ok := m.Interface().(*anypb.Any); ok {
+		headAny(held)
+		return
+	}
+	// Range lets f set the field it is given, and f sets no other.
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
 		switch {
 		case fd.IsList():
@@ -105,6 +109,20 @@ func head(m protoreflect.Message) {
 		}
 		return true
 	})
+}
+
+// headAny cuts what held holds, and holds it again; a marshal that fails
+// leaves held as it was.
+func headAny(held *anypb.Any) {
+	inner, err := held.UnmarshalNew()
+	if err != nil {
+		return
+	}
+	head(inner.ProtoReflect())
+	cut := &anypb.Any{}
+	if anypb.MarshalFrom(cut, inner, proto.MarshalOptions{Deterministic: true}) == nil {
+		held.Value = cut.GetValue()
+	}
 }
 
 func headValue(fd protoreflect.FieldDescriptor, v protoreflect.Value) protoreflect.Value {

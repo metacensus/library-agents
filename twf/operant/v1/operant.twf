@@ -110,8 +110,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetVerdicts() -> (Verdicts):
 		return verdicts
 
-	# The calls the workflow answered, through continue-as-new: what it acts on, for an operator checking a protection.
-	# A run's whole history is its transcript's. Empty in a run recorded before ledger-v1.
+	# The calls the workflow answered, through continue-as-new; empty in a run recorded before ledger-v1.
 	query GetLedger() -> (Ledger):
 		return ledger
 
@@ -133,7 +132,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, the loop appends a
-	# LedgerEntry for each call it answers but finish and quit; it adds no command.
+	# LedgerEntry for each call it answers but finish and quit.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
@@ -429,9 +428,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									continue
 								context = context + Reminder{"Stop by calling finish or quit."}
 
-							# pseudo-twf: from ledger-v1, each refusal below of a call but finish and quit also appends ledger.entries its
-							# LedgerEntry{call.id, call.name, head(args), refusal: the output, error: true, outputBytes}, as a ran call's is appended
-							# below; args is unset where it did not decode (spec Ledger).
+							# pseudo-twf: from ledger-v1, each refusal below of a call but finish and quit also appends its LedgerEntry to ledger.entries (spec Ledger).
 							for (call in reply.toolCalls):
 								if (stop != null):
 									context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
@@ -521,7 +518,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								out.toolCallId = call.id
 								context = context + out
 								if (ledgerV1):
-									# Each string field of args cut to its first 1 KiB, on a whole character; never the output.
 									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out)}
 
 							# pseudo-twf: done(), which holds when the Agent has finished, nothing is unread, and no offered sub owes a Result.
