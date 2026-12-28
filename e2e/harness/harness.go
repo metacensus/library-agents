@@ -394,6 +394,6 @@ func printLogs(c testcontainers.Container) {
 		return
 	}
 	defer func() { _ = logs.Close() }() //nolint:errcheck // the logs are read or abandoned; nothing they hold is lost
-	out, _ := io.ReadAll(logs)          //nolint:errcheck // the logs print as far as they read
+	out, _ := io.ReadAll(logs)          //nolint:errcheck,forbidigo // the logs print as far as they read, and the last 16 KiB of them
 	fmt.Fprintf(os.Stderr, "%s logs, last 16 KiB:\n%s\n", c.GetContainerID(), out[max(0, len(out)-16*1024):])
 }

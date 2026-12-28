@@ -3,6 +3,7 @@ package workers
 import (
 	"cmp"
 	"errors"
+	"log/slog"
 	"net"
 	"slices"
 	"testing"
@@ -70,9 +71,9 @@ func TestRun(t *testing.T) {
 			t.Cleanup(func() { dial = client.Dial })
 
 			app := fx.New(fx.NopLogger,
-				fx.Supply(&config.Config{TaskQueue: "q", HealthAddress: cmp.Or(tt.healthAddr, "127.0.0.1:0")}),
-				fx.Provide(newClient, func(s fx.Shutdowner) worker.Worker {
-					return fakeWorker{start: tt.start, fatal: tt.fatal, onFatal: fatal(s), calls: &calls}
+				fx.Supply(&config.Config{TaskQueue: "q", HealthAddress: cmp.Or(tt.healthAddr, "127.0.0.1:0")}, slog.New(slog.DiscardHandler)),
+				fx.Provide(newClient, func(s fx.Shutdowner, log *slog.Logger) worker.Worker {
+					return fakeWorker{start: tt.start, fatal: tt.fatal, onFatal: fatal(s, log), calls: &calls}
 				}),
 				fx.Invoke(startHealthcheck, run),
 			)

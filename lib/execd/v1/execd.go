@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -43,10 +43,10 @@ func Listen(address string) (net.Listener, error) {
 		return nil, err
 	}
 	if network != "unix" {
-		return net.Listen(network, addr)
+		return net.Listen(network, addr) //nolint:noctx // execd binds once, at start, and listens for its life
 	}
-	_ = os.Remove(addr) //nolint:errcheck // clears a socket a prior run left; Listen reports one that remains
-	ln, err := net.Listen(network, addr)
+	_ = os.Remove(addr)                  //nolint:errcheck // clears a socket a prior run left; Listen reports one that remains
+	ln, err := net.Listen(network, addr) //nolint:noctx // execd binds once, at start, and listens for its life
 	if err != nil {
 		return nil, err
 	}
@@ -70,9 +70,10 @@ func split(address string) (network, addr string, err error) {
 	return "", "", fmt.Errorf("execd address %q: not unix:PATH or tcp:HOST:PORT", address)
 }
 
-// Serve closes a unix: connection not from clientUID.
-func Serve(ln net.Listener, clientUID uint32) error {
-	return serve(ln, clientUID, newRegistry())
+// Serve closes a unix: connection not from clientUID, and logs to log what
+// it fails to answer or observe.
+func Serve(ln net.Listener, clientUID uint32, log *slog.Logger) error {
+	return serve(ln, clientUID, newRegistry(log))
 }
 
 func serve(ln net.Listener, clientUID uint32, g *registry) error {
@@ -84,7 +85,7 @@ func serve(ln net.Listener, clientUID uint32, g *registry) error {
 		go func() {
 			defer func() { _ = conn.Close() }()
 			if err := answer(conn, clientUID, g); err != nil {
-				log.Println("execd:", err)
+				g.log.Error("execd: connection", "err", err)
 			}
 		}()
 	}

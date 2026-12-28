@@ -58,7 +58,7 @@ func TestClient_GroupPastExit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			g := newRegistry()
+			g := newRegistry(quiet())
 			signals := 0
 			g.kill = func(pid int, sig syscall.Signal) error { signals++; return syscall.Kill(pid, sig) }
 			c := serving(t, os.Getuid(), g)
@@ -102,7 +102,7 @@ func TestClient_GroupPastExit(t *testing.T) {
 
 func TestClient_SpawnStopped(t *testing.T) {
 	ctx := testContext(t)
-	c := serving(t, os.Getuid(), newRegistry())
+	c := serving(t, os.Getuid(), newRegistry(quiet()))
 	p, err := c.Spawn(ctx, sh("kill -STOP $$; echo continued"))
 	if err != nil {
 		t.Fatal(err)

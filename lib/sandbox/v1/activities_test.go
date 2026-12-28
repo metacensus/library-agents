@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +30,7 @@ func newExecd(t *testing.T) *Activities {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() { _ = execd.Serve(ln, uint32(os.Getuid())) }() //nolint:errcheck // Serve returns once the cleanup closes its listener
+	go func() { _ = execd.Serve(ln, uint32(os.Getuid()), slog.New(slog.DiscardHandler)) }() //nolint:errcheck // Serve returns once the cleanup closes its listener
 	return &Activities{address: address}
 }
 

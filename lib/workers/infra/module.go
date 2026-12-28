@@ -2,6 +2,7 @@ package infra
 
 import (
 	"context"
+	"log/slog"
 
 	"go.temporal.io/sdk/client"
 	"go.uber.org/fx"
@@ -26,12 +27,12 @@ func restConfig(cfg *config.KubernetesConfig) (*rest.Config, error) {
 }
 
 // startReaper runs the reaper beside the worker, and waits for its pass to end on stop.
-func startReaper(lc fx.Lifecycle, cfg *rest.Config, c client.Client, s fx.Shutdowner) error {
+func startReaper(lc fx.Lifecycle, cfg *rest.Config, c client.Client, s fx.Shutdowner, log *slog.Logger) error {
 	typed, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
-	r := newReaper(typed, c, s)
+	r := newReaper(typed, c, s, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	lc.Append(fx.Hook{

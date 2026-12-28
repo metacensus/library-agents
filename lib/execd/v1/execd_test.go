@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"os"
@@ -24,6 +25,9 @@ import (
 
 	pb "github.com/metacensus/library-agents/gen/execd/v1"
 )
+
+// quiet is a logger for a test that reads no log.
+func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // socketPath is short: t.TempDir can pass the 104 bytes macOS allows a socket path.
 func socketPath(t *testing.T) string {
@@ -192,7 +196,7 @@ func TestClient_Address(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := servingAt(t, tt.address, os.Getuid(), newRegistry())
+			c := servingAt(t, tt.address, os.Getuid(), newRegistry(quiet()))
 			p, err := c.Spawn(ctx, &pb.SpawnRequest{Argv: []string{"cat"}, Stdin: pb.Stdin_STDIN_PIPE})
 			if err != nil {
 				t.Fatal(err)
@@ -230,7 +234,7 @@ func TestServe_RefusesUncheckedConn(t *testing.T) {
 		sent <- err
 		_, _ = io.Copy(io.Discard, client) //nolint:errcheck // drains until the server hangs up; what it reads is discarded
 	}()
-	err := answer(server, uint32(os.Getuid()), newRegistry())
+	err := answer(server, uint32(os.Getuid()), newRegistry(quiet()))
 	_ = server.Close()
 	if err == nil {
 		t.Fatal("answered a connection no peer check covers")
@@ -320,7 +324,7 @@ func TestClient_Spawn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			got, err := c.Spawn(ctx, tt.req)
 			if tt.wantCode != pb.Code_CODE_UNSPECIFIED {
 				if code(err) != tt.wantCode {
@@ -374,7 +378,7 @@ func TestClient_SpawnKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			first, err := c.Spawn(ctx, tt.first)
 			if err != nil {
 				t.Fatal(err)
@@ -435,7 +439,7 @@ func TestClient_SpawnRetires(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			g := newRegistry()
+			g := newRegistry(quiet())
 			now := time.Now()
 			clock := now
 			g.now = func() time.Time { return clock }
@@ -541,7 +545,7 @@ func TestClient_Read(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := newRegistry()
+			g := newRegistry(quiet())
 			r := fed(t, g)
 			_, _ = r.Write([]byte(tt.held))
 			if tt.ended != nil {
@@ -592,7 +596,7 @@ func TestClient_Signal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := newRegistry()
+			g := newRegistry(quiet())
 			r := fed(t, g)
 			if tt.ended != nil {
 				r.exit(tt.ended, nil)
@@ -708,7 +712,7 @@ func TestClient_Write(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			g := newRegistry()
+			g := newRegistry(quiet())
 			r := fed(t, g)
 			stdin := &fakeStdin{}
 			if !tt.noStdin {
@@ -738,7 +742,7 @@ func TestClient_Write(t *testing.T) {
 }
 
 func TestClient_WriteRetry(t *testing.T) {
-	g := newRegistry()
+	g := newRegistry(quiet())
 	r := fed(t, g)
 	unread, stdin := io.Pipe()
 	t.Cleanup(func() { _ = unread.Close() }) //nolint:errcheck // a PipeReader's Close always returns nil
@@ -759,7 +763,7 @@ func TestClient_WriteRetry(t *testing.T) {
 
 func TestClient_WriteCtrlC(t *testing.T) {
 	ctx := testContext(t)
-	c := serving(t, os.Getuid(), newRegistry())
+	c := serving(t, os.Getuid(), newRegistry(quiet()))
 	p, err := c.Spawn(ctx, &pb.SpawnRequest{Argv: []string{"sleep", "30"}, Stdin: pb.Stdin_STDIN_PTY})
 	if err != nil {
 		t.Fatal(err)
@@ -790,7 +794,7 @@ func TestClient_WriteFails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			p, err := c.Spawn(ctx, &pb.SpawnRequest{Argv: []string{"sleep", "0.2"}, Stdin: tt.stdin})
 			if err != nil {
 				t.Fatal(err)
@@ -829,7 +833,7 @@ func TestClient_Stdin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			p, err := c.Spawn(ctx, &pb.SpawnRequest{Argv: []string{"sh", "-c", tt.command}, Stdin: tt.stdin})
 			if err != nil {
 				t.Fatal(err)
@@ -885,7 +889,7 @@ func TestClient_ProcessGroup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			req := sh("sleep 30 & echo $!; wait")
 			req.Stdin = tt.stdin
 			if tt.timeout > 0 {
@@ -918,7 +922,7 @@ func TestClient_ProcessGroup(t *testing.T) {
 
 func TestClient_Ended(t *testing.T) {
 	ctx := testContext(t)
-	g := newRegistry()
+	g := newRegistry(quiet())
 	at := time.Now()
 	g.now = func() time.Time { return at }
 	c := serving(t, os.Getuid(), g)
@@ -978,7 +982,7 @@ func TestClient_List(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			c := serving(t, os.Getuid(), newRegistry())
+			c := serving(t, os.Getuid(), newRegistry(quiet()))
 			for _, req := range tt.spawned {
 				if _, err := c.Spawn(ctx, req); err != nil {
 					t.Fatal(err)
@@ -1053,7 +1057,7 @@ func TestClient_Fails(t *testing.T) {
 			if tt.reply != nil {
 				c = hostile(t, tt.reply)
 			} else {
-				c = serving(t, tt.uid, newRegistry())
+				c = serving(t, tt.uid, newRegistry(quiet()))
 			}
 			err := tt.call(testContext(t), c)
 			if err == nil || code(err) != tt.wantCode {

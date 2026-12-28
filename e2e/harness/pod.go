@@ -146,7 +146,7 @@ func (e Env) OnNode(t testing.TB, argv ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := io.ReadAll(reader)
+	out, err := io.ReadAll(reader) //nolint:forbidigo // a command the test runs on its own node, under WaitLimit
 	if err != nil {
 		t.Fatal(err)
 	}
