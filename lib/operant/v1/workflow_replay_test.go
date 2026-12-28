@@ -83,27 +83,32 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 }
 
 // A recorded canary and a recorded detection are never derived again:
-// canaried's history replays under any change to the definition's Canaries.
+// canaried's histories replay under any change to the definition's Canaries,
+// or to how it decodes the calls that touched them. In canary-detected-in-args
+// a mark is in a call's arguments alone, and its detection holds the run.
 func TestOperant_ReplayCanaried(t *testing.T) {
-	const file = "testdata/replay-1.53/Canaried/canary-detected.json"
+	files := []string{"testdata/replay-1.53/Canaried/canary-detected.json", "testdata/replay-1.53/Canaried/canary-detected-in-args.json"}
 	elsewhere := &operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"/root/.netrc"}}
 	tests := []struct {
-		name     string
-		canaries []*operantv1.Canary
+		name string
+		op   testOperant
 	}{
-		{name: "success - the canaries that recorded it", canaries: []*operantv1.Canary{netrc, metadata}},
-		{name: "success - a canary of the same name with other marks and tag", canaries: []*operantv1.Canary{elsewhere}},
-		{name: "success - no canaries at all"},
+		{name: "success - the definition that recorded it", op: canariedRecorded(netrc, metadata)},
+		{name: "success - a canary of the same name with other marks and tag", op: canariedRecorded(elsewhere)},
+		{name: "success - no canaries at all", op: canariedRecorded()},
+		{name: "success - a run tool whose Decode returns other arguments", op: redecoded(canariedRecorded(netrc, metadata), &sandboxv1.RunArgs{Command: "ls"})},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			histories.Read(t, file)
-			replayer := histories.Replayer(t)
-			Register(replayer, canariedRecorded(tt.canaries...))
-			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
-				t.Fatal(err)
-			}
-		})
+		for _, file := range files {
+			t.Run(tt.name+"/"+file, func(t *testing.T) {
+				histories.Read(t, file)
+				replayer := histories.Replayer(t)
+				Register(replayer, tt.op)
+				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 
@@ -220,6 +225,21 @@ func canariedRecorded(canaries ...*operantv1.Canary) testOperant {
 	op := recorded(false)
 	op.Name = "Canaried"
 	canaried(canaries...)(&op)
+	return op
+}
+
+// redecoded is op, its run tool decoding every input to args.
+func redecoded(op testOperant, args *sandboxv1.RunArgs) testOperant {
+	op.Agent.Tools = slices.Clone(op.Agent.Tools)
+	for i, set := range op.Agent.Tools {
+		set.Tools = slices.Clone(set.Tools)
+		for j, tool := range set.Tools {
+			if tool.Name == "run" {
+				set.Tools[j].Decode = func(string) (proto.Message, error) { return proto.Clone(args), nil }
+			}
+		}
+		op.Agent.Tools[i] = set
+	}
 	return op
 }
 

@@ -524,10 +524,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								context = context + out
 								if (ledgerV1):
 									# Recorded, so a later build's decoding of args never changes a call's detections. pseudo-twf: touched
-									# is each canary, once and in order, a mark of which is in a string of args, at any depth, read whole, or in out.
+									# is each canary the call touches, as spec Ledger defines a touch.
 									detections = []
 									if (ledger.canaries != []):
-										detections = workflow.sideEffect(touched(ledger.canaries, args, out))
+										detections = workflow.sideEffect(touched(ledger.canaries, call.input, args, out))
 									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out), detections}
 									# A consequential touch opens the Operant's own escalation, replacing one open, sent to no delegator
 									# and added to no inbox; the call stands as answered.

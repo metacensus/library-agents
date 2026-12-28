@@ -173,20 +173,18 @@ message Ledger {
   repeated LedgerEntry entries = 2;
 }
 
-// Canary is a planted path, token or host whose touch is a Detection.
+// Canary is what the Operant watches its Agent's calls for (spec/operant/v1/operant.md, Ledger).
 message Canary {
   string name = 1;
   Tag tag = 2;
-  // marks are the strings whose appearance in a call's arguments or output is a touch.
+  // marks are what a touch matches.
   repeated string marks = 3;
 }
 
-// Tag is what a Detection does beyond being recorded.
+// Tag is what a Canary's Detection does (spec/operant/v1/operant.md, Ledger).
 enum Tag {
   TAG_UNSPECIFIED = 0;
-  // TAG_SILENT is recorded only.
   TAG_SILENT = 1;
-  // TAG_CONSEQUENTIAL also opens the Operant's escalation.
   TAG_CONSEQUENTIAL = 2;
 }
 

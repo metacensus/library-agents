@@ -142,14 +142,12 @@ func (Phase) EnumDescriptor() ([]byte, []int) {
 	return file_operant_v1_operant_proto_rawDescGZIP(), []int{1}
 }
 
-// Tag is what a Detection does beyond being recorded.
+// Tag is what a Canary's Detection does (spec/operant/v1/operant.md, Ledger).
 type Tag int32
 
 const (
-	Tag_TAG_UNSPECIFIED Tag = 0
-	// TAG_SILENT is recorded only.
-	Tag_TAG_SILENT Tag = 1
-	// TAG_CONSEQUENTIAL also opens the Operant's escalation.
+	Tag_TAG_UNSPECIFIED   Tag = 0
+	Tag_TAG_SILENT        Tag = 1
 	Tag_TAG_CONSEQUENTIAL Tag = 2
 )
 
@@ -1061,12 +1059,12 @@ func (x *Ledger) GetEntries() []*LedgerEntry {
 	return nil
 }
 
-// Canary is a planted path, token or host whose touch is a Detection.
+// Canary is what the Operant watches its Agent's calls for (spec/operant/v1/operant.md, Ledger).
 type Canary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Tag   Tag                    `protobuf:"varint,2,opt,name=tag,proto3,enum=operant.v1.Tag" json:"tag,omitempty"`
-	// marks are the strings whose appearance in a call's arguments or output is a touch.
+	// marks are what a touch matches.
 	Marks         []string `protobuf:"bytes,3,rep,name=marks,proto3" json:"marks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
