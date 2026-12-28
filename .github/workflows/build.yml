@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 # Each job caches its own Go builds: under one shared key only the first job to finish saves.
-# The run's SHA ends each key, so every run saves, and the next restores the latest by prefix.
+# The run's SHA ends each key and main saves, so a pull request restores the latest by prefix and pays no save.
 # Check holds the -race builds beside the lint and unit-test ones.
 jobs:
   check:
@@ -23,7 +23,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: go-${{ github.job }}-${{ runner.os }}-
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
@@ -37,7 +47,7 @@ jobs:
           key: tools-${{ runner.os }}-${{ hashFiles('go.mod', 'tools/go.sum', 'tools/go.mod', 'Makefile') }}
       - name: Install Poppler, which the PDF page tests render with
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
-      - run: make check
+      - run: make check-static
       - run: make test-race
       - if: github.event_name == 'pull_request'
         run: make breaking
@@ -54,7 +64,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ github.job }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: go-${{ github.job }}-${{ runner.os }}-
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
