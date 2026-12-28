@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	commonpb "go.temporal.io/api/common/v1"
@@ -21,6 +22,7 @@ import (
 	"go.temporal.io/sdk/mocks"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -507,6 +509,89 @@ func TestQuery(t *testing.T) {
 			}
 			if err != nil || out.String() != tt.want {
 				t.Errorf("got %q and %v, want %q", out.String(), err, tt.want)
+			}
+		})
+	}
+}
+
+// TestArchivedReads covers ledger and transcript for an Operant Temporal no
+// longer holds: they read its latest archive record, and only on the server's
+// not-found.
+func TestArchivedReads(t *testing.T) {
+	ctx := context.Background()
+	store := transcript.NewMemory()
+	ref, err := transcript.New(store).Append(ctx, transcript.FirstRef("author-7", "run-1"), []*agentv1.Message{{Role: "user", Content: "fix #7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := anypb.New(&operantv1.Ledger{Entries: []*operantv1.LedgerEntry{{CallId: "c1", Tool: "run", OutputBytes: 3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(at time.Time, ledger *anypb.Any, ref *agentv1.TranscriptRef) {
+		data, err := proto.Marshal(&operantv1.Archive{ArchivedAt: timestamppb.New(at), Resume: &operantv1.Resume{
+			Agent: &agentv1.State{Session: map[string]*anypb.Any{operant.LedgerKey: ledger}, Transcript: ref},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Put(ctx, operant.ArchiveKey("author-7", at), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	put(day, nil, nil)
+	bare, err := proto.Marshal(&operantv1.Archive{ArchivedAt: timestamppb.New(day), Resume: &operantv1.Resume{Agent: &agentv1.State{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, operant.ArchiveKey("bare", day), bare); err != nil {
+		t.Fatal(err)
+	}
+	put(day.Add(time.Hour), ledger, ref)
+	opened := func() (transcript.Store, error) { return store, nil }
+	missing := serviceerror.NewNotFound("workflow not found")
+	tests := []struct {
+		name    string
+		args    []string
+		query   string
+		err     error
+		open    func() (transcript.Store, error)
+		want    string
+		wantErr string
+	}{
+		{name: "success - ledger from the latest archive where the run is not found", args: []string{"ledger", "author-7"}, query: "GetLedger", err: missing, open: opened,
+			want: `{"entries":[{"callId":"c1","tool":"run","outputBytes":3}]}` + "\n"},
+		{name: "success - transcript from the latest archive where the run is not found", args: []string{"transcript", "author-7"}, query: "GetStatus", err: missing, open: opened,
+			want: "[user]\nfix #7\n"},
+		{name: "success - an archive record with no transcript says so", args: []string{"transcript", "bare"}, query: "GetStatus", err: missing, open: opened,
+			want: "bare: its archive record holds no transcript\n"},
+		{name: "error - ledger of an ID with no archive", args: []string{"ledger", "nobody"}, query: "GetLedger", err: missing, open: opened, wantErr: "nobody: no running Operant and no archive record"},
+		{name: "error - transcript of an ID with no archive", args: []string{"transcript", "nobody"}, query: "GetStatus", err: missing, open: opened, wantErr: "nobody: no running Operant and no archive record"},
+		{name: "error - another query failure does not read the archive", args: []string{"ledger", "author-7"}, query: "GetLedger", err: serviceerror.NewQueryFailed("worker down"),
+			open: func() (transcript.Store, error) { return nil, errors.New("opened") }, wantErr: "worker down"},
+		{name: "error - another status failure does not read the archive", args: []string{"transcript", "author-7"}, query: "GetStatus", err: serviceerror.NewQueryFailed("worker down"),
+			open: func() (transcript.Store, error) { return nil, errors.New("opened") }, wantErr: "worker down"},
+		{name: "error - an archive read needs a store", args: []string{"ledger", "author-7"}, query: "GetLedger", err: missing,
+			open: func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") }, wantErr: "author-7: no running Operant; reading its archive: TRANSCRIPT_BUCKET"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mocks.NewClient(t)
+			c.On("QueryWorkflow", mock.Anything, tt.args[1], "", tt.query).Return(nil, tt.err).Once()
+			var out strings.Builder
+			err := run(ctx, c, "alice", tt.open, tt.args, &out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("printed\n%q\nwant\n%q", out.String(), tt.want)
 			}
 		})
 	}
