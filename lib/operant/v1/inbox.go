@@ -11,7 +11,7 @@ import (
 )
 
 // closingNotice opens a wrap-up turn's notice, which the definition's Close follows.
-const closingNotice = "You have been closed, and this is your last turn.\n"
+const closingNotice = "You have been closed, and this is your last turn."
 
 // inbox is what the Agent's next turn reads.
 type inbox struct {
@@ -51,7 +51,10 @@ func render(e *operantv1.Entry) string {
 	case operantv1.Kind_KIND_INFLUENCE:
 		return "From your delegator:\n" + e.GetText()
 	case operantv1.Kind_KIND_CLOSING:
-		return closingNotice + e.GetText()
+		if e.GetText() == "" {
+			return closingNotice
+		}
+		return closingNotice + "\n" + e.GetText()
 	}
 	return e.GetText()
 }

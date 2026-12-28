@@ -3,7 +3,11 @@ package operant
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -101,12 +105,7 @@ func (r *run[C, O]) hearClose(ctx workflow.Context, cancel workflow.CancelFunc) 
 	})
 }
 
-// wrapUp is the one turn a closed run takes before it archives: its Agent reads
-// the Close notice, its tool calls run, and a finish runs the stages and After
-// as any finish does, a Result that passes being the one archived. Findings are
-// not fed back, and a quit is dropped. Where the turn cannot run, the budget
-// spent, a call waiting at the provider's limit or a relet failing, or it fails
-// but for a cancel, the Result before stands. A run before closing-v1 takes none.
+// wrapUp takes the one turn a closed run makes before it archives (spec Closing).
 func (r *run[C, O]) wrapUp(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	if !r.wraps || !r.closable() {
 		return errClose
@@ -123,11 +122,11 @@ func (r *run[C, O]) wrapUp(ctx workflow.Context, cancel workflow.CancelFunc) err
 		workflow.GetLogger(ctx).Warn("the Operant took no wrap-up turn", "error", err)
 	}
 	r.phase = operantv1.Phase_PHASE_ASLEEP
-	r.inbox.entries = nil
 	return errClose
 }
 
-// closingTurn leases a sandbox where the run holds none, then makes the one model call.
+// closingTurn leases a sandbox where the run holds none, then makes the one
+// model call. The inbox is the Agent's only once the call is made.
 func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc) error {
 	r.read()
 	if r.broke != nil {
@@ -163,18 +162,68 @@ func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc
 	if err != nil {
 		return err
 	}
-	r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
 	if stop.quit != "" {
+		r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
 		return nil
 	}
-	r.phase = operantv1.Phase_PHASE_CONCLUDING
-	if _, err := r.conclude(working, stop); err != nil {
+	// The checks a stop passes in work.
+	ok, why := r.done()
+	if owed := r.scope.owed(); ok && r.waits && len(owed) > 0 {
+		ok, why = false, fmt.Sprintf("waiting on %d sub-Operants: %s", len(owed), strings.Join(owed, ", "))
+	}
+	if err := r.declines(stop.declined); ok && err != nil {
+		ok, why = false, err.Error()
+	}
+	if !ok {
+		r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: why, Error: true})
+		return nil
+	}
+	r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
+	return r.concludeClosing(ctx, working, stop)
+}
+
+// concludeClosing runs the wrap-up's finish as any is run, but for what no one
+// reads: its findings are dropped, the Result it sets reaches the delegator in
+// the closed report alone, and where it sets none the conclusion's state stands as it was.
+func (r *run[C, O]) concludeClosing(ctx, working workflow.Context, stop *stop[O]) error {
+	held, result, read := r.concluding(), r.result, len(r.inbox.entries)
+	r.phase, r.wrapping = operantv1.Phase_PHASE_CONCLUDING, true
+	_, err := r.conclude(working, stop)
+	r.wrapping = false
+	r.inbox.entries = r.inbox.entries[:read]
+	if r.result == result {
+		r.restore(held)
+	}
+	if err != nil {
 		return err
 	}
 	if r.lostDuring(ctx, "") {
 		return errors.New("the sandbox closed")
 	}
 	return nil
+}
+
+// concluding is what a conclusion keeps between attempts, copied.
+type concluding struct {
+	attempt, conclusions uint32
+	standing, settled    []*operantv1.Standing
+	leftOut              []string
+	next                 map[string]uint32
+}
+
+func (r *run[C, O]) concluding() concluding {
+	clone := func(in []*operantv1.Standing) []*operantv1.Standing {
+		var out []*operantv1.Standing
+		for _, s := range in {
+			out = append(out, proto.CloneOf(s))
+		}
+		return out
+	}
+	return concluding{r.attempt, r.conclusions, clone(r.standing), clone(r.settled), slices.Clone(r.leftOut), maps.Clone(r.next)}
+}
+
+func (r *run[C, O]) restore(c concluding) {
+	r.attempt, r.conclusions, r.standing, r.settled, r.leftOut, r.next = c.attempt, c.conclusions, c.standing, c.settled, c.leftOut, c.next
 }
 
 // idles holds while the idle clock runs: Idle is set, and the run is asleep

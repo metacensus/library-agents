@@ -186,6 +186,8 @@ type run[C, O proto.Message] struct {
 	asleepSince time.Time
 	// wraps is closingChange: a closable run takes a wrap-up turn before it archives.
 	wraps bool
+	// wrapping holds while the wrap-up turn's conclusion runs.
+	wrapping bool
 	// deliverV1 is deliverChange; kinds is each provider of the recorded
 	// grant's kinds where it holds, in the order the grant first names them.
 	deliverV1 bool

@@ -348,7 +348,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						# A run holding a close notice or an idle closes once it has been asked to, or has idled, whatever it holds unread.
 						# archived: the last step below writes its archive record, and the workflow completes with the last Result.
 						if (closeV1 and (closeNotice != "" or idle != null) and closing):
-							wrapUp = closingV1
 							archived = true
 							close complete(result)
 						# Asleep until input is unread: only a one-shot Operant completes.
@@ -365,7 +364,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								timer(1d):
 									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								timer(asleepSince + idle - workflow.now()):
-									wrapUp = closingV1
 									archived = true
 									close complete(result)
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
@@ -391,7 +389,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					case Working:
 						# A run asked to close is not woken for its entries, nor does it relet: see Asleep.
 						if (closeV1 and (closeNotice != "" or idle != null) and closing):
-							wrapUp = closingV1
 							archived = true
 							close complete(result)
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
@@ -448,7 +445,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						for (stop == null):
 							# A close asked of a run holding a close notice or an idle ends it between two turns, as at a rest, whatever it waits on.
 							if (closeV1 and (closeNotice != "" or idle != null) and closing):
-								wrapUp = closingV1
 								archived = true
 								close complete(result)
 							# A waiting run makes no model call until an entry arrives, the lease kept; a resume carries waiting.
@@ -891,7 +887,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# A run asked to close takes one wrap-up turn first (spec Closing), where closing-v1 holds. It runs on the run's own lease and under its renewals, so
 	# the lease coroutine above is still running; it does not run, and the run archives at once with the Result before, where the budget
 	# is spent or a call waits at the provider's limit, where a relet fails, and where the turn or the conclusion fails other than by a cancel.
-	if (wrapUp and (spend.budget == null or spend.spent + spend.reserved < spend.budget.tokens) and not limited):
+	if (archived and closingV1 and (spend.budget == null or spend.spent + spend.reserved < spend.budget.tokens) and not limited):
+		# The Messages pending are read into the inbox first, as before a relet in Working.
 		# pseudo-twf: the relet as in Working, unset where the lease is held; it staged and prepared the sandbox as any relet does.
 		if (lease == null):
 			relet = newSandbox(definition.agent.sandbox, charter)
@@ -911,8 +908,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		if (budgets):
 			spend.spent = spend.spent + tokens(called.usage)
 		# pseudo-twf: each call of the reply answered as in Working; a finish or quit among them is answered Stopped{}, and the calls after it not run.
-		# A quit is dropped, and the Result before stands. A finish runs the stages and After as in Concluding; where they pass, its Result is the one
-		# archived and is set as any Result is, and where they do not, their findings are dropped: no entry, no turn.
+		# A quit is dropped, and the Result before stands. A finish the checks of Working refuse is refused, and the Result before stands. One they allow runs the
+		# stages and After as in Concluding; where they pass, its Result is the one archived and is set as any Result is, though signalled to the delegator
+		# only in the closed report below, and where they do not, their findings are dropped: no entry, no turn, and the conclusion's state as it was.
 		if (stopCall.name == "finish"):
 			phase = Concluding
 			# pseudo-twf: conclude(stop), in conclude.go; its feedback entry is cleared.

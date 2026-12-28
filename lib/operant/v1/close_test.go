@@ -84,6 +84,9 @@ func TestOperant_Close(t *testing.T) {
 		if at := got.archives[0].GetArchivedAt().AsTime(); !at.Equal(closeStart.Add(2 * time.Hour)) {
 			t.Errorf("archived at %v, want Idle after it fell asleep", at)
 		}
+		if len(got.heard) != 2 || !strings.HasSuffix(said(got.heard[1].GetContext()), closingNotice) {
+			t.Errorf("heard %v, want a wrap-up call ending on the notice alone", got.heard)
+		}
 		if got.archives[0].GetResume().GetIdle().AsDuration() != 2*time.Hour {
 			t.Errorf("Resume %v, want Idle", got.archives[0].GetResume())
 		}
@@ -384,7 +387,7 @@ func TestOperant_WrapUp(t *testing.T) {
 		a := got.archives[0]
 		return a, said(conversation(a.GetResume().GetAgent()))
 	}
-	notice := closingNotice + "wrap up"
+	notice := closingNotice + "\n" + "wrap up"
 
 	t.Run("success - an asleep run wakes into Closing, takes its lease and one call whose tool calls run, and archives", func(t *testing.T) {
 		got := subsCase{
@@ -409,14 +412,21 @@ func TestOperant_WrapUp(t *testing.T) {
 	t.Run("success - a finish that passes is the Result archived and signalled", func(t *testing.T) {
 		got := subsCase{
 			origin: origin, check: stands, edit: closing("wrap up", 0), signals: []timed{closeAt(time.Hour)},
-			replies: []*agentv1.CallModelOutput{reply("", finish("done")), reply("", finish("wrapped"))},
+			replies: []*agentv1.CallModelOutput{reply("", finish("done")), spending(reply("", finish("wrapped")), spentAgain)},
 		}.run(t)
 		a, _ := archivedOnce(t, got)
 		if !proto.Equal(a.GetResult(), finished("wrapped")) {
 			t.Errorf("Archive Result %v, want the wrap-up's", a.GetResult())
 		}
-		if last := got.reports[len(got.reports)-1]; !last.GetClosed() || !proto.Equal(last.GetResult(), finished("wrapped")) {
+		last := got.reports[len(got.reports)-1]
+		if !last.GetClosed() || !proto.Equal(last.GetResult(), finished("wrapped")) {
 			t.Errorf("signalled %v, want it to end with the closed Result", got.reports)
+		}
+		if n := slices.IndexFunc(got.reports, func(r *operantv1.OperantResult) bool { return proto.Equal(r.GetResult(), finished("wrapped")) }); n != len(got.reports)-1 {
+			t.Errorf("signalled %v, want the wrap-up's Result once, in the closed report", got.reports)
+		}
+		if a.GetResume().GetSpend().GetSpent() != tokens(spentAgain) || last.GetSpent() != tokens(spentAgain) {
+			t.Errorf("Archive spent %d and report %d, want the wrap-up call's %d", a.GetResume().GetSpend().GetSpent(), last.GetSpent(), tokens(spentAgain))
 		}
 	})
 
@@ -435,6 +445,9 @@ func TestOperant_WrapUp(t *testing.T) {
 		a, _ := archivedOnce(t, got)
 		if !proto.Equal(a.GetResult(), finished("done")) || len(a.GetResume().GetEntries()) != 0 || len(got.heard) != 2 {
 			t.Errorf("Archive %v after %d calls, want the Result before and no entry held", a, len(got.heard))
+		}
+		if c := a.GetResume().GetConcluding(); c.GetAttempt() != 0 || c.GetConclusions() != 1 {
+			t.Errorf("Archive concluding %v, want the state the first conclusion left", c)
 		}
 	})
 
@@ -500,7 +513,7 @@ func TestOperant_WrapUp(t *testing.T) {
 	t.Run("success - a relet that fails archives at once with the Result before", func(t *testing.T) {
 		var prepares int
 		got := subsCase{
-			origin: origin, signals: []timed{closeAt(time.Hour)},
+			origin: origin, signals: []timed{closeAt(time.Hour), {at: time.Hour, name: MessageSignalName, arg: &operantv1.MessageInput{From: "alice", Text: "once more"}}},
 			edit: func(op *testOperant) {
 				closing("wrap up", 0)(op)
 				op.PrepareWarm = true
@@ -516,6 +529,23 @@ func TestOperant_WrapUp(t *testing.T) {
 		a, _ := archivedOnce(t, got)
 		if a.GetResult().GetQuit() != "done" || !a.GetArchivedAt().AsTime().Equal(closeStart.Add(time.Hour)) || len(got.heard) != 1 {
 			t.Errorf("Archive %v after %d calls, want the Result before, an hour in, and no wrap-up call", a, len(got.heard))
+		}
+		if e := a.GetResume().GetEntries(); len(e) == 0 || e[len(e)-1].GetText() != "once more" {
+			t.Errorf("Archive entries %v, want the Message the Agent never read kept", e)
+		}
+	})
+
+	t.Run("success - a finish its checks refuse leaves the Result before, and no conclusion runs", func(t *testing.T) {
+		got := subsCase{
+			origin: origin, edit: func(op *testOperant) {
+				closing("wrap up", 0)(op)
+				op.Conclude = reviewed().Conclude
+			}, signals: []timed{closeAt(time.Hour)},
+			replies: []*agentv1.CallModelOutput{quitReply("done"), reply("", declining("wrapped", "nope", "no"))},
+		}.run(t)
+		a, all := archivedOnce(t, got)
+		if a.GetResult().GetQuit() != "done" || !strings.Contains(all, "names no standing finding") || a.GetResume().GetConcluding().GetConclusions() != 0 {
+			t.Errorf("Archive %v reading %q, want the Result before and the decline refused", a, all)
 		}
 	})
 
