@@ -9,8 +9,11 @@
     - [agent.v1.CallModelInput](#agent-v1-callmodelinput)
     - [agent.v1.CallModelOutput](#agent-v1-callmodeloutput)
     - [agent.v1.Context](#agent-v1-context)
+    - [agent.v1.Flex](#agent-v1-flex)
     - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
+    - [agent.v1.ModelChoice](#agent-v1-modelchoice)
+    - [agent.v1.Route](#agent-v1-route)
     - [agent.v1.State](#agent-v1-state)
     - [agent.v1.State.SessionEntry](#agent-v1-state-sessionentry)
     - [agent.v1.Tool](#agent-v1-tool)
@@ -409,6 +412,36 @@ go_name: Messages</pre></td>
 
 
 
+<a name="agent-v1-flex"></a>
+### agent.v1.Flex
+
+<pre>
+Flex is how far a job's run may move from the first route of its order.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>FLEX_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>FLEX_PINNED</td>
+<td><pre>
+FLEX_PINNED keeps the first route.
+</pre></td>
+</tr><tr>
+<td>FLEX_SAME_TIER</td>
+<td><pre>
+FLEX_SAME_TIER moves only to a route of the first one's tier.
+</pre></td>
+</tr><tr>
+<td>FLEX_ANY_CAPABLE</td>
+<td><pre>
+FLEX_ANY_CAPABLE moves to any route of the order.
+</pre></td>
+</tr>
+</table>
+
 <a name="agent-v1-image"></a>
 ### agent.v1.Image
 
@@ -495,6 +528,95 @@ go_name: ToolOutputs</pre></td>
 
 
 
+<a name="agent-v1-modelchoice"></a>
+### agent.v1.ModelChoice
+
+<pre>
+ModelChoice is a model config's answer for a run's job, recorded at the
+run's start and at each continue-as-new, so replay reads it and never the
+config.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>config</td>
+<td>string</td>
+<td><pre>
+config is the Name of the ModelConfig that answered.<br>
+
+json_name: config
+go_name: Config</pre></td>
+</tr><tr>
+<td>flex</td>
+<td><a href="#agent-v1-flex">agent.v1.Flex</a></td>
+<td><pre>
+json_name: flex
+go_name: Flex</pre></td>
+</tr><tr>
+<td>job</td>
+<td>string</td>
+<td><pre>
+job is the definition's Job.Type.<br>
+
+json_name: job
+go_name: Job</pre></td>
+</tr><tr>
+<td>order</td>
+<td><a href="#agent-v1-route">agent.v1.Route</a></td>
+<td><pre>
+order is the routes the run may use, first the one it starts on, each
+inside the definition's Allow and served by the worker.<br>
+
+json_name: order
+go_name: Order</pre></td>
+</tr><tr>
+<td>revision</td>
+<td>string</td>
+<td><pre>
+revision is the config's version as it answered, such as a file's sha256.<br>
+
+json_name: revision
+go_name: Revision</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-route"></a>
+### agent.v1.Route
+
+<pre>
+Route is one model a provider serves.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+json_name: provider
+go_name: Provider</pre></td>
+</tr>
+</table>
+
+
+
 <a name="agent-v1-state"></a>
 ### agent.v1.State
 
@@ -524,6 +646,14 @@ go_name: Context</pre></td>
 <td><pre>
 json_name: model
 go_name: Model</pre></td>
+</tr><tr>
+<td>model_choice</td>
+<td><a href="#agent-v1-modelchoice">agent.v1.ModelChoice</a></td>
+<td><pre>
+model_choice is unset in a pinned run, and in a run recorded before it.<br>
+
+json_name: modelChoice
+go_name: ModelChoice</pre></td>
 </tr><tr>
 <td>provider</td>
 <td>string</td>

@@ -5,6 +5,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -18,11 +19,39 @@ import (
 type Def struct {
 	Provider string // required: a provider the operant worker serves
 	Model    string // required: no default
+	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
 	Policy   []Rule
 	Skills   []Skill
 	Prompt   Prompt
+}
+
+// Job is what the Agent is for, which the worker's model config maps to models.
+type Job struct {
+	Type  string   // "review", "extract", "summarize", "author", "check"
+	Allow []string // providers the run's data may go to; empty is every provider served
+}
+
+// jobType is what a Job's Type may hold.
+var jobType = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+func (j Job) validate(provider string) error {
+	if j.Type != "" && !jobType.MatchString(j.Type) {
+		return fmt.Errorf("job type %q is not %s", j.Type, jobType)
+	}
+	for i, p := range j.Allow {
+		if !providerName.MatchString(p) {
+			return fmt.Errorf("job allows %q, which is not a provider name", p)
+		}
+		if slices.Contains(j.Allow[:i], p) {
+			return fmt.Errorf("job allows %s twice", p)
+		}
+	}
+	if len(j.Allow) > 0 && !slices.Contains(j.Allow, provider) {
+		return fmt.Errorf("job allows no %s, the pinned provider", provider)
+	}
+	return nil
 }
 
 type Prompt struct {
@@ -52,6 +81,9 @@ func (d Def) Validate() error {
 	}
 	if d.Model == "" {
 		return errors.New("agent: no model")
+	}
+	if err := d.Job.validate(d.Provider); err != nil {
+		return fmt.Errorf("agent: %w", err)
 	}
 	if d.Sandbox == "" {
 		return errors.New("agent: no sandbox type")
