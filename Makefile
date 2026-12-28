@@ -1,4 +1,4 @@
-.PHONY: help install-tools install-tools-helm proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check versions-check lint check release
+.PHONY: help install-tools install-tools-helm proto mocks gen lint-proto-check breaking fmt vet test test-race sandbox-image test-integration kata-fc docker-build image-check tidy-check versions-check lint check check-static release
 
 .DEFAULT_GOAL := help
 
@@ -86,6 +86,8 @@ sandbox-image:
 # The unit tests run once, in `make test`; this runs the e2e suite.
 # Tagged per checkout, so worktrees testing at once never load each other's images.
 # The e2e run stops at its first failure so a red run ends in minutes; a rerun shows later failures.
+# E2E_PARALLEL is the -parallel the e2e tests share; every one calls t.Parallel.
+test-integration: E2E_PARALLEL ?= 8
 test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
 test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
 test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
@@ -94,7 +96,7 @@ test-integration: sandbox-image
 	@docker build -f cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) .
 	@docker build -f e2e/plugin/Dockerfile --build-arg SIDECAR_IMAGE=$(SIDECAR_IMAGE) -t $(PLUGIN_IMAGE) .
 	@docker build -t $(NODE_IMAGE) e2e/harness
-	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -v -failfast -tags=integration -count=1 -timeout 15m ./e2e/...
+	@SIDECAR_IMAGE=$(SIDECAR_IMAGE) PLUGIN_IMAGE=$(PLUGIN_IMAGE) NODE_IMAGE=$(NODE_IMAGE) go test -v -failfast -tags=integration -count=1 -parallel $(E2E_PARALLEL) -timeout 15m ./e2e/...
 
 ## kata-fc — Kata in /opt/kata and an empty kata-pool thin pool, under sudo, so test-integration runs kata-fc pods on this x86_64 Linux host with KVM
 # Remade each call: a run's thin devices outlive its k3s container, and the next run's containerd collides with them. Not while another checkout's test-integration uses the pool.
@@ -142,13 +144,16 @@ lint: lint-proto-check install-tools vet
 	@cd e2e/plugin && $(TOOL_PATH) golangci-lint run ./...
 	@$(TOOL_PATH) workflowcheck -config workflowcheck.config.yaml ./...
 
-## check — proto and mock freshness, twf, helm lint, tidy, versions, lint, unit tests
-check: gen lint tidy-check versions-check install-tools-helm
+## check — check-static, then the unit tests; CI runs check-static and test-race, which runs them under -race
+check: check-static
+	@go test ./...
+
+## check-static — proto and mock freshness, twf, helm lint, tidy, versions, lint
+check-static: gen lint tidy-check versions-check install-tools-helm
 	@git diff --exit-code -- gen proto mocks || (echo 'generated code dirty; run make gen' && exit 1)
 	@test -z "$$(git ls-files --others --exclude-standard -- gen proto mocks | tee /dev/stderr)" || (echo 'untracked files under gen, proto or mocks; git add them' && exit 1)
 	@npx -y @temporal-architect/twf@$(TWF_VERSION) check twf
 	@$(TOOL_PATH) helm lint helm/*/ --set sandboxId=check --set taskQueue=sandbox-check
-	@go test ./...
 
 ## release — tag and push VERSION=x.y.z or the next TYPE=major|minor|patch; prompts unless YES=1
 release:
