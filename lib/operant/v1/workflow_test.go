@@ -398,7 +398,7 @@ func TestOperant_Workflow(t *testing.T) {
 		// fetchFailsAt is the Fetch, counted from 1, that fails, and
 		// fetchClosesAt the one whose sandbox closes while it runs.
 		fetchFailsAt, fetchClosesAt int
-		// stepRequests adds each sandbox request to steps.
+		// stepRequests adds each sandbox request, and each lease request, to steps.
 		stepRequests bool
 		// wantAdmits counts the runs of admitActivity.
 		wantAdmits int
@@ -2434,7 +2434,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantAdmits:      1,
 			wantSaid:        map[int][]string{1: {"found"}},
 			wantSteps: []string{
-				"admit " + strings.Join([]string{papersScope, schemaScope, askScope}, ","), "request sb-1",
+				"admit " + strings.Join([]string{papersScope, schemaScope, askScope}, ","), "request sb-1", "lease sb-1",
 				stagedOn("sb-1", paperPath, papersScope), stagedOn("sb-1", schemaPath, schemaScope), "prepare sb-1", "release sb-1",
 			},
 			unheard: grantMarks,
@@ -2489,6 +2489,12 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrType:  StagingFailedType,
 			wantErrText:  "asset 1 was not placed",
 			wantSteps:    []string{admitPapers, "release sb-1"},
+		},
+		{
+			name:        "error - a Stage that returns an error once the run is cancelled ends in the cancellation, not StagingFailed",
+			edit:        providing(granting([]grant.Set{papers}, paper), fake{hangs: true}),
+			cancelAfter: time.Minute,
+			wantCancel:  true,
 		},
 		{
 			name: "success - a relet whose staging fails releases its sandbox and sleeps, telling the Agent no mark, and the next Message leases a new sandbox, not the failed one warm",
@@ -2558,6 +2564,20 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:         []string{admitPapers, "release sb-1"},
 		},
 		{
+			name: "success - a run resumed holding a grant renews its lease while an Admit that outlasts the renewal runs",
+			edit: dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{slow: time.Hour}}),
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[GrantKey] = wrapped(papersGrant)
+				return r
+			}(),
+			stepRequests: true,
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:   &operantv1.Result{Quit: "done"},
+			wantSteps:    []string{admitPapers, "lease sb-1", "admitted", "release sb-1"},
+		},
+		{
 			name: "error - a run resumed holding a grant whose kind the running definition provides none for fails",
 			resume: func() *operantv1.Resume {
 				r := resumed(agent.Command)
@@ -2608,6 +2628,8 @@ func TestOperant_Workflow(t *testing.T) {
 		{name: "an empty path", why: "asset 1 has no path", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef}},
 		{name: "an absolute path", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "/work/x"}},
 		{name: "a path that is not clean", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "a//b"}},
+		{name: "a path ending in a slash", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "a/"}},
+		{name: "a path that is not UTF-8", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "a\xff"}},
 		{name: "the working directory", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "."}},
 		{name: "its parent", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: ".."}},
 		{name: "a path outside it", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "../x"}},
@@ -2656,7 +2678,7 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			steps, toolsRead = nil, nil
+			steps, toolsRead, ofRead = nil, nil, 0
 			admitted.Store(0)
 			wakes := &wakeLog{}
 			suite := &testsuite.WorkflowTestSuite{}
@@ -2793,6 +2815,9 @@ func TestOperant_Workflow(t *testing.T) {
 			for _, id := range []string{"sb-1", "sb-2", "sb-3", "sb-4", "sb-5"} {
 				signals.on(env, sandboxWorkflowID(id), sandboxv1.LeaseRequestSignalName, func(any) error {
 					leased[id] = true
+					if tt.stepRequests {
+						steps = append(steps, "lease "+id)
+					}
 					switch leaseRequests++; {
 					case leaseRequests == tt.goneAt:
 						return &temporal.UnknownExternalWorkflowExecutionError{}
@@ -2871,6 +2896,9 @@ func TestOperant_Workflow(t *testing.T) {
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
 			err := env.GetWorkflowError()
+			if ofRead != 0 {
+				t.Errorf("a provider's Stage or Admit read a grant through grant.Of %d times, want none", ofRead)
+			}
 
 			if tt.wantLeaseRequests != 0 && leaseRequests != tt.wantLeaseRequests {
 				t.Errorf("requested the lease %d times, want %d", leaseRequests, tt.wantLeaseRequests)

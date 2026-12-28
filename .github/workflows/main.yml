@@ -15,5 +15,19 @@ permissions:
   contents: read
 
 jobs:
+  # A push whose tree a green pull request run held skips Check and Integration; the images still build for both platforms.
+  tree:
+    name: Tree passed
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: metacensus/skills/.github/workflows/tree-passed.yml@091764f8b2389a5ef5ddd243b317960278cfe7c1 # main
+    with:
+      workflow: pull_request.yml
+
   build:
+    needs: tree
     uses: ./.github/workflows/build.yml
+    with:
+      proven: ${{ needs.tree.outputs.passed == 'true' }}
