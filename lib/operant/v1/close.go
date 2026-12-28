@@ -45,7 +45,12 @@ func Close(ctx context.Context, c client.Client, id string) error {
 // segment, as a transcript's is, then archive, then the time, so the records
 // of one ID list in time order under one prefix.
 func ArchiveKey(workflowID string, archivedAt time.Time) string {
-	return url.PathEscape(workflowID) + "/archive/" + archivedAt.UTC().Format(archiveTime)
+	return archivePrefix(workflowID) + archivedAt.UTC().Format(archiveTime)
+}
+
+// archivePrefix is what the archive keys of one workflow ID share.
+func archivePrefix(workflowID string) string {
+	return url.PathEscape(workflowID) + "/archive/"
 }
 
 type archives struct{ store transcript.Store }
