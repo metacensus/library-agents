@@ -82,6 +82,9 @@ var (
 // fake admitting through admitActivity.
 var delivering = providing(granting([]grant.Set{papers, schemas, asking}, paper, schemaAsset), fake{admits: true})
 
+// admitting is placing, fake admitting through admitActivity.
+var admitting = providing(granting([]grant.Set{papers}, paper), fake{admits: true})
+
 // providing is edit, then fake as papersKind's provider.
 func providing(edit func(*testOperant), f fake) func(*testOperant) {
 	return func(op *testOperant) {
@@ -102,10 +105,18 @@ var admitted atomic.Int32
 // toolsRead is the Access fake's Tools last read.
 var toolsRead []grant.Access
 
+// ofRead counts the Stage and Admit calls of fake that read a grant through grant.Of.
+var ofRead int
+
 // fake is papersKind's provider: Stage fetches an asset to its Path through
-// the sandbox, Admit notes what it reads, and runs admitActivity where admits
-// holds, or refuses, naming a scope, where refuses does, and Tools offers lookup.
-type fake struct{ admits, refuses bool }
+// the sandbox, or, where hangs holds, waits until it is cancelled and returns
+// an error that is not a cancellation. Admit notes what it reads, then waits
+// slow and notes admitted where slow is set, and runs admitActivity where
+// admits holds, or refuses, naming a scope, where refuses does. Tools offers lookup.
+type fake struct {
+	admits, refuses, hangs bool
+	slow                   time.Duration
+}
 
 func (fake) Tools(g []grant.Access) []agent.Toolset {
 	toolsRead = g
@@ -115,7 +126,14 @@ func (fake) Tools(g []grant.Access) []agent.Toolset {
 	return []agent.Toolset{{Name: "lookup", Tools: []agent.Tool{agent.New("lookup", "Looks a paper up.", `{"type":"object"}`, look)}}}
 }
 
-func (fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a data.Asset) (data.Placed, error) {
+func (f fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a data.Asset) (data.Placed, error) {
+	if grant.Of(ctx) != nil {
+		ofRead++
+	}
+	if f.hangs {
+		err := workflow.Await(ctx, func() bool { return false })
+		return data.Placed{}, fmt.Errorf("cut short: %v", err)
+	}
 	in := &sandboxv1.FetchInput{Url: "fake://" + a.Ref, Path: a.Path}
 	r, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sb.GetTaskQueue()))
 	if err != nil {
@@ -126,7 +144,16 @@ func (fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, 
 }
 
 func (f fake) Admit(ctx workflow.Context, run string, g []grant.Access) error {
+	if grant.Of(ctx) != nil {
+		ofRead++
+	}
 	steps = append(steps, "admit "+scopes(g))
+	if f.slow > 0 {
+		if err := workflow.Sleep(ctx, f.slow); err != nil {
+			return err
+		}
+		steps = append(steps, "admitted")
+	}
 	if f.refuses {
 		return fmt.Errorf("refused %s", scopes(g))
 	}

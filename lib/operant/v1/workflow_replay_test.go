@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
@@ -50,12 +51,39 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, waiting())
 			Register(replayer, guarded("rm -rf /"))
 			Register(replayer, canariedRecorded(netrc, metadata))
-			Register(replayer, grantedRecorded(placing))
+			granted := placing
+			if strings.HasSuffix(file, "/"+continued) {
+				granted = admitting
+			}
+			Register(replayer, grantedRecorded(granted))
+			Register(replayer, closableRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// The Close and Idle a run records are the ones it replays under, whatever the
+// definition says now.
+func TestOperant_ReplayClosable(t *testing.T) {
+	for _, file := range []string{"testdata/replay-1.53/Closable/closed.json", "testdata/replay-1.53/Closable/idle-closed.json"} {
+		for name, edit := range map[string]func(*testOperant){
+			"the definition that recorded it": func(*testOperant) {},
+			"neither field":                   func(op *testOperant) { op.Close, op.Idle = "", 0 },
+			"other fields":                    func(op *testOperant) { op.Close, op.Idle = "other", 7*time.Hour },
+		} {
+			t.Run(file+" - "+name, func(t *testing.T) {
+				op := closableRecorded()
+				edit(&op)
+				replayer := histories.Replayer(t)
+				Register(replayer, op)
+				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 
@@ -115,16 +143,21 @@ func TestOperant_ReplayCanaried(t *testing.T) {
 	}
 }
 
+// continued is the granted history of a continued run, which admits through admitActivity.
+const continued = "granted-continued.json"
+
 // A recorded grant is never resolved again: each granted history replays
 // under any change to the definition's Grants or Place, staged ones with the
 // same Data; one recorded before deliver-v1 stages nothing, under a definition
-// that delivers; and a history recorded with no Grants replays under a
-// definition that adds them, with Data.
+// that delivers; a continued run admits after its lease's renewals start;
+// and a history recorded with no Grants replays under a definition that adds
+// them, with Data.
 func TestOperant_ReplayGranted(t *testing.T) {
 	const (
-		placed = "testdata/replay-1.53/Granted/granted-placed.json"
-		staged = "testdata/replay-1.53/Granted/granted-staged.json"
-		failed = "testdata/replay-1.53/Granted/granted-staging-failed.json"
+		placed  = "testdata/replay-1.53/Granted/granted-placed.json"
+		staged  = "testdata/replay-1.53/Granted/granted-staged.json"
+		failed  = "testdata/replay-1.53/Granted/granted-staging-failed.json"
+		resumed = "testdata/replay-1.53/Granted/" + continued
 	)
 	other := grant.Set{Name: "other", Access: []grant.Access{{Kind: papersKind, Scope: "repos/*", Level: grant.Read, Deliver: grant.Placed}}}
 	type testCase struct {
@@ -144,6 +177,8 @@ func TestOperant_ReplayGranted(t *testing.T) {
 		tests = append(tests, testCase{name: "success - Grants removed, Data kept", file: file, op: grantedRecorded(dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{}}))})
 	}
 	tests = append(tests,
+		testCase{name: "success - the definition that recorded it", file: resumed, op: grantedRecorded(admitting)},
+		testCase{name: "success - Grants removed, Data kept", file: resumed, op: grantedRecorded(dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{admits: true}}))},
 		testCase{name: "success - no Grants at all", file: placed, op: grantedRecorded(nil)},
 		testCase{name: "success - a definition that delivers, admitting through an activity and offering a tool", file: placed, op: grantedRecorded(delivering)},
 		testCase{name: "success - a history recorded with no Grants, under a definition that adds them", file: "testdata/replay-1.53/Test/quit.json", op: func() testOperant {
@@ -155,10 +190,14 @@ func TestOperant_ReplayGranted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name+"/"+tt.file, func(t *testing.T) {
 			h := histories.Read(t, tt.file)
-			if tt.file != "testdata/replay-1.53/Test/quit.json" {
+			switch tt.file {
+			case "testdata/replay-1.53/Test/quit.json":
+			case resumed:
+				checkContinued(t, h)
+			default:
 				checkGranted(t, h)
 			}
-			if got, want := delivered(h), tt.file == staged || tt.file == failed; got != want {
+			if got, want := delivered(h), tt.file == staged || tt.file == failed || tt.file == resumed; got != want {
 				t.Fatalf("the history records %s: %t, want %t", deliverChange, got, want)
 			}
 			replayer := histories.Replayer(t)
@@ -184,6 +223,31 @@ func checkGranted(t *testing.T, h *historypb.History) {
 		return
 	}
 	t.Fatal("the history records no SideEffect")
+}
+
+// checkContinued fails unless h's first commands are the version markers,
+// then admitActivity, in the workflow task that renews the lease.
+func checkContinued(t *testing.T, h *historypb.History) {
+	t.Helper()
+	for _, e := range h.GetEvents() {
+		switch e.GetEventType() {
+		case enumspb.EVENT_TYPE_MARKER_RECORDED, enumspb.EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES,
+			enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED, enumspb.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED, enumspb.EVENT_TYPE_WORKFLOW_TASK_STARTED, enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+			continue
+		case enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
+			if name := e.GetActivityTaskScheduledEventAttributes().GetActivityType().GetName(); name != admitActivity {
+				t.Fatalf("event %d schedules %s, want %s", e.GetEventId(), name, admitActivity)
+			}
+		default:
+			t.Fatalf("event %d is %v, want %s's scheduling", e.GetEventId(), e.GetEventType(), admitActivity)
+		}
+		next := h.GetEvents()[e.GetEventId()] // ids count from 1, so this is the event after e
+		if next.GetSignalExternalWorkflowExecutionInitiatedEventAttributes().GetSignalName() != sandboxv1.LeaseRequestSignalName {
+			t.Fatalf("event %d is %v, want the lease's renewal", next.GetEventId(), next.GetEventType())
+		}
+		return
+	}
+	t.Fatalf("the history never schedules %s", admitActivity)
 }
 
 // delivered holds where h records the deliver-v1 marker.
@@ -309,6 +373,14 @@ func canariedRecorded(canaries ...*operantv1.Canary) testOperant {
 	op := recorded(false)
 	op.Name = "Canaried"
 	canaried(canaries...)(&op)
+	return op
+}
+
+// closableRecorded is recorded's, setting Close; it is named Closable. The
+// recorded histories carry the Idle each was run with.
+func closableRecorded() testOperant {
+	op := recorded(false)
+	op.Name, op.Close = "Closable", "wrap up"
 	return op
 }
 

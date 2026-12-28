@@ -9,6 +9,7 @@ import "github.com/metacensus/library-agents/twf/sandbox/v1"
 workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	state:
 		condition unread
+		condition closing
 		condition leased
 		condition granted
 		condition funding
@@ -24,6 +25,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			escalation = null
 		inbox = inbox + Entry{kind, message.from, message.text, message.payload}
 		set unread
+
+	# From operant.Close, cmd/operant close and a delegator's Sub.Close. A run whose recorded close and idle are both unset, or a one-shot, ends as
+	# a cancel ends it, as does one that reads close-v1 at its DefaultVersion. Any other closes: it ends at its next rest, as Asleep says.
+	signal Close():
+		set closing
 
 	# Raises the budget, on the workflow and never through the inbox: the Agent reads no figure of it.
 	# A run with no budget is unlimited, and drops the grant. From budget-v1's version 3, any grant, of no tokens or to a run
@@ -60,7 +66,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					drawn[request.from] = request.spent
 					set funding
 
-	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one.
+	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one, or with closed set when it
+	# archives (spec Closing).
 	# pseudo-twf: read where the run decides (spec Sub-Operants), and, from budget-v1's version 2, in its wait at zero.
 	# A result from a key not in subs is dropped. It reaches the inbox only for an offered sub, once the run waits on its subs,
 	# after every Message pending, so a sub's escalation is read before its Result; Sub.Result reads the rest.
@@ -70,18 +77,18 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			sub.result = result.result or sub.result
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
-			sub.closed = sub.closed or result.failed != ""
+			sub.closed = sub.closed or result.failed != "" or result.closed
 			# A sub that ends is no longer held at the provider's limit; a closed sub never holds the run waiting.
 			if (sub.closed):
 				atLimit = atLimit.without(result.from)
 			# The report that ends a sub, failed or a one-shot sub's Result, returns its slice, and what it reports spent is charged.
-			if ((result.failed != "" or ends[result.from] and result.result != null) and result.from in spend.slices):
+			if ((result.failed != "" or result.closed or ends[result.from] and result.result != null) and result.from in spend.slices):
 				spend.reserved = spend.reserved - spend.slices[result.from]
 				spend.spent = spend.spent + result.spent
 				spend.slices = spend.slices.without(result.from)
 				pending = pending.without(result.from)
 				atLimit = atLimit.without(result.from)
-				# A one-shot sub's Result ends it, so it is closed.
+				# A one-shot sub's Result ends it, and so does a close, so it is closed.
 				sub.closed = sub.closed or result.failed == ""
 				ends = ends.without(result.from)
 				set funding
@@ -142,6 +149,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run's brief
 	# SideEffect also resolves Grants and Place.
 	grantV1 = workflow.getVersion("grant-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever its definition holds. From it, a first run's
+	# brief SideEffect also records definition.close and definition.idle where set, a run holding either closes on the Close signal and once idle,
+	# and a sub that closes tells its delegator with OperantResult.closed. A definition that sets neither adds no command beyond the marker.
+	closeV1 = workflow.getVersion("close-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it,
 	# where the run holds a grant: each kind's provider is admitted at the run's start, each Request also names what delivery
 	# needs, the first run's offering adds each provider's tools, and each new sandbox stages the grant's assets before Prepare.
@@ -174,8 +185,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 
 	if (resume == null):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, or a Place pick outside Grants, costs none.
-		# One SideEffect, as spec Conventions grant-v1 says; Place reads a copy of the Charter.
-		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null)
+		# One SideEffect, as spec Conventions grant-v1 and close-v1 say; Place reads a copy of the Charter.
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
@@ -242,6 +253,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		escalation = null
 		# A copy of the Origin's, so grants never reach the Origin the next run starts under.
 		spend = Spend{budget: origin.budget if origin != null else null}
+		# Recorded with the brief, so a later definition never reaches a run in flight; carried in Resume.
+		closeNotice = brief.close
+		idle = brief.idle
+		asleepSince = null
 	else:
 		lease = resume.lease
 		if (lease != null):
@@ -275,6 +290,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		waiting = resume.waiting
 		escalation = resume.escalation
 		spend = resume.spend or Spend{budget: origin.budget if origin != null else null}
+		closeNotice = resume.close
+		idle = resume.idle
+		asleepSince = resume.asleepSince
 	# subs is the Session's operant/subs entry, so every write to it is a write to session and rides through continue-as-new.
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
@@ -324,13 +342,27 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						# A one-shot Operant resumed with its Result and no lease has nothing left to do.
 						if (oneShot and lease == null and result != null):
 							close complete(result)
+						# A run holding a close notice or an idle closes once it has been asked to, or has idled, whatever it holds unread.
+						# archived: the last step below writes its archive record, and the workflow completes with the last Result.
+						if (closeV1 and (closeNotice != "" or idle != null) and closing):
+							archived = true
+							close complete(result)
 						# Asleep until input is unread: only a one-shot Operant completes.
 						# A sleeper's history grows by its renewals, so it continues as new daily.
 						if (not (oneShot and lease == null)):
+							# pseudo-twf: asleepSince is set while the run idles, and null otherwise. A run idles while Asleep with a Result set,
+							# none owed, its inbox not held for a failed relet, no escalation of its own open (Status.escalation), no sub escalated and
+							# not closed, and no grant requested (Status.spend.requested); it is set to workflow.now() as the last of them clears,
+							# and eligibility is read again each time the run's state changes. The idle timer is armed only while it is set.
 							await one:
 								unread:
+								closing:
+									# A Close signal wakes the run, which closes as above.
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+								timer(asleepSince + idle - workflow.now()):
+									archived = true
+									close complete(result)
 						# A one-shot Operant that lost its lease waits for no Message: it relets at once, then
 						# 1m and 2m later, and past three relets in a row quits as its Agent would, naming the
 						# sandbox lost. After runs on that Result with no sandbox, and whatever error it returns,
@@ -352,9 +384,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						phase = Working
 
 					case Working:
+						# A run asked to close is not woken for its entries, nor does it relet: see Asleep.
+						if (closeV1 and (closeNotice != "" or idle != null) and closing):
+							archived = true
+							close complete(result)
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
 						if (concluded >= 20):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
@@ -404,12 +440,17 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						stop = null
 						turns = 0
 						for (stop == null):
+							# A close asked of a run holding a close notice or an idle ends it between two turns, as at a rest, whatever it waits on.
+							if (closeV1 and (closeNotice != "" or idle != null) and closing):
+								archived = true
+								close complete(result)
 							# A waiting run makes no model call until an entry arrives, the lease kept; a resume carries waiting.
 							if (waiting):
 								await one:
 									unread:
+									closing:
 									timer(1d):
-										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
+										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								waiting = false
 							# At zero a run makes no model call until a grant lifts the budget past spent and reserved, the lease kept;
 							# a call in flight finishes, so a run overshoots by at most one call. A resume carries spend, requested included.
@@ -422,8 +463,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									unset granted
 									await one:
 										granted:
+										closing:
 										timer(1d):
-											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
+											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								atZero = false
 								spend.requested = pending != [] or atLimit != []
 							if (unread):
@@ -588,7 +630,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend}, origin)
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 
 						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
@@ -846,8 +888,19 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		for (id in subs):
 			if (not subs[id].closed):
 				cancel workflow id
-		if (delegator != null and (cancelled or not resultSet)):
+		if (delegator != null and (cancelled or not resultSet) and not archived):
 			signal Delegator.OperantResult(OperantResult{workflow.id, null, reasonOfEnd, spent: spend.spent + spend.reserved})
+				id: delegator
+	# A run that closed writes its archive record: its definition's name, its Charter as received, its task queue, its Origin, its last Result, the
+	# time, and its Resume normalized: Asleep, not waiting, no lease, every sub closed and the slices they held returned. It then tells its delegator,
+	# in an OperantResult with closed set, and the workflow completes with its last Result.
+	if (archived):
+		activity WriteArchive(Archive{definition.name, charter, workflow.getInfo().taskQueue, origin, result, workflow.now(), Resume{...}}) -> written
+			options:
+				schedule_to_close_timeout: 1h
+				start_to_close_timeout: 1m
+		if (subsV1 and delegator != null):
+			signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent, closed: true})
 				id: delegator
 	# pseudo-twf: an Operant completed, cancelled or failed releases any lease it holds; continue_as_new keeps it.
 	signal sandbox.Sandbox.LeaseRelease(workflow.id)
@@ -866,7 +919,7 @@ workflow Delegator():
 			sub.result = result.result or sub.result
 			sub.concluded = result.failed == ""
 			sub.failed = result.failed
-			sub.closed = sub.closed or result.failed != ""
+			sub.closed = sub.closed or result.failed != "" or result.closed
 			set heard
 
 	# A plain workflow drops every Message: an escalation waits in the sub's own Status.
@@ -888,11 +941,13 @@ workflow Delegator():
 			options:
 				parent_close_policy: ABANDON
 		subs[id] = Sub{name, charters[key], null, false, "", false, false, false}
-	# pseudo-twf: Sub.Result waits on the sub's next OperantResult; Sub.Close request-cancels it and drops it from subs. It closes each before it returns.
+	# pseudo-twf: Sub.Result waits on the sub's next OperantResult. From close-v1, Sub.Close signals the sub Close, whatever it holds, and drops it from subs;
+	# before it, it request-cancels the sub. It closes each before it returns.
 	for (id in subs):
 		await heard
 		unset heard
-		cancel workflow id
+		signal Operant.Close()
+			id: id
 		subs = subs.without(id)
 	close complete(null)
 
@@ -974,3 +1029,11 @@ workflow Review(input: ReviewInput) -> (Review):
 	signal sandbox.ReadWriteSandbox.LeaseRelease(workflow.id)
 		id: "sandbox/{input.sandboxId}"
 	close complete(review)
+
+# Writes an Operant's archive record beside its transcript in the transcript store, which the operant worker alone writes. The key is
+# "{escape(workflow id)}/archive/{archived_at}", archived_at in UTC at a fixed width so keys sort in time order. The store is write-once, so
+# a second close of the same ID, at another time, writes a second key.
+activity WriteArchive(archive: Archive) -> (WriteArchiveOutput):
+	key = escape(activity.info().workflowId) + "/archive/" + sortable(archive.archivedAt)
+	transcriptStore.put(key, archive)
+	return WriteArchiveOutput{key}

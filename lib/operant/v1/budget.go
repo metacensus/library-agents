@@ -65,6 +65,11 @@ func (r *run[C, O]) need() bool {
 	return r.atZero || len(r.pending) > 0 || r.holdsLifts()
 }
 
+// requested is Spend.requested.
+func (r *run[C, O]) requested() bool {
+	return r.need() || r.held
+}
+
 // holdsLifts is whether a sub this run holds at the provider's limit is still open.
 func (r *run[C, O]) holdsLifts() bool {
 	return slices.ContainsFunc(r.lifts, func(id string) bool {
@@ -84,6 +89,7 @@ func (r *run[C, O]) dropLift(id string) {
 func (r *run[C, O]) readGrants(ctx workflow.Context) {
 	var grant *operantv1.BudgetGrant
 	for r.grants.ReceiveAsync(&grant) {
+		r.held = false
 		lifts := r.limited || r.holdsLifts()
 		r.limited, r.lifted = false, r.lifted || r.holdsLifts()
 		if budget := r.spend.GetBudget(); budget != nil {
@@ -101,7 +107,7 @@ func (r *run[C, O]) readGrants(ctx workflow.Context) {
 // waitsAtZero records whether the run itself waits on a grant.
 func (r *run[C, O]) waitsAtZero(at bool) {
 	r.atZero = at
-	r.spend.Requested = r.need()
+	r.spend.Requested = r.requested()
 }
 
 // fund holds the next model call until the budget allows it and no grant is
@@ -124,7 +130,7 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 			r.read()
 		}
 		r.readGrants(ctx)
-		return r.ready()
+		return r.ready() || r.closeAsked()
 	})
 	if err == nil && !woke {
 		// Still waiting: the next run resumes with requested set.
@@ -228,14 +234,14 @@ func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
 }
 
 // settle is the scope's: a sub's slice returns to the remainder at the
-// report that ends it, a failed one or a one-shot sub's Result, and what it
-// reports spent is charged. ended is set for a one-shot sub's Result, which
-// closes it.
+// report that ends it, a failed one, a one-shot sub's Result or a close, and
+// what it reports spent is charged. ended is set for a one-shot sub's Result
+// and a close, which close it.
 func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	id := in.GetFrom()
 	held, ok := r.spend.GetSlices()[id]
 	oneShotEnd := r.ends[id] && in.GetResult() != nil
-	if !ok || in.GetFailed() == "" && !oneShotEnd {
+	if !ok || in.GetFailed() == "" && !oneShotEnd && !in.GetClosed() {
 		return false
 	}
 	delete(r.spend.Slices, id)
@@ -245,7 +251,8 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 	r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 	r.dropLift(id)
 	r.dirty = true
-	return oneShotEnd
+	r.held = false
+	return oneShotEnd || in.GetClosed()
 }
 
 // serve, from slicesVersion, answers the run's budget signals whatever the
@@ -258,7 +265,7 @@ func (r *run[C, O]) settle(in *operantv1.OperantResult) (ended bool) {
 func (r *run[C, O]) serve(ctx workflow.Context) {
 	for {
 		err := workflow.Await(ctx, func() bool {
-			return r.requests.Len() > 0 || r.grants.Len() > 0 || r.dirty || r.lifted || r.spend.GetRequested() != r.need() || r.need() && !r.asked
+			return r.requests.Len() > 0 || r.grants.Len() > 0 || r.dirty || r.lifted || r.spend.GetRequested() != r.requested() || r.need() && !r.asked
 		})
 		if err != nil {
 			return
@@ -278,7 +285,7 @@ func (r *run[C, O]) serve(ctx workflow.Context) {
 		if !r.need() {
 			r.asked = false
 		}
-		r.spend.Requested = r.need()
+		r.spend.Requested = r.requested()
 		if r.need() && !r.asked {
 			r.asked = true
 			if err := r.ask(ctx); err != nil {

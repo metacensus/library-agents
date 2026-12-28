@@ -11,12 +11,36 @@
     - [agent.v1.Context](#agent-v1-context)
     - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
+    - [agent.v1.State](#agent-v1-state)
+    - [agent.v1.State.SessionEntry](#agent-v1-state-sessionentry)
     - [agent.v1.Tool](#agent-v1-tool)
     - [agent.v1.ToolCall](#agent-v1-toolcall)
     - [agent.v1.ToolOutput](#agent-v1-tooloutput)
     - [agent.v1.Tools](#agent-v1-tools)
     - [agent.v1.TranscriptRef](#agent-v1-transcriptref)
     - [agent.v1.Usage](#agent-v1-usage)
+    - [agent.v1.Verdict](#agent-v1-verdict)
+- [operant.v1](#operant-v1)
+  - Services
+    - [operant.v1.Archives](#operant-v1-archives)
+      - [Activities](#operant-v1-archives-activities)
+        - [operant.v1.WriteArchive](#operant-v1-writearchive-activity)
+  - Messages
+    - [operant.v1.Archive](#operant-v1-archive)
+    - [operant.v1.Budget](#operant-v1-budget)
+    - [operant.v1.Concluding](#operant-v1-concluding)
+    - [operant.v1.Concluding.NextEntry](#operant-v1-concluding-nextentry)
+    - [operant.v1.Entry](#operant-v1-entry)
+    - [operant.v1.Finding](#operant-v1-finding)
+    - [operant.v1.Kind](#operant-v1-kind)
+    - [operant.v1.Origin](#operant-v1-origin)
+    - [operant.v1.Phase](#operant-v1-phase)
+    - [operant.v1.Result](#operant-v1-result)
+    - [operant.v1.Resume](#operant-v1-resume)
+    - [operant.v1.Spend](#operant-v1-spend)
+    - [operant.v1.Spend.SlicesEntry](#operant-v1-spend-slicesentry)
+    - [operant.v1.Standing](#operant-v1-standing)
+    - [operant.v1.WriteArchiveOutput](#operant-v1-writearchiveoutput)
 - [sandbox.v1](#sandbox-v1)
   - Services
     - [sandbox.v1.Commands](#sandbox-v1-commands)
@@ -131,6 +155,7 @@
     - [execd.v1.Status](#execd-v1-status)
 - [google.protobuf](#google-protobuf)
   - Messages
+    - [google.protobuf.Any](#google-protobuf-any)
     - [google.protobuf.Duration](#google-protobuf-duration)
     - [google.protobuf.Timestamp](#google-protobuf-timestamp)
 
@@ -470,6 +495,114 @@ go_name: ToolOutputs</pre></td>
 
 
 
+<a name="agent-v1-state"></a>
+### agent.v1.State
+
+<pre>
+State is an Operant's Agent: what it is offered, what it has said, and
+its toolsets' state.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>context</td>
+<td><a href="#agent-v1-context">agent.v1.Context</a></td>
+<td><pre>
+context is the messages transcript does not hold yet. Its meaning depends
+on transcript-v1: in a run recorded before it, the whole conversation.<br>
+
+json_name: context
+go_name: Context</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
+<td>provider</td>
+<td>string</td>
+<td><pre>
+provider is empty in a run recorded before it, which is anthropic.<br>
+
+json_name: provider
+go_name: Provider</pre></td>
+</tr><tr>
+<td>reply</td>
+<td><a href="#agent-v1-message">agent.v1.Message</a></td>
+<td><pre>
+reply is the latest reply, held in transcript so the workflow reads its
+open calls without touching the store. Unset before the first call of a
+run resumed from a whole context.<br>
+
+json_name: reply
+go_name: Reply</pre></td>
+</tr><tr>
+<td>session</td>
+<td><a href="#agent-v1-state-sessionentry">agent.v1.State.SessionEntry</a></td>
+<td><pre>
+session is keyed by toolset, and cleared on a new sandbox; see agent.Session.<br>
+
+json_name: session
+go_name: Session</pre></td>
+</tr><tr>
+<td>tools</td>
+<td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
+<td><pre>
+json_name: tools
+go_name: Tools</pre></td>
+</tr><tr>
+<td>transcript</td>
+<td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
+<td><pre>
+transcript is unset in a run recorded before transcript-v1.<br>
+
+json_name: transcript
+go_name: Transcript</pre></td>
+</tr><tr>
+<td>verdicts</td>
+<td><a href="#agent-v1-verdict">agent.v1.Verdict</a></td>
+<td><pre>
+verdicts are in call order, kept through continue-as-new.<br>
+
+json_name: verdicts
+go_name: Verdicts</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-state-sessionentry"></a>
+### agent.v1.State.SessionEntry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>value</td>
+<td><a href="#google-protobuf-any">google.protobuf.Any</a></td>
+<td><pre>
+json_name: value
+go_name: Value</pre></td>
+</tr>
+</table>
+
+
+
 <a name="agent-v1-tool"></a>
 ### agent.v1.Tool
 
@@ -698,6 +831,903 @@ output_tokens are the tokens the model generated.<br>
 
 json_name: outputTokens
 go_name: OutputTokens</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-verdict"></a>
+### agent.v1.Verdict
+
+<pre>
+Verdict is the policy's answer to one call of a guarded tool.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>allowed</td>
+<td>bool</td>
+<td><pre>
+json_name: allowed
+go_name: Allowed</pre></td>
+</tr><tr>
+<td>call_id</td>
+<td>string</td>
+<td><pre>
+call_id is the ToolCall's id.<br>
+
+json_name: callId
+go_name: CallId</pre></td>
+</tr><tr>
+<td>reason</td>
+<td>string</td>
+<td><pre>
+reason is every refusing rule's, joined by "; ". Empty when allowed.<br>
+
+json_name: reason
+go_name: Reason</pre></td>
+</tr><tr>
+<td>tool</td>
+<td>string</td>
+<td><pre>
+json_name: tool
+go_name: Tool</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1"></a>
+# operant.v1
+
+<a name="operant-v1-services"></a>
+## Services
+
+<a name="operant-v1-archives"></a>
+## operant.v1.Archives
+
+<pre>
+Archives serves the archive records of the Operants that close.
+</pre>
+
+**Options:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>task_queue</td><td>operant</td></tr>
+</table>
+
+<a name="operant-v1-archives-activities"></a>
+### Activities
+
+---
+<a name="operant-v1-writearchive-activity"></a>
+### operant.v1.WriteArchive
+
+<pre>
+WriteArchive writes an Operant's archive record beside its transcript, in
+the transcript store the operant worker alone writes.
+</pre>
+
+**Input:** [operant.v1.Archive](#operant-v1-archive)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>archived_at</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+json_name: archivedAt
+go_name: ArchivedAt</pre></td>
+</tr><tr>
+<td>charter</td>
+<td><a href="#google-protobuf-any">google.protobuf.Any</a></td>
+<td><pre>
+charter is the Charter the run received, as the Temporal payload that
+carried it, packed in an Any.<br>
+
+json_name: charter
+go_name: Charter</pre></td>
+</tr><tr>
+<td>name</td>
+<td>string</td>
+<td><pre>
+name is the definition's registered name.<br>
+
+json_name: name
+go_name: Name</pre></td>
+</tr><tr>
+<td>origin</td>
+<td><a href="#operant-v1-origin">operant.v1.Origin</a></td>
+<td><pre>
+json_name: origin
+go_name: Origin</pre></td>
+</tr><tr>
+<td>result</td>
+<td><a href="#operant-v1-result">operant.v1.Result</a></td>
+<td><pre>
+result is the last Result, if any.<br>
+
+json_name: result
+go_name: Result</pre></td>
+</tr><tr>
+<td>resume</td>
+<td><a href="#operant-v1-resume">operant.v1.Resume</a></td>
+<td><pre>
+resume is the run's Resume, normalized: asleep, not waiting, no lease,
+every sub closed and the slices it held returned.<br>
+
+json_name: resume
+go_name: Resume</pre></td>
+</tr><tr>
+<td>task_queue</td>
+<td>string</td>
+<td><pre>
+json_name: taskQueue
+go_name: TaskQueue</pre></td>
+</tr>
+</table>
+
+**Output:** [operant.v1.WriteArchiveOutput](#operant-v1-writearchiveoutput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>schedule_to_close_timeout</td><td>1 hour</td></tr>
+<tr><td>start_to_close_timeout</td><td>1 minute</td></tr>
+</table>
+
+<a name="operant-v1-messages"></a>
+## Messages
+
+<a name="operant-v1-archive"></a>
+### operant.v1.Archive
+
+<pre>
+Archive is what a closed Operant keeps beside its transcript.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>archived_at</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+json_name: archivedAt
+go_name: ArchivedAt</pre></td>
+</tr><tr>
+<td>charter</td>
+<td><a href="#google-protobuf-any">google.protobuf.Any</a></td>
+<td><pre>
+charter is the Charter the run received, as the Temporal payload that
+carried it, packed in an Any.<br>
+
+json_name: charter
+go_name: Charter</pre></td>
+</tr><tr>
+<td>name</td>
+<td>string</td>
+<td><pre>
+name is the definition's registered name.<br>
+
+json_name: name
+go_name: Name</pre></td>
+</tr><tr>
+<td>origin</td>
+<td><a href="#operant-v1-origin">operant.v1.Origin</a></td>
+<td><pre>
+json_name: origin
+go_name: Origin</pre></td>
+</tr><tr>
+<td>result</td>
+<td><a href="#operant-v1-result">operant.v1.Result</a></td>
+<td><pre>
+result is the last Result, if any.<br>
+
+json_name: result
+go_name: Result</pre></td>
+</tr><tr>
+<td>resume</td>
+<td><a href="#operant-v1-resume">operant.v1.Resume</a></td>
+<td><pre>
+resume is the run's Resume, normalized: asleep, not waiting, no lease,
+every sub closed and the slices it held returned.<br>
+
+json_name: resume
+go_name: Resume</pre></td>
+</tr><tr>
+<td>task_queue</td>
+<td>string</td>
+<td><pre>
+json_name: taskQueue
+go_name: TaskQueue</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-budget"></a>
+### operant.v1.Budget
+
+<pre>
+Budget is tokens: the four counts of agent.v1.Usage summed, unweighted.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>tokens</td>
+<td>uint64</td>
+<td><pre>
+json_name: tokens
+go_name: Tokens</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-concluding"></a>
+### operant.v1.Concluding
+
+<pre>
+Concluding is what a conclusion keeps between attempts.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>attempt</td>
+<td>uint32</td>
+<td><pre>
+attempt counts the attempts since the Result was last set.<br>
+
+json_name: attempt
+go_name: Attempt</pre></td>
+</tr><tr>
+<td>conclusions</td>
+<td>uint32</td>
+<td><pre>
+conclusions counts the Operant's conclusions over its life.<br>
+
+json_name: conclusions
+go_name: Conclusions</pre></td>
+</tr><tr>
+<td>left_out</td>
+<td>string</td>
+<td><pre>
+left_out is the next Result's LeftOut, as it arises.<br>
+
+json_name: leftOut
+go_name: LeftOut</pre></td>
+</tr><tr>
+<td>next</td>
+<td><a href="#operant-v1-concluding-nextentry">operant.v1.Concluding.NextEntry</a></td>
+<td><pre>
+next is each reviewer's next finding number.<br>
+
+json_name: next
+go_name: Next</pre></td>
+</tr><tr>
+<td>settled</td>
+<td><a href="#operant-v1-standing">operant.v1.Standing</a></td>
+<td><pre>
+json_name: settled
+go_name: Settled</pre></td>
+</tr><tr>
+<td>standing</td>
+<td><a href="#operant-v1-standing">operant.v1.Standing</a></td>
+<td><pre>
+json_name: standing
+go_name: Standing</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-concluding-nextentry"></a>
+### operant.v1.Concluding.NextEntry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>value</td>
+<td>uint32</td>
+<td><pre>
+json_name: value
+go_name: Value</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-entry"></a>
+### operant.v1.Entry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>from</td>
+<td>string</td>
+<td><pre>
+json_name: from
+go_name: From</pre></td>
+</tr><tr>
+<td>kind</td>
+<td><a href="#operant-v1-kind">operant.v1.Kind</a></td>
+<td><pre>
+json_name: kind
+go_name: Kind</pre></td>
+</tr><tr>
+<td>payload</td>
+<td><a href="#google-protobuf-any">google.protobuf.Any</a></td>
+<td><pre>
+json_name: payload
+go_name: Payload</pre></td>
+</tr><tr>
+<td>text</td>
+<td>string</td>
+<td><pre>
+json_name: text
+go_name: Text</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-finding"></a>
+### operant.v1.Finding
+
+<pre>
+Finding is one thing a reviewer raises. It is raised or it is not.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>id</td>
+<td>string</td>
+<td><pre>
+id is the workflow's, "<reviewer>-<n>", fixed while the finding stands.<br>
+
+json_name: id
+go_name: Id</pre></td>
+</tr><tr>
+<td>text</td>
+<td>string</td>
+<td><pre>
+json_name: text
+go_name: Text</pre></td>
+</tr><tr>
+<td>where</td>
+<td>string</td>
+<td><pre>
+where is a path, a path and line, or empty for the work as a whole.<br>
+
+json_name: where
+go_name: Where</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-kind"></a>
+### operant.v1.Kind
+
+<pre>
+Kind is what an inbox entry is, and so how it reads (spec/operant/v1/operant.md).
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>KIND_UNSPECIFIED</td>
+<td><pre>
+The entry was a string of Resume.inbox.
+</pre></td>
+</tr><tr>
+<td>KIND_BRIEF</td>
+<td></td>
+</tr><tr>
+<td>KIND_MESSAGE</td>
+<td></td>
+</tr><tr>
+<td>KIND_FEEDBACK</td>
+<td></td>
+</tr><tr>
+<td>KIND_SUB_RESULT</td>
+<td></td>
+</tr><tr>
+<td>KIND_ESCALATION</td>
+<td></td>
+</tr><tr>
+<td>KIND_ANSWER</td>
+<td></td>
+</tr><tr>
+<td>KIND_INFLUENCE</td>
+<td></td>
+</tr>
+</table>
+
+<a name="operant-v1-origin"></a>
+### operant.v1.Origin
+
+<pre>
+Origin is the third workflow argument: unset at a root, or holding only
+budget there.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>budget</td>
+<td><a href="#operant-v1-budget">operant.v1.Budget</a></td>
+<td><pre>
+budget is what the run starts with: a sub-Operant's its slice of its
+delegator's remainder, or under a plain workflow what that workflow
+gives it; unset, its spend is unlimited.<br>
+
+json_name: budget
+go_name: Budget</pre></td>
+</tr><tr>
+<td>delegator</td>
+<td>string</td>
+<td><pre>
+json_name: delegator
+go_name: Delegator</pre></td>
+</tr><tr>
+<td>depth</td>
+<td>int32</td>
+<td><pre>
+depth is the delegator's plus one.<br>
+
+json_name: depth
+go_name: Depth</pre></td>
+</tr><tr>
+<td>start</td>
+<td>int32</td>
+<td><pre>
+start is the count of the delegator's starts under this sub's ID, this one
+included, which the sub echoes in each OperantResult. It is unset from a
+delegator that predates it.<br>
+
+json_name: start
+go_name: Start</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-phase"></a>
+### operant.v1.Phase
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>PHASE_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>PHASE_WORKING</td>
+<td></td>
+</tr><tr>
+<td>PHASE_CONCLUDING</td>
+<td></td>
+</tr><tr>
+<td>PHASE_ASLEEP</td>
+<td></td>
+</tr>
+</table>
+
+<a name="operant-v1-result"></a>
+### operant.v1.Result
+
+<pre>
+Result is what the GetResult query answers. Quit set, output and artifacts
+are unset.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>artifacts</td>
+<td>string</td>
+<td><pre>
+artifacts are absolute sandbox paths, readable in After.<br>
+
+json_name: artifacts
+go_name: Artifacts</pre></td>
+</tr><tr>
+<td>left_out</td>
+<td>string</td>
+<td><pre>
+json_name: leftOut
+go_name: LeftOut</pre></td>
+</tr><tr>
+<td>output</td>
+<td><a href="#google-protobuf-any">google.protobuf.Any</a></td>
+<td><pre>
+output is the Operant's own output message.<br>
+
+json_name: output
+go_name: Output</pre></td>
+</tr><tr>
+<td>quit</td>
+<td>string</td>
+<td><pre>
+json_name: quit
+go_name: Quit</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-resume"></a>
+### operant.v1.Resume
+
+<pre>
+Resume is set only by continue_as_new.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>agent</td>
+<td><a href="#agent-v1-state">agent.v1.State</a></td>
+<td><pre>
+json_name: agent
+go_name: Agent</pre></td>
+</tr><tr>
+<td>asleep_since</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+asleep_since is when the run began to idle, unset while it does not: Idle
+counts from it, through continue-as-new.<br>
+
+json_name: asleepSince
+go_name: AsleepSince</pre></td>
+</tr><tr>
+<td>close</td>
+<td>string</td>
+<td><pre>
+close is the definition's Close, recorded at the first run's start.<br>
+
+json_name: close
+go_name: Close</pre></td>
+</tr><tr>
+<td>concluding</td>
+<td><a href="#operant-v1-concluding">operant.v1.Concluding</a></td>
+<td><pre>
+json_name: concluding
+go_name: Concluding</pre></td>
+</tr><tr>
+<td>entries</td>
+<td><a href="#operant-v1-entry">operant.v1.Entry</a></td>
+<td><pre>
+entries is the inbox.<br>
+
+json_name: entries
+go_name: Entries</pre></td>
+</tr><tr>
+<td>escalation</td>
+<td><a href="#operant-v1-entry">operant.v1.Entry</a></td>
+<td><pre>
+As `Status.escalation`.<br>
+
+json_name: escalation
+go_name: Escalation</pre></td>
+</tr><tr>
+<td>held</td>
+<td>bool</td>
+<td><pre>
+held is set while a failed relet's entries wait for the next Message.<br>
+
+json_name: held
+go_name: Held</pre></td>
+</tr><tr>
+<td>idle</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+idle is the definition's Idle, recorded at the first run's start; unset
+for never.<br>
+
+json_name: idle
+go_name: Idle</pre></td>
+</tr><tr>
+<td>inbox</td>
+<td>string</td>
+<td><pre>
+inbox is read as entries with no kind, and never written: recorded
+histories start from it.<br>
+
+json_name: inbox
+go_name: Inbox</pre></td>
+</tr><tr>
+<td>lease</td>
+<td><a href="#sandbox-v1-lease">sandbox.v1.Lease</a></td>
+<td><pre>
+lease is unset while asleep after a release.<br>
+
+json_name: lease
+go_name: Lease</pre></td>
+</tr><tr>
+<td>one_shot</td>
+<td>bool</td>
+<td><pre>
+one_shot is the definition's OneShot, recorded at the first run's start.<br>
+
+json_name: oneShot
+go_name: OneShot</pre></td>
+</tr><tr>
+<td>phase</td>
+<td><a href="#operant-v1-phase">operant.v1.Phase</a></td>
+<td><pre>
+phase is Working or Asleep: no run continues as new while Concluding.
+Unset, as in recorded histories, it is Asleep; any other fails the run
+as BadResume.<br>
+
+json_name: phase
+go_name: Phase</pre></td>
+</tr><tr>
+<td>read_write</td>
+<td>bool</td>
+<td><pre>
+read_write records the kind of sandbox this run holds.<br>
+
+json_name: readWrite
+go_name: ReadWrite</pre></td>
+</tr><tr>
+<td>result</td>
+<td><a href="#operant-v1-result">operant.v1.Result</a></td>
+<td><pre>
+result is null until the Agent first stops.<br>
+
+json_name: result
+go_name: Result</pre></td>
+</tr><tr>
+<td>spend</td>
+<td><a href="#operant-v1-spend">operant.v1.Spend</a></td>
+<td><pre>
+json_name: spend
+go_name: Spend</pre></td>
+</tr><tr>
+<td>waiting</td>
+<td>bool</td>
+<td><pre>
+waiting is Working without model calls, until an entry arrives.<br>
+
+json_name: waiting
+go_name: Waiting</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-spend"></a>
+### operant.v1.Spend
+
+<pre>
+Spend is what an Operant's workflow holds of its budget. The Agent never
+reads any of it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>budget</td>
+<td><a href="#operant-v1-budget">operant.v1.Budget</a></td>
+<td><pre>
+budget is as started, plus every grant; unset, spend is unlimited.<br>
+
+json_name: budget
+go_name: Budget</pre></td>
+</tr><tr>
+<td>requested</td>
+<td>bool</td>
+<td><pre>
+requested is set while the run waits on a grant: its own, no model
+call made, or one a sub-Operant asked for that its remainder cannot fund.<br>
+
+json_name: requested
+go_name: Requested</pre></td>
+</tr><tr>
+<td>reserved</td>
+<td>uint64</td>
+<td><pre>
+reserved is the slices held by live sub-Operants.<br>
+
+json_name: reserved
+go_name: Reserved</pre></td>
+</tr><tr>
+<td>slices</td>
+<td><a href="#operant-v1-spend-slicesentry">operant.v1.Spend.SlicesEntry</a></td>
+<td><pre>
+slices is each live sub-Operant's slice, by its workflow ID.<br>
+
+json_name: slices
+go_name: Slices</pre></td>
+</tr><tr>
+<td>spent</td>
+<td>uint64</td>
+<td><pre>
+spent is the tokens the run's own model calls spent, plus what each
+closed sub-Operant reported spent.<br>
+
+json_name: spent
+go_name: Spent</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-spend-slicesentry"></a>
+### operant.v1.Spend.SlicesEntry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>value</td>
+<td>uint64</td>
+<td><pre>
+json_name: value
+go_name: Value</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-standing"></a>
+### operant.v1.Standing
+
+<pre>
+Standing is a finding and what has become of it.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>declined</td>
+<td>bool</td>
+<td><pre>
+declined is set when the latest finish declined it.<br>
+
+json_name: declined
+go_name: Declined</pre></td>
+</tr><tr>
+<td>finding</td>
+<td><a href="#operant-v1-finding">operant.v1.Finding</a></td>
+<td><pre>
+json_name: finding
+go_name: Finding</pre></td>
+</tr><tr>
+<td>held</td>
+<td>uint32</td>
+<td><pre>
+held counts the attempts its reviewer held it against a decline.<br>
+
+json_name: held
+go_name: Held</pre></td>
+</tr><tr>
+<td>reasons</td>
+<td>string</td>
+<td><pre>
+reasons are the Agent's, one per decline, oldest first.<br>
+
+json_name: reasons
+go_name: Reasons</pre></td>
+</tr><tr>
+<td>reviewer</td>
+<td>string</td>
+<td><pre>
+json_name: reviewer
+go_name: Reviewer</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-writearchiveoutput"></a>
+### operant.v1.WriteArchiveOutput
+
+<pre>
+WriteArchiveOutput names the key the record was written under.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
 </tr>
 </table>
 
@@ -4658,6 +5688,97 @@ logs what failed.
 
 <a name="google-protobuf-messages"></a>
 ## Messages
+
+<a name="google-protobuf-any"></a>
+### google.protobuf.Any
+
+<pre>
+`Any` contains an arbitrary serialized protocol buffer message along with a
+URL that describes the type of the serialized message.
+
+In its binary encoding, an `Any` is an ordinary message; but in other wire
+forms like JSON, it has a special encoding. The format of the type URL is
+described on the `type_url` field.
+
+Protobuf APIs provide utilities to interact with `Any` values:
+
+- A 'pack' operation accepts a message and constructs a generic `Any` wrapper
+  around it.
+- An 'unpack' operation reads the content of an `Any` message, either into an
+  existing message or a new one. Unpack operations must check the type of the
+  value they unpack against the declared `type_url`.
+- An 'is' operation decides whether an `Any` contains a message of the given
+  type, i.e. whether it can 'unpack' that type.
+
+The JSON format representation of an `Any` follows one of these cases:
+
+- For types without special-cased JSON encodings, the JSON format
+  representation of the `Any` is the same as that of the message, with an
+  additional `@type` field which contains the type URL.
+- For types with special-cased JSON encodings (typically called 'well-known'
+  types, listed in https://protobuf.dev/programming-guides/json/#any), the
+  JSON format representation has a key `@type` which contains the type URL
+  and a key `value` which contains the JSON-serialized value.
+
+The text format representation of an `Any` is like a message with one field
+whose name is the type URL in brackets. For example, an `Any` containing a
+`foo.Bar` message may be written `[type.googleapis.com/foo.Bar] { a: 2 }`.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>type_url</td>
+<td>string</td>
+<td><pre>
+Identifies the type of the serialized Protobuf message with a URI reference
+consisting of a prefix ending in a slash and the fully-qualified type name.
+
+Example: type.googleapis.com/google.protobuf.StringValue
+
+This string must contain at least one `/` character, and the content after
+the last `/` must be the fully-qualified name of the type in canonical
+form, without a leading dot. Do not write a scheme on these URI references
+so that clients do not attempt to contact them.
+
+The prefix is arbitrary and Protobuf implementations are expected to
+simply strip off everything up to and including the last `/` to identify
+the type. `type.googleapis.com/` is a common default prefix that some
+legacy implementations require. This prefix does not indicate the origin of
+the type, and URIs containing it are not expected to respond to any
+requests.
+
+All type URL strings must be legal URI references with the additional
+restriction (for the text format) that the content of the reference
+must consist only of alphanumeric characters, percent-encoded escapes, and
+characters in the following set (not including the outer backticks):
+`/-.~_!$&()*+,;=`. Despite our allowing percent encodings, implementations
+should not unescape them to prevent confusion with existing parsers. For
+example, `type.googleapis.com%2FFoo` should be rejected.
+
+In the original design of `Any`, the possibility of launching a type
+resolution service at these type URLs was considered but Protobuf never
+implemented one and considers contacting these URLs to be problematic and
+a potential security issue. Do not attempt to contact type URLs.<br>
+
+json_name: typeUrl
+go_name: TypeUrl</pre></td>
+</tr><tr>
+<td>value</td>
+<td>bytes</td>
+<td><pre>
+Holds a Protobuf serialization of the type described by type_url.<br>
+
+json_name: value
+go_name: Value</pre></td>
+</tr>
+</table>
+
+
 
 <a name="google-protobuf-duration"></a>
 ### google.protobuf.Duration

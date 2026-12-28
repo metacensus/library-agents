@@ -24,6 +24,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
@@ -108,10 +109,10 @@ func TestRun(t *testing.T) {
 			wantErr: "author-7: no running Operant",
 		},
 		{
-			name: "success - close request-cancels the Operant",
+			name: "success - close signals the Operant to close",
 			args: []string{"close", "lead-1"},
 			setup: func(c *mocks.Client) {
-				c.On("CancelWorkflow", mock.Anything, "lead-1", "").Return(nil).Once()
+				c.On("SignalWorkflow", mock.Anything, "lead-1", "", operant.CloseSignalName, nil).Return(nil).Once()
 			},
 			want: regexp.MustCompile(`^$`),
 		},
@@ -119,7 +120,7 @@ func TestRun(t *testing.T) {
 			name: "error - close of an ID with no running Operant",
 			args: []string{"close", "lead-1"},
 			setup: func(c *mocks.Client) {
-				c.On("CancelWorkflow", mock.Anything, "lead-1", "").Return(serviceerror.NewNotFound("workflow execution already completed")).Once()
+				c.On("SignalWorkflow", mock.Anything, "lead-1", "", operant.CloseSignalName, nil).Return(serviceerror.NewNotFound("workflow execution already completed")).Once()
 			},
 			wantErr: "lead-1: no running Operant",
 		},

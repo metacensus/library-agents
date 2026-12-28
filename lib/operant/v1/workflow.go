@@ -162,6 +162,8 @@ type run[C, O proto.Message] struct {
 	pending              []request
 	ends                 map[string]bool
 	atZero, asked, dirty bool
+	// held is a request a resumed run holds, which Spend.requested keeps until a grant or a sub's end.
+	held bool
 	// limits gates, from limitsVersion, the wait at the provider's spend
 	// limit: limited holds from a call the provider refused at its limit until
 	// the next grant, and lifts is each sub whose request the run holds as not
@@ -173,6 +175,15 @@ type run[C, O proto.Message] struct {
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
+	// closeNotice and idle are the definition's Close
+	// and Idle as the first run recorded them, which only a run that closes
+	// holds. closer is its Close signals, heard once one is taken, and
+	// asleepSince is when the idle clock last started, zero while it does not run.
+	closeNotice string
+	idle        time.Duration
+	closer      workflow.ReceiveChannel
+	heard       bool
+	asleepSince time.Time
 	// deliverV1 is deliverChange; kinds is each provider of the recorded
 	// grant's kinds where it holds, in the order the grant first names them.
 	deliverV1 bool
@@ -195,6 +206,7 @@ func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *
 		messages: workflow.GetSignalChannel(ctx, MessageSignalName),
 		grants:   workflow.GetSignalChannel(ctx, BudgetGrantSignalName),
 		requests: workflow.GetSignalChannel(ctx, BudgetRequestSignalName),
+		closer:   workflow.GetSignalChannel(ctx, CloseSignalName),
 	}
 	r.scope.results = workflow.GetSignalChannel(ctx, ResultSignalName)
 	r.scope.save = r.saveSubs
@@ -238,8 +250,16 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 	if err != nil && r.lost != nil {
 		err = r.lost
 	}
+	// A run that closes ends its subs as any end does, then archives, and completes with its last Result.
+	closed := errors.Is(err, errClose)
+	if closed {
+		err = nil
+	}
 	if r.subsV1 && !workflow.IsContinueAsNewError(err) {
 		r.end(ctx, err)
+	}
+	if closed {
+		err = r.archive(ctx, charter)
 	}
 	if r.sandboxID != "" && !workflow.IsContinueAsNewError(err) {
 		r.sendRelease(ctx)
@@ -269,6 +289,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	}
 	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
+	r.scope.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
 	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
@@ -304,6 +325,12 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
 			r.spend = resume.GetSpend()
+			// An asleep run waits on no grant of its own: what it requested is a sub's.
+			r.held = r.spend.GetRequested() && r.phase == operantv1.Phase_PHASE_ASLEEP
+		}
+		r.closeNotice, r.idle = resume.GetClose(), resume.GetIdle().AsDuration()
+		if resume.GetAsleepSince() != nil {
+			r.asleepSince = resume.GetAsleepSince().AsTime()
 		}
 		if err := r.loadSubs(); err != nil {
 			return err
@@ -336,6 +363,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
+	r.hearClose(ctx, cancel)
 	if r.lease != nil {
 		r.keep(ctx, cancel)
 	}
@@ -360,6 +388,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		switch r.phase {
 		case operantv1.Phase_PHASE_ASLEEP:
+			if r.closeAsked() {
+				return errClose
+			}
 			// A one-shot Operant without a lease waits for its next relet's
 			// time, not for input: only a one-shot Operant completes.
 			retry := r.oneShot && r.lease == nil
@@ -373,16 +404,22 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			if retry {
 				wait = reletBackoff * time.Duration(r.relets)
 			}
-			woke, err := sleep(ctx, wait, r.wakes)
+			woke, idled, err := r.rests(ctx, wait)
 			if err != nil {
 				return err
+			}
+			if idled || r.closeAsked() {
+				return errClose
 			}
 			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
-			slept, r.phase, r.owes = true, operantv1.Phase_PHASE_WORKING, true
+			slept, r.phase, r.owes, r.asleepSince = true, operantv1.Phase_PHASE_WORKING, true, time.Time{}
 
 		case operantv1.Phase_PHASE_WORKING:
+			if r.closeAsked() {
+				return errClose
+			}
 			// A conclusion never continues as new: a run that has concluded enough does so here, between two.
 			if r.concluded >= concludedPerRun {
 				return r.continueAsNew(ctx, raw)
@@ -645,11 +682,13 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 // then leases a new sandbox and records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
-	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 says.
+	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 and close-v1 say.
 	type rendered struct {
 		Text, Err string
-		Grant     []byte `json:"Grant,omitempty"`
-		Refused   string `json:"Refused,omitempty"`
+		Grant     []byte        `json:"Grant,omitempty"`
+		Refused   string        `json:"Refused,omitempty"`
+		Close     string        `json:"Close,omitempty"`
+		Idle      time.Duration `json:"Idle,omitempty"`
 	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -657,23 +696,31 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		if err != nil {
 			return rendered{Err: err.Error()}
 		}
+		out := rendered{Text: text}
+		if r.scope.closes {
+			out.Close, out.Idle = r.op.Close, r.op.Idle
+		}
 		if !r.resolves || len(r.op.Grants) == 0 {
-			return rendered{Text: text}
+			return out
 		}
 		// A copy, so a Place that edits its Charter never reaches the run's, which replay would not edit.
 		g, refused := r.op.resolve(proto.Clone(r.charter).(C))
 		if refused != "" {
-			return rendered{Text: text, Refused: refused}
+			out.Refused = refused
+			return out
 		}
 		recorded, err := proto.MarshalOptions{Deterministic: true}.Marshal(g)
 		if err != nil {
-			return rendered{Text: text, Refused: "the grant cannot be recorded: " + err.Error()}
+			out.Refused = "the grant cannot be recorded: " + err.Error()
+			return out
 		}
-		return rendered{Text: text, Grant: recorded}
+		out.Grant = recorded
+		return out
 	}).Get(&brief)
 	if err != nil {
 		return err
 	}
+	r.closeNotice, r.idle = brief.Close, brief.Idle
 	if brief.Err != "" {
 		return temporal.NewNonRetryableApplicationError("charter: "+brief.Err, "BadCharter", nil)
 	}
@@ -743,6 +790,10 @@ func (r *run[C, O]) newAgent(ctx workflow.Context, state *agentv1.State) error {
 // turn bound.
 func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O], error) {
 	for turns := 1; ; turns++ {
+		// A run asked to close ends between two turns, whatever it waits on.
+		if r.closeAsked() {
+			return nil, errClose
+		}
 		if r.waiting && !r.wakes() {
 			woke, err := sleep(ctx, cmp.Or(r.op.asleep, asleepPerRun), r.wakes)
 			if err != nil {
@@ -755,6 +806,9 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		r.waiting = false
 		if err := r.fund(ctx, raw); err != nil {
 			return nil, err
+		}
+		if r.closeAsked() {
+			return nil, errClose
 		}
 		r.read()
 		if r.broke != nil {
@@ -891,7 +945,7 @@ func (r *run[C, O]) waitOnSubs() {
 }
 
 // wakes holds once an entry is unread or a Message is pending, an offered
-// sub's Result read in where the run waits on its subs.
+// sub's Result read in where the run waits on its subs, or a closable run is asked to close.
 func (r *run[C, O]) wakes() bool {
 	if r.messages.Len() > 0 {
 		return true
@@ -899,7 +953,7 @@ func (r *run[C, O]) wakes() bool {
 	if r.waits {
 		r.scope.drain()
 	}
-	return r.inbox.unread()
+	return r.inbox.unread() || r.closeAsked()
 }
 
 // received is the entry a Message leaves. It keeps its kind only where the
@@ -926,18 +980,19 @@ func (r *run[C, O]) received(in *operantv1.MessageInput) (*operantv1.Entry, erro
 }
 
 // continueAsNew reads pending messages first, or they are dropped. A grant
-// in flight is dropped: the next run's renewal is due at once.
+// in flight is dropped: the next run's renewal is due at once. A run asked to
+// close returns errClose instead.
 func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) error {
 	if r.read(); r.broke != nil {
 		return r.broke
 	}
+	// A Close pending is never dropped: the run closes in place of continuing as new.
+	if r.closeAsked() {
+		return errClose
+	}
 	r.readGrants(ctx)
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
-	resume, err := converter.GetDefaultDataConverter().ToPayload(&operantv1.Resume{
-		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
-		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
-		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting, Spend: r.recordedSpend(),
-	})
+	resume, err := converter.GetDefaultDataConverter().ToPayload(r.resume())
 	if err != nil {
 		return err
 	}
@@ -988,11 +1043,17 @@ func (r *run[C, O]) recordedSpend() *operantv1.Spend {
 // report signals the delegator, where the Origin names one. A signal it can
 // no longer take, for it has ended, is logged and dropped.
 func (r *run[C, O]) report(ctx workflow.Context, result *operantv1.Result, failed string) {
+	r.send(ctx, &operantv1.OperantResult{Result: result, Failed: failed})
+}
+
+// send signals the delegator in, which it makes the run's own: who sent it,
+// what the run has spent, and the start it echoes.
+func (r *run[C, O]) send(ctx workflow.Context, in *operantv1.OperantResult) {
 	if !r.subsV1 || r.origin.GetDelegator() == "" {
 		return
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	in := &operantv1.OperantResult{From: r.me.GetWorkflowId(), Result: result, Failed: failed, Spent: r.recordedSpend().GetSpent() + r.recordedSpend().GetReserved()}
+	in.From, in.Spent = r.me.GetWorkflowId(), r.recordedSpend().GetSpent()+r.recordedSpend().GetReserved()
 	if r.echoesStart {
 		in.Start = r.origin.GetStart()
 	}
