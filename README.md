@@ -53,6 +53,27 @@ A Def names its provider and model, or names its job and leaves both empty, for 
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 - The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
 
+### The file model config
+
+`MODEL_CONFIG=file` selects the built-in config, which reads the YAML file `MODEL_CONFIG_FILE` names. The variable is required there, and a file that does not parse refuses startup. The file is read again on each `ChooseModel`, so an edit reaches the next run without a restart, and the choice records `sha256:` and the hex digest of the bytes read as its revision. A file edited into a refused shape fails the call, retried, until it is fixed.
+
+`jobs` is keyed by the job type a Def names. Each job has a `flex`, one of `pinned`, `same-tier` or `any-capable`, and an `order` of routes, each with a `provider` and a `model`. Any other flex, a route missing a field, an empty order or an unknown key is refused. A job the file does not hold has no routes, so its run fails, unretried, as `NoRoute`.
+
+```yaml
+jobs:
+  author:
+    flex: same-tier
+    order:
+      - {provider: anthropic, model: claude-opus-5-5}
+      - {provider: anthropic, model: claude-sonnet-5-5}
+  check:
+    flex: pinned
+    order:
+      - {provider: anthropic, model: claude-haiku-5-5}
+```
+
+[`lib/agent/v1/testdata/model-config.yaml`](lib/agent/v1/testdata/model-config.yaml) is a fuller example, which the tests read.
+
 ## Transcripts
 
 The operant worker keeps each Agent's conversation as a transcript in an S3-compatible bucket, and each model call sends only what its turn added ([spec](spec/operant/v1/operant.md#conventions)).
