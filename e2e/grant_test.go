@@ -76,10 +76,10 @@ func (refs) Place(context.Context, *sandboxv1.PlaceInput) (*sandboxv1.PlaceResul
 	return nil, temporal.NewNonRetryableApplicationError("nothing deposits", "CODE_PERMISSION_DENIED", nil)
 }
 
-func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testing.T) {
-	t.Parallel()
-	cli := operatorCLI(t)
-	s := harness.New(t)
+// grantedData serves the two papers' objects and the grants and resolvers
+// activities on grantedQueue, until the test ends.
+func grantedData(t *testing.T, s *harness.Scenario) {
+	t.Helper()
 	store := s.ObjectStore()
 	credentials := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: store.AccessKeyID, SecretAccessKey: store.SecretAccessKey}, nil
@@ -102,6 +102,13 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(w.Stop)
+}
+
+func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testing.T) {
+	t.Parallel()
+	cli := operatorCLI(t)
+	s := harness.New(t)
+	grantedData(t, s)
 
 	run := s.Operant("granted", &agentv1.Task{Scope: "p-17"},
 		harness.Sh("cat paper.pdf schema.json"),
