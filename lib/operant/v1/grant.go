@@ -185,7 +185,7 @@ func (r *run[C, O]) findProviders() error {
 }
 
 // admit tells each provider's authority what the run's sandbox may reach:
-// its kind's Placed and OnRequest Access, never its Custody, and no grant through grant.Of.
+// its kind's Placed and OnRequest Access, never its Custody.
 func (r *run[C, O]) admit(ctx workflow.Context) error {
 	for _, k := range r.kinds {
 		err := k.Admit(withoutGrant(ctx), r.me.GetWorkflowId(), accessOf(r.reaches, k.Name, "", grant.Placed, grant.OnRequest))
@@ -214,8 +214,7 @@ func (r *run[C, O]) stages() bool {
 }
 
 // stage places each recorded asset on the leased sandbox, in order, through
-// its kind's Stage, which reads only its own set's Placed Access of its kind,
-// and no grant through grant.Of.
+// its kind's Stage, which reads only its own set's Placed Access of its kind.
 func (r *run[C, O]) stage(ctx workflow.Context) error {
 	for i, a := range r.reaches.GetAssets() {
 		k := r.kinds[slices.IndexFunc(r.kinds, func(k data.Kind) bool { return k.Name == a.GetKind() })]
@@ -256,7 +255,7 @@ func (r *run[C, O]) withGrant(ctx workflow.Context) workflow.Context {
 	return workflow.WithValue(ctx, grantkey.Key{}, view(r.reaches))
 }
 
-// withoutGrant is ctx for the Agent's turn, whose Tools read no grant through grant.Of.
+// withoutGrant is ctx for code that reads no grant through grant.Of (spec Grant).
 func withoutGrant(ctx workflow.Context) workflow.Context {
 	return workflow.WithValue(ctx, grantkey.Key{}, nil)
 }

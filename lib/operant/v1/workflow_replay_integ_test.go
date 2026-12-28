@@ -26,6 +26,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -116,7 +117,8 @@ func TestOperant_Record(t *testing.T) {
 		// canaried makes the definition canariedRecorded(netrc, metadata), and
 		// sends message once the run waits on its escalation.
 		canaried bool
-		// granted makes the definition grantedRecorded(placing).
+		// granted makes the definition grantedRecorded(placing); resumed, it
+		// is grantedRecorded(admitting), and the run's Session holds papersGrant.
 		granted bool
 		// staging, with granted, releases the first sandbox, wakes it warm, loses
 		// it during make build, and wakes again on sb-2, which stages anew;
@@ -403,6 +405,14 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
 		},
 		{
+			// From deliver-v1: the continued run admits papersGrant through an activity, under its lease's renewal.
+			name:    "granted-continued",
+			granted: true,
+			resumed: true,
+			turns:   []*agentv1.CallModelOutput{quit("continued")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "continued" },
+		},
+		{
 			// From deliver-v1: paper is staged on sb-1, nothing on its warm wake, and again on sb-2.
 			name:    "granted-staged",
 			granted: true,
@@ -546,6 +556,9 @@ func TestOperant_Record(t *testing.T) {
 			}
 			if tt.granted {
 				op = grantedRecorded(placing)
+				if tt.resumed {
+					op = grantedRecorded(admitting)
+				}
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
@@ -603,6 +616,7 @@ func TestOperant_Record(t *testing.T) {
 				}
 				return turns[replies], nil
 			}), transcript.New(transcript.NewMemory())))
+			operants.RegisterActivityWithOptions(func(context.Context, string) error { return nil }, activity.RegisterOptions{Name: admitActivity})
 			if err := operants.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -619,6 +633,9 @@ func TestOperant_Record(t *testing.T) {
 				}
 				if tt.working {
 					in.Phase = operantv1.Phase_PHASE_WORKING
+				}
+				if tt.granted {
+					in.Agent.Session = map[string]*anypb.Any{GrantKey: wrapped(papersGrant)}
 				}
 				if !tt.asked {
 					in.Lease = lease(sandboxID, -time.Minute, sandboxv1.Mode_MODE_WRITE)
