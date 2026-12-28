@@ -522,6 +522,7 @@ func masked(s, process string) string {
 }
 
 func TestActivities_Run(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		args      *pb.RunArgs
@@ -658,6 +659,7 @@ func TestActivities_Run(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a, dir := newExecd(t), workspace(t)
 			persisted := cmp.Or(tt.persisted, dir)
 			var held string
@@ -697,6 +699,7 @@ func TestActivities_Run(t *testing.T) {
 }
 
 func TestActivities_RunFails(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		noExecd       bool
@@ -719,6 +722,7 @@ func TestActivities_RunFails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := &Activities{address: "unix:/nonexistent/execd.sock"}
 			if !tt.noExecd {
 				a = newExecd(t)
@@ -733,6 +737,7 @@ func TestActivities_RunFails(t *testing.T) {
 }
 
 func TestActivities_Output(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		command string // spawned in / as run spawns it, for the caller; none leaves the process lost
@@ -846,6 +851,7 @@ func TestActivities_Output(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := newExecd(t)
 			process, wantCursor := "never-held", tt.since
 			if tt.command != "" {
@@ -883,6 +889,7 @@ func TestActivities_Output(t *testing.T) {
 }
 
 func TestActivities_OutputFails(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		holder      string // of sleep 1, which must run on; none leaves no execd
@@ -909,6 +916,7 @@ func TestActivities_OutputFails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a, process := &Activities{address: "unix:/nonexistent/execd.sock"}, ""
 			if tt.holder != "" {
 				a = newExecd(t)
@@ -925,6 +933,7 @@ func TestActivities_OutputFails(t *testing.T) {
 }
 
 func TestActivities_Send(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		command string // spawned in / as run spawns it, for the caller
@@ -1000,6 +1009,7 @@ func TestActivities_Send(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := newExecd(t)
 			client := execd.Client(a.address)
 			process := spawn(t, a, caller, &pb.RunInput{Args: &pb.RunArgs{Command: tt.command, Interactive: !tt.tty, Tty: tt.tty}, Cwd: "/"})
@@ -1040,6 +1050,7 @@ func TestActivities_Send(t *testing.T) {
 }
 
 func TestActivities_SendFails(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		holder      string      // of run, the caller when empty
@@ -1084,6 +1095,7 @@ func TestActivities_SendFails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a, process := newExecd(t), "never-held"
 			client := execd.Client(a.address)
 			if tt.run != nil {
@@ -1118,6 +1130,7 @@ func TestActivities_SendFails(t *testing.T) {
 }
 
 func TestActivities_Stop(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		command string // spawned as run spawns it, for the caller, and stopped once it writes; none leaves the process lost
@@ -1188,6 +1201,7 @@ func TestActivities_Stop(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := newExecd(t)
 			process, ready := "never-held", ""
 			if tt.command != "" {
@@ -1230,6 +1244,7 @@ func TestActivities_Stop(t *testing.T) {
 }
 
 func TestActivities_StopFails(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		holder      string // of sleep 1, which must run on; none leaves no execd
@@ -1249,6 +1264,7 @@ func TestActivities_StopFails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a, process := &Activities{address: "unix:/nonexistent/execd.sock"}, ""
 			if tt.holder != "" {
 				a = newExecd(t)
@@ -1264,6 +1280,7 @@ func TestActivities_StopFails(t *testing.T) {
 }
 
 func TestActivities_Processes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		commands []string // spawned for the caller, after one for agent-2, each awaited to its end
@@ -1282,6 +1299,7 @@ func TestActivities_Processes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := newExecd(t)
 			awaitEnd(t, a, spawn(t, a, "agent-2", &pb.RunInput{Args: &pb.RunArgs{Command: "true"}}))
 			var mine, mask []string
