@@ -17,6 +17,8 @@ import (
 	"github.com/metacensus/library-agents/internal/histories"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
+	"github.com/metacensus/library-agents/lib/data"
+	"github.com/metacensus/library-agents/lib/grant"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
@@ -48,6 +50,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, waiting())
 			Register(replayer, guarded("rm -rf /"))
 			Register(replayer, canariedRecorded(netrc, metadata))
+			Register(replayer, grantedRecorded(placing))
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -110,6 +113,58 @@ func TestOperant_ReplayCanaried(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A recorded grant is never resolved again: granted's history replays under
+// any change to the definition's Grants or Place, and a history recorded with
+// no Grants replays under a definition that adds them.
+func TestOperant_ReplayGranted(t *testing.T) {
+	const granted = "testdata/replay-1.53/Granted/granted-placed.json"
+	other := grant.Set{Name: "other", Access: []grant.Access{{Kind: "git", Scope: "repos/*", Level: grant.Read, Deliver: grant.Placed}}}
+	tests := []struct {
+		name string
+		file string
+		op   testOperant
+	}{
+		{name: "success - the definition that recorded it", file: granted, op: grantedRecorded(placing)},
+		{name: "success - other sets", file: granted, op: grantedRecorded(granting([]grant.Set{other}, data.Asset{Set: "other", Kind: "git", Ref: "repos/r", Path: "/work/r"}))},
+		{name: "success - another Place", file: granted, op: grantedRecorded(granting([]grant.Set{papers}, data.Asset{Set: papersName, Kind: papersKind, Ref: "papers-m3e9/other.pdf", Path: "/work/other.pdf"}))},
+		{name: "success - no Grants at all", file: granted, op: grantedRecorded(nil)},
+		{name: "success - a history recorded with no Grants, under a definition that adds them", file: "testdata/replay-1.53/Test/quit.json", op: func() testOperant {
+			op := recorded(false)
+			placing(&op)
+			return op
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := histories.Read(t, tt.file)
+			if tt.file == granted {
+				checkGranted(t, h)
+			}
+			replayer := histories.Replayer(t)
+			Register(replayer, tt.op)
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, tt.file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// checkGranted fails unless h's first SideEffect, the brief, records a grant.
+func checkGranted(t *testing.T, h *historypb.History) {
+	t.Helper()
+	for _, e := range h.GetEvents() {
+		m := e.GetMarkerRecordedEventAttributes()
+		if m.GetMarkerName() != "SideEffect" {
+			continue
+		}
+		if data := m.GetDetails()["data"]; data == nil || !strings.Contains(string(data.GetPayloads()[0].GetData()), `"Grant":`) {
+			t.Fatalf("the brief's SideEffect records %v, want a grant", data)
+		}
+		return
+	}
+	t.Fatal("the history records no SideEffect")
 }
 
 // recorded is the histories' definition, its After getting the first

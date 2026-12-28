@@ -22,6 +22,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -35,6 +36,8 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
+	"github.com/metacensus/library-agents/lib/data"
+	"github.com/metacensus/library-agents/lib/grant"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
@@ -382,6 +385,8 @@ func TestOperant_Workflow(t *testing.T) {
 		beforePrepareWarm bool
 		// beforeLedger runs as a run started before ledger-v1.
 		beforeLedger bool
+		// beforeGrant runs as a run started before grant-v1.
+		beforeGrant bool
 		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
 		goneAt int
 		// extraReleases counts the releases of a sandbox beyond its first.
@@ -450,6 +455,12 @@ func TestOperant_Workflow(t *testing.T) {
 		wantComplete bool
 		// wantLedger, when set, is what GetLedger answers at the end.
 		wantLedger *operantv1.Ledger
+		// wantGrant, when set, is what GetGrant answers at the end.
+		wantGrant *operantv1.Grant
+		// unheard is what no model call's input holds, marshalled whole.
+		unheard []string
+		// wantErrText is what the error's message holds.
+		wantErrText string
 	}
 	// long is a command past headBytes, a two-byte character straddling the cut.
 	long := "echo " + strings.Repeat("é", 600)
@@ -2216,7 +2227,159 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult:  &operantv1.Result{Quit: "blocked"},
 			wantCancel:  true,
 		},
+		{
+			name: "success - a first run records its Grants and Place's assets in the brief's SideEffect, so it records as many as a run with no Grants; GetGrant answers them, the Session holds them, and no model call reads any of them",
+			edit: placing,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls"}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, mock.Anything).Return(&sandboxv1.RunResult{Process: "p1", Output: "notes.md"}, nil).Once()
+			},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantGrant:       papersGrant,
+			unheard:         grantMarks,
+			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, papersGrant) },
+		},
+		{
+			name: "success - a run with no Grants records the SideEffects it did before grant-v1, writes no grant, and GetGrant answers it empty",
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "ls"}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			toolsMock: func(_ *testsuite.TestWorkflowEnvironment, commands *sandboxmocks.MockCommandsActivities) {
+				commands.EXPECT().Run(mock.Anything, mock.Anything).Return(&sandboxv1.RunResult{Process: "p1", Output: "notes.md"}, nil).Once()
+			},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantGrant:       &operantv1.Grant{},
+			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
+		},
+		{
+			name: "success - Grants without Place record the sets alone",
+			edit: granting([]grant.Set{papers}),
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant:  &operantv1.Grant{Sets: papersGrant.GetSets()},
+		},
+		{
+			name: "success - a guard reads the grant through Scope.Load; grant.Of answers its Access in Prepare, a Check and After, and nil in a Tool's Call",
+			edit: func(op *testOperant) {
+				placing(op)
+				of := func(step string, ctx workflow.Context) {
+					steps = append(steps, fmt.Sprintf("%s %d", step, len(grant.Of(ctx))))
+				}
+				op.Prepare = func(ctx workflow.Context, _ *agentv1.Task, _ *sandboxv1.Handle) error {
+					of("prepare", ctx)
+					return nil
+				}
+				offers(func(ctx workflow.Context, _ *agent.Session, _ *emptypb.Empty) (*agentv1.ToolOutput, error) {
+					of("call", ctx)
+					return &agentv1.ToolOutput{Output: "counted"}, nil
+				})(op)
+				op.Agent.Policy = []agent.Rule{agent.Guard("count", func(s agent.Scope, _ *emptypb.Empty) error {
+					held := &operantv1.Grant{}
+					if s.Load(GrantKey, held) {
+						steps = append(steps, "guard "+held.GetSets()[0].GetName())
+					}
+					return nil
+				})}
+				op.Conclude = []testStage{{Gates: []testGate{Check("granted", func(ctx workflow.Context, _ *testRound) error {
+					of("check", ctx)
+					return nil
+				})}}}
+				op.After = func(ctx workflow.Context, _ *agentv1.Task, _ *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
+					of("after", ctx)
+					return nil
+				}
+			},
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "count", `{}`)),
+				reply("", finish("done")),
+			},
+			wantResult: finished("done"),
+			wantGrant:  papersGrant,
+			wantSteps:  []string{"prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
+		},
+		{
+			name: "success - the grant survives a release and a relet on a new sandbox, unchanged",
+			edit: placing,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:      time.Hour,
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantRelets: 1,
+			wantGrant:  papersGrant,
+			unheard:    grantMarks,
+			wantResume: func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, papersGrant) },
+		},
+		{
+			name: "success - a run resumed holding a grant answers it and carries it on, though the running definition has no Grants",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[GrantKey] = wrapped(papersGrant)
+				return r
+			}(),
+			replies:           []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			wantGrant:         papersGrant,
+			wantResume:        func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, papersGrant) },
+		},
+		{
+			name:              "success - a run resumed holding no grant holds none, though the running definition has Grants",
+			edit:              placing,
+			resume:            resumed(agent.Command),
+			replies:           []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			wantGrant:         &operantv1.Grant{},
+			wantResume:        func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
+		},
+		{
+			name:        "success - a run started before grant-v1 resolves no Grants",
+			edit:        placing,
+			beforeGrant: true,
+			replies:     []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:  &operantv1.Result{Quit: "done"},
+			wantGrant:   &operantv1.Grant{},
+			wantResume:  func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
+		},
 	}
+	for _, refused := range []struct {
+		name, why string
+		asset     data.Asset
+	}{
+		{name: "a set not granted", why: "asset 1 names a set not granted", asset: data.Asset{Set: "other", Kind: papersKind, Ref: paperRef, Path: paperPath}},
+		{name: "a kind its set does not deliver placed", why: "asset 1 is of a kind its set does not deliver placed", asset: data.Asset{Set: papersName, Kind: "git", Ref: paperRef, Path: paperPath}},
+		{name: "an empty ref", why: "asset 1 has no ref", asset: data.Asset{Set: papersName, Kind: papersKind, Path: paperPath}},
+		{name: "an empty path", why: "asset 1 has no path", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef}},
+	} {
+		tests = append(tests, testCase{
+			name:        "error - a pick of " + refused.name + " fails as BadCharter before any sandbox, with no turn",
+			edit:        granting([]grant.Set{papers}, paper, refused.asset),
+			wantErrType: "BadCharter",
+			wantErrText: "place: " + strings.Replace(refused.why, "asset 1", "asset 2", 1),
+			wantGrant:   &operantv1.Grant{},
+		})
+	}
+	tests = append(tests, testCase{
+		name: "error - a Place that panics fails as BadCharter before any sandbox, with no turn",
+		edit: func(op *testOperant) {
+			placing(op)
+			op.Place = func(*agentv1.Task) []data.Asset { panic("no papers") }
+		},
+		wantErrType: "BadCharter",
+		wantErrText: "place: Place panicked: no papers",
+		wantGrant:   &operantv1.Grant{},
+	})
 	for _, v := range slices.Sorted(maps.Keys(sandboxv1.DenyCause_name)) {
 		cause := sandboxv1.DenyCause(v)
 		tests = append(tests, testCase{
@@ -2290,6 +2453,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.beforeLedger {
 				env.OnGetVersion(ledgerChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforeGrant {
+				env.OnGetVersion(grantChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 
 			var heard []*agentv1.CallModelInput
@@ -2484,6 +2650,22 @@ func TestOperant_Workflow(t *testing.T) {
 					}
 				}
 			}
+			for i, in := range heard {
+				whole, err := protojson.Marshal(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, mark := range tt.unheard {
+					if strings.Contains(string(whole), mark) {
+						t.Errorf("model call %d holds %q", i, mark)
+					}
+				}
+			}
+			if tt.wantGrant != nil {
+				if got := queryGrant(t, env); !proto.Equal(got, tt.wantGrant) {
+					t.Errorf("GetGrant %v, want %v", got, tt.wantGrant)
+				}
+			}
 			for i, want := range tt.wantSaid {
 				if i >= len(heard) {
 					t.Errorf("model call %d never made", i)
@@ -2537,6 +2719,9 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				if denied != tt.wantDenied {
 					t.Errorf("got details %+v, want %+v", denied, tt.wantDenied)
+				}
+				if !strings.Contains(app.Message(), tt.wantErrText) {
+					t.Errorf("got message %q, want it to hold %q", app.Message(), tt.wantErrText)
 				}
 				if got := queryVerdicts(t, env); len(got) != 0 {
 					t.Errorf("verdicts %v, want none", got)
@@ -2604,6 +2789,20 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// queryGrant reads GetGrant from the workflow under test.
+func queryGrant(t *testing.T, env *testsuite.TestWorkflowEnvironment) *operantv1.Grant {
+	t.Helper()
+	value, err := env.QueryWorkflow(GetGrantQueryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *operantv1.Grant
+	if err := value.Get(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 // queryLedger reads GetLedger from the workflow under test.

@@ -114,6 +114,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetLedger() -> (Ledger):
 		return ledger
 
+	# The sets resolved at the first run's start and Place's assets within them, through continue-as-new; empty where the
+	# definition has no Grants, or in a run recorded before grant-v1.
+	query GetGrant() -> (Grant):
+		return grant
+
 	# Phase, whether it waits, its delegator, its Result, its sub-Operants and its open escalation. Answers for a closed run too,
 	# so a tree is read by recursion over each ID in subs.
 	query GetStatus() -> (Status):
@@ -134,6 +139,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run records its
 	# canaries, and the loop appends a LedgerEntry for each call it answers but finish and quit, with its detections.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run's brief
+	# SideEffect also resolves Grants and Place.
+	grantV1 = workflow.getVersion("grant-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
 	# provider's spend limit, and a delegator's hold on a request not short of tokens.
@@ -161,10 +169,14 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	reply = null
 
 	if (resume == null):
-		# Rendered before any sandbox, so a Charter its template rejects costs none.
-		brief = workflow.sideEffect(definition.agent.prompt.render(charter))
+		# Rendered and resolved before any sandbox, so a Charter its template rejects, or a Place pick outside Grants, costs none.
+		# One SideEffect, so a definition with no Grants records what it recorded before grant-v1, and the recorded grant,
+		# never the running definition, decides whether a replay holds one.
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null)
 		if (brief.error != null):
 			close fail(brief.error)
+		if (brief.refused != null):
+			close fail(BadCharter{"place: " + brief.refused})
 		deadline = workflow.now() + leaseWait
 		toolsets = null
 		if (namesToolsets):
@@ -260,6 +272,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
 	ledger = session["operant/ledger"] or Ledger{}
+	# grant is the Session's operant/grant entry, written once at the first run's start and never again; no Tool reads or writes it.
+	# pseudo-twf: grant reaches session only where brief.grant holds one.
+	grant = session["operant/grant"] or brief.grant or Grant{}
 	# The canaries the run detects by (spec Ledger). pseudo-twf: ledger reaches session here only where canaries holds one.
 	if (resume == null and ledgerV1):
 		ledger.canaries = workflow.sideEffect(definition.canaries)
@@ -518,6 +533,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										else:
 											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
 											# call's error output; any other fails the Operant, unless the lease was lost.
+											# It reads no grant through grant.Of, which Prepare, a check and After read; a guard reads it through Scope.Load.
 											out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
 								out.toolCallId = call.id
 								context = context + out

@@ -116,6 +116,8 @@ func TestOperant_Record(t *testing.T) {
 		// canaried makes the definition canariedRecorded(netrc, metadata), and
 		// sends message once the run waits on its escalation.
 		canaried bool
+		// granted makes the definition grantedRecorded(placing).
+		granted bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -390,6 +392,13 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
 		},
 		{
+			// From grant-v1: the brief's SideEffect records papers and paper.
+			name:    "granted-placed",
+			granted: true,
+			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`)), quit("placed")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -499,6 +508,9 @@ func TestOperant_Record(t *testing.T) {
 			}
 			if tt.canaried {
 				op = canariedRecorded(netrc, metadata)
+			}
+			if tt.granted {
+				op = grantedRecorded(placing)
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time

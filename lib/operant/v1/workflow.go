@@ -169,6 +169,10 @@ type run[C, O proto.Message] struct {
 	lifts                   []string
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
+	// resolves gates, from grantChange, the grant's resolution in a first
+	// run's brief; reaches is the grant the run records, nil where it holds none.
+	resolves bool
+	reaches  *operantv1.Grant
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -210,6 +214,9 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 		return nil, err
 	}
 	if err := workflow.SetQueryHandler(ctx, GetLedgerQueryName, r.ledgered); err != nil {
+		return nil, err
+	}
+	if err := workflow.SetQueryHandler(ctx, GetGrantQueryName, r.grantOf); err != nil {
 		return nil, err
 	}
 	// Read first, so every command it gates follows its marker.
@@ -256,6 +263,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
 		r.ledger = &operantv1.Ledger{}
 	}
+	// Read on every run, whatever the definition holds, so a deploy that adds or removes Grants leaves no history unmatched.
+	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {
@@ -290,7 +299,12 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if err := r.loadLedger(); err != nil {
 			return err
 		}
+		if err := r.loadGrant(); err != nil {
+			return err
+		}
 	}
+	// Prepare, every gate and After read it through grant.Of; the Agent's turn does not.
+	ctx = r.withGrant(ctx)
 	if r.funds {
 		r.ends = map[string]bool{}
 		if resume != nil {
@@ -601,24 +615,54 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 	return nil
 }
 
-// start renders the brief before any sandbox, so a Charter its template
-// rejects costs none, then leases a new sandbox and records the Agent.
+// start renders the brief and resolves the grant before any sandbox, so a
+// Charter its template rejects, or a Place pick outside Grants, costs none,
+// then leases a new sandbox and records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
-	type rendered struct{ Text, Err string }
+	// Grant is an operantv1.Grant's deterministic marshal. Both it and Refused
+	// are omitted where the definition has no Grants, so such a run records
+	// what it recorded before grantChange, and the recorded grant, never the
+	// running definition, decides whether a replay holds one.
+	type rendered struct {
+		Text, Err string
+		Grant     []byte `json:",omitempty"`
+		Refused   string `json:",omitempty"`
+	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
 		text, err := def.Prompt.Render(r.charter)
 		if err != nil {
 			return rendered{Err: err.Error()}
 		}
-		return rendered{Text: text}
+		if !r.resolves || len(r.op.Grants) == 0 {
+			return rendered{Text: text}
+		}
+		g, refused := r.op.resolve(r.charter)
+		if refused != "" {
+			return rendered{Text: text, Refused: refused}
+		}
+		recorded, err := proto.MarshalOptions{Deterministic: true}.Marshal(g)
+		if err != nil {
+			return rendered{Text: text, Refused: "the grant cannot be recorded: " + err.Error()}
+		}
+		return rendered{Text: text, Grant: recorded}
 	}).Get(&brief)
 	if err != nil {
 		return err
 	}
 	if brief.Err != "" {
 		return temporal.NewNonRetryableApplicationError("charter: "+brief.Err, "BadCharter", nil)
+	}
+	// Place reads the Charter alone, so a pick outside Grants fails as a Charter its template rejects.
+	if brief.Refused != "" {
+		return temporal.NewNonRetryableApplicationError("place: "+brief.Refused, "BadCharter", nil)
+	}
+	if len(brief.Grant) > 0 {
+		r.reaches = &operantv1.Grant{}
+		if err := proto.Unmarshal(brief.Grant, r.reaches); err != nil {
+			return err
+		}
 	}
 
 	if err := r.leaseSandbox(ctx); err != nil {
@@ -639,6 +683,9 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return err
 	}
 	if err := r.newAgent(ctx, state); err != nil {
+		return err
+	}
+	if err := r.saveGrant(); err != nil {
 		return err
 	}
 	if r.ledger != nil {
@@ -690,7 +737,7 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 			input = append(input, render(e))
 		}
 		r.inbox.entries = nil
-		reply, call, err := r.agent.Turn(ctx, input, func(call *agentv1.ToolCall) (bool, error) {
+		reply, call, err := r.agent.Turn(withoutGrant(ctx), input, func(call *agentv1.ToolCall) (bool, error) {
 			s, err := decodeStop[O](call)
 			return s != nil, err
 		})

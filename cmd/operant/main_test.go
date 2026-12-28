@@ -136,6 +136,7 @@ func TestRun(t *testing.T) {
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},
 		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage"},
 		{name: "error - ledger without an ID", args: []string{"ledger"}, wantErr: "usage"},
+		{name: "error - grant without an ID", args: []string{"grant"}, wantErr: "usage"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -475,6 +476,18 @@ func TestQuery(t *testing.T) {
 				c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetLedger").Return(value, nil).Once()
 			},
 			want: `{"entries":[{"callId":"c1","tool":"run","outputBytes":3}]}` + "\n",
+		},
+		{
+			name: "success - grant prints the grant as the worker encoded it",
+			args: []string{"grant", "author-7"},
+			setup: func(c *mocks.Client) {
+				value := &mocks.Value{}
+				value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+					*args.Get(0).(*converter.RawValue) = converter.NewRawValue(&commonpb.Payload{Data: []byte(`{"sets":[{"name":"papers-read"}]}`)})
+				}).Return(nil)
+				c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetGrant").Return(value, nil).Once()
+			},
+			want: `{"sets":[{"name":"papers-read"}]}` + "\n",
 		},
 	}
 	for _, tt := range tests {
