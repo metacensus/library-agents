@@ -405,7 +405,6 @@ func TestOperant_Record(t *testing.T) {
 			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`)), quit("placed")},
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
 		},
-		{},
 		{
 			// From close-v1: the Close signal archives the run once its Result stands, and it completes with it.
 			name:     "closed",
