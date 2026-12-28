@@ -82,6 +82,65 @@ func (_c *MockAgentsActivities_CallModel_Call) RunAndReturn(run func(context.Con
 	return _c
 }
 
+// ChooseModel provides a mock function with given fields: ctx, req
+func (_m *MockAgentsActivities) ChooseModel(ctx context.Context, req *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ChooseModel")
+	}
+
+	var r0 *agentv1.ModelChoice
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *agentv1.ChooseModelInput) *agentv1.ModelChoice); ok {
+		r0 = rf(ctx, req)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*agentv1.ModelChoice)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *agentv1.ChooseModelInput) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockAgentsActivities_ChooseModel_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ChooseModel'
+type MockAgentsActivities_ChooseModel_Call struct {
+	*mock.Call
+}
+
+// ChooseModel is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req *agentv1.ChooseModelInput
+func (_e *MockAgentsActivities_Expecter) ChooseModel(ctx interface{}, req interface{}) *MockAgentsActivities_ChooseModel_Call {
+	return &MockAgentsActivities_ChooseModel_Call{Call: _e.mock.On("ChooseModel", ctx, req)}
+}
+
+func (_c *MockAgentsActivities_ChooseModel_Call) Run(run func(ctx context.Context, req *agentv1.ChooseModelInput)) *MockAgentsActivities_ChooseModel_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(*agentv1.ChooseModelInput))
+	})
+	return _c
+}
+
+func (_c *MockAgentsActivities_ChooseModel_Call) Return(_a0 *agentv1.ModelChoice, _a1 error) *MockAgentsActivities_ChooseModel_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockAgentsActivities_ChooseModel_Call) RunAndReturn(run func(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error)) *MockAgentsActivities_ChooseModel_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NewMockAgentsActivities creates a new instance of MockAgentsActivities. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockAgentsActivities(t interface {

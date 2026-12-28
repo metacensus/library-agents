@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -67,4 +68,9 @@ func TestHeartbeating_CallModel(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ChooseModel is not called: these tests choose no model.
+func (calls) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	return nil, errors.New("ChooseModel is not served here")
 }

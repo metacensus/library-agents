@@ -22,18 +22,23 @@ var AgentsTaskQueue = "operant"
 
 // agent.v1.Agents activity names
 const (
-	CallModelActivityName = "agent.v1.CallModel"
+	CallModelActivityName   = "agent.v1.CallModel"
+	ChooseModelActivityName = "agent.v1.ChooseModel"
 )
 
 // AgentsActivities describes available worker activities
 type AgentsActivities interface {
 	// agent.v1.Agents.CallModel implements a(n) agent.v1.CallModel activity definition
 	CallModel(ctx context.Context, req *CallModelInput) (*CallModelOutput, error)
+
+	// agent.v1.Agents.ChooseModel implements a(n) agent.v1.ChooseModel activity definition
+	ChooseModel(ctx context.Context, req *ChooseModelInput) (*ModelChoice, error)
 }
 
 // RegisterAgentsActivities registers activities with a worker
 func RegisterAgentsActivities(r worker.ActivityRegistry, activities AgentsActivities) {
 	RegisterCallModelActivity(r, activities.CallModel)
+	RegisterChooseModelActivity(r, activities.ChooseModel)
 }
 
 // RegisterCallModelActivity registers a agent.v1.CallModel activity
@@ -334,6 +339,306 @@ func (o *CallModelLocalActivityOptions) WithScheduleToCloseTimeout(d time.Durati
 
 // WithStartToCloseTimeout sets the StartToCloseTimeout value
 func (o *CallModelLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *CallModelLocalActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// RegisterChooseModelActivity registers a agent.v1.ChooseModel activity
+func RegisterChooseModelActivity(r worker.ActivityRegistry, fn func(context.Context, *ChooseModelInput) (*ModelChoice, error)) {
+	r.RegisterActivityWithOptions(fn, activity.RegisterOptions{
+		Name: ChooseModelActivityName,
+	})
+}
+
+// ChooseModelFuture describes a(n) agent.v1.ChooseModel activity execution
+type ChooseModelFuture struct {
+	Future workflow.Future
+}
+
+// Get blocks on the activity's completion, returning the response
+func (f *ChooseModelFuture) Get(ctx workflow.Context) (*ModelChoice, error) {
+	var resp ModelChoice
+	if err := f.Future.Get(ctx, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// Select adds the activity's completion to the selector, callback can be nil
+func (f *ChooseModelFuture) Select(sel workflow.Selector, fn func(*ChooseModelFuture)) workflow.Selector {
+	return sel.AddFuture(f.Future, func(workflow.Future) {
+		if fn != nil {
+			fn(f)
+		}
+	})
+}
+
+// ChooseModel executes a(n) agent.v1.ChooseModel activity
+func ChooseModel(ctx workflow.Context, req *ChooseModelInput, options ...*ChooseModelActivityOptions) (*ModelChoice, error) {
+	return ChooseModelAsync(ctx, req, options...).Get(ctx)
+}
+
+// ChooseModelAsync executes a(n) agent.v1.ChooseModel activity (asynchronously)
+func ChooseModelAsync(ctx workflow.Context, req *ChooseModelInput, options ...*ChooseModelActivityOptions) *ChooseModelFuture {
+	var o *ChooseModelActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewChooseModelActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &ChooseModelFuture{Future: errF}
+	}
+	activity := ChooseModelActivityName
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &ChooseModelFuture{Future: workflow.ExecuteActivity(ctx, activity, req)}
+	return future
+}
+
+// ChooseModelLocal executes a(n) agent.v1.ChooseModel activity (locally)
+func ChooseModelLocal(ctx workflow.Context, req *ChooseModelInput, options ...*ChooseModelLocalActivityOptions) (*ModelChoice, error) {
+	return ChooseModelLocalAsync(ctx, req, options...).Get(ctx)
+}
+
+// ChooseModelLocalAsync executes a(n) agent.v1.ChooseModel activity (asynchronously, locally)
+func ChooseModelLocalAsync(ctx workflow.Context, req *ChooseModelInput, options ...*ChooseModelLocalActivityOptions) *ChooseModelFuture {
+	var o *ChooseModelLocalActivityOptions
+	if len(options) > 0 && options[0] != nil {
+		o = options[0]
+	} else {
+		o = NewChooseModelLocalActivityOptions()
+	}
+	var err error
+	if ctx, err = o.Build(ctx); err != nil {
+		errF, errS := workflow.NewFuture(ctx)
+		errS.SetError(err)
+		return &ChooseModelFuture{Future: errF}
+	}
+	var activity any
+	if o.fn != nil {
+		activity = o.fn
+	} else {
+		activity = ChooseModelActivityName
+	}
+	if o.dc != nil {
+		ctx = workflow.WithDataConverter(ctx, o.dc)
+	}
+	future := &ChooseModelFuture{Future: workflow.ExecuteLocalActivity(ctx, activity, req)}
+	return future
+}
+
+// ChooseModelActivityOptions provides configuration for a(n) agent.v1.ChooseModel activity
+type ChooseModelActivityOptions struct {
+	options                workflow.ActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	heartbeatTimeout       *time.Duration
+	scheduleToStartTimeout *time.Duration
+	taskQueue              *string
+	priority               *temporal.Priority
+	priorityKey            *int
+	fairnessKey            *string
+	fairnessWeight         *float32
+	waitForCancellation    *bool
+}
+
+// NewChooseModelActivityOptions initializes a new ChooseModelActivityOptions value
+func NewChooseModelActivityOptions() *ChooseModelActivityOptions {
+	return &ChooseModelActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate ActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *ChooseModelActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.heartbeatTimeout; v != nil {
+		opts.HeartbeatTimeout = *v
+	}
+	if v := o.priority; v != nil {
+		opts.Priority = *v
+	}
+	if v := o.priorityKey; v != nil {
+		opts.Priority.PriorityKey = *v
+	}
+	if v := o.fairnessKey; v != nil {
+		opts.Priority.FairnessKey = *v
+	}
+	if v := o.fairnessWeight; v != nil {
+		opts.Priority.FairnessWeight = *v
+	}
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	} else if opts.ScheduleToCloseTimeout == 0 {
+		opts.ScheduleToCloseTimeout = 60000000000 // 1 minute
+	}
+	if v := o.scheduleToStartTimeout; v != nil {
+		opts.ScheduleToStartTimeout = *v
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	}
+	if v := o.taskQueue; v != nil {
+		opts.TaskQueue = *v
+	} else if opts.TaskQueue == "" {
+		opts.TaskQueue = AgentsTaskQueue
+	}
+	if v := o.waitForCancellation; v != nil {
+		opts.WaitForCancellation = *v
+	}
+	return workflow.WithActivityOptions(ctx, opts), nil
+}
+
+// WithActivityOptions specifies an initial ActivityOptions value to which defaults will be applied
+func (o *ChooseModelActivityOptions) WithActivityOptions(options workflow.ActivityOptions) *ChooseModelActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *ChooseModelActivityOptions) WithDataConverter(dc converter.DataConverter) *ChooseModelActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithHeartbeatTimeout sets the HeartbeatTimeout value
+func (o *ChooseModelActivityOptions) WithHeartbeatTimeout(d time.Duration) *ChooseModelActivityOptions {
+	o.heartbeatTimeout = &d
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *ChooseModelActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *ChooseModelActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *ChooseModelActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *ChooseModelActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithScheduleToStartTimeout sets the ScheduleToStartTimeout value
+func (o *ChooseModelActivityOptions) WithScheduleToStartTimeout(d time.Duration) *ChooseModelActivityOptions {
+	o.scheduleToStartTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *ChooseModelActivityOptions) WithStartToCloseTimeout(d time.Duration) *ChooseModelActivityOptions {
+	o.startToCloseTimeout = &d
+	return o
+}
+
+// WithPriority sets the Priority value
+func (o *ChooseModelActivityOptions) WithPriority(p temporal.Priority) *ChooseModelActivityOptions {
+	o.priority = &p
+	return o
+}
+
+// WithPriorityKey sets the Priority.PriorityKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ChooseModelActivityOptions) WithPriorityKey(priorityKey int) *ChooseModelActivityOptions {
+	o.priorityKey = &priorityKey
+	return o
+}
+
+// WithFairnessKey sets the Priority.FairnessKey value, overriding any schema default while leaving other Priority fields intact
+func (o *ChooseModelActivityOptions) WithFairnessKey(fairnessKey string) *ChooseModelActivityOptions {
+	o.fairnessKey = &fairnessKey
+	return o
+}
+
+// WithFairnessWeight sets the Priority.FairnessWeight value, overriding any schema default while leaving other Priority fields intact
+func (o *ChooseModelActivityOptions) WithFairnessWeight(fairnessWeight float32) *ChooseModelActivityOptions {
+	o.fairnessWeight = &fairnessWeight
+	return o
+}
+
+// WithTaskQueue sets the TaskQueue value
+func (o *ChooseModelActivityOptions) WithTaskQueue(tq string) *ChooseModelActivityOptions {
+	o.taskQueue = &tq
+	return o
+}
+
+// WithWaitForCancellation sets the WaitForCancellation value
+func (o *ChooseModelActivityOptions) WithWaitForCancellation(wait bool) *ChooseModelActivityOptions {
+	o.waitForCancellation = &wait
+	return o
+}
+
+// ChooseModelLocalActivityOptions provides configuration for a(n) agent.v1.ChooseModel activity
+type ChooseModelLocalActivityOptions struct {
+	options                workflow.LocalActivityOptions
+	retryPolicy            *temporal.RetryPolicy
+	scheduleToCloseTimeout *time.Duration
+	startToCloseTimeout    *time.Duration
+	dc                     converter.DataConverter
+	fn                     func(context.Context, *ChooseModelInput) (*ModelChoice, error)
+}
+
+// NewChooseModelLocalActivityOptions initializes a new ChooseModelLocalActivityOptions value
+func NewChooseModelLocalActivityOptions() *ChooseModelLocalActivityOptions {
+	return &ChooseModelLocalActivityOptions{}
+}
+
+// Build initializes a workflow.Context with appropriate LocalActivityOptions values derived from schema defaults and any user-defined overrides
+func (o *ChooseModelLocalActivityOptions) Build(ctx workflow.Context) (workflow.Context, error) {
+	opts := o.options
+	if v := o.retryPolicy; v != nil {
+		opts.RetryPolicy = v
+	}
+	if v := o.scheduleToCloseTimeout; v != nil {
+		opts.ScheduleToCloseTimeout = *v
+	} else if opts.ScheduleToCloseTimeout == 0 {
+		opts.ScheduleToCloseTimeout = 60000000000 // 1 minute
+	}
+	if v := o.startToCloseTimeout; v != nil {
+		opts.StartToCloseTimeout = *v
+	}
+	return workflow.WithLocalActivityOptions(ctx, opts), nil
+}
+
+// Local specifies a custom agent.v1.ChooseModel implementation
+func (o *ChooseModelLocalActivityOptions) Local(fn func(context.Context, *ChooseModelInput) (*ModelChoice, error)) *ChooseModelLocalActivityOptions {
+	o.fn = fn
+	return o
+}
+
+// WithLocalActivityOptions specifies an initial LocalActivityOptions value to which defaults will be applied
+func (o *ChooseModelLocalActivityOptions) WithLocalActivityOptions(options workflow.LocalActivityOptions) *ChooseModelLocalActivityOptions {
+	o.options = options
+	return o
+}
+
+// WithDataConverter registers a DataConverter for the (local) activity
+func (o *ChooseModelLocalActivityOptions) WithDataConverter(dc converter.DataConverter) *ChooseModelLocalActivityOptions {
+	o.dc = dc
+	return o
+}
+
+// WithRetryPolicy sets the RetryPolicy value
+func (o *ChooseModelLocalActivityOptions) WithRetryPolicy(policy *temporal.RetryPolicy) *ChooseModelLocalActivityOptions {
+	o.retryPolicy = policy
+	return o
+}
+
+// WithScheduleToCloseTimeout sets the ScheduleToCloseTimeout value
+func (o *ChooseModelLocalActivityOptions) WithScheduleToCloseTimeout(d time.Duration) *ChooseModelLocalActivityOptions {
+	o.scheduleToCloseTimeout = &d
+	return o
+}
+
+// WithStartToCloseTimeout sets the StartToCloseTimeout value
+func (o *ChooseModelLocalActivityOptions) WithStartToCloseTimeout(d time.Duration) *ChooseModelLocalActivityOptions {
 	o.startToCloseTimeout = &d
 	return o
 }

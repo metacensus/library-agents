@@ -63,6 +63,7 @@ func imageLimits(provider, model string) *sandboxv1.ImageLimits {
 // key file read again.
 type providers struct {
 	served map[string]served
+	config ModelConfig // nil where the worker reads none
 }
 
 type served struct {
@@ -77,14 +78,17 @@ var providerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // ProvidersIn is every Provider in the fx group providers.
 type ProvidersIn struct {
 	fx.In
-	Providers []Provider `group:"providers"`
+	Providers []Provider    `group:"providers"`
+	Configs   []ModelConfig `group:"model-configs"`
 }
 
-// NewProviders is the operant worker's CallModel. It serves the providers
+// NewProviders is the operant worker's CallModel and ChooseModel. It serves the providers
 // MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
 // names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
 // serve as listed, and any group member, listed or not, that is given twice
-// or whose name cannot be such a <NAME>.
+// or whose name cannot be such a <NAME>. It reads the model config MODEL_CONFIG
+// names from the group model-configs, none when unset, and refuses a name the
+// group lacks and a config given twice.
 func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	byName := map[string]Provider{}
 	for _, p := range in.Providers {
@@ -123,7 +127,11 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	if len(serving) == 0 {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
 	}
-	return &providers{served: serving}, nil
+	config, err := modelConfig(in.Configs)
+	if err != nil {
+		return nil, err
+	}
+	return &providers{served: serving, config: config}, nil
 }
 
 // ModelProviders is what MODEL_PROVIDERS lists.
