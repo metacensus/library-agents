@@ -12,6 +12,11 @@ packages:
       dir: "mocks/agent/v1"
     interfaces:
       AgentsActivities:
+  github.com/metacensus/library-agents/gen/operant/v1:
+    config:
+      dir: "mocks/operant/v1"
+    interfaces:
+      ArchivesActivities:
   github.com/metacensus/library-agents/gen/sandbox/v1:
     config:
       dir: "mocks/sandbox/v1"

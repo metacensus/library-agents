@@ -73,6 +73,12 @@ type Operant[C, O proto.Message] struct {
 	Grants []grant.Set
 	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
 	Place func(charter C) []data.Asset
+	// Close, set, or with Idle, makes the Operant archive on a close rather
+	// than end as a cancel; its text is the notice a later wrap-up turn reads.
+	Close string
+	// Idle is how long a run sleeps with its Result set and no escalation
+	// open before it closes itself. Zero never closes it.
+	Idle time.Duration
 	// Data are the providers of the kinds Grants hold, one per kind.
 	Data []data.Kind
 
@@ -102,7 +108,7 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
-// placed, Data validateData refuses (spec Type), or, where
+// placed, Data validateData refuses (spec Type), a negative Idle, Close or Idle on a one-shot Operant, or, where
 // MODEL_PROVIDERS lists the providers this worker
 // serves, a provider it leaves out. Each reviewer's workflow is registered
 // beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
@@ -171,6 +177,12 @@ func (op Operant[C, O]) validate() error {
 	}
 	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
+	}
+	if op.Idle < 0 {
+		return errors.New("a negative Idle")
+	}
+	if op.OneShot && (op.Close != "" || op.Idle != 0) {
+		return errors.New("Close or Idle on a one-shot Operant")
 	}
 	// The Def a run offers: each provider's tools over its kind's OnRequest Access added.
 	g := setsOf(op.Grants)
