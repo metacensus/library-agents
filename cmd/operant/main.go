@@ -1,12 +1,13 @@
 // Command operant starts an Operant from a Charter file, messages it, reads
 // its Result, its guard Verdicts, its ledger and its grant, prints the tree of it and its
-// sub-Operants, and closes it. The Charter goes as the file's JSON, which the
+// sub-Operants, closes it, and starts a closed one again from its archive. The Charter goes as the file's JSON, which the
 // Operant's workflow decodes strictly. It reaches TEMPORAL_ADDRESS in
 // TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default. The
 // transcript command reads the store the worker writes, named by
 // TRANSCRIPT_ENDPOINT, TRANSCRIPT_BUCKET and TRANSCRIPT_REGION, with the
 // ambient credentials; so do the ledger and transcript commands for an
-// Operant that Temporal no longer holds, from its latest archive record.
+// Operant that Temporal no longer holds, from its latest archive record, which
+// revive starts it again from.
 package main
 
 import (
@@ -48,7 +49,7 @@ import (
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
 
 func main() {
 	log.SetFlags(0)
@@ -133,6 +134,8 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 		return tree(ctx, c, id, *asJSON, out)
 	case len(args) == 2 && args[0] == "close":
 		return closeOperant(ctx, c, args[1])
+	case len(args) == 3 && args[0] == "revive" && args[2] != "":
+		return revive(ctx, c, open, args[1], from, args[2], out)
 	}
 	return errUsage
 }
@@ -177,6 +180,22 @@ func noRunning(id string, err error) error {
 // Idle wraps up, then archives, and any other ends as a cancel does, which cancels its sub-Operants.
 func closeOperant(ctx context.Context, c client.Client, id string) error {
 	return noRunning(id, operant.Close(ctx, c, id))
+}
+
+// revive starts the closed Operant id again from its latest archive record,
+// the text its Agent's first Message, and prints the ID.
+func revive(ctx context.Context, c client.Client, open func() (transcript.Store, error), id, from, text string, out io.Writer) error {
+	store, err := open()
+	if err != nil {
+		return fmt.Errorf("%s: reading its archive: %w", id, err)
+	}
+	if _, err := operant.Revive(ctx, c, store, id, operant.ReviveOptions{Text: text, From: from}); errors.Is(err, operant.ErrNotArchived) {
+		return fmt.Errorf("%s: no archive record", id)
+	} else if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, id)
+	return err
 }
 
 // node is one Operant of a tree. Phase is the close status for an ended run,

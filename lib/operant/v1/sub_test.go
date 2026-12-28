@@ -451,6 +451,10 @@ type subsRun struct {
 	archives []*operantv1.Archive
 	// heard is each model call's input.
 	heard []*agentv1.CallModelInput
+	// fetched is the path of each asset a sandbox was staged, and sideEffects
+	// counts the SideEffects the run recorded.
+	fetched     []string
+	sideEffects int
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -485,6 +489,10 @@ func (c subsCase) run(t *testing.T) subsRun {
 		return &operantv1.WriteArchiveOutput{Key: ArchiveKey(workflowID, in.GetArchivedAt().AsTime())}, nil
 	}).Maybe()
 	operantv1.RegisterArchivesActivities(env, archived)
+	sandboxv1.RegisterFetchActivity(env, func(_ context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+		out.fetched = append(out.fetched, in.GetPath())
+		return &sandboxv1.FetchResult{Path: "/workspace/" + in.GetPath()}, nil
+	})
 	if c.beforeClose {
 		env.OnGetVersion(closeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
@@ -575,7 +583,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	env.ExecuteWorkflow("Test", args...)
 	signals.Wait()
-	out.err, out.log, out.children, out.told = env.GetWorkflowError(), signals.log, signals.children, signals.told
+	out.err, out.log, out.children, out.told, out.sideEffects = env.GetWorkflowError(), signals.log, signals.children, signals.told, signals.sideEffects
 	var can *workflow.ContinueAsNewError
 	if errors.As(out.err, &can) {
 		var raw converter.RawValue

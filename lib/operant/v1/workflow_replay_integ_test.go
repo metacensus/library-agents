@@ -120,6 +120,8 @@ func TestOperant_Record(t *testing.T) {
 		// granted makes the definition grantedRecorded(placing); resumed, it
 		// is grantedRecorded(admitting), and the run's Session holds papersGrant.
 		granted bool
+		// revived, with granted, resumed and asked, is a run operant.Revive started 41 days after its archive, its recorded model since retired.
+		revived bool
 		// closable makes the definition closableRecorded() with idle, and closes the run once it has a Result.
 		closable bool
 		idle     time.Duration
@@ -441,6 +443,16 @@ func TestOperant_Record(t *testing.T) {
 			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
+			// From revive-v1: the run records the running definition's model, tools, Close and Idle in one SideEffect, and its first turn reads the new sandbox, the time away and the Message.
+			name:    "revived",
+			granted: true,
+			resumed: true,
+			asked:   true,
+			revived: true,
+			turns:   []*agentv1.CallModelOutput{quit("revived")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "revived" },
+		},
+		{
 			// From deliver-v1: paper is staged on sb-1, nothing on its warm wake, and again on sb-2.
 			name:    "granted-staged",
 			granted: true,
@@ -669,6 +681,11 @@ func TestOperant_Record(t *testing.T) {
 				}
 				if tt.granted {
 					in.Agent.Session = map[string]*anypb.Any{GrantKey: wrapped(papersGrant)}
+				}
+				if tt.revived {
+					in.Agent.Provider, in.Agent.Model = "test", "claude-retired"
+					in.Result, in.RevivedFrom = &operantv1.Result{Quit: "archived"}, timestamppb.New(time.Now().Add(-41*24*time.Hour))
+					in.Entries = []*operantv1.Entry{{Kind: operantv1.Kind_KIND_MESSAGE, From: "alice", Text: "pick it up"}}
 				}
 				if !tt.asked {
 					in.Lease = lease(sandboxID, -time.Minute, sandboxv1.Mode_MODE_WRITE)
