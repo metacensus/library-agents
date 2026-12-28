@@ -3,7 +3,11 @@ package operant
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -16,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
@@ -25,6 +30,8 @@ const (
 	CloseSignalName = "Close"
 	// closeChange gates every command a close adds (spec Conventions).
 	closeChange = "close-v1"
+	// closingChange gates the wrap-up turn a closed run takes before it archives (spec Closing).
+	closingChange = "closing-v1"
 	// archiveTime is the layout of an archive record's key: UTC at a fixed
 	// width, so keys sort in time order.
 	archiveTime = "2006-01-02T15:04:05.000000000Z"
@@ -34,7 +41,7 @@ const (
 // failing or continuing as new, and completes with its last Result.
 var errClose = errors.New("the Operant closed")
 
-// Close asks the Operant id to archive and end. One whose definition
+// Close asks the Operant id to wrap up, archive and end. One whose definition
 // sets neither Close nor Idle ends as a cancel ends it.
 func Close(ctx context.Context, c client.Client, id string) error {
 	return c.SignalWorkflow(ctx, id, "", CloseSignalName, nil)
@@ -101,6 +108,127 @@ func (r *run[C, O]) hearClose(ctx workflow.Context, cancel workflow.CancelFunc) 
 		r.closer.ReceiveAsync(nil)
 		cancel()
 	})
+}
+
+// wrapUp takes the one turn a closed run makes before it archives (spec Closing).
+func (r *run[C, O]) wrapUp(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	if !r.wraps || !r.closable() {
+		return errClose
+	}
+	if r.budgets {
+		r.readGrants(ctx)
+		if !r.ready() {
+			return errClose
+		}
+	}
+	if err := r.closingTurn(ctx, cancel); err != nil && ctx.Err() != nil {
+		return err
+	} else if err != nil {
+		workflow.GetLogger(ctx).Warn("the Operant took no wrap-up turn", "error", err)
+	}
+	r.phase = operantv1.Phase_PHASE_ASLEEP
+	return errClose
+}
+
+// closingTurn leases a sandbox where the run holds none, then makes the one
+// model call. The inbox is the Agent's only once the call is made.
+func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	r.read()
+	if r.broke != nil {
+		return r.broke
+	}
+	if r.lease == nil {
+		if err := r.relet(ctx, cancel); err != nil {
+			return err
+		}
+	}
+	r.phase = operantv1.Phase_PHASE_WORKING
+	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_CLOSING, From: r.me.GetWorkflowId(), Text: r.closeNotice})
+	var input []string
+	for _, e := range r.inbox.entries {
+		input = append(input, render(e))
+	}
+	r.inbox.entries = nil
+	working := r.working(ctx)
+	_, call, err := r.agent.Turn(withoutGrant(working), input, func(call *agentv1.ToolCall) (bool, error) {
+		s, err := decodeStop[O](call)
+		return s != nil, err
+	})
+	if r.budgets {
+		r.spend.Spent += tokens(r.agent.Used())
+	}
+	if r.lostDuring(ctx, "") {
+		return errors.New("the sandbox closed")
+	}
+	if err != nil || call == nil {
+		return err
+	}
+	stop, err := decodeStop[O](call)
+	if err != nil {
+		return err
+	}
+	if stop.quit != "" {
+		r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
+		return nil
+	}
+	// The checks a stop passes in work.
+	ok, why := r.done()
+	if owed := r.scope.owed(); ok && r.waits && len(owed) > 0 {
+		ok, why = false, fmt.Sprintf("waiting on %d sub-Operants: %s", len(owed), strings.Join(owed, ", "))
+	}
+	if err := r.declines(stop.declined); ok && err != nil {
+		ok, why = false, err.Error()
+	}
+	if !ok {
+		r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: why, Error: true})
+		return nil
+	}
+	r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
+	return r.concludeClosing(ctx, working, stop)
+}
+
+// concludeClosing runs the wrap-up's finish as any is run, but for what no one
+// reads: its findings are dropped, the Result it sets reaches the delegator in
+// the closed report alone, and where it sets none the conclusion's state stands as it was.
+func (r *run[C, O]) concludeClosing(ctx, working workflow.Context, stop *stop[O]) error {
+	held, result, read := r.concluding(), r.result, len(r.inbox.entries)
+	r.phase, r.wrapping = operantv1.Phase_PHASE_CONCLUDING, true
+	_, err := r.conclude(working, stop)
+	r.wrapping = false
+	r.inbox.entries = r.inbox.entries[:read]
+	if r.result == result {
+		r.restore(held)
+	}
+	if err != nil {
+		return err
+	}
+	if r.lostDuring(ctx, "") {
+		return errors.New("the sandbox closed")
+	}
+	return nil
+}
+
+// concluding is what a conclusion keeps between attempts, copied.
+type concluding struct {
+	attempt, conclusions uint32
+	standing, settled    []*operantv1.Standing
+	leftOut              []string
+	next                 map[string]uint32
+}
+
+func (r *run[C, O]) concluding() concluding {
+	clone := func(in []*operantv1.Standing) []*operantv1.Standing {
+		var out []*operantv1.Standing
+		for _, s := range in {
+			out = append(out, proto.CloneOf(s))
+		}
+		return out
+	}
+	return concluding{r.attempt, r.conclusions, clone(r.standing), clone(r.settled), slices.Clone(r.leftOut), maps.Clone(r.next)}
+}
+
+func (r *run[C, O]) restore(c concluding) {
+	r.attempt, r.conclusions, r.standing, r.settled, r.leftOut, r.next = c.attempt, c.conclusions, c.standing, c.settled, c.leftOut, c.next
 }
 
 // idles holds while the idle clock runs: Idle is set, and the run is asleep

@@ -130,7 +130,7 @@ func TestArchive_notInTheAgentsContext(t *testing.T) {
 			dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{}})(op)
 			closing("wrap up", 0)(op)
 		},
-		replies: []*agentv1.CallModelOutput{quitReply("done")}, signals: []timed{closeAt(time.Hour)},
+		replies: []*agentv1.CallModelOutput{quitReply("done"), quitReply("done")}, signals: []timed{closeAt(time.Hour)},
 	}.run(t)
 	if got.err != nil || len(got.archives) != 1 {
 		t.Fatalf("got %v and %d archives, want one archive", got.err, len(got.archives))
@@ -139,10 +139,10 @@ func TestArchive_notInTheAgentsContext(t *testing.T) {
 	if session[LedgerKey] == nil || session[GrantKey] == nil {
 		t.Fatalf("archive Session holds %v, want its ledger and grant", session)
 	}
-	if len(got.inputs) == 0 {
-		t.Fatal("the run made no model call")
+	if len(got.heard) != 2 {
+		t.Fatalf("the run made %d model calls, want its turn and the wrap-up", len(got.heard))
 	}
-	for _, in := range got.inputs {
+	for _, in := range got.heard {
 		text := prototext.Format(in)
 		for _, secret := range []string{"ledger-marker-tool", papersName, paperRef} {
 			if strings.Contains(text, secret) {

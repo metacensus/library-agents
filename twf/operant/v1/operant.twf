@@ -153,6 +153,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# brief SideEffect also records definition.close and definition.idle where set, a run holding either closes on the Close signal and once idle,
 	# and a sub that closes tells its delegator with OperantResult.closed. A definition that sets neither adds no command beyond the marker.
 	closeV1 = workflow.getVersion("close-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds, beside close-v1.
+	# From it, a closable run takes one wrap-up turn before it archives, as the end step says. A definition that sets neither field adds no command beyond the marker.
+	closingV1 = workflow.getVersion("closing-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it,
 	# where the run holds a grant: each kind's provider is admitted at the run's start, each Request also names what delivery
 	# needs, the first run's offering adds each provider's tools, and each new sandbox stages the grant's assets before Prepare.
@@ -881,6 +884,38 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								lease = null
 								unset leased
 
+	# A run asked to close takes one wrap-up turn first (spec Closing), where closing-v1 holds. It runs on the run's own lease and under its renewals, so
+	# the lease coroutine above is still running; it does not run, and the run archives at once with the Result before, where the budget
+	# is spent or a call waits at the provider's limit, where a relet fails, and where the turn or the conclusion fails other than by a cancel.
+	if (archived and closingV1 and (spend.budget == null or spend.spent + spend.reserved < spend.budget.tokens) and not limited):
+		# The Messages pending are read into the inbox first, as before a relet in Working.
+		# pseudo-twf: the relet as in Working, unset where the lease is held; it staged and prepared the sandbox as any relet does.
+		if (lease == null):
+			relet = newSandbox(definition.agent.sandbox, charter)
+			lease = relet.lease
+			session = session.keepPrefix("operant/")
+			inbox = [Entry{Feedback, NewSandbox{prepared: definition.prepare != null}}] + inbox
+		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
+		context = context + inbox
+		inbox = []
+		activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+			options:
+				schedule_to_close_timeout: 10m
+				heartbeat_timeout: 30s
+		reply = called.reply
+		transcript = called.transcript
+		context = []
+		if (budgets):
+			spend.spent = spend.spent + tokens(called.usage)
+		# pseudo-twf: each call of the reply answered as in Working; a finish or quit among them is answered Stopped{}, and the calls after it not run.
+		# A quit is dropped, and the Result before stands. A finish the checks of Working refuse is refused, and the Result before stands. One they allow runs the
+		# stages and After as in Concluding; where they pass, its Result is the one archived and is set as any Result is, though signalled to the delegator
+		# only in the closed report below, and where they do not, their findings are dropped: no entry, no turn, and the conclusion's state as it was.
+		if (stopCall.name == "finish"):
+			phase = Concluding
+			# pseudo-twf: conclude(stop), in conclude.go; its feedback entry is cleared.
+		phase = Asleep
+		inbox = []
 	# pseudo-twf: the last step of any end but continue_as_new, on a disconnected context, in this order: request-cancel each sub in subs
 	# not closed, by its ID; then, on a cancel, asleep or working, or where no Result was set for this end, tell the delegator it ended; then release the lease.
 	# A sub's own end does the same for its subs, so closing the root closes the tree.

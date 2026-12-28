@@ -174,7 +174,7 @@ func noRunning(id string, err error) error {
 }
 
 // closeOperant asks the Operant to close: one whose definition sets Close or
-// Idle archives, and any other ends as a cancel does, which cancels its sub-Operants.
+// Idle wraps up, then archives, and any other ends as a cancel does, which cancels its sub-Operants.
 func closeOperant(ctx context.Context, c client.Client, id string) error {
 	return noRunning(id, operant.Close(ctx, c, id))
 }

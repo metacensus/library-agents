@@ -68,7 +68,7 @@ func TestOperant_Replay(t *testing.T) {
 // The Close and Idle a run records are the ones it replays under, whatever the
 // definition says now.
 func TestOperant_ReplayClosable(t *testing.T) {
-	for _, file := range []string{"testdata/replay-1.53/Closable/closed.json", "testdata/replay-1.53/Closable/idle-closed.json"} {
+	for _, file := range []string{"testdata/replay-1.53/Closable/closed.json", "testdata/replay-1.53/Closable/idle-closed.json", "testdata/replay-1.53/Closable/wrapped.json"} {
 		for name, edit := range map[string]func(*testOperant){
 			"the definition that recorded it": func(*testOperant) {},
 			"neither field":                   func(op *testOperant) { op.Close, op.Idle = "", 0 },
