@@ -186,6 +186,8 @@ type run[C, O proto.Message] struct {
 	asleepSince time.Time
 	// wraps is closingChange: a closable run takes a wrap-up turn before it archives.
 	wraps bool
+	// revives is reviveChange: a run resumed from an archive picks its definition again.
+	revives bool
 	// wrapping holds while the wrap-up turn's conclusion runs.
 	wrapping bool
 	// deliverV1 is deliverChange; kinds is each provider of the recorded
@@ -295,6 +297,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
 	r.scope.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
 	r.wraps = workflow.GetVersion(ctx, closingChange, workflow.DefaultVersion, 1) == 1
+	r.revives = workflow.GetVersion(ctx, reviveChange, workflow.DefaultVersion, 1) == 1
 	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
@@ -322,6 +325,11 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 		if err := r.findProviders(); err != nil {
 			return err
+		}
+		if r.revives && resume.GetRevivedFrom() != nil {
+			if err := r.revive(ctx, resume); err != nil {
+				return err
+			}
 		}
 		if err := r.newAgent(ctx, resume.GetAgent()); err != nil {
 			return err

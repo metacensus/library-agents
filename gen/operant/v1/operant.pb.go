@@ -42,6 +42,9 @@ const (
 	Kind_KIND_INFLUENCE   Kind = 7
 	// The Operant's Close notice, which opens its wrap-up turn.
 	Kind_KIND_CLOSING Kind = 8
+	// How long the Operant was archived, which opens a revived run's first
+	// turn after its new sandbox's notice.
+	Kind_KIND_REVIVED Kind = 9
 )
 
 // Enum value maps for Kind.
@@ -56,6 +59,7 @@ var (
 		6: "KIND_ANSWER",
 		7: "KIND_INFLUENCE",
 		8: "KIND_CLOSING",
+		9: "KIND_REVIVED",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
@@ -67,6 +71,7 @@ var (
 		"KIND_ANSWER":      6,
 		"KIND_INFLUENCE":   7,
 		"KIND_CLOSING":     8,
+		"KIND_REVIVED":     9,
 	}
 )
 
@@ -2337,7 +2342,11 @@ type Resume struct {
 	Close string `protobuf:"bytes,16,opt,name=close,proto3" json:"close,omitempty"`
 	// idle is the definition's Idle, recorded at the first run's start; unset
 	// for never.
-	Idle          *durationpb.Duration `protobuf:"bytes,17,opt,name=idle,proto3" json:"idle,omitempty"`
+	Idle *durationpb.Duration `protobuf:"bytes,17,opt,name=idle,proto3" json:"idle,omitempty"`
+	// revived_from is the archived_at of the record operant.Revive started this
+	// run from, and is unset in every other. The run reads how long it was away
+	// from it, and records the running definition again.
+	RevivedFrom   *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=revived_from,json=revivedFrom,proto3" json:"revived_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2481,6 +2490,13 @@ func (x *Resume) GetClose() string {
 func (x *Resume) GetIdle() *durationpb.Duration {
 	if x != nil {
 		return x.Idle
+	}
+	return nil
+}
+
+func (x *Resume) GetRevivedFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RevivedFrom
 	}
 	return nil
 }
@@ -2790,7 +2806,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x04next\x18\x06 \x03(\v2 .operant.v1.Concluding.NextEntryR\x04next\x1a7\n" +
 	"\tNextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x83\x05\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xc2\x05\n" +
 	"\x06Resume\x12%\n" +
 	"\x05agent\x18\x01 \x01(\v2\x0f.agent.v1.StateR\x05agent\x12\x18\n" +
 	"\x05inbox\x18\x02 \x03(\tB\x02\x18\x01R\x05inbox\x12'\n" +
@@ -2813,7 +2829,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x05spend\x18\x0e \x01(\v2\x11.operant.v1.SpendR\x05spend\x12=\n" +
 	"\fasleep_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\vasleepSince\x12\x14\n" +
 	"\x05close\x18\x10 \x01(\tR\x05close\x12-\n" +
-	"\x04idle\x18\x11 \x01(\v2\x19.google.protobuf.DurationR\x04idleJ\x04\b\x05\x10\x06R\arunning\"\xad\x02\n" +
+	"\x04idle\x18\x11 \x01(\v2\x19.google.protobuf.DurationR\x04idle\x12=\n" +
+	"\frevived_from\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\vrevivedFromJ\x04\b\x05\x10\x06R\arunning\"\xad\x02\n" +
 	"\aArchive\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
 	"\acharter\x18\x02 \x01(\v2\x14.google.protobuf.AnyR\acharter\x12\x1d\n" +
@@ -2825,7 +2842,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\varchived_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"archivedAt\"&\n" +
 	"\x12WriteArchiveOutput\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key*\xb2\x01\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key*\xc4\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2836,7 +2853,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x0fKIND_ESCALATION\x10\x05\x12\x0f\n" +
 	"\vKIND_ANSWER\x10\x06\x12\x12\n" +
 	"\x0eKIND_INFLUENCE\x10\a\x12\x10\n" +
-	"\fKIND_CLOSING\x10\b*Y\n" +
+	"\fKIND_CLOSING\x10\b\x12\x10\n" +
+	"\fKIND_REVIVED\x10\t*Y\n" +
 	"\x05Phase\x12\x15\n" +
 	"\x11PHASE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rPHASE_WORKING\x10\x01\x12\x14\n" +
@@ -2973,19 +2991,20 @@ var file_operant_v1_operant_proto_depIdxs = []int32{
 	9,  // 43: operant.v1.Resume.spend:type_name -> operant.v1.Spend
 	44, // 44: operant.v1.Resume.asleep_since:type_name -> google.protobuf.Timestamp
 	45, // 45: operant.v1.Resume.idle:type_name -> google.protobuf.Duration
-	40, // 46: operant.v1.Archive.charter:type_name -> google.protobuf.Any
-	12, // 47: operant.v1.Archive.origin:type_name -> operant.v1.Origin
-	34, // 48: operant.v1.Archive.resume:type_name -> operant.v1.Resume
-	27, // 49: operant.v1.Archive.result:type_name -> operant.v1.Result
-	44, // 50: operant.v1.Archive.archived_at:type_name -> google.protobuf.Timestamp
-	14, // 51: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
-	35, // 52: operant.v1.Archives.WriteArchive:input_type -> operant.v1.Archive
-	36, // 53: operant.v1.Archives.WriteArchive:output_type -> operant.v1.WriteArchiveOutput
-	53, // [53:54] is the sub-list for method output_type
-	52, // [52:53] is the sub-list for method input_type
-	52, // [52:52] is the sub-list for extension type_name
-	52, // [52:52] is the sub-list for extension extendee
-	0,  // [0:52] is the sub-list for field type_name
+	44, // 46: operant.v1.Resume.revived_from:type_name -> google.protobuf.Timestamp
+	40, // 47: operant.v1.Archive.charter:type_name -> google.protobuf.Any
+	12, // 48: operant.v1.Archive.origin:type_name -> operant.v1.Origin
+	34, // 49: operant.v1.Archive.resume:type_name -> operant.v1.Resume
+	27, // 50: operant.v1.Archive.result:type_name -> operant.v1.Result
+	44, // 51: operant.v1.Archive.archived_at:type_name -> google.protobuf.Timestamp
+	14, // 52: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
+	35, // 53: operant.v1.Archives.WriteArchive:input_type -> operant.v1.Archive
+	36, // 54: operant.v1.Archives.WriteArchive:output_type -> operant.v1.WriteArchiveOutput
+	54, // [54:55] is the sub-list for method output_type
+	53, // [53:54] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }

@@ -51,6 +51,9 @@ enum Kind {
   KIND_INFLUENCE = 7;
   // The Operant's Close notice, which opens its wrap-up turn.
   KIND_CLOSING = 8;
+  // How long the Operant was archived, which opens a revived run's first
+  // turn after its new sandbox's notice.
+  KIND_REVIVED = 9;
 }
 
 message Entry {
@@ -417,6 +420,10 @@ message Resume {
   // idle is the definition's Idle, recorded at the first run's start; unset
   // for never.
   google.protobuf.Duration idle = 17;
+  // revived_from is the archived_at of the record operant.Revive started this
+  // run from, and is unset in every other. The run reads how long it was away
+  // from it, and records the running definition again.
+  google.protobuf.Timestamp revived_from = 18;
 }
 
 // Archive is what a closed Operant keeps beside its transcript.

@@ -156,6 +156,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds, beside close-v1.
 	# From it, a closable run takes one wrap-up turn before it archives, as the end step says. A definition that sets neither field adds no command beyond the marker.
 	closingV1 = workflow.getVersion("closing-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds, beside closing-v1.
+	# From it, a run started by operant.Revive, whose resume holds revivedFrom, records the running definition's provider, model, tools, close and idle in
+	# one SideEffect and reads the time it was away. A run that is not revived adds no command beyond the marker.
+	reviveV1 = workflow.getVersion("revive-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it,
 	# where the run holds a grant: each kind's provider is admitted at the run's start, each Request also names what delivery
 	# needs, the first run's offering adds each provider's tools, and each new sandbox stages the grant's assets before Prepare.
@@ -297,6 +301,24 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		closeNotice = resume.close
 		idle = resume.idle
 		asleepSince = resume.asleepSince
+		# pseudo-twf: operant.Revive starts a closed Operant's workflow ID again on its latest archive record, on the recorded task queue, with the recorded
+		# Charter, Resume.revivedFrom set to the record's archivedAt, the Message it was given as the last entry of Resume.entries, and the Origin's depth and
+		# budget, which makes the run a root. The Resume is the record's with its held entries released and its escalation closed, since the delegator
+		# that raised or answered one may have ended. The start allows duplicates of a closed execution's ID, and fails on a running one.
+		# A revived run picks its provider, model, tools, close and idle again from the running definition, as a first run records them, so a model retired
+		# while it was archived does not strand it. Its context, transcript, session, verdicts and spend are the record's. It holds no lease, so its first
+		# wake takes a new sandbox, staging the recorded grant's assets before Prepare, and the NewSandbox entry the relet puts first is followed by the one below.
+		if (reviveV1 and resume.revivedFrom != null):
+			revived = workflow.sideEffect(definition.agent.provider, definition.agent.model, definition.agent.offered + (definition.provided(grant) if deliverV1 else []) + [Finish, Quit], definition.close, definition.idle)
+			# A reply can carry content only its own provider reads back.
+			if (revived.provider != provider):
+				close fail(ProviderChanged{provider, revived.provider})
+			model = revived.model
+			tools = revived.tools
+			closeNotice = revived.close
+			idle = revived.idle
+			# Before the last entry, the revival's Message.
+			inbox = inbox[:-1] + [Entry{Revived, "", "You were archived {workflow.now() - resume.revivedFrom} ago" + ("; the files placed for you are back." if grant.assets != [] else ".")}] + inbox[-1:]
 	# subs is the Session's operant/subs entry, so every write to it is a write to session and rides through continue-as-new.
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
