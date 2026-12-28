@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
@@ -25,6 +26,8 @@ const (
 	CloseSignalName = "Close"
 	// closeChange gates every command a close adds (spec Conventions).
 	closeChange = "close-v1"
+	// closingChange gates the wrap-up turn a closed run takes before it archives (spec Closing).
+	closingChange = "closing-v1"
 	// archiveTime is the layout of an archive record's key: UTC at a fixed
 	// width, so keys sort in time order.
 	archiveTime = "2006-01-02T15:04:05.000000000Z"
@@ -34,7 +37,7 @@ const (
 // failing or continuing as new, and completes with its last Result.
 var errClose = errors.New("the Operant closed")
 
-// Close asks the Operant id to archive and end. One whose definition
+// Close asks the Operant id to wrap up, archive and end. One whose definition
 // sets neither Close nor Idle ends as a cancel ends it.
 func Close(ctx context.Context, c client.Client, id string) error {
 	return c.SignalWorkflow(ctx, id, "", CloseSignalName, nil)
@@ -96,6 +99,82 @@ func (r *run[C, O]) hearClose(ctx workflow.Context, cancel workflow.CancelFunc) 
 		r.closer.ReceiveAsync(nil)
 		cancel()
 	})
+}
+
+// wrapUp is the one turn a closed run takes before it archives: its Agent reads
+// the Close notice, its tool calls run, and a finish runs the stages and After
+// as any finish does, a Result that passes being the one archived. Findings are
+// not fed back, and a quit is dropped. Where the turn cannot run, the budget
+// spent, a call waiting at the provider's limit or a relet failing, or it fails
+// but for a cancel, the Result before stands. A run before closing-v1 takes none.
+func (r *run[C, O]) wrapUp(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	if !r.wraps || !r.closable() {
+		return errClose
+	}
+	if r.budgets {
+		r.readGrants(ctx)
+		if !r.ready() {
+			return errClose
+		}
+	}
+	if err := r.closingTurn(ctx, cancel); err != nil && ctx.Err() != nil {
+		return err
+	} else if err != nil {
+		workflow.GetLogger(ctx).Warn("the Operant took no wrap-up turn", "error", err)
+	}
+	r.phase = operantv1.Phase_PHASE_ASLEEP
+	r.inbox.entries = nil
+	return errClose
+}
+
+// closingTurn leases a sandbox where the run holds none, then makes the one model call.
+func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc) error {
+	r.read()
+	if r.broke != nil {
+		return r.broke
+	}
+	if r.lease == nil {
+		if err := r.relet(ctx, cancel); err != nil {
+			return err
+		}
+	}
+	r.phase = operantv1.Phase_PHASE_WORKING
+	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_CLOSING, From: r.me.GetWorkflowId(), Text: r.closeNotice})
+	var input []string
+	for _, e := range r.inbox.entries {
+		input = append(input, render(e))
+	}
+	r.inbox.entries = nil
+	working := r.working(ctx)
+	_, call, err := r.agent.Turn(withoutGrant(working), input, func(call *agentv1.ToolCall) (bool, error) {
+		s, err := decodeStop[O](call)
+		return s != nil, err
+	})
+	if r.budgets {
+		r.spend.Spent += tokens(r.agent.Used())
+	}
+	if r.lostDuring(ctx, "") {
+		return errors.New("the sandbox closed")
+	}
+	if err != nil || call == nil {
+		return err
+	}
+	stop, err := decodeStop[O](call)
+	if err != nil {
+		return err
+	}
+	r.agent.Answer(&agentv1.ToolOutput{ToolCallId: call.GetId(), Output: "{}"})
+	if stop.quit != "" {
+		return nil
+	}
+	r.phase = operantv1.Phase_PHASE_CONCLUDING
+	if _, err := r.conclude(working, stop); err != nil {
+		return err
+	}
+	if r.lostDuring(ctx, "") {
+		return errors.New("the sandbox closed")
+	}
+	return nil
 }
 
 // idles holds while the idle clock runs: Idle is set, and the run is asleep
