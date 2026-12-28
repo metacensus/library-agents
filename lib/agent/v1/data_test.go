@@ -186,6 +186,21 @@ func TestDataWithin_Tools(t *testing.T) {
 	}
 }
 
+// GrantWithin refuses no scopes before any Grant, so it never mints a key unchecked.
+func TestGrantWithin(t *testing.T) {
+	for _, scopes := range [][]string{nil, {}} {
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		sandboxv1.RegisterGrantsActivities(env, sandboxmocks.NewMockGrantsActivities(t))
+		env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+			return GrantWithin(ctx, appQueue, "papers/p-17.pdf", sandboxv1.GrantAccess_GRANT_ACCESS_READ, scopes)
+		})
+		var app *temporal.ApplicationError
+		if err := env.GetWorkflowError(); !errors.As(err, &app) || !app.NonRetryable() || app.Message() != "a scoped grant carries no scope" {
+			t.Errorf("GrantWithin over %#v failed with %v, want the non-retryable refusal", scopes, err)
+		}
+	}
+}
+
 func TestDataWithin_Call(t *testing.T) {
 	read, write := []string{"schemas/*", "papers/*"}, []string{"runs/op-1/**"}
 	tests := []struct {

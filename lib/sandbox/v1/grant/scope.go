@@ -41,6 +41,12 @@ func Contains(outer, inner string) bool {
 	return len(i) == len(o)
 }
 
+// Valid holds where pattern is well formed, as Match and Contains parse it.
+func Valid(pattern string) bool {
+	_, ok := parse(pattern)
+	return ok
+}
+
 // parse is pattern's segments: each a key's own segment or "*", and "**"
 // only last; ok is false where pattern is malformed.
 func parse(pattern string) ([]string, bool) {

@@ -72,3 +72,16 @@ func TestContains(t *testing.T) {
 		})
 	}
 }
+
+func TestValid(t *testing.T) {
+	for _, p := range []string{"a", "papers/*", "runs/op-1/**", "**", "a/*/c", "~x/b.pdf"} {
+		if !Valid(p) {
+			t.Errorf("Valid(%q) = false, want true", p)
+		}
+	}
+	for _, p := range malformed {
+		if Valid(p) {
+			t.Errorf("Valid(%q) = true, want false", p)
+		}
+	}
+}

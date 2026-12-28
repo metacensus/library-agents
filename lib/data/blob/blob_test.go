@@ -70,6 +70,9 @@ func TestKind(t *testing.T) {
 	if _, ok := k.Provider.(containing); !ok {
 		t.Error("the blob provider checks no containment")
 	}
+	if _, ok := k.Provider.(data.Checker); !ok {
+		t.Error("the blob provider checks no scope")
+	}
 }
 
 func TestProvider_Tools(t *testing.T) {
@@ -120,6 +123,15 @@ func TestProvider_Contains(t *testing.T) {
 	for _, pair := range [][2]string{{"a/**", "a/*"}, {"a/*", "a/**"}, {"a/*", "a/b"}, {"a/b", "a/*"}, {"p-*.pdf", "p-1.pdf"}} {
 		if got, want := c.Contains(pair[0], pair[1]), s3grant.Contains(pair[0], pair[1]); got != want {
 			t.Errorf("Contains(%q, %q) = %v, s3grant.Contains says %v", pair[0], pair[1], got, want)
+		}
+	}
+}
+
+func TestProvider_Check(t *testing.T) {
+	c := Kind(appQueue).Provider.(data.Checker)
+	for _, scope := range []string{"papers/*", "runs/op-1/**", "a/b", "p-*.pdf", "**/x", "a//b", "a/"} {
+		if err := c.Check(scope); (err == nil) != s3grant.Valid(scope) {
+			t.Errorf("Check(%q) = %v, s3grant.Valid says %v", scope, err, s3grant.Valid(scope))
 		}
 	}
 }
