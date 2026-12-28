@@ -964,7 +964,8 @@ go_name: Result</pre></td>
 <td><a href="#operant-v1-resume">operant.v1.Resume</a></td>
 <td><pre>
 resume is the run's Resume, normalized: asleep, not waiting, no lease,
-every sub closed and the slices it held returned.<br>
+every sub closed and the slices it held charged whole into its spend,
+so none is held.<br>
 
 json_name: resume
 go_name: Resume</pre></td>
@@ -1060,7 +1061,8 @@ go_name: Result</pre></td>
 <td><a href="#operant-v1-resume">operant.v1.Resume</a></td>
 <td><pre>
 resume is the run's Resume, normalized: asleep, not waiting, no lease,
-every sub closed and the slices it held returned.<br>
+every sub closed and the slices it held charged whole into its spend,
+so none is held.<br>
 
 json_name: resume
 go_name: Resume</pre></td>

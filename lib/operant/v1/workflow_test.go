@@ -182,6 +182,8 @@ type signalsSent struct {
 	// sideEffects counts the SideEffects the workflow records, and brief is the first's value as recorded, where it is JSON.
 	sideEffects int
 	brief       json.RawMessage
+	// commands is each activity, timer and SideEffect the workflow asks for, in order.
+	commands []string
 }
 
 // started is a child workflow as its parent started it.
@@ -285,7 +287,23 @@ func (e *recordedExecution) Get(ctx workflow.Context, valuePtr any) error {
 	return err
 }
 
+func (o *signalsSentOutbound) ExecuteActivity(ctx workflow.Context, activityType string, args ...any) workflow.Future {
+	o.sent.commands = append(o.sent.commands, "activity "+activityType)
+	return o.Next.ExecuteActivity(ctx, activityType, args...)
+}
+
+func (o *signalsSentOutbound) NewTimer(ctx workflow.Context, d time.Duration) workflow.Future {
+	o.sent.commands = append(o.sent.commands, "timer "+d.String())
+	return o.Next.NewTimer(ctx, d)
+}
+
+func (o *signalsSentOutbound) Sleep(ctx workflow.Context, d time.Duration) error {
+	o.sent.commands = append(o.sent.commands, "sleep "+d.String())
+	return o.Next.Sleep(ctx, d)
+}
+
 func (o *signalsSentOutbound) SideEffect(ctx workflow.Context, f func(workflow.Context) any) converter.EncodedValue {
+	o.sent.commands = append(o.sent.commands, "side effect")
 	o.sent.sideEffects++
 	value := o.Next.SideEffect(ctx, f)
 	// A resumed run's first is no brief, and a proto value does not decode as JSON.

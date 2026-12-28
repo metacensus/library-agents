@@ -126,6 +126,33 @@ func TestOperant_Close(t *testing.T) {
 	})
 }
 
+// A first run of a definition that sets neither Close nor Idle asks for the
+// same commands as the same run before close-v1, beyond the version markers.
+func TestOperant_NeitherFieldAddsNoCommand(t *testing.T) {
+	run := func(before bool) subsRun {
+		return subsCase{
+			replies:     []*agentv1.CallModelOutput{quitReply("done")},
+			beforeClose: before, beforeClosing: before, beforeRevive: before,
+		}.run(t)
+	}
+	before, now := run(true), run(false)
+	if (before.err == nil) != (now.err == nil) {
+		t.Errorf("ended with %v, want %v as before close-v1", now.err, before.err)
+	}
+	if len(before.commands) == 0 {
+		t.Fatal("the run before close-v1 asked for no commands")
+	}
+	if !slices.Equal(now.commands, before.commands) {
+		t.Errorf("commands %q, want those before close-v1: %q", now.commands, before.commands)
+	}
+	if !slices.Equal(now.log, before.log) {
+		t.Errorf("signals and children %q, want those before close-v1: %q", now.log, before.log)
+	}
+	if now.sideEffects != before.sideEffects || len(now.archives) != 0 {
+		t.Errorf("recorded %d SideEffects and %d archives, want %d and none", now.sideEffects, len(now.archives), before.sideEffects)
+	}
+}
+
 // The idle clock runs only while Asleep with a Result and none owed, and not
 // while its own escalation, a sub's, or a request for a grant is open.
 func TestOperant_IdleClock(t *testing.T) {
