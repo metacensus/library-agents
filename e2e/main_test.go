@@ -26,6 +26,8 @@ func TestMain(m *testing.M) {
 			operant.Register(w, reviewOperant("review-judge", true))
 			operant.Register(w, subsLead())
 			operant.Register(w, subsWorker())
+			operant.Register(w, grantedOperant("granted", "papers-read"))
+			operant.Register(w, grantedOperant("granted-outside", "unlisted"))
 		},
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started
@@ -34,7 +36,7 @@ func TestMain(m *testing.M) {
 				return nil, errors.New("PLUGIN_IMAGE is unset; make test-integration builds and sets it")
 			}
 			return []harness.Type{
-				{Name: "sealed", Chart: "sealed", Image: sandbox.BaseImage},
+				{Name: "sealed", Chart: "sealed", Image: sandbox.BaseImage, Toolsets: []string{"command", "filesystem", "data"}},
 				{Name: "plugin", Image: sandbox.BaseImage, SidecarImage: pluginImage, Toolsets: []string{"command", "filesystem", "count"}},
 			}, nil
 		},
