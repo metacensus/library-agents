@@ -182,6 +182,12 @@ type signalsSent struct {
 	// sideEffects counts the SideEffects the workflow records, and brief is the first's value as recorded, where it is JSON.
 	sideEffects int
 	brief       json.RawMessage
+	// commands is each command the workflow asks for, in order: an activity, a
+	// timer (Sleep and the idle clock's included), a SideEffect, a child, a
+	// search attribute or memo upsert, or a Nexus operation. A version marker
+	// is no command; versions holds what each GetVersion answered.
+	commands []string
+	versions map[string]workflow.Version
 }
 
 // started is a child workflow as its parent started it.
@@ -241,6 +247,7 @@ func (o *signalsSentOutbound) RequestCancelExternalWorkflow(ctx workflow.Context
 
 func (o *signalsSentOutbound) ExecuteChildWorkflow(ctx workflow.Context, childWorkflowType string, args ...any) workflow.ChildWorkflowFuture {
 	child := started{workflow.GetChildWorkflowOptions(ctx), args}
+	o.record("child " + childWorkflowType + " " + child.options.WorkflowID)
 	future := o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
 	// A child counts before the Get of its start returns, so a parent that signals it next finds it counted.
 	return &recordedStart{future, func() { o.sent.children = append(o.sent.children, child) }, false}
@@ -285,7 +292,63 @@ func (e *recordedExecution) Get(ctx workflow.Context, valuePtr any) error {
 	return err
 }
 
+func (o *signalsSentOutbound) record(command string) {
+	o.sent.commands = append(o.sent.commands, command)
+}
+
+func (o *signalsSentOutbound) ExecuteActivity(ctx workflow.Context, activityType string, args ...any) workflow.Future {
+	o.record("activity " + activityType)
+	return o.Next.ExecuteActivity(ctx, activityType, args...)
+}
+
+func (o *signalsSentOutbound) ExecuteLocalActivity(ctx workflow.Context, activityType string, args ...any) workflow.Future {
+	o.record("local activity " + activityType)
+	return o.Next.ExecuteLocalActivity(ctx, activityType, args...)
+}
+
+// NewTimer and NewTimerWithOptions are separate entries in the SDK: Sleep and
+// the idle clock's timers arrive at NewTimerWithOptions.
+func (o *signalsSentOutbound) NewTimer(ctx workflow.Context, d time.Duration) workflow.Future {
+	o.record("timer " + d.String())
+	return o.Next.NewTimer(ctx, d)
+}
+
+func (o *signalsSentOutbound) NewTimerWithOptions(ctx workflow.Context, d time.Duration, options workflow.TimerOptions) workflow.Future {
+	o.record("timer " + d.String())
+	return o.Next.NewTimerWithOptions(ctx, d, options)
+}
+
+func (o *signalsSentOutbound) UpsertSearchAttributes(ctx workflow.Context, attributes map[string]any) error {
+	o.record("upsert search attributes")
+	return o.Next.UpsertSearchAttributes(ctx, attributes)
+}
+
+func (o *signalsSentOutbound) UpsertTypedSearchAttributes(ctx workflow.Context, attributes ...temporal.SearchAttributeUpdate) error {
+	o.record("upsert search attributes")
+	return o.Next.UpsertTypedSearchAttributes(ctx, attributes...)
+}
+
+func (o *signalsSentOutbound) UpsertMemo(ctx workflow.Context, memo map[string]any) error {
+	o.record("upsert memo")
+	return o.Next.UpsertMemo(ctx, memo)
+}
+
+func (o *signalsSentOutbound) ExecuteNexusOperation(ctx workflow.Context, input interceptor.ExecuteNexusOperationInput) workflow.NexusOperationFuture {
+	o.record(fmt.Sprintf("nexus operation %v", input.Operation))
+	return o.Next.ExecuteNexusOperation(ctx, input)
+}
+
+func (o *signalsSentOutbound) GetVersion(ctx workflow.Context, changeID string, minSupported, maxSupported workflow.Version) workflow.Version {
+	v := o.Next.GetVersion(ctx, changeID, minSupported, maxSupported)
+	if o.sent.versions == nil {
+		o.sent.versions = map[string]workflow.Version{}
+	}
+	o.sent.versions[changeID] = v
+	return v
+}
+
 func (o *signalsSentOutbound) SideEffect(ctx workflow.Context, f func(workflow.Context) any) converter.EncodedValue {
+	o.record("side effect")
 	o.sent.sideEffects++
 	value := o.Next.SideEffect(ctx, f)
 	// A resumed run's first is no brief, and a proto value does not decode as JSON.
@@ -296,6 +359,7 @@ func (o *signalsSentOutbound) SideEffect(ctx workflow.Context, f func(workflow.C
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
+	o.record("mutable side effect " + id)
 	same := false
 	value := o.Next.MutableSideEffect(ctx, id, f, func(a, b any) bool { same = equals(a, b); return same })
 	if id == toolsetsChange && !same {

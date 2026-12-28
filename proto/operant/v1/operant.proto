@@ -436,7 +436,8 @@ message Archive {
   string task_queue = 3;
   Origin origin = 4;
   // resume is the run's Resume, normalized: asleep, not waiting, no lease,
-  // every sub closed and the slices it held returned.
+  // every sub closed, and each slice still reserved for a sub charged whole
+  // to spent, so none is reserved.
   Resume resume = 5;
   // result is the last Result, if any.
   Result result = 6;

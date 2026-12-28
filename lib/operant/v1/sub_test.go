@@ -429,7 +429,9 @@ type subsCase struct {
 	// beforeClose is a run before close-v1, beforeClosing one before closing-v1,
 	// and resume, where set, resumes the run.
 	beforeClose, beforeClosing bool
-	resume                     *operantv1.Resume
+	// beforeRevive is a run before revive-v1.
+	beforeRevive bool
+	resume       *operantv1.Resume
 	// during, where set, runs inside the nth model call, 1 the first, with the
 	// run's signal.
 	during func(n int, signal func(name string, arg any))
@@ -456,6 +458,10 @@ type subsRun struct {
 	// counts the SideEffects the run recorded.
 	fetched     []string
 	sideEffects int
+	// commands is each command the run asked for, and versions what each
+	// GetVersion answered.
+	commands []string
+	versions map[string]workflow.Version
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -496,6 +502,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	})
 	if c.beforeClose {
 		env.OnGetVersion(closeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if c.beforeRevive {
+		env.OnGetVersion(reviveChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
 	if c.beforeClosing {
 		env.OnGetVersion(closingChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
@@ -585,6 +594,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	env.ExecuteWorkflow("Test", args...)
 	signals.Wait()
 	out.err, out.log, out.children, out.told, out.sideEffects = env.GetWorkflowError(), signals.log, signals.children, signals.told, signals.sideEffects
+	out.commands, out.versions = signals.commands, signals.versions
 	var can *workflow.ContinueAsNewError
 	if errors.As(out.err, &can) {
 		var raw converter.RawValue

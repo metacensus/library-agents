@@ -126,6 +126,42 @@ func TestOperant_Close(t *testing.T) {
 	})
 }
 
+// A first run of a definition that sets neither Close nor Idle asks for the
+// same commands as the same run before close-v1, beyond the version markers.
+func TestOperant_NoCloseNoIdleAddsNoCommand(t *testing.T) {
+	run := func(before bool) subsRun {
+		return subsCase{
+			replies:     []*agentv1.CallModelOutput{quitReply("done")},
+			edit:        func(op *testOperant) { op.Close, op.Idle = "", 0 },
+			beforeClose: before, beforeClosing: before, beforeRevive: before,
+		}.run(t)
+	}
+	before, now := run(true), run(false)
+	for _, change := range []string{closeChange, closingChange, reviveChange} {
+		if got := before.versions[change]; got != workflow.DefaultVersion {
+			t.Errorf("the run before close-v1 read %s at version %d, want the default", change, got)
+		}
+		if got := now.versions[change]; got != 1 {
+			t.Errorf("the run read %s at version %d, want 1", change, got)
+		}
+	}
+	if (before.err == nil) != (now.err == nil) {
+		t.Errorf("ended with %v, want %v as before close-v1", now.err, before.err)
+	}
+	if len(before.commands) == 0 {
+		t.Fatal("the run before close-v1 asked for no commands")
+	}
+	if !slices.Equal(now.commands, before.commands) {
+		t.Errorf("commands %q, want those before close-v1: %q", now.commands, before.commands)
+	}
+	if !slices.Equal(now.log, before.log) {
+		t.Errorf("signals %q, want those before close-v1: %q", now.log, before.log)
+	}
+	if now.sideEffects != before.sideEffects || len(now.archives) != 0 {
+		t.Errorf("recorded %d SideEffects and %d archives, want %d and none", now.sideEffects, len(now.archives), before.sideEffects)
+	}
+}
+
 // The idle clock runs only while Asleep with a Result and none owed, and not
 // while its own escalation, a sub's, or a request for a grant is open.
 func TestOperant_IdleClock(t *testing.T) {
