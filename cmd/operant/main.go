@@ -169,9 +169,10 @@ func noRunning(id string, err error) error {
 	return err
 }
 
-// closeOperant request-cancels the Operant, which cancels its sub-Operants.
+// closeOperant asks the Operant to close: one whose definition sets Close or
+// Idle archives, and any other ends as a cancel does, which cancels its sub-Operants.
 func closeOperant(ctx context.Context, c client.Client, id string) error {
-	return noRunning(id, c.CancelWorkflow(ctx, id, ""))
+	return noRunning(id, operant.Close(ctx, c, id))
 }
 
 // node is one Operant of a tree. Phase is the close status for an ended run,

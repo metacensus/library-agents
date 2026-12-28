@@ -2282,6 +2282,19 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
 		},
 		{
+			name:            "success - a run records its Close and Idle in the brief's SideEffect beside the grant, and carries them and the idle clock in its Resume",
+			edit:            func(op *testOperant) { op.Close, op.Idle = "wrap up", 48*time.Hour },
+			replies:         []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantBrief:       `{"Text":"Task: fix #7","Err":"","Close":"wrap up","Idle":172800000000000}`,
+			wantResume: func(t *testing.T, r *operantv1.Resume) {
+				if r.GetClose() != "wrap up" || r.GetIdle().AsDuration() != 48*time.Hour || r.GetAsleepSince() == nil {
+					t.Errorf("Resume holds Close %q, Idle %v and clock %v", r.GetClose(), r.GetIdle(), r.GetAsleepSince())
+				}
+			},
+		},
+		{
 			name: "success - Grants without Place record the sets alone",
 			edit: providing(granting([]grant.Set{papers}), fake{}),
 			replies: []*agentv1.CallModelOutput{

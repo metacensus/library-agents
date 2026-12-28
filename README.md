@@ -52,7 +52,8 @@ The operant worker keeps each Agent's conversation as a transcript in an S3-comp
 
 - `TRANSCRIPT_ENDPOINT`, a scheme and host such as `https://s3.us-east-1.amazonaws.com`, and `TRANSCRIPT_BUCKET` are required; `TRANSCRIPT_REGION` is optional. The worker refuses to start without the two, or where it cannot list the bucket.
 - `operant transcript <ID>` prints the conversation of an Operant's Agent as of its latest model call, one block per message by role, with tool calls and outputs, from the same `TRANSCRIPT_*` variables; it needs get and list on the bucket. A run recorded before `transcript-v1` has no transcript, and the command says so. Outside the CLI, `transcript.ReadAll(ctx, store, ref)` in `lib/transcript/v1` returns the whole conversation a `Status.transcript` ref names.
-- Credentials are the ambient chain's: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`, then IAM. The operant worker alone writes; it needs put, get and list on the bucket, and nothing deletes a page.
+- Credentials are the ambient chain's: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`, then IAM. The operant worker alone writes; it needs put, get and list on the bucket, and the worker deletes no page.
+- A closed Operant's `Archive` is kept in the same bucket under `<workflow ID>/archive/`. The bucket's lifecycle rule bounds how long an archive is kept.
 
 ## Chart `sealed`
 
@@ -105,7 +106,7 @@ The call's output is the sub-Operant's ID, `<delegator ID>/<Name>-<n>`, and its 
 
 ## Reading and stopping Operants
 
-`cmd/operant` starts an Operant with `operant start <Name> <charter.json> [-budget TOKENS]`, prints its Result with `operant result <ID>`, its guard Verdicts with `operant verdicts <ID>`, the [ledger](spec/operant/v1/operant.md#ledger) of its canaries and every call the workflow answered with `operant ledger <ID>`, the [grant](spec/operant/v1/operant.md#grant) it recorded at its start with `operant grant <ID>`, and messages it with `operant send <ID> <text>`. `operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` request-cancels the Operant, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
+`cmd/operant` starts an Operant with `operant start <Name> <charter.json> [-budget TOKENS]`, prints its Result with `operant result <ID>`, its guard Verdicts with `operant verdicts <ID>`, the [ledger](spec/operant/v1/operant.md#ledger) of its canaries and every call the workflow answered with `operant ledger <ID>`, the [grant](spec/operant/v1/operant.md#grant) it recorded at its start with `operant grant <ID>`, and messages it with `operant send <ID> <text>`. `operant tree <ID> [-json]` prints the Operant and every sub-Operant it started, indented by depth, with ID, phase, `waiting`, Result kind and an open escalation's text. `operant close <ID>` sends it `Close` ([spec](spec/operant/v1/operant.md#closing)): an Operant whose definition sets `Close` or `Idle` archives, and any other ends as a cancel does, which cancels its sub-Operants. An escalation with no delegator waits in the tree for a person, who answers it with `send`.
 
 ## Reaching a sandbox
 
