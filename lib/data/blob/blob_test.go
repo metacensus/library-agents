@@ -240,7 +240,7 @@ func TestProvider_Tools_Fetch(t *testing.T) {
 			sandboxv1.RegisterResolversActivities(env, resolvers)
 			sandboxv1.RegisterFileTransfersActivities(env, transfers)
 			sandboxv1.RegisterGrantsActivities(env, &s3grant.S3{
-				Bucket: "http://store.test/data", Region: "us-east-1",
+				Bucket: "http://store.test/data", Region: "us-east-1", RequireScopes: true,
 				Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 					return aws.Credentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}, nil
 				}),

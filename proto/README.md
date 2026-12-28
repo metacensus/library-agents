@@ -2887,8 +2887,9 @@ go_name: Key</pre></td>
 <td>string</td>
 <td><pre>
 scopes are the patterns over keys the run's grant reaches at access: key
-matches one, or Grant refuses the call. With none, Grant checks the key
-against no scope.<br>
+matches one, or Grant refuses the call. With none, a key-holder that
+requires scopes refuses the call, and any other checks the key against no
+scope.<br>
 
 json_name: scopes
 go_name: Scopes</pre></td>
@@ -3897,8 +3898,9 @@ go_name: Key</pre></td>
 <td>string</td>
 <td><pre>
 scopes are the patterns over keys the run's grant reaches at access: key
-matches one, or Grant refuses the call. With none, Grant checks the key
-against no scope.<br>
+matches one, or Grant refuses the call. With none, a key-holder that
+requires scopes refuses the call, and any other checks the key against no
+scope.<br>
 
 json_name: scopes
 go_name: Scopes</pre></td>

@@ -96,7 +96,7 @@ func grantedData(t *testing.T, s *harness.Scenario) {
 	}
 
 	w := worker.New(s.Temporal(), grantedQueue, worker.Options{})
-	sandboxv1.RegisterGrantsActivities(w, &s3grant.S3{Bucket: store.PodEndpoint + "/data", Region: "us-east-1", Credentials: credentials})
+	sandboxv1.RegisterGrantsActivities(w, &s3grant.S3{Bucket: store.PodEndpoint + "/data", Region: "us-east-1", Credentials: credentials, RequireScopes: true})
 	sandboxv1.RegisterResolversActivities(w, resolver)
 	if err := w.Start(); err != nil {
 		t.Fatal(err)

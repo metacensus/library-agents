@@ -43,6 +43,8 @@ type S3 struct {
 	Bucket      string
 	Region      string
 	Credentials aws.CredentialsProvider
+	// RequireScopes refuses a Grant whose call carries no scope.
+	RequireScopes bool
 
 	now func() time.Time
 }
@@ -50,7 +52,7 @@ type S3 struct {
 var _ pb.GrantsActivities = (*S3)(nil)
 
 func (s *S3) Grant(ctx context.Context, input *pb.GrantInput) (*pb.GrantResult, error) {
-	method, err := checkGrant(input)
+	method, err := checkGrant(input, s.RequireScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -79,13 +81,16 @@ func (s *S3) Grant(ctx context.Context, input *pb.GrantInput) (*pb.GrantResult, 
 	return &pb.GrantResult{Url: signed, Scoped: len(input.GetScopes()) > 0}, nil
 }
 
-func checkGrant(input *pb.GrantInput) (string, error) {
+func checkGrant(input *pb.GrantInput, requireScopes bool) (string, error) {
 	if len(input.GetKey()) > 1024 || !key.MatchString(input.GetKey()) {
 		return "", invalid("key %q is not 1 to 1024 bytes of /-separated segments of [A-Za-z0-9._~-], none starting with a dot", input.GetKey())
 	}
 	access, ok := accesses[input.GetAccess()]
 	if !ok {
 		return "", invalid("access %s is neither read nor write", input.GetAccess())
+	}
+	if requireScopes && len(input.GetScopes()) == 0 {
+		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q carries no scope", access.verb, input.GetKey()), "CODE_PERMISSION_DENIED", nil)
 	}
 	if scopes := input.GetScopes(); len(scopes) > 0 && !slices.ContainsFunc(scopes, func(s string) bool { return Match(s, input.GetKey()) }) {
 		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q is outside the run's grant", access.verb, input.GetKey()), "CODE_PERMISSION_DENIED", nil)

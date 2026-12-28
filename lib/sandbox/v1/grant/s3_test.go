@@ -25,14 +25,15 @@ func static(_ context.Context) (aws.Credentials, error) {
 
 func TestS3_Grant(t *testing.T) {
 	tests := []struct {
-		name        string
-		bucket      string
-		input       *pb.GrantInput
-		credentials aws.CredentialsProviderFunc
-		wantURL     string
-		wantScoped  bool
-		wantErrType string
-		wantMessage string
+		name          string
+		bucket        string
+		requireScopes bool
+		input         *pb.GrantInput
+		credentials   aws.CredentialsProviderFunc
+		wantURL       string
+		wantScoped    bool
+		wantErrType   string
+		wantMessage   string
 	}{
 		{name: "error - an empty key is refused", input: &pb.GrantInput{Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `key "" is not`},
 		{name: "error - a key needing escapes is refused", input: &pb.GrantInput{Key: "a b", Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `key "a b" is not`},
@@ -46,6 +47,13 @@ func TestS3_Grant(t *testing.T) {
 		{name: "error - a read outside every scope is refused, naming the call", input: &pb.GrantInput{Key: "x/y", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"schemas/*", "papers/*"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "x/y" is outside the run's grant`},
 		{name: "error - a write outside every scope is refused, naming the call", input: &pb.GrantInput{Key: "runs/op-2/out.csv", Access: pb.GrantAccess_GRANT_ACCESS_WRITE, Scopes: []string{"runs/op-1/**"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `write of key "runs/op-2/out.csv" is outside the run's grant`},
 		{name: "error - a malformed scope reaches no key", input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/p-*.pdf"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" is outside the run's grant`},
+		{name: "error - an unscoped read is refused where scopes are required, naming the call", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" carries no scope`},
+		{name: "error - an unscoped write is refused where scopes are required, naming the call", requireScopes: true, input: &pb.GrantInput{Key: "runs/op-1/out.csv", Access: pb.GrantAccess_GRANT_ACCESS_WRITE}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `write of key "runs/op-1/out.csv" carries no scope`},
+		{name: "success - a key inside a scope is granted where scopes are required, and scoped", bucket: "http://store.test/data", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/*"}}, wantURL: "http://store.test/data/papers/p-17.pdf", wantScoped: true},
+		{name: "error - a key outside every scope is refused where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "x/y", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/*"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "x/y" is outside the run's grant`},
+		{name: "error - a malformed key is refused as invalid where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "runs/../secrets", Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `key "runs/../secrets" is not`},
+		{name: "error - an unspecified access is refused as invalid where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "k"}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "access GRANT_ACCESS_UNSPECIFIED is neither read nor write"},
+		{name: "error - an empty scope reaches no key where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{""}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" is outside the run's grant`},
 		{name: "error - credentials that cannot be read fail the grant", input: &pb.GrantInput{Key: "k", Access: pb.GrantAccess_GRANT_ACCESS_READ}, credentials: func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, errCredentialsUnavailable }, wantMessage: errCredentialsUnavailable.Error()},
 	}
 	for _, tt := range tests {
@@ -54,7 +62,7 @@ func TestS3_Grant(t *testing.T) {
 			if credentials == nil {
 				credentials = static
 			}
-			s := &S3{Bucket: tt.bucket, Region: "us-east-1", Credentials: credentials, now: func() time.Time { return signedAt }}
+			s := &S3{Bucket: tt.bucket, Region: "us-east-1", Credentials: credentials, RequireScopes: tt.requireScopes, now: func() time.Time { return signedAt }}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			pb.RegisterGrantsActivities(env, s)
 			val, err := env.ExecuteActivity(pb.GrantActivityName, tt.input)
@@ -64,7 +72,7 @@ func TestS3_Grant(t *testing.T) {
 					t.Fatalf("want an error %q containing %q, got %v", tt.wantErrType, tt.wantMessage, err)
 				}
 				for _, scope := range tt.input.GetScopes() {
-					if strings.Contains(app.Message(), scope) {
+					if scope != "" && strings.Contains(app.Message(), scope) {
 						t.Errorf("the refusal %q names the scope %q", app.Message(), scope)
 					}
 				}

@@ -94,7 +94,7 @@ activity Deposit(path: Path, url: URL, key: Key) -> (DepositResult):
 	return deposit(path, url, key)
 
 # On a worker of the application's that holds the store's credential, never a sidecar: a URL for one object and one access, valid 5m.
-# A key matching none of scopes is refused, naming the call, never a scope; with none, the key is checked against no scope.
+# A key matching none of scopes is refused, naming the call, never a scope; with none, a key-holder that requires scopes refuses the call, and any other checks the key against no scope.
 activity Grant(key: Key, access: Access, scopes: [KeyPattern]) -> (GrantResult):
 	default_options:
 		schedule_to_start_timeout: 1m
