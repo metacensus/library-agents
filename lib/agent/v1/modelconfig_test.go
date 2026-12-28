@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,7 @@ func TestNewProviders_ModelConfig(t *testing.T) {
 		{name: "success - a named config", env: map[string]string{"MODEL_CONFIG": "file"}, configs: []ModelConfig{&fakeConfig{name: "file"}}},
 		{name: "error - a name the group lacks", env: map[string]string{"MODEL_CONFIG": "dash"}, configs: []ModelConfig{&fakeConfig{name: "file"}}, wantErr: `"dash" is not a model config`},
 		{name: "error - none in the group", env: map[string]string{"MODEL_CONFIG": "file"}, wantErr: `"file" is not a model config`},
+		{name: "error - a name no one can select", configs: []ModelConfig{&fakeConfig{name: "my file"}}, wantErr: "a name holds only"},
 		{name: "error - two configs of one name", env: map[string]string{"MODEL_CONFIG": "file"}, configs: []ModelConfig{&fakeConfig{name: "file"}, &fakeConfig{name: "file"}}, wantErr: `"file" is given twice`},
 	}
 	for _, tt := range tests {
@@ -114,6 +116,11 @@ func TestProviders_ChooseModel(t *testing.T) {
 			config:    &fakeConfig{name: "file", err: errors.New("read failed")},
 			wantErr:   "ModelConfig",
 			wantRetry: true,
+		},
+		{
+			name:    "error - a wrapped non-retryable error stays so",
+			config:  &fakeConfig{name: "file", err: fmt.Errorf("read: %w", nonRetryable)},
+			wantErr: "Down",
 		},
 		{
 			name:    "error - a config's non-retryable error stays so",

@@ -485,6 +485,8 @@ func (o *ChooseModelActivityOptions) Build(ctx workflow.Context) (workflow.Conte
 	}
 	if v := o.startToCloseTimeout; v != nil {
 		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 20000000000 // 20 seconds
 	}
 	if v := o.taskQueue; v != nil {
 		opts.TaskQueue = *v
@@ -603,6 +605,8 @@ func (o *ChooseModelLocalActivityOptions) Build(ctx workflow.Context) (workflow.
 	}
 	if v := o.startToCloseTimeout; v != nil {
 		opts.StartToCloseTimeout = *v
+	} else if opts.StartToCloseTimeout == 0 {
+		opts.StartToCloseTimeout = 20000000000 // 20 seconds
 	}
 	return workflow.WithLocalActivityOptions(ctx, opts), nil
 }

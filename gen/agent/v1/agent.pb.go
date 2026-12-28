@@ -1603,10 +1603,10 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x10FLEX_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vFLEX_PINNED\x10\x01\x12\x12\n" +
 	"\x0eFLEX_SAME_TIER\x10\x02\x12\x14\n" +
-	"\x10FLEX_ANY_CAPABLE\x10\x032\xde\x01\n" +
+	"\x10FLEX_ANY_CAPABLE\x10\x032\xe2\x01\n" +
 	"\x06Agents\x12c\n" +
-	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"!\x92\xc4\x03\x1d\x12\x03\b\xd8\x04*\x02\b\x1e:\x12agent.v1.CallModel\x12`\n" +
-	"\vChooseModel\x12\x1a.agent.v1.ChooseModelInput\x1a\x15.agent.v1.ModelChoice\"\x1e\x92\xc4\x03\x1a\x12\x02\b<:\x14agent.v1.ChooseModel\x1a\r\x8a\xc4\x03\t\n" +
+	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"!\x92\xc4\x03\x1d\x12\x03\b\xd8\x04*\x02\b\x1e:\x12agent.v1.CallModel\x12d\n" +
+	"\vChooseModel\x12\x1a.agent.v1.ChooseModelInput\x1a\x15.agent.v1.ModelChoice\"\"\x92\xc4\x03\x1e\x12\x02\b<\"\x02\b\x14:\x14agent.v1.ChooseModel\x1a\r\x8a\xc4\x03\t\n" +
 	"\aoperantB\x96\x01\n" +
 	"\fcom.agent.v1B\n" +
 	"AgentProtoP\x01Z9github.com/metacensus/library-agents/gen/agent/v1;agentv1\xa2\x02\x03AXX\xaa\x02\bAgent.V1\xca\x02\bAgent\\V1\xe2\x02\x14Agent\\V1\\GPBMetadata\xea\x02\tAgent::V1b\x06proto3"

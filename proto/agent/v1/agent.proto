@@ -23,6 +23,7 @@ service Agents {
     option (temporal.v1.activity) = {
       name: "agent.v1.ChooseModel"
       schedule_to_close_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 20}
     };
   }
 }

@@ -16,7 +16,8 @@ import (
 // one to the fx group model-configs, and MODEL_CONFIG names the one the
 // worker reads. Routes may do I/O: ChooseModel calls it as an activity and
 // records the answer, so replay never calls it. An error it returns retries,
-// unless it is a non-retryable temporal.ApplicationError.
+// unless it wraps a non-retryable temporal.ApplicationError, whose type
+// ChooseModel keeps.
 type ModelConfig interface {
 	// Name is what MODEL_CONFIG selects, and what ModelChoice.config records.
 	Name() string
@@ -66,6 +67,9 @@ const (
 func modelConfig(configs []ModelConfig) (ModelConfig, error) {
 	byName := map[string]ModelConfig{}
 	for _, c := range configs {
+		if !providerName.MatchString(c.Name()) {
+			return nil, fmt.Errorf("model config %q: a name holds only letters, digits, - and _", c.Name())
+		}
 		if byName[c.Name()] != nil {
 			return nil, fmt.Errorf("model config %q is given twice", c.Name())
 		}
@@ -91,8 +95,8 @@ func (p *providers) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInpu
 	routes, err := p.config.Routes(ctx, RouteQuery{Operant: in.GetOperant(), Job: in.GetJob(), Allow: in.GetAllow()})
 	if err != nil {
 		var appErr *temporal.ApplicationError
-		if errors.As(err, &appErr) {
-			return nil, err
+		if errors.As(err, &appErr) && appErr.NonRetryable() {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), appErr.Type(), err)
 		}
 		return nil, temporal.NewApplicationError("model config: "+err.Error(), "ModelConfig", err)
 	}

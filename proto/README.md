@@ -389,6 +389,7 @@ go_name: Revision</pre></td>
 <table>
 <tr><th>Name</th><th>Value</th></tr>
 <tr><td>schedule_to_close_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>20 seconds</td></tr>
 </table>
 
 <a name="agent-v1-messages"></a>
