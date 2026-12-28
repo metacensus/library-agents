@@ -166,7 +166,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	deliverV1 = workflow.getVersion("deliver-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it, a first run
 	# whose definition names a job and pins no model records the job in its brief SideEffect and chooses its model through ChooseModel; a resumed
-	# run holding a modelChoice records the running definition's allow and chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
+	# run holding a modelChoice whose flex is not Pinned records the running definition's allow and chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
 	# job and holds no modelChoice adds no command beyond the marker.
 	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
@@ -344,12 +344,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			# Before the last entry, the revival's Message.
 			inbox = inbox[:-1] + [Entry{Revived, "", "You were archived {workflow.now() - resume.revivedFrom} ago" + ("; the files placed for you are back." if grant.assets != [] else ".")}] + inbox[-1:]
 		else:
-			# A run continued as new chooses again for its recorded job, under the running definition's allow, recorded so a
+			# A run continued as new whose recorded flex is Pinned keeps its modelChoice and route, asking nothing. Any other
+			# chooses again for its recorded job, under the running definition's allow, recorded so a
 			# definition that changes in flight never reaches replay; one that now pins a model asks nothing, so an empty allow
 			# never widens the run. The run takes the answer only where its first route is on its own provider, since a change
 			# of provider fails a revived run, so modelChoice.order[0] is always its route. pseudo-twf: a ChooseModel that fails
 			# past its retries, other than by a cancel, is logged, and the run keeps its recorded modelChoice and route.
-			if (modelChoiceV1 and modelChoice != null):
+			if (modelChoiceV1 and modelChoice != null and modelChoice.flex != Pinned):
 				allow = workflow.sideEffect(definition.agent.job.allow if definition.agent.provider == null else null)
 				if (allow != null):
 					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, allow) -> chosen

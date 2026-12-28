@@ -29,13 +29,17 @@ func chooseModel(ctx workflow.Context, job agent.Job) (*agentv1.ModelChoice, err
 	return choice, nil
 }
 
-// rechoose asks again for the job state's choice records, with the running
-// definition's Allow, and takes the answer only where its first route is on
-// the provider the run holds, as a change of provider fails a revived run, so
-// the recorded choice's first route is always the run's. A definition that now
-// pins a model asks nothing, so an empty Allow never widens a run, and a
-// choice that fails other than by a cancel leaves the recorded one.
+// rechoose keeps a choice whose flex is pinned, asking nothing, and asks again
+// for any other's job, with the running definition's Allow. It takes the
+// answer only where its first route is on the provider the run holds, as a
+// change of provider fails a revived run, so the recorded choice's first route
+// is always the run's. A definition that now pins a model asks nothing, so an
+// empty Allow never widens a run, and a choice that fails other than by a
+// cancel leaves the recorded one.
 func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
+	if state.GetModelChoice().GetFlex() == agentv1.Flex_FLEX_PINNED {
+		return nil
+	}
 	job := state.GetModelChoice().GetJob()
 	// Recorded, so a definition that changes while the run is in flight never reaches its replay.
 	var ask *agentv1.ChooseModelInput

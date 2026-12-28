@@ -96,7 +96,7 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
-	t.Run("success - a run continued as new chooses again for its recorded job, takes the new first route on its own provider and records the answer", func(t *testing.T) {
+	t.Run("success - a same-tier run continued as new chooses again for its recorded job, takes the new first route on its own provider and records the answer", func(t *testing.T) {
 		answer := chosen("author", routeOf("test", "claude-new"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if len(got.chose) != 1 || got.chose[0].GetJob() != "author" || !slices.Equal(got.chose[0].GetAllow(), []string{"test", "other"}) {
@@ -104,6 +104,19 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 		if got.heard[0].GetModel() != "claude-new" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), answer) {
 			t.Errorf("called %s and carried %v, want claude-new and the new answer", got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
+		}
+	})
+
+	t.Run("success - a pinned run continued as new asks nothing, records nothing, and keeps its recorded choice and route", func(t *testing.T) {
+		pinned := proto.CloneOf(author)
+		pinned.Flex = agentv1.Flex_FLEX_PINNED
+		got := subsCase{edit: allowing, resume: resumedWith(t, pinned), replies: quit}.run(t)
+		unchosen := subsCase{edit: allowing, resume: resumedWith(t, nil), replies: quit}.run(t)
+		if len(got.chose) != 0 || got.sideEffects != unchosen.sideEffects {
+			t.Errorf("chose %v and recorded %d SideEffects, want nothing chosen and %d", got.chose, got.sideEffects, unchosen.sideEffects)
+		}
+		if got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), pinned) {
+			t.Errorf("called %s and carried %v, want claude-old and the recorded choice", got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
 		}
 	})
 
