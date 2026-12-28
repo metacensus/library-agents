@@ -166,10 +166,28 @@ message Status {
 }
 
 // Ledger is a run's record of its Agent's calls, kept by its workflow under
-// Session key operant/ledger.
+// Session key operant/ledger and never by the Agent.
 message Ledger {
-  // Field 1 is held for the canaries an Operant declares.
+  // canaries are the Operant's, recorded at its first run's start.
+  repeated Canary canaries = 1;
   repeated LedgerEntry entries = 2;
+}
+
+// Canary is a planted path, token or host whose touch is a Detection.
+message Canary {
+  string name = 1;
+  Tag tag = 2;
+  // marks are the strings whose appearance in a call's arguments or output is a touch.
+  repeated string marks = 3;
+}
+
+// Tag is what a Detection does beyond being recorded.
+enum Tag {
+  TAG_UNSPECIFIED = 0;
+  // TAG_SILENT is recorded only.
+  TAG_SILENT = 1;
+  // TAG_CONSEQUENTIAL also opens the Operant's escalation.
+  TAG_CONSEQUENTIAL = 2;
 }
 
 // LedgerEntry is one call the loop answered.
@@ -184,7 +202,13 @@ message LedgerEntry {
   // error is set where the output was an error.
   bool error = 5;
   uint32 output_bytes = 6;
-  // Field 7 is held for the call's detections of those canaries.
+  repeated Detection detections = 7;
+}
+
+// Detection is one touch of a canary.
+message Detection {
+  string canary = 1;
+  Tag tag = 2;
 }
 
 // EscalateArgs is the input of the escalate tool.

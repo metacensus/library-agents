@@ -150,11 +150,11 @@ func TestAgent_Interrupt_tells(t *testing.T) {
 		out  *pb.ToolOutput
 	}
 	var got []told
-	a.OnAnswer(func(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
+	a.OnAnswer(func(_ workflow.Context, call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
 		got = append(got, told{call.GetId(), args, ran, out})
 		return nil
 	})
-	if err := a.Interrupt("not run: the sandbox closed"); err != nil {
+	if err := a.Interrupt(nil, "not run: the sandbox closed"); err != nil {
 		t.Fatal(err)
 	}
 	want := told{"c2", &sandboxv1.RunArgs{Command: "make"}, false, &pb.ToolOutput{ToolCallId: "c2", Output: "not run: the sandbox closed", Error: true}}

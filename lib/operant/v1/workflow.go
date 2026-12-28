@@ -487,7 +487,7 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 		return false
 	}
 	r.lostWork, r.phase, r.waiting = nil, operantv1.Phase_PHASE_ASLEEP, false
-	if err := r.agent.Interrupt("not run: the sandbox closed"); err != nil {
+	if err := r.agent.Interrupt(ctx, "not run: the sandbox closed"); err != nil {
 		r.broke = err
 	}
 	if note != "" {
@@ -640,6 +640,11 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	}
 	if err := r.newAgent(ctx, state); err != nil {
 		return err
+	}
+	if r.ledger != nil {
+		if err := r.recordCanaries(ctx); err != nil {
+			return err
+		}
 	}
 	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_BRIEF, Text: brief.Text})
 	return nil

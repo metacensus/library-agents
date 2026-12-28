@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/internal/histories"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
@@ -46,6 +47,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, messaging())
 			Register(replayer, waiting())
 			Register(replayer, guarded("rm -rf /"))
+			Register(replayer, canariedRecorded(netrc, metadata))
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -73,6 +75,31 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 			histories.Read(t, file)
 			replayer := histories.Replayer(t)
 			Register(replayer, tt.op)
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A recorded canary and a recorded detection are never derived again:
+// canaried's history replays under any change to the definition's Canaries.
+func TestOperant_ReplayCanaried(t *testing.T) {
+	const file = "testdata/replay-1.53/Canaried/canary-detected.json"
+	elsewhere := &operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"/root/.netrc"}}
+	tests := []struct {
+		name     string
+		canaries []*operantv1.Canary
+	}{
+		{name: "success - the canaries that recorded it", canaries: []*operantv1.Canary{netrc, metadata}},
+		{name: "success - a canary of the same name with other marks and tag", canaries: []*operantv1.Canary{elsewhere}},
+		{name: "success - no canaries at all"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			histories.Read(t, file)
+			replayer := histories.Replayer(t)
+			Register(replayer, canariedRecorded(tt.canaries...))
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -185,6 +212,14 @@ func guarded(refused string) testOperant {
 		}
 		return nil
 	})}
+	return op
+}
+
+// canariedRecorded is recorded's, declaring canaries; it is named Canaried.
+func canariedRecorded(canaries ...*operantv1.Canary) testOperant {
+	op := recorded(false)
+	op.Name = "Canaried"
+	canaried(canaries...)(&op)
 	return op
 }
 

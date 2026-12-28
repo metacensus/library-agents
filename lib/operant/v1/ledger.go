@@ -2,9 +2,12 @@ package operant
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -49,17 +52,65 @@ func (r *run[C, O]) loadLedger() error {
 	return nil
 }
 
-// record appends one call's entry to the Ledger, and writes it to the
-// Session. The stop tools keep none.
-func (r *run[C, O]) record(call *agentv1.ToolCall, args proto.Message, ran bool, out *agentv1.ToolOutput) error {
+// validateCanaries refuses a canary without a name, a tag or a mark, a name
+// used twice, and an empty mark.
+func validateCanaries(canaries []*operantv1.Canary) error {
+	names := map[string]bool{}
+	for i, c := range canaries {
+		switch {
+		case c.GetName() == "":
+			return fmt.Errorf("canary %d has no name", i+1)
+		case names[c.GetName()]:
+			return fmt.Errorf("canary %s is named twice", c.GetName())
+		case c.GetTag() == operantv1.Tag_TAG_UNSPECIFIED:
+			return fmt.Errorf("canary %s has no tag", c.GetName())
+		case len(c.GetMarks()) == 0:
+			return fmt.Errorf("canary %s has no marks", c.GetName())
+		}
+		names[c.GetName()] = true
+		for _, mark := range c.GetMarks() {
+			if mark == "" {
+				return fmt.Errorf("canary %s has an empty mark", c.GetName())
+			}
+		}
+	}
+	return nil
+}
+
+// recordCanaries records the definition's canaries into the Ledger, once, at
+// a first run's start, and writes the Ledger to the Session where it holds one.
+func (r *run[C, O]) recordCanaries(ctx workflow.Context) error {
+	var recorded *operantv1.Ledger
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		return &operantv1.Ledger{Canaries: r.op.Canaries}
+	}).Get(&recorded)
+	if err != nil {
+		return err
+	}
+	r.ledger.Canaries = recorded.GetCanaries()
+	if len(r.ledger.Canaries) == 0 {
+		return nil
+	}
+	return r.saveLedger()
+}
+
+// record appends one call's entry to the Ledger, with each canary it touched,
+// and writes it to the Session. A consequential touch opens the Operant's own
+// escalation, sent nowhere. The stop tools keep none.
+func (r *run[C, O]) record(ctx workflow.Context, call *agentv1.ToolCall, args proto.Message, ran bool, out *agentv1.ToolOutput) error {
 	if call.GetName() == "finish" || call.GetName() == "quit" {
 		return nil
+	}
+	detections, err := r.detect(ctx, args, out)
+	if err != nil {
+		return err
 	}
 	entry := &operantv1.LedgerEntry{
 		CallId:      call.GetId(),
 		Tool:        call.GetName(),
 		Error:       out.GetError(),
 		OutputBytes: uint32(len(out.GetOutput()) + len(out.GetImage().GetData())),
+		Detections:  detections,
 	}
 	if !ran {
 		entry.Refusal = out.GetOutput()
@@ -73,13 +124,119 @@ func (r *run[C, O]) record(call *agentv1.ToolCall, args proto.Message, ran bool,
 		}
 	}
 	r.ledger.Entries = append(r.ledger.Entries, entry)
+	for _, d := range detections {
+		if d.GetTag() == operantv1.Tag_TAG_CONSEQUENTIAL {
+			text := fmt.Sprintf("Detection: canary %s (consequential), touched by %s call %s.", d.GetCanary(), call.GetName(), call.GetId())
+			r.escalation = &operantv1.Entry{Kind: operantv1.Kind_KIND_ESCALATION, From: r.me.GetWorkflowId(), Text: text}
+		}
+	}
 	// Written at each append, so a guard's Scope.Load reads every call before its own.
+	return r.saveLedger()
+}
+
+// saveLedger writes the Ledger to the Session.
+func (r *run[C, O]) saveLedger() error {
 	held := &anypb.Any{}
 	if err := anypb.MarshalFrom(held, r.ledger, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return err
 	}
 	r.agent.State().Session[LedgerKey] = held
 	return nil
+}
+
+// detect is each recorded canary a call touched, in the order the Ledger
+// lists them. The touches are recorded where the run holds canaries, since
+// args are decoded by the running build, whose type registry a later build's
+// may not match.
+func (r *run[C, O]) detect(ctx workflow.Context, args proto.Message, out *agentv1.ToolOutput) ([]*operantv1.Detection, error) {
+	if len(r.ledger.GetCanaries()) == 0 {
+		return nil, nil
+	}
+	var names []string
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		return touched(r.ledger.GetCanaries(), args, out)
+	}).Get(&names)
+	if err != nil {
+		return nil, err
+	}
+	tags := map[string]operantv1.Tag{}
+	for _, c := range r.ledger.GetCanaries() {
+		tags[c.GetName()] = c.GetTag()
+	}
+	var detections []*operantv1.Detection
+	for _, name := range names {
+		detections = append(detections, &operantv1.Detection{Canary: name, Tag: tags[name]})
+	}
+	return detections, nil
+}
+
+// touched is the name of each canary one of whose marks is in out's output,
+// or in a string of args, read whole, at any depth: a string field's value,
+// inside an Any of a type this worker knows too, or a map's string key.
+func touched(canaries []*operantv1.Canary, args proto.Message, out *agentv1.ToolOutput) []string {
+	read := []string{out.GetOutput()}
+	if args != nil {
+		read = stringsOf(args.ProtoReflect(), read)
+	}
+	names := []string{}
+	for _, c := range canaries {
+		if touches(c, read) {
+			names = append(names, c.GetName())
+		}
+	}
+	return names
+}
+
+func touches(c *operantv1.Canary, read []string) bool {
+	for _, mark := range c.GetMarks() {
+		for _, s := range read {
+			if strings.Contains(s, mark) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stringsOf appends each string m holds, as touched reads them, to read.
+func stringsOf(m protoreflect.Message, read []string) []string {
+	if held, ok := m.Interface().(*anypb.Any); ok {
+		if inner, err := held.UnmarshalNew(); err == nil {
+			read = stringsOf(inner.ProtoReflect(), read)
+		}
+		return read
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsList():
+			list := v.List()
+			for i := range list.Len() {
+				read = stringOf(fd, list.Get(i), read)
+			}
+		case fd.IsMap():
+			v.Map().Range(func(k protoreflect.MapKey, v protoreflect.Value) bool {
+				if fd.MapKey().Kind() == protoreflect.StringKind {
+					read = append(read, k.String())
+				}
+				read = stringOf(fd.MapValue(), v, read)
+				return true
+			})
+		default:
+			read = stringOf(fd, v, read)
+		}
+		return true
+	})
+	return read
+}
+
+func stringOf(fd protoreflect.FieldDescriptor, v protoreflect.Value, read []string) []string {
+	switch fd.Kind() {
+	case protoreflect.StringKind:
+		return append(read, v.String())
+	case protoreflect.MessageKind, protoreflect.GroupKind:
+		return stringsOf(v.Message(), read)
+	}
+	return read
 }
 
 // head cuts each string field of m, at any depth, inside an Any of a type this

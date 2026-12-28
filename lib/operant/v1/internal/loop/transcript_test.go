@@ -163,7 +163,7 @@ func TestAgent_Interrupt(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := ag.Interrupt("not run: the sandbox closed"); err != nil {
+				if err := ag.Interrupt(ctx, "not run: the sandbox closed"); err != nil {
 					return err
 				}
 				_, _, err = ag.Turn(ctx, []string{"again"}, func(*pb.ToolCall) (bool, error) { return true, nil })
@@ -213,7 +213,7 @@ func TestAgent_Turn_beforeTranscriptV1(t *testing.T) {
 		if _, _, err = ag.Turn(ctx, []string{"go"}, func(*pb.ToolCall) (bool, error) { return true, nil }); err != nil {
 			return err
 		}
-		return ag.Interrupt("not run: the sandbox closed")
+		return ag.Interrupt(ctx, "not run: the sandbox closed")
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)

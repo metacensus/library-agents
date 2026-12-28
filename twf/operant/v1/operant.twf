@@ -110,7 +110,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetVerdicts() -> (Verdicts):
 		return verdicts
 
-	# The calls the workflow answered, through continue-as-new; empty in a run recorded before ledger-v1.
+	# The Operant's canaries and the calls the workflow answered, through continue-as-new; empty in a run recorded before ledger-v1.
 	query GetLedger() -> (Ledger):
 		return ledger
 
@@ -131,8 +131,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	waits = subsVersion >= 2
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, the loop appends a
-	# LedgerEntry for each call it answers but finish and quit.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run records its
+	# canaries, and the loop appends a LedgerEntry for each call it answers but finish and quit, with its detections.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
@@ -260,6 +260,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
 	ledger = session["operant/ledger"] or Ledger{}
+	# Recorded once, so a later build's canaries never reach a run in flight; a run continued as new carries them in ledger.
+	# pseudo-twf: ledger reaches session here only where canaries holds one.
+	if (resume == null and ledgerV1):
+		ledger.canaries = workflow.sideEffect(definition.canaries)
 	delegator = origin.delegator if origin != null else null
 	depth = origin.depth if origin != null else 0
 	# Counts this run's conclusions only.
@@ -428,7 +432,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									continue
 								context = context + Reminder{"Stop by calling finish or quit."}
 
-							# pseudo-twf: from ledger-v1, each refusal below of a call but finish and quit also appends its LedgerEntry to ledger.entries (spec Ledger).
+							# pseudo-twf: from ledger-v1, each refusal below of a call but finish and quit also appends its LedgerEntry to ledger.entries,
+							# with its detections as below, args null where they did not decode (spec Ledger).
 							for (call in reply.toolCalls):
 								if (stop != null):
 									context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
@@ -518,7 +523,17 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								out.toolCallId = call.id
 								context = context + out
 								if (ledgerV1):
-									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out)}
+									# Recorded, so a later build's decoding of args never changes a call's detections. pseudo-twf: touched
+									# is each canary, once and in order, a mark of which is in a string of args, at any depth, read whole, or in out.
+									detections = []
+									if (ledger.canaries != []):
+										detections = workflow.sideEffect(touched(ledger.canaries, args, out))
+									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out), detections}
+									# A consequential touch opens the Operant's own escalation, replacing one open, sent to no delegator
+									# and added to no inbox; the call stands as answered.
+									for (detection in detections):
+										if (detection.tag == Consequential):
+											escalation = Entry{Escalation, workflow.id, "Detection: canary {detection.canary} (consequential), touched by {call.name} call {call.id}."}
 
 							# pseudo-twf: done(), which holds when the Agent has finished, nothing is unread, and no offered sub owes a Result.
 							# owed(subs) is each offered sub with no Result since its Charter or its last Influence, that has neither failed nor

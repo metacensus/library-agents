@@ -93,6 +93,11 @@ func TestRegister(t *testing.T) {
 		{name: "error - no name", edit: func(op *testOperant) { op.Name = "" }, wantPanic: "no name"},
 		{name: "error - a definition Validate refuses", edit: func(op *testOperant) { op.Agent.Model = "" }, wantPanic: "no model"},
 		{name: "error - PrepareWarm without Prepare", edit: func(op *testOperant) { op.PrepareWarm = true }, wantPanic: "PrepareWarm without Prepare"},
+		{name: "error - a canary without a name", edit: canaried(&operantv1.Canary{Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"x"}}), wantPanic: "canary 1 has no name"},
+		{name: "error - a canary name used twice", edit: canaried(netrc, netrc), wantPanic: "canary netrc is named twice"},
+		{name: "error - a canary with its tag unspecified", edit: canaried(&operantv1.Canary{Name: "netrc", Marks: []string{"x"}}), wantPanic: "canary netrc has no tag"},
+		{name: "error - a canary with no marks", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT}), wantPanic: "canary netrc has no marks"},
+		{name: "error - a canary with an empty mark", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"x", ""}}), wantPanic: "canary netrc has an empty mark"},
 		{
 			name:      "error - a gate that does not parse",
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Scope")),

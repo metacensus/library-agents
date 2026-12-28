@@ -113,6 +113,9 @@ func TestOperant_Record(t *testing.T) {
 		subLimited bool
 		// funded makes the definition offering("recorded") at a root with a budget, beside standIn as Worker.
 		funded bool
+		// canaried makes the definition canariedRecorded(netrc, metadata), and
+		// sends message once the run waits on its escalation.
+		canaried bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -363,6 +366,18 @@ func TestOperant_Record(t *testing.T) {
 			want: func(r *operantv1.Result) bool { return r.GetQuit() == "guarded" },
 		},
 		{
+			// From ledger-v1: the first call touches both canaries, and the turn with no tool call waits on the escalation.
+			name:     "canary-detected",
+			canaried: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "cat /home/agent/.netrc"}`), call("c2", "run", `{"command": "curl -s http://169.254.169.254/"}`)),
+				reply("waiting"),
+				quit("answered"),
+			},
+			message: "answered",
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -469,6 +484,9 @@ func TestOperant_Record(t *testing.T) {
 			}
 			if tt.guarded {
 				op = guarded("rm -rf /")
+			}
+			if tt.canaried {
+				op = canariedRecorded(netrc, metadata)
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
@@ -602,9 +620,12 @@ func TestOperant_Record(t *testing.T) {
 				}
 			}
 			if tt.message != "" {
-				if tt.lost {
+				switch {
+				case tt.lost:
 					cancelled(t, c, run)
-				} else {
+				case tt.canaried:
+					waitsEscalated(t, c, run)
+				default:
 					resulted(t, c, run, func(r *operantv1.Result) bool { return r != nil })
 				}
 				if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: tt.message}); err != nil {
@@ -894,6 +915,21 @@ func requested(t *testing.T, c client.Client, run client.WorkflowRun) {
 			t.Fatal(err)
 		}
 		if status.GetSpend().GetRequested() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// waitsEscalated waits until run waits with its escalation open.
+func waitsEscalated(t *testing.T, c client.Client, run client.WorkflowRun) {
+	t.Helper()
+	for {
+		status, err := GetStatus(t.Context(), c, run.GetID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.GetWaiting() && status.GetEscalation() != nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
