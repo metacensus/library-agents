@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -23,10 +21,7 @@ var ErrNotArchived = errors.New("operant: no archive record")
 // the latest archived_at, and decodes it. It returns ErrNotArchived where the
 // ID has none.
 func LatestArchive(ctx context.Context, store transcript.Store, id string) (*operantv1.Archive, error) {
-	// ArchiveKey is the one place a key's shape is written: the prefix is a
-	// key without its time.
-	prefix := strings.TrimSuffix(ArchiveKey(id, time.Time{}), time.Time{}.UTC().Format(archiveTime))
-	keys, err := store.List(ctx, prefix)
+	keys, err := store.List(ctx, archivePrefix(id))
 	if err != nil {
 		return nil, err
 	}
@@ -45,9 +40,9 @@ func LatestArchive(ctx context.Context, store transcript.Store, id string) (*ope
 	return record, nil
 }
 
-// GetArchivedLedger reads the Ledger the Operant id closed with, from its
-// latest archive record, where Temporal no longer holds the run. It is empty
-// where the record holds none, and ErrNotArchived where there is no record.
+// GetArchivedLedger returns the Ledger the Operant id closed with, from its
+// latest archive record: empty where the record holds none, and ErrNotArchived
+// where there is no record.
 func GetArchivedLedger(ctx context.Context, store transcript.Store, id string) (*operantv1.Ledger, error) {
 	record, err := LatestArchive(ctx, store, id)
 	if err != nil {

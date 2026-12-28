@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -289,27 +290,52 @@ func ledger(ctx context.Context, c client.Client, open func() (transcript.Store,
 	if !gone(err) {
 		return err
 	}
-	store, err := open()
+	store, err := openArchive(id, open)
 	if err != nil {
 		return err
 	}
 	held, err := operant.GetArchivedLedger(ctx, store, id)
-	if errors.Is(err, operant.ErrNotArchived) {
-		return fmt.Errorf("%s: no running Operant and no archive record", id)
-	}
 	if err != nil {
-		return err
+		return noArchive(id, err)
 	}
 	data, err := protojson.Marshal(held)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "%s\n", data)
+	return printJSON(out, data)
+}
+
+// openArchive opens the store an archive record is read from, for an Operant
+// Temporal no longer holds.
+func openArchive(id string, open func() (transcript.Store, error)) (transcript.Store, error) {
+	store, err := open()
+	if err != nil {
+		return nil, fmt.Errorf("%s: no running Operant; reading its archive: %w", id, err)
+	}
+	return store, nil
+}
+
+// noArchive words an archive read's missing record for a person.
+func noArchive(id string, err error) error {
+	if errors.Is(err, operant.ErrNotArchived) {
+		return fmt.Errorf("%s: no running Operant and no archive record", id)
+	}
+	return err
+}
+
+// printJSON prints data compacted, as the live and the archived reads both
+// answer, since protojson's spacing varies by build.
+func printJSON(out io.Writer, data []byte) error {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, data); err == nil {
+		data = compact.Bytes()
+	}
+	_, err := fmt.Fprintf(out, "%s\n", data)
 	return err
 }
 
 // gone reports whether err is Temporal's answer for a run it does not hold: a
-// workflow that never was, or whose closed history its retention deleted. Any
+// workflow that never was, or whose closed history its namespace's retention deleted. Any
 // other error, a worker that did not answer included, is not a missing run.
 func gone(err error) bool {
 	var notFound *serviceerror.NotFound
@@ -339,27 +365,24 @@ func printTranscript(ctx context.Context, c client.Client, open func() (transcri
 	status, err := operant.GetStatus(ctx, c, id)
 	switch {
 	case gone(err):
-		if store, err = open(); err != nil {
+		if store, err = openArchive(id, open); err != nil {
 			return err
 		}
 		record, err := operant.LatestArchive(ctx, store, id)
-		if errors.Is(err, operant.ErrNotArchived) {
-			return fmt.Errorf("%s: no running Operant and no archive record", id)
-		}
 		if err != nil {
+			return noArchive(id, err)
+		}
+		if ref = record.GetResume().GetAgent().GetTranscript(); ref == nil {
+			_, err = fmt.Fprintf(out, "%s: its archive record holds no transcript\n", id)
 			return err
 		}
-		ref = record.GetResume().GetAgent().GetTranscript()
 	case err != nil:
 		return err
 	default:
-		ref = status.GetTranscript()
-	}
-	if ref == nil {
-		_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
-		return err
-	}
-	if store == nil {
+		if ref = status.GetTranscript(); ref == nil {
+			_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
+			return err
+		}
 		if store, err = open(); err != nil {
 			return err
 		}
