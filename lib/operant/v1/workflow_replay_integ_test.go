@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -134,6 +133,9 @@ func TestOperant_Record(t *testing.T) {
 		// it during make build, and wakes again on sb-2, which stages anew;
 		// stagingFails fails sb-2's Fetch, so the run sleeps.
 		staging, stagingFails bool
+		// chosen makes the definition chosenRecorded(); resumed, the run holds
+		// a choice of claude-test, which ChooseModel answers with claude-chosen.
+		chosen bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -492,6 +494,21 @@ func TestOperant_Record(t *testing.T) {
 			want:         func(r *operantv1.Result) bool { return r.GetQuit() == "first" },
 		},
 		{
+			// From model-choice-v1: the run chooses before its first lease, and calls the first route.
+			name:   "model-chosen",
+			chosen: true,
+			turns:  []*agentv1.CallModelOutput{quit("chosen")},
+			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "chosen" },
+		},
+		{
+			// From model-choice-v1: a run continued as new holding a choice chooses again, and takes the new first route on its provider.
+			name:    "model-rechosen",
+			chosen:  true,
+			resumed: true,
+			turns:   []*agentv1.CallModelOutput{quit("rechosen")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "rechosen" },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -632,6 +649,9 @@ func TestOperant_Record(t *testing.T) {
 				op = closableRecorded()
 				op.Idle = tt.idle
 			}
+			if tt.chosen {
+				op = chosenRecorded()
+			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
 			}
@@ -709,6 +729,9 @@ func TestOperant_Record(t *testing.T) {
 				}
 				if tt.granted {
 					in.Agent.Session = map[string]*anypb.Any{GrantKey: wrapped(papersGrant)}
+				}
+				if tt.chosen {
+					in.Agent.Provider, in.Agent.ModelChoice = "test", chosen("author", routeOf("test", "claude-test"))
 				}
 				if tt.revived {
 					in.Agent.Provider, in.Agent.Model = "test", "claude-retired"
@@ -1156,7 +1179,7 @@ func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.H
 	return &h
 }
 
-// ChooseModel is not called: these tests choose no model.
-func (callModel) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
-	return nil, errors.New("ChooseModel is not served here")
+// ChooseModel answers every job with claude-chosen, then another provider's model, as a model config would.
+func (callModel) ChooseModel(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	return chosen(in.GetJob(), routeOf("test", "claude-chosen"), routeOf("other", "open-large")), nil
 }

@@ -17,8 +17,8 @@ import (
 )
 
 type Def struct {
-	Provider string // required: a provider the operant worker serves
-	Model    string // required: no default
+	Provider string // with Model, pins the run: a provider the operant worker serves
+	Model    string // with Provider; both empty, the worker's model config chooses for Job
 	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
@@ -48,7 +48,7 @@ func (j Job) validate(provider string) error {
 			return fmt.Errorf("job allows %s twice", p)
 		}
 	}
-	if len(j.Allow) > 0 && !slices.Contains(j.Allow, provider) {
+	if provider != "" && len(j.Allow) > 0 && !slices.Contains(j.Allow, provider) {
 		return fmt.Errorf("job's allow leaves out %s, the pinned provider", provider)
 	}
 	return nil
@@ -76,11 +76,13 @@ func (p Prompt) Render(charter proto.Message) (string, error) {
 }
 
 func (d Def) Validate() error {
-	if d.Provider == "" {
-		return errors.New("agent: no provider")
-	}
-	if d.Model == "" {
-		return errors.New("agent: no model")
+	switch {
+	case d.Provider == "" && d.Model == "" && d.Job.Type == "":
+		return errors.New("agent: no provider and model, and no job")
+	case d.Provider == "" && d.Model != "":
+		return errors.New("agent: a model with no provider")
+	case d.Model == "" && d.Provider != "":
+		return errors.New("agent: a provider with no model")
 	}
 	if err := d.Job.validate(d.Provider); err != nil {
 		return fmt.Errorf("agent: %w", err)

@@ -278,6 +278,7 @@ func about(f *operantv1.Finding) string {
 // sandbox on a read lease, released on every end, and completes with its
 // findings. Its lease is held through the Operant's own lease code.
 func (rv Reviewer[C, O]) workflow(ctx workflow.Context, in *operantv1.ReviewInput) (*operantv1.Review, error) {
+	chooses := workflow.GetVersion(ctx, modelChoiceChange, workflow.DefaultVersion, 1) == 1
 	holder := &run[C, O]{
 		me:        &sandboxv1.Identity{WorkflowId: workflow.GetInfo(ctx).WorkflowExecution.ID},
 		sandboxID: in.GetSandboxId(),
@@ -297,15 +298,16 @@ func (rv Reviewer[C, O]) workflow(ctx workflow.Context, in *operantv1.ReviewInpu
 	ctx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
 	holder.keep(ctx, cancel)
-	review, err := rv.read(ctx, in, holder.handle())
+	review, err := rv.read(ctx, in, holder.handle(), chooses)
 	if holder.lost != nil {
 		return nil, holder.lost
 	}
 	return review, err
 }
 
-// read runs the reviewer's Agent until it finishes, quits, or reaches reviewTurns.
-func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, sandbox *sandboxv1.Handle) (*operantv1.Review, error) {
+// read runs the reviewer's Agent until it finishes, quits, or reaches
+// reviewTurns, its model chosen where chooses holds and its definition pins none.
+func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, sandbox *sandboxv1.Handle, chooses bool) (*operantv1.Review, error) {
 	def := rv.Agent
 	// Recorded once, as an Operant's Agent is.
 	var state *agentv1.State
@@ -319,6 +321,14 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 	}).Get(&state)
 	if err != nil {
 		return nil, err
+	}
+	// A recorded State with no provider, never the running definition, decides whether the reviewer chooses.
+	if chooses && state.GetProvider() == "" {
+		choice, err := chooseModel(ctx, def.Job)
+		if err != nil {
+			return nil, err
+		}
+		state.Provider, state.Model, state.ModelChoice = choice.GetOrder()[0].GetProvider(), choice.GetOrder()[0].GetModel(), choice
 	}
 	a, err := loop.NewAgent(ctx, def, state, sandbox, nil)
 	if err != nil {

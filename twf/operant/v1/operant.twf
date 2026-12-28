@@ -164,6 +164,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# where the run holds a grant: each kind's provider is admitted at the run's start, each Request also names what delivery
 	# needs, the first run's offering adds each provider's tools, and each new sandbox stages the grant's assets before Prepare.
 	deliverV1 = workflow.getVersion("deliver-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it, a first run
+	# whose definition names a job and pins no model records the job in its brief SideEffect and chooses its model through ChooseModel; a resumed
+	# run holding a modelChoice chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
+	# job and holds no modelChoice adds no command beyond the marker.
+	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
 	# provider's spend limit, and a delegator's hold on a request not short of tokens.
@@ -192,13 +197,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 
 	if (resume == null):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, a narrowing outside Grants, or a Place
-		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1 and close-v1 say; Narrow
-		# and Place each read a copy of the Charter of their own.
-		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null)
+		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1, close-v1 and model-choice-v1
+		# say; Narrow and Place each read a copy of the Charter of their own.
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null, definition.agent.job.type if (modelChoiceV1 and definition.agent.provider == null) else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
 			close fail(BadCharter{brief.refused})
+		# The recorded job, never the running definition, decides whether a run chooses; a choice that fails fails the run, before any sandbox.
+		modelChoice = null
+		if (brief.job != null):
+			activity agent.ChooseModel(workflow.getInfo().workflowType, brief.job, definition.agent.job.allow) -> modelChoice
+				options:
+					schedule_to_close_timeout: 60s
+					start_to_close_timeout: 20s
 		# pseudo-twf: the definition's Go: each provider's Admit, in the order the grant first names its kind.
 		if (deliverV1 and brief.grant != null):
 			definition.admit(workflow.id, brief.grant)
@@ -237,8 +249,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		set leased
 		prepared = false
 		# Recorded once, so a new definition's offering never reaches a run in flight; its Tools' code does (spec Conventions).
-		provider = workflow.sideEffect(definition.agent.provider)
-		model = workflow.sideEffect(definition.agent.model)
+		# A run that chose starts on the first route of its order.
+		provider = workflow.sideEffect(modelChoice.order[0].provider if modelChoice != null else definition.agent.provider)
+		model = workflow.sideEffect(modelChoice.order[0].model if modelChoice != null else definition.agent.model)
 		# finish offers declined only when the definition holds a Review.
 		# Each offered tool a rule names is marked guarded; which tools are guarded is fixed for the run, and a rule a later build adds to an unmarked tool guards only runs started after it.
 		tools = workflow.sideEffect(definition.agent.offered + (definition.provided(brief.grant) if deliverV1 else []) + [Finish, Quit])
@@ -272,6 +285,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			set leased
 		provider = resume.agent.provider
 		model = resume.agent.model
+		modelChoice = resume.agent.modelChoice
 		tools = resume.agent.tools
 		verdicts = resume.agent.verdicts
 		context = resume.agent.context
@@ -310,6 +324,16 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# wake takes a new sandbox, staging the recorded grant's assets before Prepare, and the NewSandbox entry the relet puts first is followed by the one below.
 		if (reviveV1 and resume.revivedFrom != null):
 			revived = workflow.sideEffect(definition.agent.provider, definition.agent.model, definition.agent.offered + (definition.provided(grant) if deliverV1 else []) + [Finish, Quit], definition.close, definition.idle)
+			# A definition that pins no model, as recorded, chooses as a first run does; a pinned one leaves the run no modelChoice.
+			if (modelChoiceV1):
+				modelChoice = null
+				if (revived.provider == null):
+					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+						options:
+							schedule_to_close_timeout: 60s
+							start_to_close_timeout: 20s
+					revived.provider = modelChoice.order[0].provider
+					revived.model = modelChoice.order[0].model
 			# A reply can carry content only its own provider reads back.
 			if (revived.provider != provider):
 				close fail(ProviderChanged{provider, revived.provider})
@@ -319,6 +343,18 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			idle = revived.idle
 			# Before the last entry, the revival's Message.
 			inbox = inbox[:-1] + [Entry{Revived, "", "You were archived {workflow.now() - resume.revivedFrom} ago" + ("; the files placed for you are back." if grant.assets != [] else ".")}] + inbox[-1:]
+		else:
+			# A run continued as new chooses again for its recorded job, and records the answer. It takes the new first route only on
+			# its own provider, since a change of provider fails a revived run. pseudo-twf: a ChooseModel that fails past its
+			# retries, other than by a cancel, is logged, and the run keeps its recorded modelChoice and route.
+			if (modelChoiceV1 and modelChoice != null):
+				activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, definition.agent.job.allow) -> chosen
+					options:
+						schedule_to_close_timeout: 60s
+						start_to_close_timeout: 20s
+				if (chosen.order[0].provider == provider):
+					model = chosen.order[0].model
+				modelChoice = chosen
 	# subs is the Session's operant/subs entry, so every write to it is a write to session and rides through continue-as-new.
 	subs = session["operant/subs"] or {}
 	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
@@ -386,7 +422,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								closing:
 									# A Close signal wakes the run, which closes as above.
 								timer(1d):
-									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+									close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								timer(asleepSince + idle - workflow.now()):
 									archived = true
 									close complete(result)
@@ -417,7 +453,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							close complete(result)
 						# A conclusion never continues as new: a run that has concluded 20 times does so here, between two.
 						if (concluded >= 20):
-							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+							close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 						if (lease == null):
 							if (oneShot):
 								relets = relets + 1
@@ -477,7 +513,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									unread:
 									closing:
 									timer(1d):
-										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								waiting = false
 							# At zero a run makes no model call until a grant lifts the budget past spent and reserved, the lease kept;
 							# a call in flight finishes, so a run overshoots by at most one call. A resume carries spend, requested included.
@@ -492,7 +528,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										granted:
 										closing:
 										timer(1d):
-											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+											close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								atZero = false
 								spend.requested = pending != [] or atLimit != []
 							if (unread):
@@ -663,7 +699,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							relets = 0
 							if (stop == null and turns >= 50):
 								# pseudo-twf: compaction of context happens here, later.
-								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
+								close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 
 						# Quit is a judgment returned to the delegator, and skips the stages, and After where the Operant is not one-shot.
 						if (stopCall.name == "quit" and not oneShot):
@@ -1028,6 +1064,8 @@ workflow Review(input: ReviewInput) -> (Review):
 	signal SandboxLeaseDeny(reason: Reason, cause: DenyCause, sandboxId: SandboxId):
 		denied = LeaseDenied{cause, message: reason}
 
+	# pseudo-twf: workflow.GetVersion, read once per reviewer, at its start, as the Operant reads it.
+	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
 	leaseWait = 15m
 	signal sandbox.ReadWriteSandbox.LeaseRequest(workflow.id, Read)
 		id: "sandbox/{input.sandboxId}"
@@ -1042,6 +1080,15 @@ workflow Review(input: ReviewInput) -> (Review):
 	provider = workflow.sideEffect(definition.agent.provider)
 	model = workflow.sideEffect(definition.agent.model)
 	tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
+	# A definition that pins no model, as recorded, chooses as an Operant's first run does, before its Agent's first call.
+	modelChoice = null
+	if (modelChoiceV1 and provider == null):
+		activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+			options:
+				schedule_to_close_timeout: 60s
+				start_to_close_timeout: 20s
+		provider = modelChoice.order[0].provider
+		model = modelChoice.order[0].model
 	# pseudo-twf: one user message, the brief and, where standing or settled holds any, the library's section on them.
 	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1

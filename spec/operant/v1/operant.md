@@ -252,8 +252,8 @@ A messaging call runs in the Operant's workflow, refused as `NotDelegator` in an
 package agent // lib/agent/v1
 
 type Def struct {
-	Provider string // required: a provider the operant worker serves
-	Model    string // required: no default
+	Provider string // with Model, pins the run: a provider the operant worker serves
+	Model    string // with Provider; both empty, the worker's model config chooses for Job
 	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
@@ -339,9 +339,10 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a
-// non-empty Job Type outside ^[a-z][a-z0-9-]*$, a Job Allow entry that is not
-// a provider name or is listed twice, a non-empty Allow that leaves out
+// Validate refuses one of Provider and Model set without the other, both
+// empty with no Job Type, an empty Sandbox or Prompt.Fixed, a non-empty Job
+// Type outside ^[a-z][a-z0-9-]*$, a Job Allow entry that is not a provider
+// name or is listed twice, a non-empty Allow that leaves out a pinned
 // Provider, a Charter template that does not parse, a skill without a name or description,
 // an empty or duplicate toolset name, a Tool with no name, schema, Decode or
 // Call, a tool or skill named twice, a tool named skill, finish or quit, and a
@@ -678,6 +679,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - `Resume.inbox` is read for the recorded histories that start from it, and never written. A Resume holding `running`, as one a worker older than v0.3.0 recorded mid-work does, does not decode
 - `agent.v1.State` reserves `cwd` and `cursors`, so a Resume that a worker older than v0.3.0 recorded with either does not decode. Nor does such a worker decode a Resume holding `session`
 - `agent.v1.State.model_choice` records a run's `ModelChoice`: its definition's `Job.Type`, the model config that answered and its revision, the `Flex` that bounds a move, and the order of routes the run may use, first the one it starts on. It is unset in a pinned run, and in a run recorded before the field
+- Each run, and each reviewer, reads the `model-choice-v1` version once, at its start, whatever its definition holds. From it, a definition that pins no provider and model chooses through `agent.v1.ChooseModel`, on the run's own task queue, asking for the workflow type, the job and the definition's `Job.Allow`. A first run records the definition's `Job.Type` in the brief's `SideEffect`, omitted where it pins a model, and chooses before its first lease, so a job with no route costs no sandbox; it starts on the first route of the order. A reviewer's recorded `State` holds no provider where its definition pins none, and it chooses after that `SideEffect`, before its Agent's first call. A revived run whose recorded pick holds no provider chooses in place of reading it, and fails as `ProviderChanged` where the first route's provider is not the archived run's; a revived run of a pinned definition holds no `model_choice`. A run continued as new holding a `model_choice` chooses again for its recorded job and records the answer, taking the new first route where its provider is the run's own and keeping its route otherwise; a choice that fails there past its retries, other than by a cancel, is logged, and the run keeps its recorded choice and route. Each choice is recorded in the history, so replay never asks the config, and the recorded job or `model_choice`, never the running definition, decides whether a run chooses. A pinned definition adds no command beyond the marker, so a run recorded before it, and one pinned after it, replays under a definition that names a job, and the reverse. A worker older than the first release carrying `model-choice-v1` does not decode `State.model_choice`, so an operant worker rolls back no further than that release once any definition names a job and pins no model
 - The offering is recorded, but a Tool's Decode and Call are the running definition's, and are replayed: changing or dropping one sticks a run whose current history already called it. A change takes `workflow.GetVersion` in the Call, or running Operants finished or closed first; a drop, or a Decode refusing what it accepted, takes the latter. "No longer served" answers only calls made after the drop
 - Each run reads the `stages-v1` version once, where its first conclusion begins, and nothing branches on it. A definition with only `Command` gates in one Stage emits the commands a worker older than v0.3.0 emitted for its gates, so the histories it recorded replay. An application that reorders or adds gates, or adds a `Review`, changes its own workflow code, and versions that change itself
 - A run requests a `ReadWriteSandbox` exactly when its definition holds a `Review` at the request, and records which kind it holds in `Resume.read_write`. With a reviewer, a conclusion releases its write lease and requests a read lease, and requests a write lease again before feedback wakes the Agent; the sandbox's deletion deadline only moves later, so the gap deletes nothing. A read lease is cooperative: nothing stops a holder's write

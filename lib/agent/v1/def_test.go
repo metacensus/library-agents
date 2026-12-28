@@ -45,8 +45,10 @@ func TestDef_Validate(t *testing.T) {
 		wantErr string
 	}
 	tests := []testCase{
-		{name: "error - an empty provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "no provider"},
-		{name: "error - an empty model", def: valid(func(d *Def) { d.Model = "" }), wantErr: "no model"},
+		{name: "error - a model with no provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "a model with no provider"},
+		{name: "error - a provider with no model", def: valid(func(d *Def) { d.Model = "" }), wantErr: "a provider with no model"},
+		{name: "error - a model with no provider, beside a job", def: valid(func(d *Def) { d.Provider, d.Job.Type = "", "author" }), wantErr: "a model with no provider"},
+		{name: "error - neither provider nor model, and no job", def: valid(func(d *Def) { d.Provider, d.Model = "", "" }), wantErr: "no provider and model, and no job"},
 		{name: "error - an empty sandbox", def: valid(func(d *Def) { d.Sandbox = "" }), wantErr: "no sandbox type"},
 		{name: "error - an empty fixed prompt", def: valid(func(d *Def) { d.Prompt.Fixed = "" }), wantErr: "no fixed prompt"},
 		{name: "error - a template that does not parse", def: valid(func(d *Def) { d.Prompt.Charter = "{{.Scope" }), wantErr: "charter template"},
@@ -68,6 +70,8 @@ func TestDef_Validate(t *testing.T) {
 		{name: "success - the required parts", def: valid(nil)},
 		{name: "success - a job that allows every provider", def: valid(func(d *Def) { d.Job.Type = "review-2" })},
 		{name: "success - a job allowing providers with no type", def: valid(func(d *Def) { d.Job.Allow = []string{"p"} })},
+		{name: "success - a job and no pinned model", def: valid(func(d *Def) { d.Provider, d.Model, d.Job.Type = "", "", "author" })},
+		{name: "success - a job and no pinned model, allowing any providers", def: valid(func(d *Def) { d.Provider, d.Model, d.Job = "", "", Job{Type: "author", Allow: []string{"q"}} })},
 		{name: "success - a job allowing the pinned provider", def: valid(func(d *Def) { d.Job = Job{Type: "author", Allow: []string{"q", "p"}} })},
 		{
 			name: "success - every part",

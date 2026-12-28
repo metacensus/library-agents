@@ -33,7 +33,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 ## Model providers
 
-A Def names its provider and model; the operant worker calls them.
+A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record; the operant worker calls them.
 
 - `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
 - `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.

@@ -58,6 +58,7 @@ func TestOperant_Replay(t *testing.T) {
 			// A recorded grant is never narrowed again.
 			Register(replayer, grantedRecorded(verbatim(granted)))
 			Register(replayer, closableRecorded())
+			Register(replayer, chosenRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -87,6 +88,44 @@ func TestOperant_ReplayClosable(t *testing.T) {
 		}
 	}
 }
+
+// A recorded choice is never asked for again: the replayer runs no activity,
+// so no model config answers, and Chosen's histories replay under any change
+// to the definition's job or pin. A history recorded pinned replays under a
+// definition that names a job.
+func TestOperant_ReplayChosen(t *testing.T) {
+	pinned := chosenRecorded()
+	pinned.Agent.Provider, pinned.Agent.Model, pinned.Agent.Job = "test", "claude-other", agent.Job{}
+	other := chosenRecorded()
+	other.Agent.Job.Type = "summarize"
+	naming := recorded(false)
+	naming.Agent.Provider, naming.Agent.Model, naming.Agent.Job.Type = "", "", "author"
+	tests := []struct {
+		name  string
+		files []string
+		op    testOperant
+	}{
+		{name: "success - the definition that recorded it", files: chosenFiles, op: chosenRecorded()},
+		{name: "success - a definition that pins a model", files: chosenFiles, op: pinned},
+		{name: "success - a definition that names another job", files: chosenFiles, op: other},
+		{name: "success - a pinned history under a definition that names a job", files: []string{"testdata/replay-1.53/Test/provider-recorded.json", "testdata/replay-1.53/Test/resumed.json"}, op: naming},
+	}
+	for _, tt := range tests {
+		for _, file := range tt.files {
+			t.Run(tt.name+"/"+file, func(t *testing.T) {
+				histories.Read(t, file)
+				replayer := histories.Replayer(t)
+				Register(replayer, tt.op)
+				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// chosenFiles are the histories of a first run and a continued one that chose.
+var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json"}
 
 // A recorded verdict is never derived again: guarded's history replays under
 // any change to the definition's Policy.
@@ -313,6 +352,14 @@ func recorded(oneShot bool) testOperant {
 		_, err := handle.Get(ctx, sandbox, result.Artifacts[0])
 		return err
 	}
+	return op
+}
+
+// chosenRecorded is recorded's, naming job author and pinning no model; it is named Chosen.
+func chosenRecorded() testOperant {
+	op := recorded(false)
+	op.Name = "Chosen"
+	naming("author")(&op)
 	return op
 }
 

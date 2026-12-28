@@ -211,13 +211,6 @@ func revivedRun(t *testing.T, days int, edit func(*testOperant), record func(*op
 
 func TestOperant_Revived(t *testing.T) {
 	quit := []*agentv1.CallModelOutput{quitReply("again")}
-	// placed is the definition that delivers the grant the record holds, then edit.
-	placed := func(edit func(*testOperant)) func(*testOperant) {
-		return func(op *testOperant) {
-			placing(op)
-			edit(op)
-		}
-	}
 
 	t.Run("success - a record 41 days old revives on a new sandbox that restages its files, and the Agent reads them in order, told how long it was away", func(t *testing.T) {
 		got := revivedRun(t, 41, placing, nil, quit)
@@ -284,7 +277,7 @@ func TestOperant_Revived(t *testing.T) {
 	})
 
 	t.Run("success - the revived run picks its model, tools, Close and Idle again from the running definition, and its next run carries them", func(t *testing.T) {
-		edit := placed(func(op *testOperant) { op.Close, op.Idle = "wrap up again", 0 })
+		edit := placingThen(func(op *testOperant) { op.Close, op.Idle = "wrap up again", 0 })
 		got := revivedRun(t, 41, edit, func(a *operantv1.Archive) { a.Resume.Close, a.Resume.Idle = "wrap up", durationpb.New(2*time.Hour) }, quit)
 		if got.resume == nil {
 			t.Fatalf("got %v, want a run that continues as new", got.err)
@@ -308,7 +301,7 @@ func TestOperant_Revived(t *testing.T) {
 	})
 
 	t.Run("success - a revived run closes again as the root it is: it archives with the Origin it was given and tells no one", func(t *testing.T) {
-		edit := placed(func(op *testOperant) { op.Close = "wrap up" })
+		edit := placingThen(func(op *testOperant) { op.Close = "wrap up" })
 		got := revivedRun(t, 41, edit, nil, []*agentv1.CallModelOutput{quitReply("again"), reply("noted")}, closeAt(time.Hour))
 		if got.err != nil || len(got.archives) != 1 {
 			t.Fatalf("got %v and %d archives, want a completed run with one", got.err, len(got.archives))
@@ -319,7 +312,7 @@ func TestOperant_Revived(t *testing.T) {
 	})
 
 	t.Run("error - a definition that names another provider fails the run as ProviderChanged before any model call", func(t *testing.T) {
-		got := revivedRun(t, 41, placed(func(op *testOperant) { op.Agent.Provider = "other" }), nil, nil)
+		got := revivedRun(t, 41, placingThen(func(op *testOperant) { op.Agent.Provider = "other" }), nil, nil)
 		var app *temporal.ApplicationError
 		if !errors.As(got.err, &app) || app.Type() != ProviderChangedType || len(got.heard) != 0 {
 			t.Errorf("got %v after %d calls, want ProviderChanged and none", got.err, len(got.heard))

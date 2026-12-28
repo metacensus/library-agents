@@ -114,9 +114,9 @@ type LeaseDenied struct {
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
 // placed, a Narrow without Grants, Data validateData refuses (spec Type), a
 // negative Idle, Close or Idle on a one-shot Operant, or, where
-// MODEL_PROVIDERS lists the providers this worker serves, a provider it
-// leaves out. Each reviewer's workflow is registered beside the Operant's, as
-// <Name>/review/<Reviewer.Name>. It records the name over C and O, which
+// MODEL_PROVIDERS lists the providers this worker serves, a pinned provider
+// it leaves out. Each reviewer's workflow is registered beside the Operant's,
+// as <Name>/review/<Reviewer.Name>. It records the name over C and O, which
 // Start checks.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
@@ -127,8 +127,9 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 		for _, rv := range op.reviewers() {
 			providers = append(providers, rv.Agent.Provider)
 		}
+		// A definition that names a job and pins no model is checked by ChooseModel, at its run's start.
 		for _, provider := range providers {
-			if served := agent.ModelProviders(); len(served) > 0 && !slices.Contains(served, provider) {
+			if served := agent.ModelProviders(); provider != "" && len(served) > 0 && !slices.Contains(served, provider) {
 				panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS (%s)", op.Name, provider, strings.Join(served, ",")))
 			}
 		}
