@@ -295,7 +295,7 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(s.serve) //nolint:errcheck // a client that cannot read the reply fails on its side
 	case r.Method == http.MethodPut:
 		s.length = r.ContentLength
-		s.put, _ = io.ReadAll(r.Body) //nolint:errcheck // a body cut short reads as the wrong bytes, which the case checks
+		s.put, _ = io.ReadAll(r.Body) //nolint:errcheck,forbidigo // a body cut short reads as the wrong bytes, which the case checks; the case sends what it reads
 	}
 }
 

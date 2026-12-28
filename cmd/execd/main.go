@@ -5,13 +5,15 @@ import (
 	"errors"
 	"flag"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/metacensus/library-api/go/kit"
 
 	execd "github.com/metacensus/library-agents/lib/execd/v1"
 )
@@ -25,42 +27,49 @@ func main() {
 		probeSeal(os.Stdout, sealAttempts(os.Getenv), sealTimeout)
 		return
 	}
+	log := kit.NewLogger(os.Stderr)
 	if *address == "" || *clientUID == 0 {
-		log.Fatal("usage: execd -address ADDRESS -client-uid UID")
+		fail(log, "usage: execd -address ADDRESS -client-uid UID", nil)
 	}
 	if os.Getpid() == 1 {
-		reapWhileServing()
+		reapWhileServing(log)
 	}
 	ln, err := execd.Listen(*address)
 	if err != nil {
-		log.Fatal(err)
+		fail(log, "listen", err)
 	}
-	log.Fatal(execd.Serve(ln, uint32(*clientUID)))
+	fail(log, "serve", execd.Serve(ln, uint32(*clientUID), log))
+}
+
+// fail logs msg and err, and exits 1.
+func fail(log *slog.Logger, msg string, err error) {
+	log.Error(msg, "err", err)
+	os.Exit(1)
 }
 
 // reapWhileServing reaps the orphans PID 1 inherits, and serves from a child
 // so the reaper cannot take the exit statuses os/exec waits for. A server that
 // exits on its own, as one that cannot start does, is not replaced.
-func reapWhileServing() {
+func reapWhileServing(log *slog.Logger) {
 	self, err := os.Executable()
 	if err != nil {
-		log.Fatal(err)
+		fail(log, "find execd's own binary", err)
 	}
 	for {
-		server := exec.Command(self, os.Args[1:]...)
+		server := exec.Command(self, os.Args[1:]...) //nolint:noctx // the server runs until it exits or a signal ends it, never until a context ends
 		server.Stdout, server.Stderr = os.Stdout, os.Stderr
 		if err := server.Start(); err != nil {
-			log.Fatal(err)
+			fail(log, "start the server", err)
 		}
-		status := reapUntil(server.Process.Pid)
+		status := reapUntil(log, server.Process.Pid)
 		if !status.Signaled() {
 			os.Exit(status.ExitStatus())
 		}
-		log.Printf("server %s; restarting", status.Signal())
+		log.Warn("server signalled; restarting", "signal", status.Signal().String())
 		for {
 			ppids, err := parents("/proc")
 			if err != nil {
-				log.Fatalf("find the server's descendants: %v", err) // ending PID 1 ends them all
+				fail(log, "find the server's descendants", err) // ending PID 1 ends them all
 			}
 			for _, pid := range descendants(ppids) {
 				_ = syscall.Kill(pid, syscall.SIGKILL) //nolint:errcheck // a descendant that has exited already needs no kill
@@ -76,11 +85,11 @@ func reapWhileServing() {
 	}
 }
 
-func reapUntil(pid int) syscall.WaitStatus {
+func reapUntil(log *slog.Logger, pid int) syscall.WaitStatus {
 	for {
 		reaped, status, err := reap(0)
 		if err != nil {
-			log.Fatal(err)
+			fail(log, "reap", err)
 		}
 		if reaped == pid {
 			return status

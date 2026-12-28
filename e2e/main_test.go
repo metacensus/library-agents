@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 			operant.Register(w, subsWorker())
 			operant.Register(w, grantedOperant("granted", "papers-read"))
 			operant.Register(w, grantedOperant("granted-outside", "unlisted"))
+			operant.Register(w, closingOperant())
 		},
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started

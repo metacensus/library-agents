@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestReaper_Run(t *testing.T) {
 				return true, nil, tt.listErr
 			})
 			var got shutdowns
-			r := &reaper{kube: kube, workflows: workflowsAt{}, namespace: ns, now: func() time.Time { return now }, shutdown: &got}
+			r := &reaper{kube: kube, workflows: workflowsAt{}, namespace: ns, now: func() time.Time { return now }, shutdown: &got, log: slog.New(slog.DiscardHandler)}
 			// Bounded, so a shutdown that never comes fails rather than hangs.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			if tt.wantShutdowns == 0 {

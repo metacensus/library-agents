@@ -2,6 +2,7 @@ package workers
 
 import (
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestDialUntilBound(t *testing.T) {
 				dialBound, dialEvery = time.Minute, 2*time.Second
 			})
 
-			got, err := dialUntilBound(client.Options{})
+			got, err := dialUntilBound(client.Options{}, slog.New(slog.DiscardHandler))
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("dialUntilBound returns error %v, want %v", err, tt.wantErr)
 			}

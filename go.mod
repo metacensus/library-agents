@@ -8,6 +8,7 @@ require (
 	github.com/cludden/protoc-gen-go-temporal v1.25.2
 	github.com/creack/pty v1.1.24
 	github.com/google/uuid v1.6.0
+	github.com/metacensus/library-api v0.81.0
 	github.com/metacensus/library-temporal-kube v0.1.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/moby/api v1.57.1

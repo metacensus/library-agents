@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/metacensus/library-api/go/kit"
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
@@ -150,12 +151,12 @@ func getObject(t *testing.T, g *grant.S3, key string) []byte {
 }
 
 func do(req *http.Request) ([]byte, error) {
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := kit.NewClient(harness.WaitLimit).Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // the body is read or abandoned; nothing it holds is lost
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)       //nolint:forbidigo // the suite's own store, serving what the test put there
 	if err == nil && resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%s %s answered %s: %s", req.Method, req.URL.Path, resp.Status, body)
 	}

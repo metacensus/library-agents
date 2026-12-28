@@ -189,8 +189,8 @@ func TestNewAnthropic(t *testing.T) {
 		}
 	}
 	client := cfg.Elem().FieldByName("HTTPClient").Interface().(*http.Client)
-	if transport, ok := client.Transport.(*http.Transport); !ok || transport.ResponseHeaderTimeout != responseHeaderTimeout {
-		t.Errorf("got transport %T, want an *http.Transport whose ResponseHeaderTimeout is %s", client.Transport, responseHeaderTimeout)
+	if client.Timeout != callTimeout {
+		t.Errorf("got a client bounded at %s, want %s", client.Timeout, callTimeout)
 	}
 }
 
@@ -420,7 +420,7 @@ func TestAnthropic_CallModel(t *testing.T) {
 				}
 				var netErr net.Error
 				if tt.fault == hung && (!errors.As(err, &netErr) || !netErr.Timeout()) {
-					t.Fatalf("got error %v, want the response-header timeout", err)
+					t.Fatalf("got error %v, want the call's timeout", err)
 				}
 				return
 			}

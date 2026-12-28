@@ -3,13 +3,18 @@ package workers
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
+	"github.com/metacensus/library-api/go/kit"
+	"github.com/metacensus/library-api/go/kit/propagate"
 	"go.temporal.io/sdk/client"
+	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"go.uber.org/fx"
 
 	"github.com/metacensus/library-agents/lib/codec/v1"
@@ -17,9 +22,10 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
-// Module is what every worker binary shares; each worker adds its own registrations.
+// Module is what every worker binary shares; each worker adds its own
+// registrations. It provides the *slog.Logger the worker logs through.
 var Module = fx.Options(
-	fx.Provide(config.FromEnv, newClient, fx.Annotate(newWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
+	fx.Provide(config.FromEnv, newLogger, newClient, fx.Annotate(newWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
 	fx.Invoke(startHealthcheck, run),
 )
 
@@ -39,9 +45,19 @@ var (
 	dialEvery = 2 * time.Second
 )
 
-// newClient closes the client on stop, after every hook that uses it.
-func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
-	c, err := dialUntilBound(client.Options{HostPort: cfg.TemporalAddress, Namespace: cfg.TemporalNamespace, DataConverter: codec.Converter()})
+func newLogger() *slog.Logger { return kit.NewLogger(os.Stderr) }
+
+// newClient closes the client on stop, after every hook that uses it. It
+// carries the request id from the context a workflow starts with into every
+// activity and child workflow, and the SDK logs through log.
+func newClient(lc fx.Lifecycle, cfg *config.Config, log *slog.Logger) (client.Client, error) {
+	c, err := dialUntilBound(client.Options{
+		HostPort:           cfg.TemporalAddress,
+		Namespace:          cfg.TemporalNamespace,
+		DataConverter:      codec.Converter(),
+		ContextPropagators: []workflow.ContextPropagator{propagate.RequestID()},
+		Logger:             temporallog.NewStructuredLogger(log),
+	}, log)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +65,7 @@ func newClient(lc fx.Lifecycle, cfg *config.Config) (client.Client, error) {
 	return c, nil
 }
 
-func dialUntilBound(opts client.Options) (client.Client, error) {
+func dialUntilBound(opts client.Options, log *slog.Logger) (client.Client, error) {
 	deadline := time.Now().Add(dialBound)
 	for {
 		c, err := dial(opts)
@@ -59,19 +75,19 @@ func dialUntilBound(opts client.Options) (client.Client, error) {
 		if time.Now().Add(dialEvery).After(deadline) {
 			return nil, err
 		}
-		log.Printf("reaching Temporal at %s failed, retrying in %s: %v", opts.HostPort, dialEvery, err)
+		log.Warn("reaching Temporal failed; retrying", "address", opts.HostPort, "every", dialEvery, "err", err)
 		time.Sleep(dialEvery)
 	}
 }
 
-func newWorker(c client.Client, cfg *config.Config, s fx.Shutdowner) worker.Worker {
-	return worker.New(c, cfg.TaskQueue, worker.Options{OnFatalError: fatal(s)})
+func newWorker(c client.Client, cfg *config.Config, s fx.Shutdowner, log *slog.Logger) worker.Worker {
+	return worker.New(c, cfg.TaskQueue, worker.Options{OnFatalError: fatal(s, log)})
 }
 
 // fatal ends the process with exit code 1 through fx, so the stop hooks run.
-func fatal(s fx.Shutdowner) func(error) {
+func fatal(s fx.Shutdowner, log *slog.Logger) func(error) {
 	return func(err error) {
-		log.Println("fatal:", err)
+		log.Error("fatal", "err", err)
 		_ = s.Shutdown(fx.ExitCode(1)) //nolint:errcheck // the fault is logged above; a refused Shutdown has nothing to add
 	}
 }
@@ -80,17 +96,17 @@ func newHealthServer(c client.Client) *http.Server {
 	return &http.Server{Handler: healthcheck.Handler(c), ReadHeaderTimeout: healthReadHeaderTimeout, IdleTimeout: healthIdleTimeout}
 }
 
-func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner) {
+func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner, log *slog.Logger) {
 	server := newHealthServer(c)
 	lc.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			l, err := net.Listen("tcp", cfg.HealthAddress)
+		OnStart: func(ctx context.Context) error {
+			l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HealthAddress)
 			if err != nil {
 				return err
 			}
 			go func() {
 				if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
-					fatal(s)(err)
+					fatal(s, log)(err)
 				}
 			}()
 			return nil
@@ -100,10 +116,10 @@ func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx
 }
 
 // run starts the worker after every fx.Invoke has registered on it.
-func run(lc fx.Lifecycle, w worker.Worker, cfg *config.Config) {
+func run(lc fx.Lifecycle, w worker.Worker, cfg *config.Config, log *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(context.Context) error {
-			log.Println("polling task queue", cfg.TaskQueue)
+			log.Info("polling task queue", "task_queue", cfg.TaskQueue)
 			return w.Start()
 		},
 		OnStop: func(context.Context) error {

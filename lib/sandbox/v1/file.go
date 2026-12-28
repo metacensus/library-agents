@@ -13,7 +13,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/metacensus/library-api/go/kit"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/worker"
 
@@ -22,6 +24,10 @@ import (
 	execd "github.com/metacensus/library-agents/lib/execd/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
+
+// transferClient is Fetch's and Deposit's client, bounded by their
+// start_to_close (proto/sandbox/v1/filesystem.proto).
+var transferClient = kit.NewClient(10 * time.Minute)
 
 // getChunk is half execd's 1 MiB output buffer, so no read of a chunk drops.
 const getChunk = 512 << 10
@@ -98,7 +104,7 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := transferClient.Do(req)
 	if err != nil {
 		return nil, unURL(err)
 	}
@@ -171,7 +177,7 @@ func (a *Activities) Deposit(ctx context.Context, input *pb.DepositInput) (*pb.D
 		// A zero ContentLength on a body is unknown, and a store refuses a PUT without one.
 		req.Body = http.NoBody
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := transferClient.Do(req)
 	_ = body.CloseWithError(io.ErrClosedPipe)
 	// A chunk's own failure, not the PUT's wrapping of it, keeps its refusal.
 	if chunkErr := <-read; chunkErr != nil && !errors.Is(chunkErr, io.ErrClosedPipe) {
