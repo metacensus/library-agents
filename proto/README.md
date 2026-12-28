@@ -1305,6 +1305,12 @@ The entry was a string of Resume.inbox.
 <td><pre>
 The Operant's Close notice, which opens its wrap-up turn.
 </pre></td>
+</tr><tr>
+<td>KIND_REVIVED</td>
+<td><pre>
+How long the Operant was archived, which opens a revived run's first
+turn after its new sandbox's notice.
+</pre></td>
 </tr>
 </table>
 
@@ -1554,6 +1560,16 @@ result is null until the Agent first stops.<br>
 
 json_name: result
 go_name: Result</pre></td>
+</tr><tr>
+<td>revived_from</td>
+<td><a href="#google-protobuf-timestamp">google.protobuf.Timestamp</a></td>
+<td><pre>
+revived_from is the archived_at of the record operant.Revive started this
+run from, and is unset in every other. The run reads how long it was away
+from it, and records the running definition again.<br>
+
+json_name: revivedFrom
+go_name: RevivedFrom</pre></td>
 </tr><tr>
 <td>spend</td>
 <td><a href="#operant-v1-spend">operant.v1.Spend</a></td>

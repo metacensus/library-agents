@@ -52,7 +52,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, guarded("rm -rf /"))
 			Register(replayer, canariedRecorded(netrc, metadata))
 			granted := placing
-			if strings.HasSuffix(file, "/"+continued) {
+			if strings.HasSuffix(file, "/"+continued) || strings.HasSuffix(file, "/revived.json") {
 				granted = admitting
 			}
 			Register(replayer, grantedRecorded(granted))
