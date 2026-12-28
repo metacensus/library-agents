@@ -186,7 +186,6 @@ func TestDataWithin_Tools(t *testing.T) {
 	}
 }
 
-// GrantWithin refuses no scopes before any Grant, so it never mints a key unchecked.
 func TestGrantWithin(t *testing.T) {
 	for _, scopes := range [][]string{nil, {}} {
 		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -198,6 +197,24 @@ func TestGrantWithin(t *testing.T) {
 		if err := env.GetWorkflowError(); !errors.As(err, &app) || !app.NonRetryable() || app.Message() != "a scoped grant carries no scope" {
 			t.Errorf("GrantWithin over %#v failed with %v, want the non-retryable refusal", scopes, err)
 		}
+	}
+}
+
+// A scoped toolset's call with no scope of its level is refused before any Grant.
+func TestDataWithin_CallWithNoScope(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	m := dataMocks{sandboxmocks.NewMockResolversActivities(t), sandboxmocks.NewMockGrantsActivities(t), sandboxmocks.NewMockFileTransfersActivities(t)}
+	sandboxv1.RegisterResolversActivities(env, m.resolvers)
+	sandboxv1.RegisterGrantsActivities(env, m.grants)
+	sandboxv1.RegisterFileTransfersActivities(env, m.transfers)
+	m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "p-17"})).
+		Return(&sandboxv1.ResolveResult{Key: "papers/p-17.pdf", Sha256: digest, Size: 4}, nil).Once()
+
+	set := data{queue: appQueue, scoped: true, write: []string{"runs/op-1/**"}}.toolset()
+	_, callErr := callData(t, env, pick(set, "fetch")[0], `{"ref": "p-17", "path": "in.pdf"}`)
+	var app *temporal.ApplicationError
+	if !errors.As(callErr, &app) || !app.NonRetryable() || app.Message() != "a scoped grant carries no scope" {
+		t.Fatalf("want the non-retryable refusal, got %v", callErr)
 	}
 }
 

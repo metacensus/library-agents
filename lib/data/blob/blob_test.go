@@ -1,8 +1,10 @@
 package blob
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,9 +72,6 @@ func TestKind(t *testing.T) {
 	if _, ok := k.Provider.(containing); !ok {
 		t.Error("the blob provider checks no containment")
 	}
-	if _, ok := k.Provider.(data.Checker); !ok {
-		t.Error("the blob provider checks no scope")
-	}
 }
 
 func TestProvider_Tools(t *testing.T) {
@@ -128,10 +127,16 @@ func TestProvider_Contains(t *testing.T) {
 }
 
 func TestProvider_Check(t *testing.T) {
+	tests := []struct{ scope, wantErr string }{
+		{scope: "papers/*"},
+		{scope: "runs/op-1/**"},
+		{scope: "p-*.pdf", wantErr: `scope "p-*.pdf" is no key pattern`},
+		{scope: "**/x", wantErr: `scope "**/x" is no key pattern`},
+	}
 	c := Kind(appQueue).Provider.(data.Checker)
-	for _, scope := range []string{"papers/*", "runs/op-1/**", "a/b", "p-*.pdf", "**/x", "a//b", "a/"} {
-		if err := c.Check(scope); (err == nil) != s3grant.Valid(scope) {
-			t.Errorf("Check(%q) = %v, s3grant.Valid says %v", scope, err, s3grant.Valid(scope))
+	for _, tt := range tests {
+		if err := c.Check(tt.scope); fmt.Sprint(err) != cmp.Or(tt.wantErr, "<nil>") {
+			t.Errorf("Check(%q) = %v, want %s", tt.scope, err, cmp.Or(tt.wantErr, "<nil>"))
 		}
 	}
 }

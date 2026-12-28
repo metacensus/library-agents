@@ -32,8 +32,6 @@ type provider struct{ queue string }
 
 // provider says when one key pattern lies within another, so a narrowing reshapes a blob Access.
 var _ data.Container = provider{}
-
-// provider refuses a malformed key pattern, so Register does.
 var _ data.Checker = provider{}
 
 // Tools is agent.DataWithin over g's Read and Write scopes.
