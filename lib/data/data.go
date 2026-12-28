@@ -24,6 +24,12 @@ type Provider interface {
 	// Tools offers what the Agent may call at the granted level; nil is none.
 	Tools(g []grant.Access) []agent.Toolset
 	// Stage places one asset inside the granted scope, through the provider's transport.
+	// The Agent reads its refusal: the message of the first ApplicationError
+	// in its error's chain, where that is non-retryable, of type
+	// CODE_PERMISSION_DENIED, CODE_NOT_FOUND, CODE_INVALID_ARGUMENT or
+	// CODE_FAILED_PRECONDITION, and holds no recorded scope and no URL. A
+	// refusal names the asset's own call, never a set, kind or scope. Any
+	// other error stays with operators.
 	Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a Asset) (Placed, error)
 	// Admit tells the provider's authority (its worker or proxy) what this run
 	// may reach. It runs at every run's start, so it must be idempotent.

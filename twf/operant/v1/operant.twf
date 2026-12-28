@@ -356,7 +356,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					admitted = true
 				if (not prepared):
 					# pseudo-twf: the definition's Go, as Prepare is, under the same renewals: each asset in the grant's order,
-					# through its kind's Stage. A failure is Prepare's: the run fails here, a relet sleeps.
+					# through its kind's Stage. A failure is Prepare's: the run fails here, a relet sleeps. A failure logs one Warn line,
+					# the asset's place and the error. The line is text, in no command's shape.
 					if (deliverV1 and grant.assets != []):
 						definition.stage(grant, Handle{lease.sandboxId, lease.taskQueue})
 					# pseudo-twf: the definition's Go, reaching the sandbox through its handle.

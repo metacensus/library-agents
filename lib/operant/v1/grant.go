@@ -2,6 +2,7 @@ package operant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -322,11 +323,43 @@ func (r *run[C, O]) stage(ctx workflow.Context) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
-			return temporal.NewApplicationErrorWithCause(fmt.Sprintf("asset %d was not placed", i+1), StagingFailedType, err)
+			workflow.GetLogger(ctx).Warn("the Operant did not place an asset", "asset", i+1, "error", err)
+			return stagingFailed(r.reaches, i+1, err)
 		}
 		workflow.GetLogger(ctx).Info("the Operant placed an asset", "asset", i+1, "path", placed.Path)
 	}
 	return nil
+}
+
+// stagingFailed is asset n's StagingFailed, err its cause, telling its refusal where g and the spec allow (spec Grant).
+func stagingFailed(g *operantv1.Grant, n int, err error) error {
+	message := fmt.Sprintf("asset %d was not placed", n)
+	if why, ok := stageRefusal(err); ok && why != "" && !strings.Contains(why, "://") && !namesScope(g, why) {
+		message += ": " + why
+	}
+	return temporal.NewApplicationErrorWithCause(message, StagingFailedType, err)
+}
+
+// stageRefusals are the types of a Stage refusal the Agent may read.
+var stageRefusals = []string{"CODE_PERMISSION_DENIED", "CODE_NOT_FOUND", "CODE_INVALID_ARGUMENT", "CODE_FAILED_PRECONDITION"}
+
+// stageRefusal is the message of err's first ApplicationError, where it is
+// non-retryable and of a type in stageRefusals.
+func stageRefusal(err error) (string, bool) {
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.NonRetryable() && slices.Contains(stageRefusals, app.Type()) {
+		return app.Message(), true
+	}
+	return "", false
+}
+
+// namesScope holds where text holds, verbatim, some scope g records.
+func namesScope(g *operantv1.Grant, text string) bool {
+	return slices.ContainsFunc(g.GetSets(), func(s *operantv1.Set) bool {
+		return slices.ContainsFunc(s.GetAccess(), func(a *operantv1.Access) bool {
+			return a.GetScope() != "" && strings.Contains(text, a.GetScope())
+		})
+	})
 }
 
 // view is the recorded grant as grant.Grant: each set's name, and every

@@ -459,9 +459,11 @@ func TestOperant_Workflow(t *testing.T) {
 		beforeGrant bool
 		// beforeDeliver runs as a run started before deliver-v1.
 		beforeDeliver bool
-		// fetchFailsAt is the Fetch, counted from 1, that fails, and
+		// fetchFailsAt is the Fetch, counted from 1, that fails, each attempt
+		// with fetchErr, or a refusal naming no mark where it is unset, and
 		// fetchClosesAt the one whose sandbox closes while it runs.
 		fetchFailsAt, fetchClosesAt int
+		fetchErr                    error
 		// stepRequests adds each sandbox request, and each lease request, to steps.
 		stepRequests bool
 		// wantAdmits counts the runs of admitActivity.
@@ -542,8 +544,11 @@ func TestOperant_Workflow(t *testing.T) {
 		wantGrant *operantv1.Grant
 		// unheard is what no model call's input holds, marshalled whole.
 		unheard []string
-		// wantErrText, when set, is the error's message whole.
-		wantErrText string
+		// wantWarned, when set, is what one Warn line holds, each.
+		wantWarned []string
+		// wantErrText, when set, is the error's message whole, and
+		// wantErrCause what its cause holds, each after the wire.
+		wantErrText, wantErrCause string
 		// wantBrief, when set, is the brief's SideEffect as recorded.
 		wantBrief string
 	}
@@ -2547,11 +2552,21 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:  []string{admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare sb-1", stagedOn("sb-2", paperPath, papersScope), "prepare sb-2", "release sb-2"},
 		},
 		{
-			name:         "error - a first sandbox's staging that fails fails the run, naming the asset by its place alone, with no turn",
+			name:         "error - a first sandbox's staging that the provider refuses fails the run, naming the asset by its place and the refusal, with no turn",
 			edit:         func(op *testOperant) { placing(op); stepsPrepare(op) },
 			fetchFailsAt: 1,
 			wantErrType:  StagingFailedType,
+			wantErrText:  "asset 1 was not placed: no such object",
+			wantSteps:    []string{admitPapers, "release sb-1"},
+		},
+		{
+			name:         "error - a first sandbox's staging that fails retryably fails the run, its message naming the asset alone, its cause the error",
+			edit:         func(op *testOperant) { placing(op); stepsPrepare(op) },
+			fetchFailsAt: 1,
+			fetchErr:     temporal.NewApplicationError("store unreachable", "Unavailable"),
+			wantErrType:  StagingFailedType,
 			wantErrText:  "asset 1 was not placed",
+			wantErrCause: "store unreachable",
 			wantSteps:    []string{admitPapers, "release sb-1"},
 		},
 		{
@@ -2573,7 +2588,7 @@ func TestOperant_Workflow(t *testing.T) {
 			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			fetchFailsAt: 2,
 			again:        2 * time.Hour,
-			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed"), "This is a new sandbox"}},
+			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed: no such object"), "This is a new sandbox"}},
 			notSaid:      "This is the same sandbox",
 			wantWakes:    []string{"new"},
 			wantRelets:   2,
@@ -2583,6 +2598,49 @@ func TestOperant_Workflow(t *testing.T) {
 				"release sb-2", stagedOn("sb-3", paperPath, papersScope), "prepare sb-3", "release sb-3",
 			},
 			unheard: grantMarks,
+		},
+		{
+			name: "success - a relet whose staging fails retryably sleeps, its note naming the asset alone, not the error",
+			warm: true,
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:        time.Hour,
+			deniedAt:     2,
+			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			fetchFailsAt: 2,
+			fetchErr:     temporal.NewApplicationError("store unreachable for "+papersName, "Unavailable"),
+			again:        2 * time.Hour,
+			wantWarned:   []string{"the Operant did not place an asset asset 1 error", "store unreachable for " + papersName},
+			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed")}},
+			notSaid:      "was not placed:",
+			wantWakes:    []string{"new"},
+			wantRelets:   2,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			unheard:      grantMarks,
+		},
+		{
+			name: "success - a relet whose staging the provider refuses naming a recorded scope sleeps, its note naming the asset alone, not the refusal",
+			warm: true,
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:        time.Hour,
+			deniedAt:     2,
+			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			fetchFailsAt: 2,
+			fetchErr:     temporal.NewNonRetryableApplicationError("nothing under "+pushScope, "CODE_NOT_FOUND", nil),
+			again:        2 * time.Hour,
+			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed")}},
+			notSaid:      "was not placed:",
+			wantWakes:    []string{"new"},
+			wantRelets:   2,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			unheard:      grantMarks,
 		},
 		{
 			name: "success - a one-shot Operant whose relet's staging fails relets on its backoff",
@@ -2717,10 +2775,10 @@ func TestOperant_Workflow(t *testing.T) {
 			unheard: grantMarks,
 		},
 		testCase{
-			name:        "error - an asset its set holds but the narrowing does not fails its staging",
+			name:        "error - an asset its set holds but the narrowing does not fails its staging, naming the provider's refusal",
 			edit:        narrowingTo(placing, narrowed),
 			wantErrType: StagingFailedType,
-			wantErrText: "asset 1 was not placed",
+			wantErrText: "asset 1 was not placed: the ref is outside its set's scope",
 			wantSteps:   []string{"admit " + narrowScope, "release sb-1"},
 		},
 		testCase{
@@ -2930,9 +2988,15 @@ func TestOperant_Workflow(t *testing.T) {
 			sandboxv1.RegisterCommandsActivities(env, commands)
 			fetches := 0
 			sandboxv1.RegisterFetchActivity(env, func(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
-				switch fetches++; fetches {
+				if activity.GetInfo(ctx).Attempt == 1 {
+					fetches++
+				}
+				switch fetches {
 				case tt.fetchFailsAt:
-					return nil, temporal.NewNonRetryableApplicationError("no object at "+in.GetUrl(), "NotFound", nil)
+					if tt.fetchErr != nil {
+						return nil, tt.fetchErr
+					}
+					return nil, temporal.NewNonRetryableApplicationError("no such object", "CODE_NOT_FOUND", nil)
 				case tt.fetchClosesAt:
 					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
 						SandboxId: strings.TrimPrefix(activity.GetInfo(ctx).TaskQueue, "sandbox-"), Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
@@ -3168,6 +3232,11 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantTimed != nil && !slices.Equal(wakes.timed, tt.wantTimed) {
 				t.Errorf("wakes timed %v, want %v", wakes.timed, tt.wantTimed)
 			}
+			if tt.wantWarned != nil && !slices.ContainsFunc(wakes.warned, func(w string) bool {
+				return !slices.ContainsFunc(tt.wantWarned, func(want string) bool { return !strings.Contains(w, want) })
+			}) {
+				t.Errorf("warned %q, want a line holding %q", wakes.warned, tt.wantWarned)
+			}
 			if tt.wantWakes != nil && !slices.Equal(wakes.outcomes, tt.wantWakes) {
 				t.Errorf("wakes %q, want %q", wakes.outcomes, tt.wantWakes)
 			}
@@ -3278,6 +3347,9 @@ func TestOperant_Workflow(t *testing.T) {
 				}
 				if tt.wantErrText != "" && app.Message() != tt.wantErrText {
 					t.Errorf("got message %q, want %q", app.Message(), tt.wantErrText)
+				}
+				if cause := errors.Unwrap(app); tt.wantErrCause != "" && (cause == nil || !strings.Contains(cause.Error(), tt.wantErrCause)) {
+					t.Errorf("got cause %v, want one holding %q", cause, tt.wantErrCause)
 				}
 				for _, mark := range grantMarks {
 					if strings.Contains(app.Message(), mark) {
@@ -3502,16 +3574,21 @@ func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
 }
 
-// wakeLog records the outcome of each wake the workflow logs.
+// wakeLog records the outcome of each wake the workflow logs, and each Warn line.
 type wakeLog struct {
 	mu       sync.Mutex
 	outcomes []string
 	// timed is whether each wake's line carries sinceRelease.
-	timed []bool
+	timed  []bool
+	warned []string
 }
 
 func (l *wakeLog) Debug(string, ...any) {}
-func (l *wakeLog) Warn(string, ...any)  {}
+func (l *wakeLog) Warn(msg string, kv ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warned = append(l.warned, strings.TrimSpace(fmt.Sprintln(append([]any{msg}, kv...)...)))
+}
 func (l *wakeLog) Error(string, ...any) {}
 func (l *wakeLog) Info(msg string, kv ...any) {
 	if msg != "the Operant woke" {
