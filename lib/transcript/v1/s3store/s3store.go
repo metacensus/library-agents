@@ -5,16 +5,21 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/metacensus/library-api/go/kit"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
+
+// maxPage bounds a page Get reads. A page holds the messages of one model
+// call, and the largest request a provider takes, Anthropic's 32 MB, is half
+// of it.
+const maxPage = 64 << 20
 
 // Config names the bucket and how to reach it.
 type Config struct {
@@ -89,7 +94,7 @@ func (s *Store) Get(ctx context.Context, key string) (data []byte, err error) {
 			data, err = nil, fmt.Errorf("s3store: get %s: close: %w", key, cerr)
 		}
 	}()
-	data, err = io.ReadAll(obj)
+	data, err = kit.ReadAll(obj, maxPage)
 	if err != nil {
 		if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
 			return nil, transcript.ErrNotFound

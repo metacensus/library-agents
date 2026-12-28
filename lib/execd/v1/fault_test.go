@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -79,8 +79,8 @@ func TestClient_Faults(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			logs := logged(t)
-			g := newRegistry()
+			logs := &lockedBuffer{}
+			g := newRegistry(slog.New(slog.NewTextHandler(logs, nil)))
 			tt.seam(g)
 			c := serving(t, os.Getuid(), g)
 			req := sh(tt.command)
@@ -93,7 +93,7 @@ func TestClient_Faults(t *testing.T) {
 				t.Errorf("got %q, %v; want %q, %v", out, state, tt.wantOut, tt.wantState)
 			}
 			got := logs.String()
-			if tt.wantLog == "" && strings.Contains(got, "execd: process") || !strings.Contains(got, tt.wantLog) {
+			if tt.wantLog == "" && strings.Contains(got, "execd: process fault") || !strings.Contains(got, tt.wantLog) {
 				t.Errorf("logged %q, want %q", got, tt.wantLog)
 			}
 		})
@@ -126,8 +126,8 @@ func TestClient_EndIsFinal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testContext(t)
-			logs := logged(t)
-			g := newRegistry()
+			logs := &lockedBuffer{}
+			g := newRegistry(slog.New(slog.NewTextHandler(logs, nil)))
 			var failing atomic.Bool
 			failing.Store(tt.table != nil)
 			t.Cleanup(func() { failing.Store(false) })
@@ -184,15 +184,6 @@ func held(g *registry, process string) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.records[process].pgid
-}
-
-// logged captures the log until the test ends.
-func logged(t *testing.T) *lockedBuffer {
-	t.Helper()
-	b := &lockedBuffer{}
-	log.SetOutput(b)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return b
 }
 
 type lockedBuffer struct {

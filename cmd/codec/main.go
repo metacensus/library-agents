@@ -12,7 +12,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,14 +20,18 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacensus/library-api/go/kit"
+
 	"github.com/metacensus/library-agents/lib/codec/v1"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, cmp.Or(os.Getenv("CODEC_ADDR"), ":8081"), origins(os.Getenv("CODEC_ALLOWED_ORIGINS"))); err != nil {
-		log.Fatal(err)
+	log := kit.NewLogger(os.Stderr)
+	if err := serve(ctx, log, cmp.Or(os.Getenv("CODEC_ADDR"), ":8081"), origins(os.Getenv("CODEC_ALLOWED_ORIGINS"))); err != nil {
+		log.ErrorContext(ctx, "serve", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -42,16 +46,17 @@ func origins(list string) []string {
 	return out
 }
 
-func handler(allowed []string) http.Handler {
+// handler serves behind the request id, the access log and panic recovery.
+func handler(log *slog.Logger, allowed []string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("/", codec.Handler(allowed...))
-	return mux
+	return kit.Handler(log, mux)
 }
 
 // serve answers on addr until ctx ends.
-func serve(ctx context.Context, addr string, allowed []string) error {
-	srv := &http.Server{Addr: addr, Handler: handler(allowed), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}
+func serve(ctx context.Context, log *slog.Logger, addr string, allowed []string) error {
+	srv := &http.Server{Addr: addr, Handler: handler(log, allowed), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}
 	done := make(chan error, 1)
 	go func() {
 		<-ctx.Done()

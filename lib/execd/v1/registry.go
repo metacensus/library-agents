@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -46,11 +46,12 @@ type registry struct {
 	groupRuns func(pgid int) (bool, error)
 	copy      func(dst io.Writer, src io.Reader) (int64, error)
 	wait      func(cmd *exec.Cmd) error
+	log       *slog.Logger
 }
 
-func newRegistry() *registry {
+func newRegistry(log *slog.Logger) *registry {
 	return &registry{
-		records: map[string]*record{}, keys: map[string]*record{}, now: time.Now, kill: syscall.Kill,
+		log: log, records: map[string]*record{}, keys: map[string]*record{}, now: time.Now, kill: syscall.Kill,
 		waitid: waitid, groupRuns: groupRuns, copy: io.Copy, wait: (*exec.Cmd).Wait,
 	}
 }
@@ -101,7 +102,7 @@ func (r *record) exit(s *pb.State, fault error) {
 }
 
 // log logs what execd failed to observe of r.
-func (r *record) log(err error) { log.Printf("execd: process %s: %v", r.id, err) }
+func (r *record) log(err error) { r.reg.log.Error("execd: process fault", "process", r.id, "err", err) }
 
 func (r *record) notify() {
 	close(r.changed)
@@ -199,7 +200,7 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(req.GetArgv()[0], req.GetArgv()[1:]...)
+	cmd := exec.Command(req.GetArgv()[0], req.GetArgv()[1:]...) //nolint:noctx // a spawned process outlives the request that spawns it, and ends by its own exit or a Signal request
 	cmd.Dir = req.GetCwd()
 	cmd.Env = os.Environ()
 	for k, v := range req.GetEnv() {

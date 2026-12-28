@@ -246,6 +246,8 @@ github.com/mattn/go-isatty v0.0.22 h1:j8l17JJ9i6VGPUFUYoTUKPSgKe/83EYU2zBC7YNKMw
 github.com/mattn/go-isatty v0.0.22/go.mod h1:ZXfXG4SQHsB/w3ZeOYbR0PrPwLy+n6xiMrJlRFqopa4=
 github.com/mattn/go-runewidth v0.0.24 h1:cpokDiIn0MGnhdHwuWnJBITySJ20QyNGnY2kR/ay2DU=
 github.com/mattn/go-runewidth v0.0.24/go.mod h1:XBkDxAl56ILZc9knddidhrOlY5R/pDhgLpndooCuJAs=
+github.com/metacensus/library-api v0.81.0 h1:AvwOMKKa1wq+HyfzHpRwXNGxN/Dj3uNU1dtbhwy8trc=
+github.com/metacensus/library-api v0.81.0/go.mod h1:aj6hPddixAEVyDHsd49fM/lzEXZiT1XTnXrxXUZQABw=
 github.com/metacensus/library-temporal-kube v0.1.0 h1:b/a79oSy6qJy6CINr6l3my9WWecA8bw9cfuGxeeigD8=
 github.com/metacensus/library-temporal-kube v0.1.0/go.mod h1:sZLbFCzvvpRs7u8RiFruM5vxlEyEvVKU/8yAQEq6Z9Y=
 github.com/microcosm-cc/bluemonday v1.0.26 h1:xbqSvqzQMeEHCqMi64VAs4d8uy6Mequs3rQ0k/Khz58=

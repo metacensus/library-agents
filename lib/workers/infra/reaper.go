@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -42,26 +42,27 @@ type reaper struct {
 	namespace string
 	now       func() time.Time
 	shutdown  fx.Shutdowner
+	log       *slog.Logger
 }
 
 type describer interface {
 	DescribeWorkflowExecution(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
 }
 
-func newReaper(kube kubernetes.Interface, workflows describer, shutdown fx.Shutdowner) *reaper {
-	return &reaper{kube: kube, workflows: workflows, namespace: sandbox.PodNamespace(), now: time.Now, shutdown: shutdown}
+func newReaper(kube kubernetes.Interface, workflows describer, shutdown fx.Shutdowner, log *slog.Logger) *reaper {
+	return &reaper{kube: kube, workflows: workflows, namespace: sandbox.PodNamespace(), now: time.Now, shutdown: shutdown, log: log}
 }
 
 func (r *reaper) run(ctx context.Context) {
 	for {
 		err := r.reapAll(ctx)
 		if apierrors.IsForbidden(err) {
-			log.Println("fatal:", err)
+			r.log.ErrorContext(ctx, "fatal", "err", err)
 			_ = r.shutdown.Shutdown(fx.ExitCode(1)) //nolint:errcheck // the fault is logged above; a refused Shutdown has nothing to add
 			return
 		}
 		if err != nil && ctx.Err() == nil {
-			log.Println("reap:", err)
+			r.log.WarnContext(ctx, "reap", "err", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -19,7 +19,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"maps"
 	"os"
@@ -29,12 +28,14 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/metacensus/library-api/go/kit/propagate"
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	temporallog "go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -52,10 +53,9 @@ const taskQueue = "operant"
 var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
 
 func main() {
-	log.SetFlags(0)
 	c, err := client.NewLazyClient(clientOptions(os.Stderr))
 	if err != nil {
-		log.Fatal(err)
+		exit(err)
 	}
 	from := "unknown"
 	if me, err := user.Current(); err == nil {
@@ -64,8 +64,14 @@ func main() {
 	err = run(context.Background(), c, from, openStore, os.Args[1:], os.Stdout)
 	c.Close()
 	if err != nil {
-		log.Fatal(err)
+		exit(err)
 	}
+}
+
+// exit tells the person at the terminal what failed, and exits 1.
+func exit(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
 }
 
 // clientOptions logs the client's warnings and errors to w: the SDK's default
@@ -73,10 +79,11 @@ func main() {
 // that start prints.
 func clientOptions(w io.Writer) client.Options {
 	return client.Options{
-		HostPort:      cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
-		Namespace:     cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
-		DataConverter: codec.Converter(),
-		Logger:        temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+		HostPort:           cmp.Or(os.Getenv("TEMPORAL_ADDRESS"), "localhost:7233"),
+		Namespace:          cmp.Or(os.Getenv("TEMPORAL_NAMESPACE"), "default"),
+		DataConverter:      codec.Converter(),
+		ContextPropagators: []workflow.ContextPropagator{propagate.RequestID()},
+		Logger:             temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	}
 }
 

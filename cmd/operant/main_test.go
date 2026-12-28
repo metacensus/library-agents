@@ -181,7 +181,7 @@ func TestClientOptions_LogsOffStdout(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	printed, err := io.ReadAll(r)
+	printed, err := io.ReadAll(r) //nolint:forbidigo // the test's own pipe, holding what one client printed
 	if err != nil {
 		t.Fatal(err)
 	}

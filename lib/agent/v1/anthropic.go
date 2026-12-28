@@ -15,6 +15,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
+	"github.com/metacensus/library-api/go/kit"
 	"go.temporal.io/sdk/temporal"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -26,25 +27,20 @@ type Anthropic struct {
 	client anthropic.Client
 }
 
-// responseHeaderTimeout fails a call the API never answers before CallModel's
+// callTimeout fails a call the API never answers before CallModel's
 // schedule-to-close (proto/agent/v1/agent.proto), above the SDK's
-// non-streaming estimate for MaxTokens.
-const responseHeaderTimeout = 9 * time.Minute
+// non-streaming estimate for MaxTokens. A non-streaming reply arrives whole,
+// so the bound on the call is the bound on its answer.
+const callTimeout = 9 * time.Minute
 
 func NewAnthropic() *Anthropic {
-	return newAnthropic(responseHeaderTimeout)
+	return newAnthropic(callTimeout)
 }
 
-func newAnthropic(headerTimeout time.Duration, opts ...option.RequestOption) *Anthropic {
-	client := &http.Client{Transport: http.DefaultTransport}
-	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		t = t.Clone()
-		t.ResponseHeaderTimeout = headerTimeout
-		client.Transport = t
-	}
+func newAnthropic(timeout time.Duration, opts ...option.RequestOption) *Anthropic {
 	return &Anthropic{client: anthropic.NewClient(append([]option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
-		option.WithHTTPClient(client),
+		option.WithHTTPClient(kit.NewClient(timeout)),
 	}, opts...)...)}
 }
 

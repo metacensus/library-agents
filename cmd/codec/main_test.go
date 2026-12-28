@@ -1,11 +1,14 @@
 package main
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/metacensus/library-api/go/kit"
 )
 
 func TestOrigins(t *testing.T) {
@@ -18,7 +21,7 @@ func TestOrigins(t *testing.T) {
 }
 
 func TestHandler(t *testing.T) {
-	h := handler([]string{"http://ui"})
+	h := handler(slog.New(slog.DiscardHandler), []string{"http://ui"})
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -32,5 +35,8 @@ func TestHandler(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "http://ui" {
 		t.Errorf("/decode from the UI = %d with origin %q", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if rec.Header().Get(kit.RequestIDHeader) == "" {
+		t.Errorf("/decode answers with no %s", kit.RequestIDHeader)
 	}
 }

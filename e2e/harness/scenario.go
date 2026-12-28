@@ -94,7 +94,7 @@ func (o ObjectStore) MC(ctx context.Context, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, err := io.ReadAll(out)
+	text, err := io.ReadAll(out) //nolint:forbidigo // the output of an mc command the test runs on its own store
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +125,7 @@ func (s *Scenario) SandboxesWorker() {
 func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 	s.t.Helper()
 	queue := s.t.Name()
-	cmd := exec.Command(binary)
+	cmd := exec.Command(binary) //nolint:noctx // the worker runs until the test's cleanup kills it, and its exit ends the context returned
 	cmd.Env = append(os.Environ(), "TEMPORAL_ADDRESS="+address, "TEMPORAL_NAMESPACE="+namespace, "TEMPORAL_TASK_QUEUE="+queue, "HEALTH_CHECK_ADDRESS=127.0.0.1:0")
 	cmd.Stdout, cmd.Stderr = s.t.Output(), s.t.Output()
 	if err := cmd.Start(); err != nil {
