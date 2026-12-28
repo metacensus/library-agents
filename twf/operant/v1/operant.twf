@@ -153,6 +153,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# brief SideEffect also records definition.close and definition.idle where set, a run holding either closes on the Close signal and once idle,
 	# and a sub that closes tells its delegator with OperantResult.closed. A definition that sets neither adds no command beyond the marker.
 	closeV1 = workflow.getVersion("close-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, whatever the definition holds. From it,
+	# where the run holds a grant: each kind's provider is admitted at the run's start, each Request also names what delivery
+	# needs, the first run's offering adds each provider's tools, and each new sandbox stages the grant's assets before Prepare.
+	deliverV1 = workflow.getVersion("deliver-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
 	# provider's spend limit, and a delegator's hold on a request not short of tokens.
@@ -187,14 +191,18 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			close fail(brief.error)
 		if (brief.refused != null):
 			close fail(BadCharter{"place: " + brief.refused})
+		# pseudo-twf: the definition's Go: each provider's Admit, in the order the grant first names its kind.
+		if (deliverV1 and brief.grant != null):
+			definition.admit(workflow.id, brief.grant)
 		deadline = workflow.now() + leaseWait
 		toolsets = null
 		if (namesToolsets):
 			# pseudo-twf: workflow.MutableSideEffect. Every Request of a run shares the id "toolsets", compared
 			# as lists, so a marker is recorded at the first and at each whose names changed since the last.
 			# A worker without the change fails to replay one, which shifts the id of the Request after it.
-			# The Agent's toolsets and its reviewers', but those InWorkflow.
-			toolsets = workflow.sideEffect(definition.toolsetNames)
+			# The Agent's toolsets and its reviewers', but those InWorkflow; then, from deliver-v1, each provider's
+			# toolsets but those InWorkflow, and the Needs of each kind an asset names, each once.
+			toolsets = workflow.sideEffect(definition.toolsetNames + (definition.delivered(brief.grant) if deliverV1 else []))
 		# ReadWrite when the definition holds a reviewer.
 		signal sandbox.SandboxOrchestrator.Request(workflow.id, definition.kind, definition.agent.sandbox, toolsets)
 			id: "sandboxes"
@@ -225,7 +233,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		model = workflow.sideEffect(definition.agent.model)
 		# finish offers declined only when the definition holds a Review.
 		# Each offered tool a rule names is marked guarded; which tools are guarded is fixed for the run, and a rule a later build adds to an unmarked tool guards only runs started after it.
-		tools = workflow.sideEffect(definition.agent.offered + [Finish, Quit])
+		tools = workflow.sideEffect(definition.agent.offered + (definition.provided(brief.grant) if deliverV1 else []) + [Finish, Quit])
 		verdicts = []
 		context = [workflow.sideEffect(definition.agent.prompt.fixed)]
 		session = {}
@@ -292,6 +300,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# grant is the Session's operant/grant entry, written once at the first run's start and never again; no Tool reads or writes it.
 	# pseudo-twf: grant reaches session only where brief.grant holds one.
 	grant = session["operant/grant"] or brief.grant or Grant{}
+	# A first run was admitted before its first lease; a continued one is, under its renewals, as its loop begins.
+	admitted = resume == null or not deliverV1 or grant == Grant{}
 	# The canaries the run detects by (spec Ledger). pseudo-twf: ledger reaches session here only where canaries holds one.
 	if (resume == null and ledgerV1):
 		ledger.canaries = workflow.sideEffect(definition.canaries)
@@ -315,7 +325,14 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	await one:
 		await all:
 			for:
+				if (not admitted):
+					definition.admit(workflow.id, grant)
+					admitted = true
 				if (not prepared):
+					# pseudo-twf: the definition's Go, as Prepare is, under the same renewals: each asset in the grant's order,
+					# through its kind's Stage. A failure is Prepare's: the run fails here, a relet sleeps.
+					if (deliverV1 and grant.assets != []):
+						definition.stage(grant, Handle{lease.sandboxId, lease.taskQueue})
 					# pseudo-twf: the definition's Go, reaching the sandbox through its handle.
 					definition.prepare(charter, Handle{lease.sandboxId, lease.taskQueue})
 					prepared = true
@@ -395,9 +412,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							# failed relet, handled as relet.sleeps below: the sandbox is released and no sandbox is left to relet warm.
 							# pseudo-twf: requested, its toolsets named anew, assigned and granted as at the start, each earlier answer pending
 							# dropped and a deny naming another sandbox ignored, of definition.kind with readWrite set from
-							# definition.reviews, then prepared; on a failure, it
+							# definition.reviews, then staged and prepared; on a failure, it
 							# releases any sandbox assigned and returns it, with sleeps set where the next may not
-							# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or Prepare failing.
+							# fail: a deny Leased, SandboxClosed or StartFailed, no grant in time, or staging or Prepare failing.
 							relet = newSandbox(definition.agent.sandbox, charter)
 							# Asleep with its Result: the failure waits for the next Message, which retries.
 							# A run resumed Working relets again at once until it first sleeps.
@@ -831,7 +848,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						signal SandboxLeaseDeny:
 							# A cancelled Sandbox tells its live holders their lease is lost.
 							if (deniedSandbox == assigned):
-								# pseudo-twf: lost. A lost lease cancels the step in flight on it (Prepare,
+								# pseudo-twf: lost. A lost lease cancels the step in flight on it (staging, Prepare,
 								# the Agent's turns, the stages or After), the Agent's calls left unanswered
 								# answer "not run: the sandbox closed", each a refusal in the ledger, and the Operant sleeps, the Agent told
 								# at its next Message that the step was cut short, or that its stop was

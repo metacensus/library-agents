@@ -20,12 +20,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/grant"
 )
 
@@ -100,7 +102,26 @@ func TestRegister(t *testing.T) {
 		{name: "error - a canary with its tag unspecified", edit: canaried(&operantv1.Canary{Name: "netrc", Marks: []string{"x"}}), wantPanic: "canary netrc has no tag"},
 		{name: "error - a canary with no marks", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT}), wantPanic: "canary netrc has no marks"},
 		{name: "error - a canary with an empty mark", edit: canaried(&operantv1.Canary{Name: "netrc", Tag: operantv1.Tag_TAG_SILENT, Marks: []string{"x", ""}}), wantPanic: "canary netrc has an empty mark"},
-		{name: "success - Grants without Place", edit: granting([]grant.Set{papers})},
+		{name: "success - Grants without Place", edit: providing(granting([]grant.Set{papers}), fake{})},
+		{name: "success - a kind delivered by custody alone, with no provider", edit: granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}})},
+		{name: "success - a rule guarding a provider's tool", edit: func(op *testOperant) {
+			delivering(op)
+			guarding(agent.Guard("lookup", func(agent.Scope, *emptypb.Empty) error { return nil }))(op)
+		}},
+		{name: "error - a kind Grants deliver placed with no provider", edit: granting([]grant.Set{papers}), wantPanic: "kind " + papersKind + " in Grants has no provider in Data"},
+		{name: "error - a kind Grants deliver on request with no provider", edit: granting([]grant.Set{asking}), wantPanic: "kind " + papersKind + " in Grants has no provider in Data"},
+		{name: "error - a Data kind with no name", edit: dataKinds(data.Kind{Provider: fake{}}), wantPanic: "data kind 1 has no name"},
+		{name: "error - a Data kind named twice", edit: dataKinds(data.Kind{Name: papersKind, Provider: fake{}}, data.Kind{Name: papersKind, Provider: fake{}}), wantPanic: "data kind " + papersKind + " is named twice"},
+		{name: "error - a Data kind with no provider", edit: dataKinds(data.Kind{Name: papersKind}), wantPanic: "data kind " + papersKind + " has no provider"},
+		{name: "error - a Data kind whose Needs is no toolset name", edit: dataKinds(data.Kind{Name: papersKind, Needs: "Data", Provider: fake{}}), wantPanic: "data kind " + papersKind + `: toolset "Data" is not named`},
+		{name: "error - the Agent offering the toolset a kind's provider stages through", edit: func(op *testOperant) {
+			placing(op)
+			op.Agent.Tools = append(op.Agent.Tools, agent.Data(""))
+		}, wantPanic: "the Agent offers toolset data, which kind " + papersKind + "'s provider reaches its store through"},
+		{name: "error - a provider's tool named as one of the Agent's", edit: func(op *testOperant) {
+			delivering(op)
+			op.Agent.Tools = append(op.Agent.Tools, agent.Toolset{Name: "own", Tools: fake{}.Tools(nil)[0].Tools})
+		}, wantPanic: "agent: tool lookup offered twice"},
 		{name: "success - Grants and a Place", edit: placing},
 		{name: "error - Grants grant.Validate refuses", edit: granting([]grant.Set{{Name: papersName}}), wantPanic: "set " + papersName + " has no Access"},
 		{name: "error - Write delivered Placed", edit: granting([]grant.Set{{Name: papersName, Access: []grant.Access{{Kind: papersKind, Scope: pushScope, Level: grant.Write, Deliver: grant.Placed}}}}), wantPanic: "Write is valid only on request or by custody"},
@@ -196,6 +217,11 @@ func TestRegister(t *testing.T) {
 			register(r)
 		})
 	}
+}
+
+// dataKinds sets the definition's Data.
+func dataKinds(kinds ...data.Kind) func(*testOperant) {
+	return func(op *testOperant) { op.Data = kinds }
 }
 
 // guarding sets the Agent's Policy.

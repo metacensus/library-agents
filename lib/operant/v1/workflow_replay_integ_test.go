@@ -121,6 +121,10 @@ func TestOperant_Record(t *testing.T) {
 		// closable makes the definition closableRecorded() with idle, and closes the run once it has a Result.
 		closable bool
 		idle     time.Duration
+		// staging, with granted, releases the first sandbox, wakes it warm, loses
+		// it during make build, and wakes again on sb-2, which stages anew;
+		// stagingFails fails sb-2's Fetch, so the run sleeps.
+		staging, stagingFails bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -401,6 +405,7 @@ func TestOperant_Record(t *testing.T) {
 			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`)), quit("placed")},
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
 		},
+		{},
 		{
 			// From close-v1: the Close signal archives the run once its Result stands, and it completes with it.
 			name:     "closed",
@@ -415,6 +420,23 @@ func TestOperant_Record(t *testing.T) {
 			idle:     5 * time.Second, // the dev server skips no time
 			turns:    []*agentv1.CallModelOutput{quit("blocked")},
 			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			// From deliver-v1: paper is staged on sb-1, nothing on its warm wake, and again on sb-2.
+			name:    "granted-staged",
+			granted: true,
+			staging: true,
+			turns:   []*agentv1.CallModelOutput{quit("first"), reply("", call("c1", "run", `{"command": "make build"}`)), quit("staged")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "staged" },
+		},
+		{
+			// From deliver-v1: sb-2's staging fails, so its relet releases it and the run sleeps.
+			name:         "granted-staging-failed",
+			granted:      true,
+			staging:      true,
+			stagingFails: true,
+			turns:        []*agentv1.CallModelOutput{quit("first"), reply("", call("c1", "run", `{"command": "make build"}`))},
+			want:         func(r *operantv1.Result) bool { return r.GetQuit() == "first" },
 		},
 		{
 			name:    "toolsets-renamed",
@@ -461,7 +483,7 @@ func TestOperant_Record(t *testing.T) {
 		case scenario == "gate-timing-out" && command == "make test" && first:
 			hold(ctx, 30*time.Second) // Run's default wait
 			return &sandboxv1.RunResult{Process: "slow", Output: command, State: running}, nil
-		case (scenario == "lease-lost" || scenario == "transcribed-lease-lost" || scenario == "one-shot-relets-run-out") && command == "make build":
+		case (scenario == "lease-lost" || scenario == "transcribed-lease-lost" || scenario == "one-shot-relets-run-out" || strings.HasPrefix(scenario, "granted-stag")) && command == "make build":
 			closed := &sandboxv1.SandboxLeaseDenyInput{SandboxId: sandboxID, Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed"}
 			if err := c.SignalWorkflow(ctx, scenario, "", sandboxv1.SandboxLeaseDenySignalName, closed); err != nil {
 				return nil, err
@@ -495,10 +517,24 @@ func TestOperant_Record(t *testing.T) {
 	sandboxv1.RegisterGetFileActivity(tools, func(context.Context, *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 		return &sandboxv1.GetFileResult{Data: []byte("notes")}, nil
 	})
+	// Each sandbox's Fetch places the asset under /workspace, but sb-2's in granted-staging-failed.
+	fetch := func(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+		if info := activity.GetInfo(ctx); info.WorkflowExecution.ID == "granted-staging-failed" && info.TaskQueue == "sandbox-sb-2" {
+			return nil, temporal.NewNonRetryableApplicationError("no object at "+in.GetUrl(), "NotFound", nil)
+		}
+		return &sandboxv1.FetchResult{Path: "/workspace/" + in.GetPath()}, nil
+	}
+	sandboxv1.RegisterFetchActivity(tools, fetch)
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer tools.Stop()
+	second := worker.New(c, "sandbox-sb-2", options)
+	sandboxv1.RegisterFetchActivity(second, fetch)
+	if err := second.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer second.Stop()
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -682,6 +718,24 @@ func TestOperant_Record(t *testing.T) {
 			if tt.relet {
 				assign(2, "sb-2")
 				grant(2, "sb-2")
+			}
+			if tt.staging {
+				say := func(text string) {
+					if err := c.SignalWorkflow(ctx, run.GetID(), "", MessageSignalName, &operantv1.MessageInput{From: "alice", Text: text}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				resulted(t, c, run, func(r *operantv1.Result) bool { return r.GetQuit() == "first" })
+				say("once more")
+				grant(2, sandboxID)
+				cancelled(t, c, run)
+				say("again")
+				assign(2, "sb-2")
+				grant(3, "sb-2")
+				if tt.stagingFails {
+					// The release of sb-1 once its Result stood, then of sb-2, its staging failed.
+					asked(t, c, run, sandboxv1.LeaseReleaseSignalName, 2)
+				}
 			}
 			if tt.warm {
 				grant(2, sandboxID)
