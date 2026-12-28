@@ -130,3 +130,35 @@ func TestAgent_Turn_usageStaysOutOfContext(t *testing.T) {
 		t.Errorf("a usage figure reached the Agent's state: %s", rendered)
 	}
 }
+
+// Interrupt tells answered of each call it answers, as not run, with its
+// arguments as the running definition decodes them.
+func TestAgent_Interrupt_tells(t *testing.T) {
+	def := agent.Def{Tools: []agent.Toolset{agent.Command}}
+	state := &pb.State{
+		Reply:   &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{{Id: "c1", Name: "run", Input: `{"command":"ls"}`}, {Id: "c2", Name: "run", Input: `{"command":"make"}`}}},
+		Context: &pb.Context{Messages: []*pb.Message{{Role: "tool", ToolOutputs: []*pb.ToolOutput{{ToolCallId: "c1", Output: "README.md"}}}}},
+	}
+	a := &Agent{state: state, tools: map[string]agent.Tool{}}
+	for _, tool := range def.Tools[0].Tools {
+		a.tools[tool.Name] = tool
+	}
+	type told struct {
+		id   string
+		args proto.Message
+		ran  bool
+		out  *pb.ToolOutput
+	}
+	var got []told
+	a.OnAnswer(func(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
+		got = append(got, told{call.GetId(), args, ran, out})
+		return nil
+	})
+	if err := a.Interrupt("not run: the sandbox closed"); err != nil {
+		t.Fatal(err)
+	}
+	want := told{"c2", &sandboxv1.RunArgs{Command: "make"}, false, &pb.ToolOutput{ToolCallId: "c2", Output: "not run: the sandbox closed", Error: true}}
+	if len(got) != 1 || got[0].id != want.id || !proto.Equal(got[0].args, want.args) || got[0].ran || !proto.Equal(got[0].out, want.out) {
+		t.Errorf("told %v, want %v", got, want)
+	}
+}

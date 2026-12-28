@@ -9,8 +9,10 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
@@ -43,7 +45,15 @@ type Agent struct {
 	// transcribes holds from transcript-v1: CallModel takes the transcript
 	// and the messages since its last call.
 	transcribes bool
+	answered    Answered
 }
+
+// Answered is told of each call the Agent's turns answer, and of each
+// Interrupt answers, with its arguments as decoded, nil where they did not
+// decode, whether it ran, and its output. It is not told of the stop's answer,
+// which its Operant gives through Answer. It runs as workflow code over
+// recorded state, and its error fails the turn.
+type Answered func(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error
 
 // NewAgent takes state as its own; sandbox is the lease's. scope is what a
 // guard reads of a call; nil, the Agent takes no guard step. It reads
@@ -64,12 +74,19 @@ func NewAgent(ctx workflow.Context, def agent.Def, state *pb.State, sandbox *san
 	session := agent.NewSession(sandbox, state.Session)
 	session.Provider, session.Model, session.Context = state.GetProvider(), state.GetModel(), state.Context
 	images := &wrapperspb.Int64Value{}
-	if err := session.Load(imagesKey, images); err != nil {
-		return nil, err
+	if held := state.Session[imagesKey]; held != nil {
+		if err := held.UnmarshalTo(images); err != nil {
+			return nil, err
+		}
 	}
 	session.Transcribed = int(images.GetValue())
 	transcribes := workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == 1
 	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes}, nil
+}
+
+// OnAnswer tells answered of each call answered from now on.
+func (a *Agent) OnAnswer(answered Answered) {
+	a.answered = answered
 }
 
 // Turn adds input as one user message, calls the model once, and answers
@@ -90,23 +107,27 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
 		if stopped != nil {
-			a.Answer(refusal(call, "not run: a stop came first"))
+			if err := a.refuse(call, a.decode(call), "not run: a stop came first"); err != nil {
+				return nil, nil, err
+			}
 			continue
 		}
 		isStop, err := stop(call)
 		switch {
 		case err != nil:
-			a.Answer(refusal(call, err.Error()))
+			err = a.refuse(call, nil, err.Error())
 		case isStop:
 			stopped = call
 		case a.recorded(call.GetName()) == nil:
-			a.Answer(refusal(call, fmt.Sprintf("unknown tool %q", call.GetName())))
+			err = a.refuse(call, nil, fmt.Sprintf("unknown tool %q", call.GetName()))
 		default:
-			out, err := a.answer(ctx, call)
-			if err != nil {
-				return nil, nil, err
+			var got outcome
+			if got, err = a.answer(ctx, call); err == nil {
+				err = a.tell(call, got.args, got.ran, got.out)
 			}
-			a.Answer(out)
+		}
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	return reply, stopped, nil
@@ -139,9 +160,11 @@ func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	}
 	if adds := agent.ImageBytes(a.state.GetContext()); adds > 0 {
 		a.session.Transcribed += adds
-		if err := a.session.Save(imagesKey, wrapperspb.Int64(int64(a.session.Transcribed))); err != nil {
+		held := &anypb.Any{}
+		if err := anypb.MarshalFrom(held, wrapperspb.Int64(int64(a.session.Transcribed)), proto.MarshalOptions{Deterministic: true}); err != nil {
 			return nil, err
 		}
+		a.state.Session[imagesKey] = held
 	}
 	a.state.Transcript, a.state.Reply = out.GetTranscript(), out.GetReply()
 	a.state.Context.Messages = nil
@@ -156,7 +179,7 @@ func (a *Agent) Answer(out *pb.ToolOutput) {
 // Interrupt answers each call of the last reply still unanswered with output.
 // From the Agent's first transcribed call, the reply is held apart and every
 // answer since is in the context; before it, both are in the context.
-func (a *Agent) Interrupt(output string) {
+func (a *Agent) Interrupt(output string) error {
 	messages := a.state.GetContext().GetMessages()
 	if reply := a.state.GetReply(); reply != nil {
 		answered := map[string]bool{}
@@ -165,12 +188,7 @@ func (a *Agent) Interrupt(output string) {
 				answered[out.GetToolCallId()] = true
 			}
 		}
-		for _, call := range reply.GetToolCalls() {
-			if !answered[call.GetId()] {
-				a.Answer(refusal(call, output))
-			}
-		}
-		return
+		return a.interrupt(reply.GetToolCalls(), answered, output)
 	}
 	answered := map[string]bool{}
 	for i := len(messages) - 1; i >= 0 && messages[i].GetRole() == "tool"; i-- {
@@ -180,13 +198,21 @@ func (a *Agent) Interrupt(output string) {
 		messages = messages[:i]
 	}
 	if len(messages) == 0 {
-		return
+		return nil
 	}
-	for _, call := range messages[len(messages)-1].GetToolCalls() {
-		if !answered[call.GetId()] {
-			a.Answer(refusal(call, output))
+	return a.interrupt(messages[len(messages)-1].GetToolCalls(), answered, output)
+}
+
+func (a *Agent) interrupt(calls []*pb.ToolCall, answered map[string]bool, output string) error {
+	for _, call := range calls {
+		if answered[call.GetId()] {
+			continue
+		}
+		if err := a.refuse(call, a.decode(call), output); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // Used is what the last turn's model call spent, nil where it failed, and
@@ -207,6 +233,48 @@ func refusal(call *pb.ToolCall, output string) *pb.ToolOutput {
 	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: output, Error: true}
 }
 
+// refuse answers call with output, as not run.
+func (a *Agent) refuse(call *pb.ToolCall, args proto.Message, output string) error {
+	return a.tell(call, args, false, refusal(call, output))
+}
+
+// tell adds out, then tells answered of it.
+func (a *Agent) tell(call *pb.ToolCall, args proto.Message, ran bool, out *pb.ToolOutput) error {
+	a.Answer(out)
+	if a.answered == nil {
+		return nil
+	}
+	return a.answered(call, args, ran, out)
+}
+
+// outcome is one call's answer, as answer gives it.
+type outcome struct {
+	args proto.Message
+	ran  bool
+	out  *pb.ToolOutput
+}
+
+// decode is call's input as the running definition decodes it, a skill's
+// as JSON, or nil where none does.
+func (a *Agent) decode(call *pb.ToolCall) proto.Message {
+	if call.GetName() == "skill" {
+		args := &structpb.Struct{}
+		if protojson.Unmarshal([]byte(call.GetInput()), args) != nil {
+			return nil
+		}
+		return args
+	}
+	tool, ok := a.tools[call.GetName()]
+	if !ok {
+		return nil
+	}
+	args, err := tool.Decode(call.GetInput())
+	if err != nil {
+		return nil
+	}
+	return args
+}
+
 // recorded is the tool of name the run recorded, or nil.
 func (a *Agent) recorded(name string) *pb.Tool {
 	tools := a.state.GetTools().GetTools()
@@ -219,37 +287,38 @@ func (a *Agent) recorded(name string) *pb.Tool {
 // answer runs one recorded call: a skill from the definition, anything else
 // through the running definition's Tool, once its guard allows it where the
 // run recorded the tool guarded. A non-retryable failure is the call's error
-// output.
-func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (*pb.ToolOutput, error) {
+// output, and the call ran.
+func (a *Agent) answer(ctx workflow.Context, call *pb.ToolCall) (outcome, error) {
 	if call.GetName() == "skill" {
-		return a.skill(ctx, call)
+		out, err := a.skill(ctx, call)
+		return outcome{args: a.decode(call), ran: true, out: out}, err
 	}
 	tool, ok := a.tools[call.GetName()]
 	if !ok {
-		return refusal(call, fmt.Sprintf("tool %s is no longer served", call.GetName())), nil
+		return outcome{out: refusal(call, fmt.Sprintf("tool %s is no longer served", call.GetName()))}, nil
 	}
 	args, err := tool.Decode(call.GetInput())
 	if err != nil {
-		return refusal(call, err.Error()), nil
+		return outcome{out: refusal(call, err.Error())}, nil
 	}
 	if a.scope != nil && a.recorded(call.GetName()).GetGuarded() {
 		verdict, err := a.guard(ctx, call, args)
 		if err != nil {
-			return nil, err
+			return outcome{}, err
 		}
 		if !verdict.GetAllowed() {
-			return refusal(call, fmt.Sprintf("%s refused: %s", call.GetName(), verdict.GetReason())), nil
+			return outcome{args: args, out: refusal(call, fmt.Sprintf("%s refused: %s", call.GetName(), verdict.GetReason()))}, nil
 		}
 	}
 	out, err := tool.Call(ctx, a.session, args)
 	var refused *temporal.ApplicationError
 	if errors.As(err, &refused) && refused.NonRetryable() {
-		return refusal(call, refused.Message()), nil
+		return outcome{args: args, ran: true, out: refusal(call, refused.Message())}, nil
 	}
 	if err != nil {
-		return nil, err
+		return outcome{}, err
 	}
-	return &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError(), Image: out.GetImage()}, nil
+	return outcome{args: args, ran: true, out: &pb.ToolOutput{ToolCallId: call.GetId(), Output: out.GetOutput(), Error: out.GetError(), Image: out.GetImage()}}, nil
 }
 
 // guard records the policy's Verdict on one decoded call, and keeps it in the

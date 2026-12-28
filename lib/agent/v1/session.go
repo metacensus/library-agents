@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"fmt"
+	"strings"
+
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
@@ -34,8 +37,16 @@ func NewSession(sandbox *sandboxv1.Handle, state map[string]*anypb.Any) *Session
 	return &Session{Sandbox: sandbox, state: state}
 }
 
-// Load fills state from key, or resets it when key holds nothing.
+// Load fills state from key, or resets it when key holds nothing. It refuses
+// a key under operant/, the Operant's own.
 func (s *Session) Load(key string, state proto.Message) error {
+	if err := own(key); err != nil {
+		return err
+	}
+	return s.load(key, state)
+}
+
+func (s *Session) load(key string, state proto.Message) error {
 	held, ok := s.state[key]
 	if !ok {
 		proto.Reset(state)
@@ -44,11 +55,23 @@ func (s *Session) Load(key string, state proto.Message) error {
 	return held.UnmarshalTo(state)
 }
 
+// Save refuses a key under operant/, the Operant's own.
 func (s *Session) Save(key string, state proto.Message) error {
+	if err := own(key); err != nil {
+		return err
+	}
 	held := &anypb.Any{}
 	if err := anypb.MarshalFrom(held, state, proto.MarshalOptions{Deterministic: true}); err != nil {
 		return err
 	}
 	s.state[key] = held
+	return nil
+}
+
+// own refuses a key the Operant keeps for itself.
+func own(key string) error {
+	if strings.HasPrefix(key, toolset.OperantPrefix) {
+		return fmt.Errorf("session key %q is the Operant's own", key)
+	}
 	return nil
 }

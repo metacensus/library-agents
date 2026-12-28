@@ -135,6 +135,7 @@ func TestRun(t *testing.T) {
 		{name: "error - no command", wantErr: "usage"},
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},
 		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage"},
+		{name: "error - ledger without an ID", args: []string{"ledger"}, wantErr: "usage"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -443,7 +444,7 @@ func TestTree(t *testing.T) {
 	}
 }
 
-func TestVerdicts(t *testing.T) {
+func TestQuery(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    []string
@@ -462,6 +463,18 @@ func TestVerdicts(t *testing.T) {
 				c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetVerdicts").Return(value, nil).Once()
 			},
 			want: `{"verdicts":[{"callId":"c1","tool":"run"}]}` + "\n",
+		},
+		{
+			name: "success - ledger prints the Ledger as the worker encoded it",
+			args: []string{"ledger", "author-7"},
+			setup: func(c *mocks.Client) {
+				value := &mocks.Value{}
+				value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+					*args.Get(0).(*converter.RawValue) = converter.NewRawValue(&commonpb.Payload{Data: []byte(`{"entries":[{"callId":"c1","tool":"run","outputBytes":3}]}`)})
+				}).Return(nil)
+				c.On("QueryWorkflow", mock.Anything, "author-7", "", "GetLedger").Return(value, nil).Once()
+			},
+			want: `{"entries":[{"callId":"c1","tool":"run","outputBytes":3}]}` + "\n",
 		},
 	}
 	for _, tt := range tests {

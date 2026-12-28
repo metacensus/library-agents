@@ -83,7 +83,7 @@ func (s Scope) Read(key string, into proto.Message) error {
 	if s.session == nil {
 		return nil
 	}
-	if err := s.session.Load(key, into); err != nil {
+	if err := s.session.load(key, into); err != nil {
 		proto.Reset(into)
 		return err
 	}

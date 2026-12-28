@@ -141,6 +141,12 @@ func GetResult[O proto.Message](ctx context.Context, c client.Client, workflowID
 // records none.
 func GetVerdicts(ctx context.Context, c client.Client, workflowID string) ([]*agentv1.Verdict, error)
 
+// LedgerKey is the Session key the Operant keeps its Ledger under.
+const LedgerKey = "operant/ledger"
+
+// GetLedger reads the Operant's Ledger, through continue-as-new.
+func GetLedger(ctx context.Context, c client.Client, workflowID string) (*operantv1.Ledger, error)
+
 func Delegator(ctx workflow.Context) workflow.Context
 
 type StartOptions struct {
@@ -263,7 +269,8 @@ type Session struct {
 	// unexported: the run's state
 }
 
-// Load fills state from key, or resets it when key holds nothing.
+// Load fills state from key, or resets it when key holds nothing. Load and
+// Save refuse a key under operant/, the Operant's own.
 func (s *Session) Load(key string, state proto.Message) error
 func (s *Session) Save(key string, state proto.Message) error
 
@@ -366,7 +373,7 @@ A `Message` keeps its kind only where the sender fits: Answer and Influence when
 - A held disagreement does not hold the conclusion: it goes to `LeftOut`, the Result is set, and the same line also goes to the delegator as an escalation, sent without waiting
 - An escalation of a root, or under a plain-workflow delegator, waits in the escalating Operant's Status until the next answer, influence or message it receives
 - A sleeping sub-Operant holds no sandbox, so what a delegator needs from a sub leaves through its `After` or its Output; an Operant waiting on a Result or an answer keeps its lease
-- No toolset's name holds a `/`, so none keeps a Session key under `operant/`
+- No toolset's name holds a `/`, and `Session.Load` and `Session.Save` refuse a key under `operant/`, so no Tool reads or writes the Operant's own keys
 
 Fan-out is bounded by structure, as three constants and not parameters:
 
@@ -502,6 +509,25 @@ func Check(policy []Rule, scope Scope, tool string, args proto.Message) error
 - A guard that edits its arguments, the Charter or the Lease changes nothing the next rule or the caller sees
 - What a guard is not is the README's [threat model](../../../README.md#threat-model)
 
+## Ledger
+
+An Operant keeps two records of its Agent's calls, each for its own use:
+
+- The ledger is for protection and control flow: what the workflow acts on. It lives in Session state, holds no output, and is a pure function of recorded state, so replay rebuilds it and a guard reads it through `Scope.Load`
+- The transcript is for visibility and history: every call's input and output, in its store, read through activities. No decision is derived from it
+
+| Name | Form | Value |
+|---|---|---|
+| `GetLedger` query | `operant.v1.Ledger` | read by `operant.GetLedger` and `cmd/operant ledger` |
+| Session key | `operant.LedgerKey` | `operant/ledger` |
+| Change ID | `ledger-v1`, to version 1 | |
+
+- The loop appends one `LedgerEntry` per call it answers but `finish` and `quit`: a Tool's, activity or in-workflow, a skill's, and each it refuses
+- `refusal` is the output of a call that did not run: an unknown or no longer served tool, input that did not decode, a guard's refusal, a call after the stop, and one a lost lease left unanswered. A call whose Tool refused it, or whose output is an error, ran
+- `args` is the decoded arguments, a skill's as a `google.protobuf.Struct`, each string field at any depth, inside an `Any` of a type the worker knows too, cut to its first 1 KiB, ending on a whole UTF-8 character; unset where they did not decode. An `Any` of a type it does not know is kept whole. `output_bytes` counts the output and any image's bytes; the output itself is never kept
+- The Operant writes the ledger beside the Session, as it writes `operant/subs`, so it rides continue-as-new in `agent.v1.State` and a new sandbox keeps it. It grows with the Agent's context
+- A reviewer keeps none
+
 ## Possible Additions
 
 - Offering tools by stage or by lease mode, which `Def.Possible` is named for
@@ -544,4 +570,5 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - From `transcript-v1`, an Agent's `State.context` holds only what its transcript does not, which a worker older than the first release carrying `transcript-v1` would send as the whole conversation, so an operant worker rolls back no further than that release
 - From `budget-v1`'s version 2, a delegator funds its subs and a run waiting on a grant asks its delegator: `Start` records each slice, and whether the sub is one-shot, in a `SideEffect` before its child starts, a run resumed holding slices records the latter once more, and a coroutine answers `BudgetRequest` and `BudgetGrant` as they arrive, recording each grant's slice and signalling it. A run at version 1 starts unlimited subs and asks nothing, so its recorded history replays; a worker older than the first release carrying version 2 does not replay a run at it, so an operant worker rolls back no further than that release
 - From `budget-v1`'s version 3, a call the provider refuses at its spend limit waits on a grant, and a delegator holds a request not short of tokens until a grant reaches it. A run at version 2 fails on the refusal and funds every request it holds, so its recorded history replays; a worker older than the first release carrying version 3 does not replay a run at it, so an operant worker rolls back no further than that release
+- Each run reads the `ledger-v1` version once, at its start: from it, the loop appends to the [ledger](#ledger); a run started before it deployed keeps none, and `GetLedger` answers it empty, so its recorded history replays. A worker older than the first release carrying `ledger-v1` does not replay a run at it, so an operant worker rolls back no further than that release
 - Each run reads the `hear-lease-lost` version once, at its start: from it, a lease lost to a deny, an unanswered renewal or a renewal that cannot be sent leaves the run asleep; a run started before it deployed reads a deny only while it awaits an answer, and fails on any of the three

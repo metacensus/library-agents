@@ -110,6 +110,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetVerdicts() -> (Verdicts):
 		return verdicts
 
+	# The calls the workflow answered, through continue-as-new; empty in a run recorded before ledger-v1.
+	query GetLedger() -> (Ledger):
+		return ledger
+
 	# Phase, whether it waits, its delegator, its Result, its sub-Operants and its open escalation. Answers for a closed run too,
 	# so a tree is read by recursion over each ID in subs.
 	query GetStatus() -> (Status):
@@ -127,6 +131,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	waits = subsVersion >= 2
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, the loop appends a
+	# LedgerEntry for each call it answers but finish and quit.
+	ledgerV1 = workflow.getVersion("ledger-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
 	# provider's spend limit, and a delegator's hold on a request not short of tokens.
@@ -251,6 +258,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		spend = resume.spend or Spend{budget: origin.budget if origin != null else null}
 	# subs is the Session's operant/subs entry, so every write to it is a write to session and rides through continue-as-new.
 	subs = session["operant/subs"] or {}
+	# ledger is the Session's operant/ledger entry, kept as subs is. No Tool reads or writes a key under operant/.
+	ledger = session["operant/ledger"] or Ledger{}
 	delegator = origin.delegator if origin != null else null
 	depth = origin.depth if origin != null else 0
 	# Counts this run's conclusions only.
@@ -419,6 +428,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									continue
 								context = context + Reminder{"Stop by calling finish or quit."}
 
+							# pseudo-twf: from ledger-v1, each refusal below of a call but finish and quit also appends its LedgerEntry to ledger.entries (spec Ledger).
 							for (call in reply.toolCalls):
 								if (stop != null):
 									context = context + ToolOutput{call.id, "not run: a stop came first", error: true}
@@ -507,6 +517,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
 								out.toolCallId = call.id
 								context = context + out
+								if (ledgerV1):
+									ledger.entries = ledger.entries + LedgerEntry{call.id, call.name, head(args), "", out.error, bytes(out)}
 
 							# pseudo-twf: done(), which holds when the Agent has finished, nothing is unread, and no offered sub owes a Result.
 							# owed(subs) is each offered sub with no Result since its Charter or its last Influence, that has neither failed nor
@@ -753,7 +765,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (deniedSandbox == assigned):
 								# pseudo-twf: lost. A lost lease cancels the step in flight on it (Prepare,
 								# the Agent's turns, the stages or After), the Agent's calls left unanswered
-								# answer "not run: the sandbox closed", and the Operant sleeps, the Agent told
+								# answer "not run: the sandbox closed", each a refusal in the ledger, and the Operant sleeps, the Agent told
 								# at its next Message that the step was cut short, or that its stop was
 								# not taken, unless the Result was set, where a one-shot Operant completes;
 								# an idle holder cancels nothing.

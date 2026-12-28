@@ -165,6 +165,28 @@ message Status {
   Spend spend = 8;
 }
 
+// Ledger is a run's record of its Agent's calls, kept by its workflow under
+// Session key operant/ledger.
+message Ledger {
+  // Field 1 is held for the canaries an Operant declares.
+  repeated LedgerEntry entries = 2;
+}
+
+// LedgerEntry is one call the loop answered.
+message LedgerEntry {
+  string call_id = 1;
+  string tool = 2;
+  // args is the decoded arguments, each string field cut to its first 1 KiB;
+  // unset where they did not decode.
+  google.protobuf.Any args = 3;
+  // refusal is why the call did not run; empty where it ran.
+  string refusal = 4;
+  // error is set where the output was an error.
+  bool error = 5;
+  uint32 output_bytes = 6;
+  // Field 7 is held for the call's detections of those canaries.
+}
+
 // EscalateArgs is the input of the escalate tool.
 message EscalateArgs {
   string text = 1;

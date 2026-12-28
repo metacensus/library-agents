@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -203,8 +204,17 @@ func TestScope_Read(t *testing.T) {
 		}
 		return s
 	}
+	// operantHeld is a Session holding m under operant/k, as the Operant writes its own keys.
+	operantHeld := func(m proto.Message) *Session {
+		a, err := anypb.New(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewSession(nil, map[string]*anypb.Any{"operant/k": a})
+	}
 	tests := []struct {
 		name    string
+		key     string // "k" when empty
 		session *Session
 		want    string
 		wantErr bool
@@ -213,11 +223,12 @@ func TestScope_Read(t *testing.T) {
 		{name: "success - a key of into's type fills it", session: held(&agentv1.WorkingDirectory{Path: "/w"}), want: "/w"},
 		{name: "error - a key of another type resets into", session: held(&agentv1.Task{Scope: "x"}), wantErr: true},
 		{name: "success - a nil session reads as absent", session: nil},
+		{name: "success - a key under operant/, the Operant's own, fills it", key: "operant/k", session: operantHeld(&agentv1.WorkingDirectory{Path: "/o"}), want: "/o"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			into := &agentv1.WorkingDirectory{Path: "stale"}
-			err := NewScope("op", "wf", nil, nil, tt.session).Read("k", into)
+			err := NewScope("op", "wf", nil, nil, tt.session).Read(cmp.Or(tt.key, "k"), into)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
