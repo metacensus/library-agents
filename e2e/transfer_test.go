@@ -16,6 +16,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
@@ -95,7 +96,7 @@ func TestTransfer_MovesAFilePastMaxFileBytesByURL(t *testing.T) {
 	}
 	inSandbox := s.Exec(id, "sandbox", "sha256sum /workspace/in.bin")
 	out := getObject(t, here, prefix+"/out.bin")
-	size, fetched := history(t, s.Temporal(), run)
+	size, fetched := moved(t, history(t, s.Temporal(), run.GetID()))
 
 	tests := []struct {
 		name  string
@@ -161,18 +162,12 @@ func do(req *http.Request) ([]byte, error) {
 	return body, err
 }
 
-// history returns the bytes of run's history, and the input its Fetch was
-// scheduled with.
-func history(t *testing.T, c client.Client, run client.WorkflowRun) (int, *sandboxv1.FetchInput) {
+// moved is the bytes of h's events, and the input its Fetch was scheduled with.
+func moved(t *testing.T, h *historypb.History) (int, *sandboxv1.FetchInput) {
 	t.Helper()
 	var size int
 	var fetched sandboxv1.FetchInput
-	events := c.GetWorkflowHistory(t.Context(), run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-	for events.HasNext() {
-		e, err := events.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, e := range h.GetEvents() {
 		size += proto.Size(e)
 		if a := e.GetActivityTaskScheduledEventAttributes(); a.GetActivityType().GetName() == sandboxv1.FetchActivityName {
 			if err := converter.GetDefaultDataConverter().FromPayloads(a.GetInput(), &fetched); err != nil {
@@ -181,4 +176,19 @@ func history(t *testing.T, c client.Client, run client.WorkflowRun) (int, *sandb
 		}
 	}
 	return size, &fetched
+}
+
+// history is workflow id's latest run's history, as of now.
+func history(t *testing.T, c client.Client, id string) *historypb.History {
+	t.Helper()
+	h := &historypb.History{}
+	events := c.GetWorkflowHistory(t.Context(), id, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for events.HasNext() {
+		e, err := events.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Events = append(h.Events, e)
+	}
+	return h
 }

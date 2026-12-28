@@ -8,14 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	enumspb "go.temporal.io/api/enums/v1"
-	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -35,7 +32,6 @@ import (
 	s3grant "github.com/metacensus/library-agents/lib/sandbox/v1/grant"
 )
 
-// grantedQueue serves the granted Operants' resolver and key-holder.
 const grantedQueue = "granted-data"
 
 var papersRead = grant.Set{Name: "papers-read", Access: []grant.Access{
@@ -44,7 +40,7 @@ var papersRead = grant.Set{Name: "papers-read", Access: []grant.Access{
 	{Kind: blob.Name, Scope: "papers/*", Level: grant.Read, Deliver: grant.OnRequest},
 }}
 
-// grantedOperant places the Charter's paper and a schema from set pick.
+// grantedOperant places both assets from set pick; "unlisted" is not in its Grants.
 func grantedOperant(name, pick string) operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 	return operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: name,
@@ -66,7 +62,6 @@ func grantedOperant(name, pick string) operant.Operant[*agentv1.Task, *agentv1.I
 	}
 }
 
-// refs resolves each ref to the object written under it; it deposits nothing.
 type refs map[string]*sandboxv1.ResolveResult
 
 func (r refs) Resolve(_ context.Context, in *sandboxv1.ResolveInput) (*sandboxv1.ResolveResult, error) {
@@ -82,10 +77,7 @@ func (refs) Place(context.Context, *sandboxv1.PlaceInput) (*sandboxv1.PlaceResul
 
 func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testing.T) {
 	t.Parallel()
-	cli := filepath.Join(t.TempDir(), "operant")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-C", "..", "-o", cli, "./cmd/operant").CombinedOutput(); err != nil {
-		t.Fatalf("building cmd/operant: %v\n%s", err, out)
-	}
+	cli := operatorCLI(t)
 	s := harness.New(t)
 	store := s.ObjectStore()
 	credentials := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -118,6 +110,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	)
 	answered := run.ToolOutputs()
 	harness.Asleep[*agentv1.Instructions](run)
+	h := history(t, s.Temporal(), t.Name())
 
 	if len(answered) != 2 {
 		t.Fatalf("the step answered %d calls, want 2: %v", len(answered), answered)
@@ -125,9 +118,23 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	if printed, status := harness.Cut(answered[0]); answered[0].GetError() || printed != "the paper's bytes\n{\"the\": \"schema\"}\n" || !strings.HasPrefix(status, "[exited 0 ") {
 		t.Errorf("the first turn's first call was answered %v, want the paper's bytes then the schema's, placed before it", answered[0])
 	}
-	refused := answered[1]
-	if !refused.GetError() || !strings.Contains(refused.GetOutput(), `read of key "secrets/k" is outside the run's grant`) || strings.Contains(refused.GetOutput(), "papers/") {
-		t.Errorf("the fetch of a key outside the scope was answered %v, want grant.S3's refusal naming the key and no scope", refused)
+	var fetches []int
+	firstCall := -1
+	for i, e := range h.GetEvents() {
+		switch e.GetActivityTaskScheduledEventAttributes().GetActivityType().GetName() {
+		case sandboxv1.FetchActivityName:
+			fetches = append(fetches, i)
+		case agentv1.CallModelActivityName:
+			if firstCall < 0 {
+				firstCall = i
+			}
+		}
+	}
+	if len(fetches) != 2 || firstCall < 0 || fetches[1] > firstCall {
+		t.Errorf("the history schedules Fetch at events %v and the first CallModel at event %d, want both assets fetched before it", fetches, firstCall)
+	}
+	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != `read of key "secrets/k" is outside the run's grant` {
+		t.Errorf("the fetch of a key outside the scope was answered %v, want grant.S3's refusal alone", refused)
 	}
 	for _, m := range run.Context().GetMessages() {
 		for _, leak := range []string{"papers-read", "papers/", "schemas/"} {
@@ -162,7 +169,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 		t.Fatal(err)
 	}
 	operant.Register(replayer, grantedOperant("granted", "papers-read"))
-	if err := replayer.ReplayWorkflowHistoryWithOptions(nil, events(t, s, t.Name()), worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: t.Name()}}); err != nil {
+	if err := replayer.ReplayWorkflowHistoryWithOptions(nil, h, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: t.Name()}}); err != nil {
 		t.Errorf("the run's history does not replay: %v", err)
 	}
 }
@@ -172,29 +179,20 @@ func TestGrant_APickOutsideItsSetsFailsBeforeAnyLease(t *testing.T) {
 	s := harness.New(t)
 	s.Operant("granted-outside", &agentv1.Task{Scope: "p-17"})
 
-	err := s.Temporal().GetWorkflow(t.Context(), t.Name(), "").Get(t.Context(), nil)
+	ctx, cancel := context.WithTimeout(t.Context(), harness.WaitLimit)
+	defer cancel()
+	err := s.Temporal().GetWorkflow(ctx, t.Name(), "").Get(ctx, nil)
 	var failed *temporal.ApplicationError
 	if !errors.As(err, &failed) || failed.Type() != "BadCharter" || failed.Message() != "place: asset 1 names a set not granted" {
 		t.Fatalf("the run ended with %v, want BadCharter: place: asset 1 names a set not granted", err)
 	}
-	for _, e := range events(t, s, t.Name()).GetEvents() {
+	h := history(t, s.Temporal(), t.Name()).GetEvents()
+	if last := h[len(h)-1].GetEventType(); last != enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_FAILED {
+		t.Fatalf("the history ends in %s, want WorkflowExecutionFailed", last)
+	}
+	for _, e := range h {
 		if e.GetEventType() == enumspb.EVENT_TYPE_SIGNAL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED || e.GetEventType() == enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED {
 			t.Errorf("the run recorded %s before it failed, want no lease asked for and no activity", e.GetEventType())
 		}
 	}
-}
-
-// events is workflow id's history, as of now.
-func events(t *testing.T, s *harness.Scenario, id string) *historypb.History {
-	t.Helper()
-	h := &historypb.History{}
-	it := s.Temporal().GetWorkflowHistory(t.Context(), id, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-	for it.HasNext() {
-		e, err := it.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.Events = append(h.Events, e)
-	}
-	return h
 }
