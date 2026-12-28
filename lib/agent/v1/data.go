@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -12,16 +13,40 @@ import (
 
 // Data offers fetch and deposit through the resolver served on queue; empty is the Operant's own queue.
 func Data(queue string) Toolset {
-	d := data{queue: queue}
+	return data{queue: queue}.toolset()
+}
+
+// DataWithin is Data, its Grant calls carrying the run's scopes: fetch where
+// read holds one, deposit where write does, each refused outside them by the
+// key-holder; neither scope reaches the Agent.
+func DataWithin(queue string, read, write []string) Toolset {
+	set := data{queue: queue, read: read, write: write}.toolset()
+	var names []string
+	if len(read) > 0 {
+		names = append(names, "fetch")
+	}
+	if len(write) > 0 {
+		names = append(names, "deposit")
+	}
+	set.Tools = pick(set, names...)
+	return set
+}
+
+const dataName = "data"
+
+// data is a data toolset's calls; read and write are the scopes each Grant
+// carries, none in Data.
+type data struct {
+	queue       string
+	read, write []string
+}
+
+func (d data) toolset() Toolset {
 	return load(dataName, map[string]binding{
 		"fetch":   bind(d.fetch, "ref", "path"),
 		"deposit": bind(d.deposit, "path"),
 	})
 }
-
-const dataName = "data"
-
-type data struct{ queue string }
 
 func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs) (*agentv1.ToolOutput, error) {
 	p, err := inCwd(s, args.GetPath())
@@ -32,7 +57,7 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	if err != nil {
 		return nil, err
 	}
-	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ)
+	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +78,7 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	if err != nil {
 		return nil, err
 	}
-	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE)
+	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
 	if err != nil {
 		return nil, err
 	}
@@ -65,9 +90,18 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
 }
 
-func (d data) grant(ctx workflow.Context, key string, access sandboxv1.GrantAccess) (string, error) {
-	r, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: access}, sandboxv1.NewGrantActivityOptions().WithTaskQueue(d.queue))
-	return r.GetUrl(), err
+// grant is a URL for key at access, within scopes where any are given: a
+// result the key-holder did not check against them is refused.
+func (d data) grant(ctx workflow.Context, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
+	r, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: access, Scopes: scopes}, sandboxv1.NewGrantActivityOptions().WithTaskQueue(d.queue))
+	if err != nil {
+		return "", err
+	}
+	if len(scopes) > 0 && !r.GetScoped() {
+		// A key-holder built before scopes rode the call grants any key.
+		return "", temporal.NewNonRetryableApplicationError("the granting worker did not check the grant's scope", "CODE_FAILED_PRECONDITION", nil)
+	}
+	return r.GetUrl(), nil
 }
 
 // inCwd is p against the persisted cwd, as Fetch and Deposit, which take no

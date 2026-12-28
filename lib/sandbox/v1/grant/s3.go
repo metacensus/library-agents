@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,15 @@ var methods = map[pb.GrantAccess]string{
 	pb.GrantAccess_GRANT_ACCESS_WRITE: http.MethodPut,
 }
 
+var verbs = map[pb.GrantAccess]string{
+	pb.GrantAccess_GRANT_ACCESS_READ:  "read",
+	pb.GrantAccess_GRANT_ACCESS_WRITE: "write",
+}
+
 // S3 grants URLs to objects in one bucket of an S3-compatible store, presigned
-// with SigV4, so the URL alone carries its authority.
+// with SigV4, so the URL alone carries its authority. It is the authority over
+// which keys a granted run reaches: a call carrying scopes is refused a key
+// that matches none of them.
 type S3 struct {
 	// Bucket is the bucket's URL as a sidecar reaches it: path-style,
 	// http://minio:9000/data, or virtual-hosted,
@@ -73,7 +81,7 @@ func (s *S3) Grant(ctx context.Context, input *pb.GrantInput) (*pb.GrantResult, 
 	if err != nil {
 		return nil, err
 	}
-	return &pb.GrantResult{Url: signed}, nil
+	return &pb.GrantResult{Url: signed, Scoped: len(input.GetScopes()) > 0}, nil
 }
 
 func checkGrant(input *pb.GrantInput) (string, error) {
@@ -83,6 +91,9 @@ func checkGrant(input *pb.GrantInput) (string, error) {
 	method, ok := methods[input.GetAccess()]
 	if !ok {
 		return "", invalid("access %s is neither read nor write", input.GetAccess())
+	}
+	if scopes := input.GetScopes(); len(scopes) > 0 && !slices.ContainsFunc(scopes, func(s string) bool { return Match(s, input.GetKey()) }) {
+		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q is outside the run's grant", verbs[input.GetAccess()], input.GetKey()), "CODE_PERMISSION_DENIED", nil)
 	}
 	return method, nil
 }
