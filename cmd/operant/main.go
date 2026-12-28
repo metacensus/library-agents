@@ -5,7 +5,8 @@
 // TEMPORAL_NAMESPACE, by default localhost:7233 and namespace default. The
 // transcript command reads the store the worker writes, named by
 // TRANSCRIPT_ENDPOINT, TRANSCRIPT_BUCKET and TRANSCRIPT_REGION, with the
-// ambient credentials.
+// ambient credentials; so do the ledger and transcript commands for an
+// Operant that Temporal no longer holds, from its latest archive record.
 package main
 
 import (
@@ -32,7 +33,9 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	temporallog "go.temporal.io/sdk/log"
+	"google.golang.org/protobuf/encoding/protojson"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
@@ -104,7 +107,7 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 	case len(args) == 2 && args[0] == "verdicts":
 		return query(ctx, c, args[1], operant.GetVerdictsQueryName, out)
 	case len(args) == 2 && args[0] == "ledger":
-		return query(ctx, c, args[1], operant.GetLedgerQueryName, out)
+		return ledger(ctx, c, open, args[1], out)
 	case len(args) == 2 && args[0] == "grant":
 		return query(ctx, c, args[1], operant.GetGrantQueryName, out)
 	case len(args) == 2 && args[0] == "transcript":
@@ -279,6 +282,40 @@ func query(ctx context.Context, c client.Client, id, name string, out io.Writer)
 	return err
 }
 
+// ledger prints the Operant's Ledger as the worker encoded it, or as its latest
+// archive record holds it where Temporal no longer holds the run.
+func ledger(ctx context.Context, c client.Client, open func() (transcript.Store, error), id string, out io.Writer) error {
+	err := query(ctx, c, id, operant.GetLedgerQueryName, out)
+	if !gone(err) {
+		return err
+	}
+	store, err := open()
+	if err != nil {
+		return err
+	}
+	held, err := operant.GetArchivedLedger(ctx, store, id)
+	if errors.Is(err, operant.ErrNotArchived) {
+		return fmt.Errorf("%s: no running Operant and no archive record", id)
+	}
+	if err != nil {
+		return err
+	}
+	data, err := protojson.Marshal(held)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s\n", data)
+	return err
+}
+
+// gone reports whether err is Temporal's answer for a run it does not hold: a
+// workflow that never was, or whose closed history its retention deleted. Any
+// other error, a worker that did not answer included, is not a missing run.
+func gone(err error) bool {
+	var notFound *serviceerror.NotFound
+	return errors.As(err, &notFound)
+}
+
 // resultKind names what a Result holds. failed is the delegator's record of a
 // sub that ended without one.
 func resultKind(res *operantv1.Result, failed string) string {
@@ -297,18 +334,35 @@ func resultKind(res *operantv1.Result, failed string) string {
 // latest model call: one block per message, by role, with its tool calls and
 // their outputs.
 func printTranscript(ctx context.Context, c client.Client, open func() (transcript.Store, error), id string, out io.Writer) error {
+	var ref *agentv1.TranscriptRef
+	var store transcript.Store
 	status, err := operant.GetStatus(ctx, c, id)
-	if err != nil {
-		return noRunning(id, err)
+	switch {
+	case gone(err):
+		if store, err = open(); err != nil {
+			return err
+		}
+		record, err := operant.LatestArchive(ctx, store, id)
+		if errors.Is(err, operant.ErrNotArchived) {
+			return fmt.Errorf("%s: no running Operant and no archive record", id)
+		}
+		if err != nil {
+			return err
+		}
+		ref = record.GetResume().GetAgent().GetTranscript()
+	case err != nil:
+		return err
+	default:
+		ref = status.GetTranscript()
 	}
-	ref := status.GetTranscript()
 	if ref == nil {
 		_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
 		return err
 	}
-	store, err := open()
-	if err != nil {
-		return err
+	if store == nil {
+		if store, err = open(); err != nil {
+			return err
+		}
 	}
 	messages, err := transcript.ReadAll(ctx, store, ref)
 	if err != nil {

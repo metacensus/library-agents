@@ -161,6 +161,16 @@ const LedgerKey = "operant/ledger"
 // GetLedger reads the Operant's Ledger, through continue-as-new.
 func GetLedger(ctx context.Context, c client.Client, workflowID string) (*operantv1.Ledger, error)
 
+// GetArchivedLedger reads the Ledger an archived Operant closed with, from its
+// latest archive record in the transcript store; empty where the record holds
+// none, and ErrNotArchived where there is no record. Temporal deletes a closed
+// run 30 days after it ends, and the record stays.
+func GetArchivedLedger(ctx context.Context, store transcript.Store, id string) (*operantv1.Ledger, error)
+
+// LatestArchive reads the latest archive record of the Operant id, which
+// GetArchivedLedger and `cmd/operant transcript` read their state from.
+func LatestArchive(ctx context.Context, store transcript.Store, id string) (*operantv1.Archive, error)
+
 // GrantKey is the Session key the Operant keeps its recorded grant under.
 const GrantKey = "operant/grant"
 
@@ -541,6 +551,7 @@ An Operant keeps two records of its Agent's calls, each for its own use:
 | Name | Form | Value |
 |---|---|---|
 | `GetLedger` query | `operant.v1.Ledger` | read by `operant.GetLedger` and `cmd/operant ledger` |
+| Archived ledger | `Ledger` in the latest archive record's Session | read by `operant.GetArchivedLedger` and, where Temporal no longer holds the run, `cmd/operant ledger` |
 | Session key | `operant.LedgerKey` | `operant/ledger` |
 | Change ID | `ledger-v1`, to version 1 | |
 
@@ -552,6 +563,7 @@ An Operant keeps two records of its Agent's calls, each for its own use:
 - A first run records `Operant.Canaries` into `canaries` in one `SideEffect`, so a later build's canaries never reach a run in flight; a run continued as new carries them
 - A call touches a canary when one of its marks appears in its output, or in a string field of its decoded arguments, at any depth, inside an `Any` of a type the worker knows too, or in a map's string key, each read whole, before the cut. Where the arguments are unset, as for an unknown tool or input that did not decode, its raw input is read whole in their place, as the JSON text it is: a mark escaped there, such as `\/` for `/`, goes unmatched. Matching keys on the marks alone, never on a field's name. Where the run holds canaries, each call's touches are recorded in a `SideEffect`, so a later build's `Decode`, or its type registry, never changes a recorded detection
 - Each canary a call touches is one `Detection` in its entry, in the order `canaries` lists them, with the canary's name and tag. The tag is what a detection does: a silent one is recorded only; a consequential one also opens the Operant's own escalation in its Status, `Detection: canary {name} (consequential), touched by {tool} call {id}.`, replacing one open, never signalled to a delegator nor added to any inbox; it holds the run as any open escalation does, and closes as one does. The call is answered as it would have been
+- `cmd/operant ledger <ID>` and `cmd/operant transcript <ID>` read the live run, and the latest archive record only where Temporal answers that it has no such workflow (a `NotFound`, which is what its retention leaves of a closed run); any other failure, a worker that does not answer included, is reported as it is. The transcript's reference is the record's `Resume.agent.transcript`. Neither the archived ledger nor the recorded grant is ever an input to the Agent: the archive is read by operators and by workflow code, and a model call carries the transcript and the tools alone
 - A reviewer keeps none
 
 ## Grant
