@@ -774,9 +774,9 @@ func TestOperant_Subs(t *testing.T) {
 			placing(op)
 			op.Place = func(*agentv1.Task) []data.Asset { panic("no papers in " + papersScope) }
 		}},
-		{name: "a staging the provider refuses", want: "asset 1 was not placed: no such object", edit: staging(temporal.NewNonRetryableApplicationError("no such object", "NotFound", nil))},
+		{name: "a staging the provider refuses", want: "asset 1 was not placed: no such object", edit: staging(temporal.NewNonRetryableApplicationError("no such object", "CODE_NOT_FOUND", nil))},
 		{name: "a staging that fails internally", want: "asset 1 was not placed", edit: staging(errors.New("dial " + papersName))},
-		{name: "a staging the provider refuses naming a recorded scope", want: "asset 1 was not placed", edit: staging(temporal.NewNonRetryableApplicationError("nothing under "+papersScope, "NotFound", nil))},
+		{name: "a staging the provider refuses naming a recorded scope", want: "asset 1 was not placed", edit: staging(temporal.NewNonRetryableApplicationError("nothing under "+papersScope, "CODE_NOT_FOUND", nil))},
 	} {
 		t.Run("success - "+refused.name+" signals failed with no mark of the grant", func(t *testing.T) {
 			got := subsCase{origin: origin, charter: refused.charter, edit: refused.edit}.run(t)

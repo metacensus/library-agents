@@ -2,6 +2,7 @@ package operant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -322,6 +323,7 @@ func (r *run[C, O]) stage(ctx workflow.Context) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
+			workflow.GetLogger(ctx).Warn("the Operant did not place an asset", "asset", i+1, "error", err)
 			return stagingFailed(r.reaches, i+1, err)
 		}
 		workflow.GetLogger(ctx).Info("the Operant placed an asset", "asset", i+1, "path", placed.Path)
@@ -329,16 +331,26 @@ func (r *run[C, O]) stage(ctx workflow.Context) error {
 	return nil
 }
 
-// stagingFailed is the failure of asset n's staging over g, err its cause:
-// its message carries err's text where err is the provider's non-retryable
-// refusal and holds no scope g records, which the Agent reads; any other
-// cause reaches the failure chain alone (spec Grant).
+// stagingFailed is asset n's StagingFailed, err its cause, telling its refusal where g and the spec allow (spec Grant).
 func stagingFailed(g *operantv1.Grant, n int, err error) error {
 	message := fmt.Sprintf("asset %d was not placed", n)
-	if why, _ := refusal(err); why != "" && !namesScope(g, why) {
+	if why, ok := stageRefusal(err); ok && why != "" && !strings.Contains(why, "://") && !namesScope(g, why) {
 		message += ": " + why
 	}
 	return temporal.NewApplicationErrorWithCause(message, StagingFailedType, err)
+}
+
+// stageRefusals are the types of a Stage refusal the Agent may read.
+var stageRefusals = []string{"CODE_PERMISSION_DENIED", "CODE_NOT_FOUND", "CODE_INVALID_ARGUMENT", "CODE_FAILED_PRECONDITION"}
+
+// stageRefusal is the message of err's first ApplicationError, where it is
+// non-retryable and of a type in stageRefusals.
+func stageRefusal(err error) (string, bool) {
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.NonRetryable() && slices.Contains(stageRefusals, app.Type()) {
+		return app.Message(), true
+	}
+	return "", false
 }
 
 // namesScope holds where text holds, verbatim, some scope g records.

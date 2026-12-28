@@ -480,6 +480,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantGrant *operantv1.Grant
 		// unheard is what no model call's input holds, marshalled whole.
 		unheard []string
+		// wantWarned, when set, is what one Warn line holds, each.
+		wantWarned []string
 		// wantErrText, when set, is the error's message whole, and
 		// wantErrCause what its cause holds, each after the wire.
 		wantErrText, wantErrCause string
@@ -2547,6 +2549,7 @@ func TestOperant_Workflow(t *testing.T) {
 			fetchFailsAt: 2,
 			fetchErr:     temporal.NewApplicationError("store unreachable for "+papersName, "Unavailable"),
 			again:        2 * time.Hour,
+			wantWarned:   []string{"the Operant did not place an asset asset 1 error", "store unreachable for " + papersName},
 			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed")}},
 			notSaid:      "was not placed:",
 			wantWakes:    []string{"new"},
@@ -2566,7 +2569,7 @@ func TestOperant_Workflow(t *testing.T) {
 			deniedAt:     2,
 			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
 			fetchFailsAt: 2,
-			fetchErr:     temporal.NewNonRetryableApplicationError("nothing under "+pushScope, "NotFound", nil),
+			fetchErr:     temporal.NewNonRetryableApplicationError("nothing under "+pushScope, "CODE_NOT_FOUND", nil),
 			again:        2 * time.Hour,
 			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed")}},
 			notSaid:      "was not placed:",
@@ -2929,7 +2932,7 @@ func TestOperant_Workflow(t *testing.T) {
 					if tt.fetchErr != nil {
 						return nil, tt.fetchErr
 					}
-					return nil, temporal.NewNonRetryableApplicationError("no such object", "NotFound", nil)
+					return nil, temporal.NewNonRetryableApplicationError("no such object", "CODE_NOT_FOUND", nil)
 				case tt.fetchClosesAt:
 					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
 						SandboxId: strings.TrimPrefix(activity.GetInfo(ctx).TaskQueue, "sandbox-"), Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
@@ -3164,6 +3167,11 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.wantTimed != nil && !slices.Equal(wakes.timed, tt.wantTimed) {
 				t.Errorf("wakes timed %v, want %v", wakes.timed, tt.wantTimed)
+			}
+			if tt.wantWarned != nil && !slices.ContainsFunc(wakes.warned, func(w string) bool {
+				return !slices.ContainsFunc(tt.wantWarned, func(want string) bool { return !strings.Contains(w, want) })
+			}) {
+				t.Errorf("warned %q, want a line holding %q", wakes.warned, tt.wantWarned)
 			}
 			if tt.wantWakes != nil && !slices.Equal(wakes.outcomes, tt.wantWakes) {
 				t.Errorf("wakes %q, want %q", wakes.outcomes, tt.wantWakes)
@@ -3502,16 +3510,21 @@ func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
 }
 
-// wakeLog records the outcome of each wake the workflow logs.
+// wakeLog records the outcome of each wake the workflow logs, and each Warn line.
 type wakeLog struct {
 	mu       sync.Mutex
 	outcomes []string
 	// timed is whether each wake's line carries sinceRelease.
-	timed []bool
+	timed  []bool
+	warned []string
 }
 
 func (l *wakeLog) Debug(string, ...any) {}
-func (l *wakeLog) Warn(string, ...any)  {}
+func (l *wakeLog) Warn(msg string, kv ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warned = append(l.warned, strings.TrimSpace(fmt.Sprintln(append([]any{msg}, kv...)...)))
+}
 func (l *wakeLog) Error(string, ...any) {}
 func (l *wakeLog) Info(msg string, kv ...any) {
 	if msg != "the Operant woke" {
