@@ -9,6 +9,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
@@ -36,7 +37,7 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	if r.namesToolsets {
 		// An older worker cannot replay this marker (spec Conventions).
 		same := func(a, b any) bool { return slices.Equal(a.([]string), b.([]string)) }
-		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return r.op.toolsetNames() }, same).Get(&request.Toolsets); err != nil {
+		if err := workflow.MutableSideEffect(ctx, toolsetsChange, func(workflow.Context) any { return r.toolsetNames() }, same).Get(&request.Toolsets); err != nil {
 			return err
 		}
 	}
@@ -66,18 +67,33 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 }
 
 // toolsetNames is every toolset the Agent and its reviewers offer, once
-// each, the Agent's first, leaving out InWorkflow toolsets, which the sandbox does not serve.
-func (op Operant[C, O]) toolsetNames() []string {
-	names := make([]string, 0, len(op.Agent.Tools))
-	defs := []agent.Def{op.Agent}
-	for _, rv := range op.reviewers() {
+// each, the Agent's first, leaving out InWorkflow toolsets, which the sandbox
+// does not serve; then, where the run delivers, each provider's toolsets, and
+// the Needs of each kind an asset names, which its Stage reaches the store through.
+func (r *run[C, O]) toolsetNames() []string {
+	names := make([]string, 0, len(r.op.Agent.Tools))
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	defs := []agent.Def{r.op.Agent}
+	for _, rv := range r.op.reviewers() {
 		defs = append(defs, rv.Agent)
+	}
+	if r.delivers {
+		defs = append(defs, agent.Def{Tools: provided(r.kinds, r.reaches)})
 	}
 	for _, def := range defs {
 		for _, set := range def.Tools {
-			if !set.InWorkflow && !slices.Contains(names, set.Name) {
-				names = append(names, set.Name)
+			if !set.InWorkflow {
+				add(set.Name)
 			}
+		}
+	}
+	for _, k := range r.kinds {
+		if k.Needs != "" && slices.ContainsFunc(r.reaches.GetAssets(), func(a *operantv1.Asset) bool { return a.GetKind() == k.Name }) {
+			add(k.Needs)
 		}
 	}
 	return names

@@ -1,13 +1,21 @@
 package operant
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/grant"
 )
@@ -19,11 +27,18 @@ const (
 	papersScope = "papers-m3e9/*"
 	pushScope   = "push-m4r2"
 	paperRef    = "papers-m3e9/p-m5t6.pdf"
-	paperPath   = "/work/paper-m6y1.pdf"
+	paperPath   = "paper-m6y1.pdf"
+	askScope    = "ask-m7u3/*"
+	schemasName = "schemas-m8i5"
+	schemaScope = "schemas-m9o2/*"
+	schemaRef   = "schemas-m9o2/s-m0p4.json"
+	schemaPath  = "schemas-m1a6/s.json"
+	// needs is the toolset papersKind's provider stages through, which the test type serves.
+	needs = "data"
 )
 
 // grantMarks are what no input to the Agent may hold.
-var grantMarks = []string{papersName, papersKind, papersScope, pushScope, paperRef, paperPath}
+var grantMarks = []string{papersName, papersKind, papersScope, pushScope, paperRef, paperPath, askScope, schemasName, schemaScope, schemaRef, schemaPath}
 
 // papers reads its scope placed, and pushes by custody.
 var papers = grant.Set{Name: papersName, Access: []grant.Access{
@@ -53,8 +68,80 @@ func granting(sets []grant.Set, assets ...data.Asset) func(*testOperant) {
 	}
 }
 
-// placing grants papers and places paper.
-var placing = granting([]grant.Set{papers}, paper)
+// placing grants papers and places paper, staged by fake.
+var placing = providing(granting([]grant.Set{papers}, paper), fake{})
+
+// asking reads its scope on request; schemas reads its own scope placed, of papers' kind.
+var (
+	asking      = grant.Set{Name: "asking", Access: []grant.Access{{Kind: papersKind, Scope: askScope, Level: grant.Read, Deliver: grant.OnRequest}}}
+	schemas     = grant.Set{Name: schemasName, Access: []grant.Access{{Kind: papersKind, Scope: schemaScope, Level: grant.Read, Deliver: grant.Placed}}}
+	schemaAsset = data.Asset{Set: schemasName, Kind: papersKind, Ref: schemaRef, Path: schemaPath}
+)
+
+// delivering grants papers, schemas and asking, placing paper then schemaAsset,
+// fake admitting through admitActivity.
+var delivering = providing(granting([]grant.Set{papers, schemas, asking}, paper, schemaAsset), fake{admits: true})
+
+// providing is edit, then fake as papersKind's provider.
+func providing(edit func(*testOperant), f fake) func(*testOperant) {
+	return func(op *testOperant) {
+		edit(op)
+		op.Data = []data.Kind{{Name: papersKind, Needs: needs, Provider: f}}
+	}
+}
+
+// steps orders what a test's Prepare, After and provider did among the releases.
+var steps []string
+
+// admitActivity is the activity fake's Admit runs where admits holds, and
+// admitted counts its runs.
+const admitActivity = "test.Admit"
+
+var admitted atomic.Int32
+
+// toolsRead is the Access fake's Tools last read.
+var toolsRead []grant.Access
+
+// fake is papersKind's provider: Stage fetches an asset to its Path through
+// the sandbox, Admit notes what it reads, and runs admitActivity where admits
+// holds, and Tools offers lookup.
+type fake struct{ admits bool }
+
+func (fake) Tools(g []grant.Access) []agent.Toolset {
+	toolsRead = g
+	look := func(workflow.Context, *agent.Session, *emptypb.Empty) (*agentv1.ToolOutput, error) {
+		return &agentv1.ToolOutput{Output: "found"}, nil
+	}
+	return []agent.Toolset{{Name: "lookup", Tools: []agent.Tool{agent.New("lookup", "Looks a paper up.", `{"type":"object"}`, look)}}}
+}
+
+func (fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a data.Asset) (data.Placed, error) {
+	in := &sandboxv1.FetchInput{Url: "fake://" + a.Ref, Path: a.Path}
+	r, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sb.GetTaskQueue()))
+	if err != nil {
+		return data.Placed{}, err
+	}
+	steps = append(steps, fmt.Sprintf("stage %s on %s reading %s", a.Path, sb.GetSandboxId(), scopes(g)))
+	return data.Placed{Path: r.GetPath()}, nil
+}
+
+func (f fake) Admit(ctx workflow.Context, run string, g []grant.Access) error {
+	steps = append(steps, "admit "+scopes(g))
+	if !f.admits {
+		return nil
+	}
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
+	return workflow.ExecuteActivity(ctx, admitActivity, run).Get(ctx, nil)
+}
+
+// scopes is each Access's scope, in order.
+func scopes(g []grant.Access) string {
+	var all []string
+	for _, a := range g {
+		all = append(all, a.Scope)
+	}
+	return strings.Join(all, ",")
+}
 
 // grantedRecorded is recorded's, granted papers and placing paper; it is named Granted.
 func grantedRecorded(edit func(*testOperant)) testOperant {

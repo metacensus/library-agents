@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -309,8 +310,6 @@ func TestOperant_Workflow(t *testing.T) {
 	for i := range bound {
 		bound[i] = reply("thinking")
 	}
-	// steps orders what a test's Prepare and After did among the releases.
-	var steps []string
 	refuseFirst := func(workflow.Context, *agentv1.Task, *Result[*agentv1.Instructions], *sandboxv1.Handle) error {
 		steps = append(steps, "after")
 		if len(steps) == 1 {
@@ -394,6 +393,19 @@ func TestOperant_Workflow(t *testing.T) {
 		beforeLedger bool
 		// beforeGrant runs as a run started before grant-v1.
 		beforeGrant bool
+		// beforeDeliver runs as a run started before deliver-v1.
+		beforeDeliver bool
+		// fetchFailsAt is the Fetch, counted from 1, that fails, and
+		// fetchClosesAt the one whose sandbox closes while it runs.
+		fetchFailsAt, fetchClosesAt int
+		// stepRequests adds each sandbox request to steps.
+		stepRequests bool
+		// wantAdmits counts the runs of admitActivity.
+		wantAdmits int
+		// wantToolsRead, when set, is the Access the provider's Tools last read.
+		wantToolsRead []grant.Access
+		// wantOffered, when set, is every tool the first model call offers, by name.
+		wantOffered []string
 		// goneAt is the lease request, counted from 1, whose signal fails because its Sandbox workflow has closed.
 		goneAt int
 		// extraReleases counts the releases of a sandbox beyond its first.
@@ -2264,12 +2276,14 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult:      &operantv1.Result{Quit: "done"},
 			wantSideEffects: new(3),
 			wantBrief:       `{"Text":"Task: fix #7","Err":""}`,
+			wantToolsets:    [][]string{{"command"}},
+			wantSteps:       []string{"release sb-1"},
 			wantGrant:       &operantv1.Grant{},
 			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
 		},
 		{
 			name: "success - Grants without Place record the sets alone",
-			edit: granting([]grant.Set{papers}),
+			edit: providing(granting([]grant.Set{papers}), fake{}),
 			replies: []*agentv1.CallModelOutput{
 				reply("", call("q", "quit", `{"reason": "done"}`)),
 			},
@@ -2313,7 +2327,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			wantResult: finished("done"),
 			wantGrant:  papersGrant,
-			wantSteps:  []string{"prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
+			wantSteps:  []string{"admit " + papersScope + "," + pushScope, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
 		},
 		{
 			name: "success - a Place that edits its Charter edits a copy: Prepare reads the run's own",
@@ -2331,7 +2345,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
 			wantResult: &operantv1.Result{Quit: "done"},
 			wantGrant:  papersGrant,
-			wantSteps:  []string{"prepare fix #7", "release sb-1"},
+			wantSteps:  []string{"admit " + papersScope + "," + pushScope, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare fix #7", "release sb-1"},
 		},
 		{
 			name: "success - the grant survives a release and a relet on a new sandbox, unchanged",
@@ -2349,6 +2363,7 @@ func TestOperant_Workflow(t *testing.T) {
 		},
 		{
 			name: "success - a run resumed holding a grant answers it and carries it on, though the running definition has no Grants",
+			edit: dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{}}),
 			resume: func() *operantv1.Resume {
 				r := resumed(agent.Command)
 				r.Agent.Session = maps.Clone(left)
@@ -2380,6 +2395,176 @@ func TestOperant_Workflow(t *testing.T) {
 			wantGrant:   &operantv1.Grant{},
 			wantResume:  func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
 		},
+		{
+			name:          "success - a run started before deliver-v1 stages, admits and offers nothing, and asks for no more toolsets",
+			edit:          func(op *testOperant) { delivering(op); stepsPrepare(op) },
+			beforeDeliver: true,
+			replies:       []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:    &operantv1.Result{Quit: "done"},
+			wantToolsets:  [][]string{{"command"}},
+			wantOffered:   []string{"run", "output", "send", "stop", "processes", "skill", "finish", "quit"},
+			wantSteps:     []string{"prepare sb-1", "release sb-1"},
+		},
+		{
+			name:         "success - a run that delivers admits each kind once, before its Request, which names the provider's toolset and Needs; it stages each asset in order on its sandbox before Prepare, each Stage reading its own set's Placed Access, and offers the provider's tool, over the OnRequest Access alone, which the Agent calls; no model call reads any mark",
+			edit:         func(op *testOperant) { delivering(op); stepsPrepare(op) },
+			stepRequests: true,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "lookup", `{}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantToolsets:    [][]string{{"command", "lookup", needs}},
+			wantOffered:     []string{"run", "output", "send", "stop", "processes", "lookup", "skill", "finish", "quit"},
+			wantToolsRead:   asking.Access,
+			wantAdmits:      1,
+			wantSaid:        map[int][]string{1: {"found"}},
+			wantSteps: []string{
+				"admit " + strings.Join([]string{papersScope, pushScope, schemaScope, askScope}, ","), "request sb-1",
+				stagedOn("sb-1", paperPath, papersScope), stagedOn("sb-1", schemaPath, schemaScope), "prepare sb-1", "release sb-1",
+			},
+			unheard: grantMarks,
+		},
+		{
+			name: "success - a warm wake stages nothing, its files standing",
+			warm: true,
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			wantWakes:     []string{"warm"},
+			extraReleases: 1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare sb-1", "release sb-1", "release sb-1"},
+		},
+		{
+			name: "success - a warm wake with PrepareWarm reruns Prepare alone, staging nothing",
+			warm: true,
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op); op.PrepareWarm = true },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:         time.Hour,
+			wantWakes:     []string{"warm"},
+			extraReleases: 1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare sb-1", "release sb-1", "prepare sb-1", "release sb-1"},
+		},
+		{
+			name: "success - a lost lease's relet stages the new sandbox again, before Prepare",
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`)),
+				reply("", call("q", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock:  closesOnBuild(1),
+			after:      time.Hour,
+			wantWakes:  []string{"lost"},
+			wantRelets: 1,
+			wantLost:   1,
+			wantResult: &operantv1.Result{Quit: "second"},
+			wantSteps:  []string{admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare sb-1", stagedOn("sb-2", paperPath, papersScope), "prepare sb-2", "release sb-2"},
+		},
+		{
+			name:         "error - a first sandbox's staging that fails fails the run, naming the asset by its place alone, with no turn",
+			edit:         func(op *testOperant) { placing(op); stepsPrepare(op) },
+			fetchFailsAt: 1,
+			wantErrType:  StagingFailedType,
+			wantErrText:  "asset 1 was not placed",
+			wantSteps:    []string{admitPapers, "release sb-1"},
+		},
+		{
+			name: "success - a relet whose staging fails releases its sandbox and sleeps, telling the Agent no mark, and the next Message leases a new sandbox, not the failed one warm",
+			warm: true,
+			edit: func(op *testOperant) { placing(op); stepsPrepare(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("q1", "quit", `{"reason": "first"}`)),
+				reply("", call("q2", "quit", `{"reason": "second"}`)),
+			},
+			after:        time.Hour,
+			deniedAt:     2,
+			deniedCause:  sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED,
+			fetchFailsAt: 2,
+			again:        2 * time.Hour,
+			wantSaid:     map[int][]string{1: {slept("asset 1 was not placed"), "This is a new sandbox"}},
+			notSaid:      "This is the same sandbox",
+			wantWakes:    []string{"new"},
+			wantRelets:   2,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			wantSteps: []string{
+				admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare sb-1", "release sb-1",
+				"release sb-2", stagedOn("sb-3", paperPath, papersScope), "prepare sb-3", "release sb-3",
+			},
+			unheard: grantMarks,
+		},
+		{
+			name: "success - a one-shot Operant whose relet's staging fails relets on its backoff",
+			edit: func(op *testOperant) { placing(op); afterQuit(op) },
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "run", `{"command": "make build"}`)),
+				reply("", call("q", "quit", `{"reason": "second"}`)),
+			},
+			toolsMock:    closesOnBuild(1),
+			fetchFailsAt: 2,
+			wantRelets:   2,
+			wantLost:     1,
+			wantResult:   &operantv1.Result{Quit: "second"},
+			wantSteps:    []string{admitPapers, stagedOn("sb-1", paperPath, papersScope), "release sb-2", stagedOn("sb-3", paperPath, papersScope), `after "second" on sb-3 at 1m0s`, "release sb-3"},
+			wantComplete: true,
+			unheard:      grantMarks,
+		},
+		{
+			name:          "success - a lease lost during staging cuts it short, as during Prepare, and the next Message stages a new sandbox",
+			edit:          func(op *testOperant) { placing(op); stepsPrepare(op) },
+			fetchClosesAt: 1,
+			after:         time.Hour,
+			replies:       []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "second"}`))},
+			wantSaid:      map[int][]string{0: {"This is a new sandbox", cutShort + "sandbox lease denied: sandbox closed", "Message from alice:\nonce more"}},
+			wantRelets:    1,
+			wantLost:      1,
+			wantResult:    &operantv1.Result{Quit: "second"},
+			wantSteps:     []string{admitPapers, stagedOn("sb-2", paperPath, papersScope), "prepare sb-2", "release sb-2"},
+		},
+		{
+			name: "success - a run resumed holding a grant and its lease admits again at its start, and stages nothing",
+			edit: dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{admits: true}}),
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[GrantKey] = wrapped(papersGrant)
+				return r
+			}(),
+			replies:           []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			wantAdmits:        1,
+			wantSteps:         []string{admitPapers, "release sb-1"},
+		},
+		{
+			name: "error - a run resumed holding a grant whose kind the running definition provides none for fails",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.Session = maps.Clone(left)
+				r.Agent.Session[GrantKey] = wrapped(papersGrant)
+				return r
+			}(),
+			// The run fails before renewing the lease it resumed with, which it releases.
+			extraReleases: 1,
+			wantErrType:   NoProviderType,
+			wantErrText:   "a kind the grant holds has no provider",
+		},
+		{
+			name:         "success - a kind granted by custody alone is staged, offered and asked for nothing",
+			edit:         granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}}),
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:   &operantv1.Result{Quit: "done"},
+			wantToolsets: [][]string{{"command"}},
+			wantSteps:    []string{"release sb-1"},
+		},
 	}
 	for _, refused := range []struct {
 		name, why string
@@ -2389,10 +2574,18 @@ func TestOperant_Workflow(t *testing.T) {
 		{name: "a kind its set does not deliver placed", why: "asset 1 is of a kind its set does not deliver placed", asset: data.Asset{Set: papersName, Kind: "git", Ref: paperRef, Path: paperPath}},
 		{name: "an empty ref", why: "asset 1 has no ref", asset: data.Asset{Set: papersName, Kind: papersKind, Path: paperPath}},
 		{name: "an empty path", why: "asset 1 has no path", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef}},
+		{name: "an absolute path", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "/work/x"}},
+		{name: "a path that is not clean", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "a//b"}},
+		{name: "the working directory", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "."}},
+		{name: "its parent", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: ".."}},
+		{name: "a path outside it", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "../x"}},
+		{name: "another asset's path", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath}},
+		{name: "a path under another asset's", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath + "/x"}},
+		{name: "a path another asset's lies under", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: path.Dir(schemaPath)}},
 	} {
 		tests = append(tests, testCase{
 			name:        "error - a pick of " + refused.name + " fails as BadCharter before any sandbox, with no turn",
-			edit:        granting([]grant.Set{papers}, paper, refused.asset),
+			edit:        providing(granting([]grant.Set{papers, schemas}, schemaAsset, refused.asset), fake{}),
 			wantErrType: "BadCharter",
 			wantErrText: "place: " + strings.Replace(refused.why, "asset 1", "asset 2", 1),
 			wantGrant:   &operantv1.Grant{},
@@ -2431,7 +2624,8 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			steps = nil
+			steps, toolsRead = nil, nil
+			admitted.Store(0)
 			wakes := &wakeLog{}
 			suite := &testsuite.WorkflowTestSuite{}
 			suite.SetLogger(wakes)
@@ -2446,6 +2640,22 @@ func TestOperant_Workflow(t *testing.T) {
 			commands := sandboxmocks.NewMockCommandsActivities(t)
 			registerModel(env, agents)
 			sandboxv1.RegisterCommandsActivities(env, commands)
+			fetches := 0
+			sandboxv1.RegisterFetchActivity(env, func(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+				switch fetches++; fetches {
+				case tt.fetchFailsAt:
+					return nil, temporal.NewNonRetryableApplicationError("no object at "+in.GetUrl(), "NotFound", nil)
+				case tt.fetchClosesAt:
+					env.SignalWorkflow(sandboxv1.SandboxLeaseDenySignalName, &sandboxv1.SandboxLeaseDenyInput{
+						SandboxId: strings.TrimPrefix(activity.GetInfo(ctx).TaskQueue, "sandbox-"), Cause: sandboxv1.DenyCause_DENY_CAUSE_SANDBOX_CLOSED, Reason: "sandbox closed",
+					})
+				}
+				return &sandboxv1.FetchResult{Path: "/workspace/" + in.GetPath()}, nil
+			})
+			env.RegisterActivityWithOptions(func(context.Context, string) error {
+				admitted.Add(1)
+				return nil
+			}, activity.RegisterOptions{Name: admitActivity})
 			t.Setenv("MODEL_PROVIDERS", "")
 			op := definition()
 			if tt.edit != nil {
@@ -2485,6 +2695,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.beforeGrant {
 				env.OnGetVersion(grantChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.beforeDeliver {
+				env.OnGetVersion(deliverChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
@@ -2518,6 +2731,9 @@ func TestOperant_Workflow(t *testing.T) {
 			signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {
 				requests++
 				current = fmt.Sprintf("sb-%d", requests)
+				if tt.stepRequests {
+					steps = append(steps, "request "+current)
+				}
 				req := arg.(*sandboxv1.RequestInput)
 				kind := sandboxv1.Kind_KIND_UNSPECIFIED
 				if op.reviews() {
@@ -2692,6 +2908,21 @@ func TestOperant_Workflow(t *testing.T) {
 					}
 				}
 			}
+			if got := int(admitted.Load()); got != tt.wantAdmits {
+				t.Errorf("admitted %d times, want %d", got, tt.wantAdmits)
+			}
+			if tt.wantOffered != nil {
+				var offered []string
+				for _, tool := range heard[0].GetTools().GetTools() {
+					offered = append(offered, tool.GetName())
+				}
+				if !slices.Equal(offered, tt.wantOffered) {
+					t.Errorf("the first model call offers %q, want %q", offered, tt.wantOffered)
+				}
+			}
+			if tt.wantToolsRead != nil && !slices.Equal(toolsRead, tt.wantToolsRead) {
+				t.Errorf("the provider's Tools read %v, want %v", toolsRead, tt.wantToolsRead)
+			}
 			if tt.wantGrant != nil {
 				if got := queryGrant(t, env); !proto.Equal(got, tt.wantGrant) {
 					t.Errorf("GetGrant %v, want %v", got, tt.wantGrant)
@@ -2825,6 +3056,22 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stepsPrepare sets a Prepare that adds its sandbox to steps.
+func stepsPrepare(op *testOperant) {
+	op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
+		steps = append(steps, "prepare "+sandbox.GetSandboxId())
+		return nil
+	}
+}
+
+// admitPapers is the step fake's Admit adds for papers.
+const admitPapers = "admit " + papersScope + "," + pushScope
+
+// stagedOn is the step fake's Stage adds for the asset at p, read under scope.
+func stagedOn(sandbox, p, scope string) string {
+	return "stage " + p + " on " + sandbox + " reading " + scope
 }
 
 // queryGrant reads GetGrant from the workflow under test.

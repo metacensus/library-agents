@@ -115,32 +115,48 @@ func TestOperant_ReplayCanaried(t *testing.T) {
 	}
 }
 
-// A recorded grant is never resolved again: granted's history replays under
-// any change to the definition's Grants or Place, and a history recorded with
-// no Grants replays under a definition that adds them.
+// A recorded grant is never resolved again: each granted history replays
+// under any change to the definition's Grants or Place, staged ones with the
+// same Data; one recorded before deliver-v1 stages nothing, under a definition
+// that delivers; and a history recorded with no Grants replays under a
+// definition that adds them, with Data.
 func TestOperant_ReplayGranted(t *testing.T) {
-	const granted = "testdata/replay-1.53/Granted/granted-placed.json"
-	other := grant.Set{Name: "other", Access: []grant.Access{{Kind: "git", Scope: "repos/*", Level: grant.Read, Deliver: grant.Placed}}}
-	tests := []struct {
+	const (
+		placed = "testdata/replay-1.53/Granted/granted-placed.json"
+		staged = "testdata/replay-1.53/Granted/granted-staged.json"
+		failed = "testdata/replay-1.53/Granted/granted-staging-failed.json"
+	)
+	other := grant.Set{Name: "other", Access: []grant.Access{{Kind: papersKind, Scope: "repos/*", Level: grant.Read, Deliver: grant.Placed}}}
+	type testCase struct {
 		name string
 		file string
 		op   testOperant
-	}{
-		{name: "success - the definition that recorded it", file: granted, op: grantedRecorded(placing)},
-		{name: "success - other sets", file: granted, op: grantedRecorded(granting([]grant.Set{other}, data.Asset{Set: "other", Kind: "git", Ref: "repos/r", Path: "/work/r"}))},
-		{name: "success - another Place", file: granted, op: grantedRecorded(granting([]grant.Set{papers}, data.Asset{Set: papersName, Kind: papersKind, Ref: "papers-m3e9/other.pdf", Path: "/work/other.pdf"}))},
-		{name: "success - no Grants at all", file: granted, op: grantedRecorded(nil)},
-		{name: "success - a history recorded with no Grants, under a definition that adds them", file: "testdata/replay-1.53/Test/quit.json", op: func() testOperant {
+	}
+	var tests []testCase
+	for _, file := range []string{placed, staged, failed} {
+		tests = append(tests,
+			testCase{name: "success - the definition that recorded it", file: file, op: grantedRecorded(placing)},
+			testCase{name: "success - other sets", file: file, op: grantedRecorded(providing(granting([]grant.Set{other}, data.Asset{Set: "other", Kind: papersKind, Ref: "repos/r", Path: "r"}), fake{}))},
+			testCase{name: "success - another Place", file: file, op: grantedRecorded(providing(granting([]grant.Set{papers}, data.Asset{Set: papersName, Kind: papersKind, Ref: "papers-m3e9/other.pdf", Path: "other.pdf"}), fake{}))},
+		)
+	}
+	tests = append(tests,
+		testCase{name: "success - no Grants at all", file: placed, op: grantedRecorded(nil)},
+		testCase{name: "success - a definition that delivers, admitting through an activity and offering a tool", file: placed, op: grantedRecorded(delivering)},
+		testCase{name: "success - a history recorded with no Grants, under a definition that adds them", file: "testdata/replay-1.53/Test/quit.json", op: func() testOperant {
 			op := recorded(false)
-			placing(&op)
+			delivering(&op)
 			return op
 		}()},
-	}
+	)
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.name+"/"+tt.file, func(t *testing.T) {
 			h := histories.Read(t, tt.file)
-			if tt.file == granted {
+			if tt.file != "testdata/replay-1.53/Test/quit.json" {
 				checkGranted(t, h)
+			}
+			if got, want := delivered(h), tt.file == staged || tt.file == failed; got != want {
+				t.Fatalf("the history records %s: %t, want %t", deliverChange, got, want)
 			}
 			replayer := histories.Replayer(t)
 			Register(replayer, tt.op)
@@ -165,6 +181,16 @@ func checkGranted(t *testing.T, h *historypb.History) {
 		return
 	}
 	t.Fatal("the history records no SideEffect")
+}
+
+// delivered holds where h records the deliver-v1 marker.
+func delivered(h *historypb.History) bool {
+	for _, e := range h.GetEvents() {
+		if details := e.GetMarkerRecordedEventAttributes().GetDetails()["change-id"]; details != nil && strings.Contains(string(details.GetPayloads()[0].GetData()), deliverChange) {
+			return true
+		}
+	}
+	return false
 }
 
 // recorded is the histories' definition, its After getting the first
