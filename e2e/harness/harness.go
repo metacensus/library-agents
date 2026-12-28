@@ -56,7 +56,7 @@ var (
 	server  client.Client
 	address string
 	node    *k3s.K3sContainer
-	model   = &stub{key: rand.Text(), scripts: map[string][]Reply{}, contexts: map[string]*agentv1.Context{}}
+	model   = &stub{key: rand.Text(), scripts: map[string][]Reply{}, calls: map[string]*agentv1.CallModelInput{}}
 
 	temporalPod string
 	objects     ObjectStore

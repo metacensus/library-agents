@@ -134,10 +134,10 @@ func (r Reply) output(c *agentv1.Context, step int) (*agentv1.CallModelOutput, e
 type stub struct {
 	key string
 	mu  sync.Mutex
-	// scripts and contexts are keyed by the scripted workflow's ID.
+	// scripts and calls are keyed by the scripted workflow's ID.
 	scripts map[string][]Reply
-	// contexts holds each script's last context, as the model read it.
-	contexts map[string]*agentv1.Context
+	// calls holds each script's last call, its context beside the tools it offers.
+	calls map[string]*agentv1.CallModelInput
 }
 
 func (s *stub) register(t *testing.T, id string, replies []Reply) {
@@ -152,14 +152,14 @@ func (s *stub) register(t *testing.T, id string, replies []Reply) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.scripts, id)
-		delete(s.contexts, id)
+		delete(s.calls, id)
 	})
 }
 
-func (s *stub) last(id string) *agentv1.Context {
+func (s *stub) last(id string) *agentv1.CallModelInput {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.contexts[id]
+	return s.calls[id]
 }
 
 func (s *stub) Name() string { return "scripted" }
@@ -178,7 +178,7 @@ func (s *stub) CallModel(ctx context.Context, key string, req *agentv1.CallModel
 	s.mu.Lock()
 	script, ok := s.scripts[id]
 	if ok {
-		s.contexts[id] = req.GetContext()
+		s.calls[id] = req
 	}
 	s.mu.Unlock()
 	if !ok {

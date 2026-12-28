@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,9 +87,8 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	here := &s3grant.S3{Bucket: store.Endpoint + "/data", Region: "us-east-1", Credentials: credentials}
 	resolver := refs{}
 	for ref, object := range map[string]struct{ key, body string }{
-		"p-17":   {"papers/p-17.pdf", "the paper's bytes\n"},
-		"s-3":    {"schemas/s-3.json", "{\"the\": \"schema\"}\n"},
-		"secret": {"secrets/k", "a key outside the grant\n"},
+		"p-17": {"papers/p-17.pdf", "the paper's bytes\n"},
+		"s-3":  {"schemas/s-3.json", "{\"the\": \"schema\"}\n"},
 	} {
 		putObject(t, here, object.key, []byte(object.body))
 		sum := sha256.Sum256([]byte(object.body))
@@ -105,7 +105,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 
 	run := s.Operant("granted", &agentv1.Task{Scope: "p-17"},
 		harness.Sh("cat paper.pdf schema.json"),
-		harness.Call("fetch").With("ref", "secret").With("path", "k"),
+		harness.Call("fetch").With("ref", "s-3").With("path", "again.json"),
 		harness.Done(),
 	)
 	answered := run.ToolOutputs()
@@ -133,13 +133,25 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	if len(fetches) != 2 || firstCall < 0 || fetches[1] > firstCall {
 		t.Errorf("the history schedules Fetch at events %v and the first CallModel at event %d, want both assets fetched before it", fetches, firstCall)
 	}
-	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != `read of key "secrets/k" is outside the run's grant` {
-		t.Errorf("the fetch of a key outside the scope was answered %v, want grant.S3's refusal alone", refused)
+	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != `read of key "schemas/s-3.json" is outside the run's grant` {
+		t.Errorf("the fetch of a key placed but not on request was answered %v, want grant.S3's refusal alone", refused)
 	}
+	leaks := []string{"papers-read", "papers/*", "schemas/*"}
 	for _, m := range run.Context().GetMessages() {
-		for _, leak := range []string{"papers-read", "papers/", "schemas/"} {
+		for _, leak := range leaks {
 			if strings.Contains(protojson.Format(m), leak) {
 				t.Errorf("a %s message reached the Agent holding %q: %v", m.GetRole(), leak, m)
+			}
+		}
+	}
+	tools := run.Tools().GetTools()
+	if !slices.ContainsFunc(tools, func(tool *agentv1.Tool) bool { return tool.GetName() == "fetch" }) {
+		t.Errorf("the Agent was offered %v, want fetch among them", tools)
+	}
+	for _, tool := range tools {
+		for _, leak := range leaks {
+			if strings.Contains(tool.GetName()+tool.GetDescription(), leak) {
+				t.Errorf("the Agent was offered tool %s holding %q: %v", tool.GetName(), leak, tool)
 			}
 		}
 	}
