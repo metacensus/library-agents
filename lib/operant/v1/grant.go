@@ -322,11 +322,32 @@ func (r *run[C, O]) stage(ctx workflow.Context) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
-			return temporal.NewApplicationErrorWithCause(fmt.Sprintf("asset %d was not placed", i+1), StagingFailedType, err)
+			return stagingFailed(r.reaches, i+1, err)
 		}
 		workflow.GetLogger(ctx).Info("the Operant placed an asset", "asset", i+1, "path", placed.Path)
 	}
 	return nil
+}
+
+// stagingFailed is the failure of asset n's staging over g, err its cause:
+// its message carries err's text where err is the provider's non-retryable
+// refusal and holds no scope g records, which the Agent reads; any other
+// cause reaches the failure chain alone (spec Grant).
+func stagingFailed(g *operantv1.Grant, n int, err error) error {
+	message := fmt.Sprintf("asset %d was not placed", n)
+	if why, _ := refusal(err); why != "" && !namesScope(g, why) {
+		message += ": " + why
+	}
+	return temporal.NewApplicationErrorWithCause(message, StagingFailedType, err)
+}
+
+// namesScope holds where text holds, verbatim, some scope g records.
+func namesScope(g *operantv1.Grant, text string) bool {
+	return slices.ContainsFunc(g.GetSets(), func(s *operantv1.Set) bool {
+		return slices.ContainsFunc(s.GetAccess(), func(a *operantv1.Access) bool {
+			return a.GetScope() != "" && strings.Contains(text, a.GetScope())
+		})
+	})
 }
 
 // view is the recorded grant as grant.Grant: each set's name, and every

@@ -1,6 +1,7 @@
 package operant
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -81,6 +82,11 @@ func granting(sets []grant.Set, assets ...data.Asset) func(*testOperant) {
 
 // placing grants papers and places paper, staged by fake.
 var placing = providing(granting([]grant.Set{papers}, paper), fake{})
+
+// staging is placing, fake's Stage failing with err.
+func staging(err error) func(*testOperant) {
+	return providing(granting([]grant.Set{papers}, paper), fake{fails: err})
+}
 
 // asking reads its scope on request; schemas reads its own scope placed, of papers' kind.
 var (
@@ -195,12 +201,13 @@ var ofRead int
 
 // fake is papersKind's provider: Stage fetches an asset to its Path through
 // the sandbox, or, where hangs holds, waits until it is cancelled and returns
-// an error that is not a cancellation. Admit notes what it reads, then waits
+// an error that is not a cancellation, or returns fails where set. Admit notes what it reads, then waits
 // slow and notes admitted where slow is set, and runs admitActivity where
 // admits holds, or refuses, naming a scope, where refuses does. Tools offers lookup.
 type fake struct {
 	admits, refuses, hangs bool
 	slow                   time.Duration
+	fails                  error
 }
 
 func (fake) Tools(g []grant.Access) []agent.Toolset {
@@ -218,6 +225,9 @@ func (f fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access
 	if f.hangs {
 		err := workflow.Await(ctx, func() bool { return false })
 		return data.Placed{}, fmt.Errorf("cut short: %v", err)
+	}
+	if f.fails != nil {
+		return data.Placed{}, f.fails
 	}
 	in := &sandboxv1.FetchInput{Url: "fake://" + a.Ref, Path: a.Path}
 	r, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sb.GetTaskQueue()))
@@ -294,5 +304,39 @@ func TestView(t *testing.T) {
 	want := grant.Grant{Sets: []string{papersName}, Access: papers.Access}
 	if got := view(papersGrant); !reflect.DeepEqual(got, want) {
 		t.Errorf("view is %+v, want %+v", got, want)
+	}
+}
+
+func TestStagingFailed(t *testing.T) {
+	refused := temporal.NewNonRetryableApplicationError("no such object", "NotFound", nil)
+	tests := []struct {
+		name  string
+		grant *operantv1.Grant
+		err   error
+		want  string
+	}{
+		{name: "success - a provider's non-retryable refusal follows the asset's place", grant: papersGrant, err: refused, want: "asset 2 was not placed: no such object"},
+		{name: "success - a refusal wrapped is its own text, not its wrapping's", grant: papersGrant, err: fmt.Errorf("stage %s: %w", paperRef, refused), want: "asset 2 was not placed: no such object"},
+		{name: "success - a grant recording an empty scope withholds no refusal for it", grant: &operantv1.Grant{Sets: []*operantv1.Set{{Name: papersName, Access: []*operantv1.Access{{Kind: papersKind}}}}}, err: refused, want: "asset 2 was not placed: no such object"},
+		{name: "error - a retryable error is withheld", grant: papersGrant, err: temporal.NewApplicationError("store unreachable", "Unavailable"), want: "asset 2 was not placed"},
+		{name: "error - an internal error is withheld", grant: papersGrant, err: errors.New("dial tcp: refused"), want: "asset 2 was not placed"},
+		{name: "error - an empty refusal adds nothing", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("", "NotFound", nil), want: "asset 2 was not placed"},
+		{name: "error - a refusal holding a scope its set records is withheld", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("nothing under "+papersScope, "NotFound", nil), want: "asset 2 was not placed"},
+		{name: "error - a refusal holding a scope the grant records by custody, in another set, is withheld", grant: &operantv1.Grant{Sets: []*operantv1.Set{
+			{Name: schemasName, Access: []*operantv1.Access{{Kind: papersKind, Scope: schemaScope}}},
+			{Name: papersName, Access: []*operantv1.Access{{Kind: papersKind, Scope: pushScope, Deliver: operantv1.Deliver_DELIVER_CUSTODY}}},
+		}}, err: temporal.NewNonRetryableApplicationError("no push to "+pushScope, "NotFound", nil), want: "asset 2 was not placed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stagingFailed(tt.grant, 2, tt.err)
+			var app *temporal.ApplicationError
+			if !errors.As(got, &app) || app.Type() != StagingFailedType || app.Message() != tt.want {
+				t.Errorf("got %v, want %s %q", got, StagingFailedType, tt.want)
+			}
+			if !errors.Is(got, tt.err) {
+				t.Errorf("got %v, want its cause %v kept for operators", got, tt.err)
+			}
+		})
 	}
 }

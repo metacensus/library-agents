@@ -24,6 +24,9 @@ type Provider interface {
 	// Tools offers what the Agent may call at the granted level; nil is none.
 	Tools(g []grant.Access) []agent.Toolset
 	// Stage places one asset inside the granted scope, through the provider's transport.
+	// A non-retryable ApplicationError's message is a refusal the Agent
+	// reads, after "asset N was not placed": it names the asset's own call,
+	// never a set, kind or scope. Any other error reaches operators alone.
 	Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a Asset) (Placed, error)
 	// Admit tells the provider's authority (its worker or proxy) what this run
 	// may reach. It runs at every run's start, so it must be idempotent.
