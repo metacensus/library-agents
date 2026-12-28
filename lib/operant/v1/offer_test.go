@@ -561,6 +561,10 @@ func TestOffer_Narrow(t *testing.T) {
 func TestOffer_Filled(t *testing.T) {
 	worker := workerOperant()
 	narrowing(&worker)
+	unrecordable := worker
+	unrecordable.Narrow = func(*agentv1.Task) []grant.Access {
+		return []grant.Access{{Kind: papersKind, Scope: reposRoot + "\xff", Level: grant.Read, Deliver: grant.Placed}}
+	}
 	tests := []struct {
 		name string
 		op   testOperant
@@ -570,6 +574,7 @@ func TestOffer_Filled(t *testing.T) {
 		{name: "success - a sub without Grants", op: workerOperant(), fill: "elsewhere", want: `{"Charter":"CgllbHNld2hlcmU=","Panicked":false,"Panic":"","Unmarshalable":""}`},
 		{name: "success - a fill inside the sub's sets", op: worker, fill: "b", want: `{"Charter":"CgFi","Panicked":false,"Panic":"","Unmarshalable":""}`},
 		{name: "error - a fill outside the sub's sets", op: worker, fill: "elsewhere", want: `{"Charter":"CgllbHNld2hlcmU=","Panicked":false,"Panic":"","Unmarshalable":"","Outside":true}`},
+		{name: "error - a fill whose narrowing cannot be recorded, as the sub's start refuses it", op: unrecordable, fill: "b", want: `{"Charter":"CgFi","Panicked":false,"Panic":"","Unmarshalable":"","Outside":true}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

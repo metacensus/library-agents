@@ -162,8 +162,7 @@ func (o offer[C, O]) fields() string {
 }
 
 // outside is the refusal of a fill the sub's resolution refuses. It names
-// the fields the Agent fills, the only part of the Charter it chose, and no
-// set, kind or scope.
+// the fields the Agent fills, and no set, kind or scope.
 func (o offer[C, O]) outside() string {
 	if len(o.fills) == 0 {
 		return "the pre-fill's Charter: outside what this sub may reach"
@@ -270,8 +269,7 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 // filling is a filled Charter as recorded: its deterministic marshal, or why
 // there is none. Panicked is separate because a panic value may be empty; a
 // history recorded before it holds Panic alone. Outside is whether the sub's
-// resolution refuses the Charter, omitted where it does not, so an offering
-// of a sub without Grants records what it recorded before.
+// resolution refuses the Charter, omitted where false.
 type filling struct {
 	Charter       []byte
 	Panicked      bool

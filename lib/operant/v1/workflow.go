@@ -704,18 +704,8 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		if !r.resolves || len(r.op.Grants) == 0 {
 			return out
 		}
-		// A copy, so a Narrow or Place that edits its Charter never reaches the run's, which replay would not edit.
-		g, refused := r.op.resolve(proto.Clone(r.charter).(C))
-		if refused != "" {
-			out.Refused = refused
-			return out
-		}
-		recorded, err := proto.MarshalOptions{Deterministic: true}.Marshal(g)
-		if err != nil {
-			out.Refused = "place: the grant cannot be recorded: " + err.Error()
-			return out
-		}
-		out.Grant = recorded
+		// A copy, so a Place that edits its Charter never reaches the run's, which replay would not edit.
+		out.Grant, out.Refused = r.op.resolve(proto.Clone(r.charter).(C))
 		return out
 	}).Get(&brief)
 	if err != nil {

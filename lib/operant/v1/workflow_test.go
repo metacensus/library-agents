@@ -2625,10 +2625,10 @@ func TestOperant_Workflow(t *testing.T) {
 			{Name: wideName, Access: []*operantv1.Access{{Kind: papersKind, Scope: narrowScope, Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_PLACED}}},
 			{Name: "asking", Access: []*operantv1.Access{{Kind: papersKind, Scope: askedScope, Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_ON_REQUEST}}},
 		},
-		Assets: papersGrant.GetAssets(),
+		Assets: []*operantv1.Asset{{Set: papersName, Kind: papersKind, Ref: narrowRef, Path: paperPath}},
 	}
 	narrowedDelivery := func(op *testOperant) {
-		narrowingTo(granting([]grant.Set{papers, wide, schemas, asking}, paper), narrowed, askNarrow)(op)
+		narrowingTo(granting([]grant.Set{papers, wide, schemas, asking}, narrowedAsset), narrowed, askNarrow)(op)
 		stepsOf(op)
 	}
 	tests = append(tests,
@@ -2651,6 +2651,21 @@ func TestOperant_Workflow(t *testing.T) {
 				stagedOn("sb-1", paperPath, narrowScope), "prepare reads " + strings.Join([]string{narrowScope, narrowScope, askedScope}, ",") + " over fix #7", "release sb-1",
 			},
 			unheard: grantMarks,
+		},
+		testCase{
+			name:        "error - an asset its set holds but the narrowing does not fails its staging",
+			edit:        narrowingTo(placing, narrowed),
+			wantErrType: StagingFailedType,
+			wantErrText: "asset 1 was not placed",
+			wantSteps:   []string{"admit " + narrowScope, "release sb-1"},
+		},
+		testCase{
+			name:       "success - an Access Narrow returns twice is recorded once in each set",
+			edit:       narrowingTo(granting([]grant.Set{papers}, narrowedAsset), narrowed, narrowed),
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant:  &operantv1.Grant{Sets: narrowedGrant.GetSets()[:1], Assets: narrowedGrant.GetAssets()},
+			wantSteps:  []string{"admit " + narrowScope, stagedOn("sb-1", paperPath, narrowScope), "release sb-1"},
 		},
 		testCase{
 			name:            "success - a Narrow returning its Grants' Access records what no Narrow records",
@@ -2749,6 +2764,7 @@ func TestOperant_Workflow(t *testing.T) {
 			narrowingTo(placing, narrowed)(op)
 			op.Data[0].Provider = container{panics: true}
 		}},
+		{name: "a narrowing to a scope that cannot be recorded", why: "narrow: the grant cannot be recorded: string field contains invalid UTF-8", edit: narrowingTo(placing, grant.Access{Kind: papersKind, Scope: "papers-m3e9/\xff", Level: grant.Read, Deliver: grant.Placed})},
 		{name: "a Place pick in a set the narrowing dropped", why: "place: asset 1 names a set not granted", edit: narrowingTo(granting([]grant.Set{papers, schemas}, schemaAsset), narrowed)},
 	} {
 		tests = append(tests, testCase{
@@ -2803,10 +2819,10 @@ func TestOperant_Workflow(t *testing.T) {
 		name: "error - a Place that panics fails as BadCharter before any sandbox, with no turn",
 		edit: func(op *testOperant) {
 			placing(op)
-			op.Place = func(*agentv1.Task) []data.Asset { panic("no papers") }
+			op.Place = func(*agentv1.Task) []data.Asset { panic("no papers in " + papersScope) }
 		},
 		wantErrType: "BadCharter",
-		wantErrText: "place: Place panicked: no papers",
+		wantErrText: "place: Place panicked",
 		wantGrant:   &operantv1.Grant{},
 	})
 	for _, v := range slices.Sorted(maps.Keys(sandboxv1.DenyCause_name)) {

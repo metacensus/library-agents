@@ -26,6 +26,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/data"
 	agentmocks "github.com/metacensus/library-agents/mocks/agent/v1"
 	opmocks "github.com/metacensus/library-agents/mocks/operant/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
@@ -737,6 +738,30 @@ func TestOperant_Subs(t *testing.T) {
 			t.Errorf("signalled %v, want one failed for the Charter", got.reports)
 		}
 	})
+
+	// A refused grant's failure reaches its delegator's inbox naming no set, kind or scope.
+	for _, refused := range []struct {
+		name, charter, want string
+		edit                func(*testOperant)
+	}{
+		{name: "a narrowing outside the sub's sets", charter: `{"scope": "elsewhere"}`, want: "narrow: access 1 is outside the sets", edit: narrowing},
+		{name: "a Place that panics with a scope", want: "place: Place panicked", edit: func(op *testOperant) {
+			placing(op)
+			op.Place = func(*agentv1.Task) []data.Asset { panic("no papers in " + papersScope) }
+		}},
+	} {
+		t.Run("success - "+refused.name+" signals failed with no mark of the grant", func(t *testing.T) {
+			got := subsCase{origin: origin, charter: refused.charter, edit: refused.edit}.run(t)
+			if len(got.reports) != 1 || got.reports[0].GetFailed() != refused.want {
+				t.Fatalf("signalled %v, want one failed %q", got.reports, refused.want)
+			}
+			for _, mark := range grantMarks {
+				if strings.Contains(got.reports[0].GetFailed(), mark) {
+					t.Errorf("the delegator reads %q, which holds %q", got.reports[0].GetFailed(), mark)
+				}
+			}
+		})
+	}
 
 	t.Run("success - a cancel request-cancels each open sub, then signals, then releases", func(t *testing.T) {
 		got := subsCase{

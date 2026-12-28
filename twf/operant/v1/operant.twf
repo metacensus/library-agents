@@ -187,13 +187,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, a narrowing outside Grants, or a Place
 		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1 and close-v1 say; Narrow
 		# and Place each read a copy of the Charter of their own.
-		# pseudo-twf: the definition's Go. Narrow, where set, replaces Grants with what it returns, each Access recorded under
-		# each set holding one that contains it; Place then picks within the result.
 		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
-			# "narrow: <why>" or "place: <why>", naming an Access or an asset by its place alone.
 			close fail(BadCharter{brief.refused})
 		# pseudo-twf: the definition's Go: each provider's Admit, in the order the grant first names its kind.
 		if (deliverV1 and brief.grant != null):
@@ -576,10 +573,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											# Abandoned, so the sub outlives this run; its Result is never awaited, it comes as a signal. Refusals are in the spec's Sub-Operants.
 											# pseudo-twf: the start's workflow ID, which no id_scheme can state; an offered key is the ordinal among this delegator's subs of the name.
 											id = "{workflow.id}/{name}-{len(subs.named(name)) + 1}"
-											# The sub's resolution, where its definition holds Grants, runs over the filled Charter, once marshalled, in the
-											# same SideEffect, and only whether it refused is recorded: the sub's start resolves and records its own grant.
-											filled = workflow.sideEffect(offer.fill(charter, args), offer.resolves(filled) if offer.grants != [] else null)
-											if (filled.outside):
+											# pseudo-twf: the offering's Go, one SideEffect: the filled Charter, then, where the sub's definition holds
+											# Grants, its resolution over it, only whether it refused recorded; the sub's start resolves and records its own grant.
+											filling = workflow.sideEffect(offer.filled(charter, args))
+											filled = filling.charter
+											if (filling.outside):
 												out = ToolOutput{"<the fields the Agent fills>: outside what this sub may reach", error: true}
 											else:
 												# A delegator with a budget funds the sub with a slice of its remainder, sized by the definition's

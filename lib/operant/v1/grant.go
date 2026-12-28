@@ -57,23 +57,36 @@ func places(sets []grant.Set) bool {
 	})
 }
 
-// resolve is the grant a first run records over charter: the Grants, or
-// Narrow's within them, and Place's picks, each checked against what the run
-// holds. refused is why, prefixed narrow: or place:. Narrow reads a copy of
-// charter of its own, Place charter. A provider's own checks are its, at
-// staging.
-func (op Operant[C, O]) resolve(charter C) (g *operantv1.Grant, refused string) {
+// resolve is the grant a first run records over charter, as its
+// deterministic marshal: the Grants, or Narrow's within them, and Place's
+// picks, each checked against what the run holds. refused is why, prefixed
+// narrow: or place:. Narrow reads a copy of charter of its own, Place
+// charter. A provider's own checks are its, at staging.
+func (op Operant[C, O]) resolve(charter C) (recorded []byte, refused string) {
 	sets := op.Grants
 	if op.Narrow != nil {
 		var why string
 		if sets, why = op.narrowed(proto.Clone(charter).(C)); why != "" {
 			return nil, "narrow: " + why
 		}
+		if _, err := marshal(setsOf(sets)); err != nil {
+			return nil, "narrow: the grant cannot be recorded: " + err.Error()
+		}
 	}
-	if g, refused = placed(sets, op.Place, charter); refused != "" {
-		return nil, "place: " + refused
+	g, why := placed(sets, op.Place, charter)
+	if why != "" {
+		return nil, "place: " + why
 	}
-	return g, ""
+	recorded, err := marshal(g)
+	if err != nil {
+		return nil, "place: the grant cannot be recorded: " + err.Error()
+	}
+	return recorded, ""
+}
+
+// marshal is g's deterministic marshal, as a run records it.
+func marshal(g *operantv1.Grant) ([]byte, error) {
+	return proto.MarshalOptions{Deterministic: true}.Marshal(g)
 }
 
 // narrowed is the sets Narrow holds over charter, or why it is outside the
@@ -89,8 +102,9 @@ func (op Operant[C, O]) narrowed(charter C) (sets []grant.Set, refused string) {
 }
 
 // narrow is the sets a run holds under narrowed: each set of op.Grants,
-// holding each Access of narrowed one of its own contains, in narrowed's
-// order, a set holding none dropped; refused is why one is outside them all.
+// holding each Access of narrowed one of its own contains, once, in
+// narrowed's order, a set holding none dropped; refused is why one is outside
+// them all.
 func (op Operant[C, O]) narrow(narrowed []grant.Access) (sets []grant.Set, refused string) {
 	for i, a := range narrowed {
 		// Named by its place in Narrow's order alone, as an asset is.
@@ -104,7 +118,7 @@ func (op Operant[C, O]) narrow(narrowed []grant.Access) (sets []grant.Set, refus
 	for _, s := range op.Grants {
 		held := grant.Set{Name: s.Name}
 		for _, a := range narrowed {
-			if op.holds(s, a) {
+			if op.holds(s, a) && !slices.Contains(held.Access, a) {
 				held.Access = append(held.Access, a)
 			}
 		}
@@ -139,12 +153,12 @@ func (op Operant[C, O]) contains(outer, inner grant.Access) bool {
 }
 
 // placed is sets as a grant records them, with place's picks over charter,
-// each checked against sets; refused is why a pick is outside them, or
-// place's panic.
+// each checked against sets; refused is why a pick is outside them, or that
+// place panicked, its value left out as Narrow's is.
 func placed[C proto.Message](sets []grant.Set, place func(C) []data.Asset, charter C) (g *operantv1.Grant, refused string) {
 	defer func() {
 		if p := recover(); p != nil {
-			g, refused = nil, fmt.Sprintf("Place panicked: %v", p)
+			g, refused = nil, "Place panicked"
 		}
 	}()
 	g = setsOf(sets)

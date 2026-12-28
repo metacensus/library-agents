@@ -71,11 +71,9 @@ type Operant[C, O proto.Message] struct {
 	Canaries []*operantv1.Canary
 	// Grants are the sets this Operant may reach, resolved once at a run's start.
 	Grants []grant.Set
-	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
+	// Place picks, from the Charter alone, what is placed before the first turn, within the sets Narrow leaves.
 	Place func(charter C) []data.Asset
-	// Narrow is, from the Charter alone, what this run holds in place of Grants:
-	// each Access of a kind, level and delivery some Access of Grants has, its
-	// scope within that one's. Nil holds Grants whole; an empty result holds nothing.
+	// Narrow is, from the Charter alone, what this run holds in place of Grants (spec Grant).
 	Narrow func(charter C) []grant.Access
 	// Close, set, or with Idle, makes the Operant archive on a close rather
 	// than end as a cancel; its text is the notice a later wrap-up turn reads.
@@ -271,7 +269,6 @@ func (op Operant[C, O]) validateData(g *operantv1.Grant) ([]data.Kind, error) {
 		if slices.ContainsFunc(op.Agent.Tools, needed) {
 			return nil, fmt.Errorf("the Agent offers toolset %s, which kind %s's provider reaches its store through", k.Needs, k.Name)
 		}
-		// A reviewer reads the Operant's sandbox, so its toolsets reach the same store.
 		for _, rv := range op.reviewers() {
 			if slices.ContainsFunc(rv.Agent.Tools, needed) {
 				return nil, fmt.Errorf("reviewer %s offers toolset %s, which kind %s's provider reaches its store through", rv.Name, k.Needs, k.Name)
