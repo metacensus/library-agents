@@ -314,7 +314,28 @@ func operantModule(p agent.Provider, register ...any) fx.Option {
 	return fx.Options(operant.Module, fx.Supply(fx.Annotate(p, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))), fx.Invoke(register...))
 }
 
+// startMu holds the process environment still while a worker reads it as it starts.
+var startMu sync.Mutex
+
 func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, error) {
+	return startWorkerWith(ctx, queue, module, nil)
+}
+
+// startWorkerWith starts the worker with env set in the process environment
+// for as long as it takes to start, which is when a worker reads it.
+func startWorkerWith(ctx context.Context, queue string, module fx.Option, env map[string]string) (*fx.App, error) {
+	startMu.Lock()
+	defer startMu.Unlock()
+	for key, value := range env {
+		if before, had := os.LookupEnv(key); had {
+			defer os.Setenv(key, before) //nolint:errcheck // the key was set a moment ago
+		} else {
+			defer os.Unsetenv(key) //nolint:errcheck // the key was set a moment ago
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return nil, err
+		}
+	}
 	running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
 		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
 	}))

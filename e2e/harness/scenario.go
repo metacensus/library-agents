@@ -171,6 +171,20 @@ func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(
 	return stop
 }
 
+// ModelConfigWorker is ProviderWorker with MODEL_CONFIG set to file and
+// MODEL_CONFIG_FILE to path, which the worker reads as it starts.
+func (s *Scenario) ModelConfigWorker(queue string, p agent.Provider, path string, operants func(worker.WorkflowRegistry)) (stop func()) {
+	s.t.Helper()
+	env := map[string]string{"MODEL_CONFIG": "file", "MODEL_CONFIG_FILE": path}
+	running, err := startWorkerWith(s.t.Context(), queue, operantModule(p, operants), env)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	stop = sync.OnceFunc(func() { _ = running.Stop(context.Background()) }) //nolint:errcheck // the test is over; a worker that stops uncleanly ends with it
+	s.t.Cleanup(stop)
+	return stop
+}
+
 // Agent starts an Operant in a container sandbox, its model giving replies
 // one per call. Each Done ends a step; Message starts the next.
 func (s *Scenario) Agent(replies ...Reply) Run {
