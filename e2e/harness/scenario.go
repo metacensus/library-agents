@@ -145,8 +145,7 @@ func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 	return running, queue
 }
 
-// Operator runs binary on args against the suite's Temporal, as an operator runs
-// cmd/operant, and returns what it prints.
+// Operator runs binary against the suite's Temporal and returns what it prints.
 func (s *Scenario) Operator(binary string, args ...string) string {
 	s.t.Helper()
 	cmd := exec.CommandContext(s.t.Context(), binary, args...)

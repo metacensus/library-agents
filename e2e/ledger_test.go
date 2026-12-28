@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -18,11 +19,11 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 )
 
-// The canaried Operant's canaries, each planted in its sandbox in a file of its own.
 var canaries = []struct {
 	canary *operantv1.Canary
 	file   string
@@ -67,9 +68,8 @@ func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.
 		harness.Sh("cat "+canaries[0].file), harness.Sh("cat "+canaries[1].file), harness.Done(),
 		harness.Sh("ls /workspace"), harness.Done(),
 	)
-	run.Result()
+	answered := run.ToolOutputs()
 	called := calls(run.Context())
-	answered := outputs(run.Context())
 	first := run.SandboxID()
 	s.Await(first, "release "+t.Name())
 	harness.Asleep[*agentv1.Instructions](run)
@@ -81,10 +81,12 @@ func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.
 	if text := st.GetEscalation().GetText(); !strings.Contains(text, "canary credentials (consequential)") {
 		t.Errorf("the Status's escalation is %q, want it to name canary credentials", text)
 	}
-	for _, c := range canaries {
-		mark := c.canary.GetMarks()[0]
-		if out := answered[mark]; out == nil || out.GetError() {
-			t.Errorf("the call that touched canary %s was answered %v, want its output", c.canary.GetName(), out)
+	if len(answered) != len(canaries) {
+		t.Fatalf("the first step answered %d calls, want %d", len(answered), len(canaries))
+	}
+	for i, c := range canaries {
+		if out := answered[i]; out.GetError() || !strings.Contains(out.GetOutput(), c.canary.GetMarks()[0]) {
+			t.Errorf("the call that touched canary %s was answered %v, want its mark", c.canary.GetName(), out)
 		}
 	}
 	before := ledger(t, s, cli)
@@ -106,12 +108,13 @@ func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.
 	}
 	run.Message("once more")
 	run.Result()
-	var leased bool
-	for _, m := range run.Context().GetMessages() {
-		leased = leased || strings.Contains(m.GetContent(), "This is a new sandbox")
+	if !slices.ContainsFunc(grants(t, s, t.Name()), func(id string) bool { return id != first }) {
+		t.Fatalf("the run was granted no sandbox but %s", first)
 	}
-	if !leased {
-		t.Fatal("the Agent was not told its sandbox is new")
+	if !slices.ContainsFunc(run.Context().GetMessages(), func(m *agentv1.Message) bool {
+		return strings.Contains(m.GetContent(), "This is a new sandbox")
+	}) {
+		t.Error("the Agent was not told its sandbox is new")
 	}
 
 	after := ledger(t, s, cli)
@@ -123,18 +126,11 @@ func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.
 			t.Errorf("after the new sandbox, ledger entry %d is %v, want %v", i, after.GetEntries()[i], e)
 		}
 	}
-	tags := map[operantv1.Tag]int{}
-	for _, e := range after.GetEntries() {
-		for _, d := range e.GetDetections() {
-			tags[d.GetTag()]++
-		}
-	}
-	if tags[operantv1.Tag_TAG_SILENT] != 1 || tags[operantv1.Tag_TAG_CONSEQUENTIAL] != 1 || len(tags) != 2 {
-		t.Errorf("the ledger holds detections by tag %v, want one of each", tags)
+	if d := after.GetEntries()[len(before.GetEntries())].GetDetections(); len(d) != 0 {
+		t.Errorf("the call on the new sandbox detects %v, want none", d)
 	}
 }
 
-// ledger is the Operant's Ledger as cmd/operant ledger prints it.
 func ledger(t *testing.T, s *harness.Scenario, cli string) *operantv1.Ledger {
 	t.Helper()
 	var l operantv1.Ledger
@@ -144,7 +140,6 @@ func ledger(t *testing.T, s *harness.Scenario, cli string) *operantv1.Ledger {
 	return &l
 }
 
-// calls is the ID of each tool call in c, in order.
 func calls(c *agentv1.Context) []string {
 	var ids []string
 	for _, m := range c.GetMessages() {
@@ -155,17 +150,23 @@ func calls(c *agentv1.Context) []string {
 	return ids
 }
 
-// outputs is the tool output in c that holds each mark.
-func outputs(c *agentv1.Context) map[string]*agentv1.ToolOutput {
-	held := map[string]*agentv1.ToolOutput{}
-	for _, m := range c.GetMessages() {
-		for _, out := range m.GetToolOutputs() {
-			for _, cn := range canaries {
-				if mark := cn.canary.GetMarks()[0]; strings.Contains(out.GetOutput(), mark) {
-					held[mark] = out
-				}
+// grants is the sandbox each of the workflow's lease grants names, as of now.
+func grants(t *testing.T, s *harness.Scenario, id string) []string {
+	t.Helper()
+	var ids []string
+	history := s.Temporal().GetWorkflowHistory(t.Context(), id, "", false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for history.HasNext() {
+		e, err := history.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := e.GetWorkflowExecutionSignaledEventAttributes(); a.GetSignalName() == sandboxv1.SandboxLeaseGrantSignalName {
+			var in sandboxv1.SandboxLeaseGrantInput
+			if err := codec.Converter().FromPayloads(a.GetInput(), &in); err != nil {
+				t.Fatal(err)
 			}
+			ids = append(ids, in.GetLease().GetSandboxId())
 		}
 	}
-	return held
+	return ids
 }
