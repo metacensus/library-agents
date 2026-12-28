@@ -98,8 +98,8 @@ type LeaseDenied struct {
 // a command nor a check, a gate name used twice, a template that does not
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
-// mark, Grants grant.Validate refuses, a Place where no set of Grants delivers
-// an Access placed, or, where MODEL_PROVIDERS lists the providers this worker
+// mark, Grants grant.Validate refuses, a Place without a set that delivers
+// placed, or, where MODEL_PROVIDERS lists the providers this worker
 // serves, a provider it leaves out. Each reviewer's workflow is registered
 // beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
 // over C and O, which Start checks.
@@ -168,10 +168,7 @@ func (op Operant[C, O]) validate() error {
 	if err := grant.Validate(op.Grants); err != nil {
 		return err
 	}
-	switch {
-	case op.Place != nil && len(op.Grants) == 0:
-		return errors.New("a Place without Grants")
-	case op.Place != nil && !places(op.Grants):
+	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)

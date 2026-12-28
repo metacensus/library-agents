@@ -15,7 +15,6 @@ import (
 	"github.com/metacensus/library-agents/internal/granted"
 )
 
-// Level is what an Access permits. Write implies nothing.
 type Level int
 
 const (
@@ -23,20 +22,17 @@ const (
 	Write = Level(operantv1.Level_LEVEL_WRITE)
 )
 
-// Deliver is how an Access reaches the run.
 type Deliver int
 
 const (
-	// Placed is staged into the sandbox before the first turn.
-	Placed = Deliver(operantv1.Deliver_DELIVER_PLACED)
-	// OnRequest is a tool the Agent calls mid-turn.
+	Placed    = Deliver(operantv1.Deliver_DELIVER_PLACED)
 	OnRequest = Deliver(operantv1.Deliver_DELIVER_ON_REQUEST)
-	// Custody is read by workflow code alone, through Of, and is never a tool.
+	// Custody is read through Of.
 	Custody = Deliver(operantv1.Deliver_DELIVER_CUSTODY)
 )
 
 type Access struct {
-	Kind, Scope string // Scope is the provider's own pattern
+	Kind, Scope string
 	Level       Level
 	Deliver     Deliver
 }
@@ -53,10 +49,7 @@ type Grant struct {
 	Access []Access
 }
 
-// Validate refuses a set with no name, a name used twice, a set with no
-// Access, an Access with no Kind or no Scope, a Level or Deliver outside its
-// constants, and Write delivered Placed: Write is valid only on request or by
-// custody.
+// Validate refuses what Register refuses of Grants (spec Type).
 func Validate(sets []Set) error {
 	names := map[string]bool{}
 	for i, s := range sets {

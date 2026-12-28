@@ -17,9 +17,7 @@ import (
 )
 
 const (
-	// GrantKey is the Session key an Operant holds its operantv1.Grant
-	// under, written once at its first run's start, which a new sandbox keeps
-	// and no Tool reads or writes.
+	// GrantKey holds the operantv1.Grant in the Session (spec Grant).
 	GrantKey = sessionPrefix + "grant"
 	// GetGrantQueryName answers an operantv1.Grant.
 	GetGrantQueryName = "GetGrant"

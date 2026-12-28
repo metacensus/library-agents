@@ -169,8 +169,7 @@ type run[C, O proto.Message] struct {
 	lifts                   []string
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
-	// resolves gates, from grantChange, the grant's resolution in a first
-	// run's brief; reaches is the grant the run records, nil where it holds none.
+	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
 }
@@ -263,7 +262,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
 		r.ledger = &operantv1.Ledger{}
 	}
-	// Read on every run, whatever the definition holds, so a deploy that adds or removes Grants leaves no history unmatched.
+	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
@@ -303,7 +302,6 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 	}
-	// Prepare, every gate and After read it through grant.Of; the Agent's turn does not.
 	ctx = r.withGrant(ctx)
 	if r.funds {
 		r.ends = map[string]bool{}
@@ -620,14 +618,11 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 // then leases a new sandbox and records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
-	// Grant is an operantv1.Grant's deterministic marshal. Both it and Refused
-	// are omitted where the definition has no Grants, so such a run records
-	// what it recorded before grantChange, and the recorded grant, never the
-	// running definition, decides whether a replay holds one.
+	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 says.
 	type rendered struct {
 		Text, Err string
-		Grant     []byte `json:",omitempty"`
-		Refused   string `json:",omitempty"`
+		Grant     []byte `json:"Grant,omitempty"`
+		Refused   string `json:"Refused,omitempty"`
 	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -638,7 +633,8 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		if !r.resolves || len(r.op.Grants) == 0 {
 			return rendered{Text: text}
 		}
-		g, refused := r.op.resolve(r.charter)
+		// A copy, so a Place that edits its Charter never reaches the run's, which replay would not edit.
+		g, refused := r.op.resolve(proto.Clone(r.charter).(C))
 		if refused != "" {
 			return rendered{Text: text, Refused: refused}
 		}
@@ -654,7 +650,6 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	if brief.Err != "" {
 		return temporal.NewNonRetryableApplicationError("charter: "+brief.Err, "BadCharter", nil)
 	}
-	// Place reads the Charter alone, so a pick outside Grants fails as a Charter its template rejects.
 	if brief.Refused != "" {
 		return temporal.NewNonRetryableApplicationError("place: "+brief.Refused, "BadCharter", nil)
 	}

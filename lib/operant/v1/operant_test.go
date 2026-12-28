@@ -103,7 +103,7 @@ func TestRegister(t *testing.T) {
 		{name: "success - Grants and a Place", edit: placing},
 		{name: "error - Grants grant.Validate refuses", edit: granting([]grant.Set{{Name: papersName}}), wantPanic: "set " + papersName + " has no Access"},
 		{name: "error - Write delivered Placed", edit: granting([]grant.Set{{Name: papersName, Access: []grant.Access{{Kind: papersKind, Scope: pushScope, Level: grant.Write, Deliver: grant.Placed}}}}), wantPanic: "Write is valid only on request or by custody"},
-		{name: "error - Place without Grants", edit: granting(nil, paper), wantPanic: "Place without Grants"},
+		{name: "error - Place without Grants", edit: granting(nil, paper), wantPanic: "Place without a set that delivers placed"},
 		{name: "error - Place where no set delivers placed", edit: granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}}, paper), wantPanic: "Place without a set that delivers placed"},
 		{
 			name:      "error - a gate that does not parse",

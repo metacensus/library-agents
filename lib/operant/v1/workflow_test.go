@@ -2,6 +2,7 @@ package operant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -177,8 +178,9 @@ type signalsSent struct {
 	// granted is the tokens of each BudgetGrant sent, by the ID it went to.
 	granted map[string][]uint64
 
-	// sideEffects counts the SideEffects the workflow records.
+	// sideEffects counts the SideEffects the workflow records, and brief is the first's value as recorded, where it is JSON.
 	sideEffects int
+	brief       json.RawMessage
 }
 
 // started is a child workflow as its parent started it.
@@ -284,7 +286,12 @@ func (e *recordedExecution) Get(ctx workflow.Context, valuePtr any) error {
 
 func (o *signalsSentOutbound) SideEffect(ctx workflow.Context, f func(workflow.Context) any) converter.EncodedValue {
 	o.sent.sideEffects++
-	return o.Next.SideEffect(ctx, f)
+	value := o.Next.SideEffect(ctx, f)
+	// A resumed run's first is no brief, and a proto value does not decode as JSON.
+	if o.sent.sideEffects == 1 && value.Get(&o.sent.brief) != nil {
+		o.sent.brief = nil
+	}
+	return value
 }
 
 func (o *signalsSentOutbound) MutableSideEffect(ctx workflow.Context, id string, f func(workflow.Context) any, equals func(a, b any) bool) converter.EncodedValue {
@@ -459,8 +466,10 @@ func TestOperant_Workflow(t *testing.T) {
 		wantGrant *operantv1.Grant
 		// unheard is what no model call's input holds, marshalled whole.
 		unheard []string
-		// wantErrText is what the error's message holds.
+		// wantErrText, when set, is the error's message whole.
 		wantErrText string
+		// wantBrief, when set, is the brief's SideEffect as recorded.
+		wantBrief string
 	}
 	// long is a command past headBytes, a two-byte character straddling the cut.
 	long := "echo " + strings.Repeat("é", 600)
@@ -2254,6 +2263,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			wantResult:      &operantv1.Result{Quit: "done"},
 			wantSideEffects: new(3),
+			wantBrief:       `{"Text":"Task: fix #7","Err":""}`,
 			wantGrant:       &operantv1.Grant{},
 			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
 		},
@@ -2304,6 +2314,24 @@ func TestOperant_Workflow(t *testing.T) {
 			wantResult: finished("done"),
 			wantGrant:  papersGrant,
 			wantSteps:  []string{"prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
+		},
+		{
+			name: "success - a Place that edits its Charter edits a copy: Prepare reads the run's own",
+			edit: func(op *testOperant) {
+				placing(op)
+				op.Place = func(charter *agentv1.Task) []data.Asset {
+					charter.Scope = "edited"
+					return []data.Asset{paper}
+				}
+				op.Prepare = func(_ workflow.Context, charter *agentv1.Task, _ *sandboxv1.Handle) error {
+					steps = append(steps, "prepare "+charter.GetScope())
+					return nil
+				}
+			},
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant:  papersGrant,
+			wantSteps:  []string{"prepare fix #7", "release sb-1"},
 		},
 		{
 			name: "success - the grant survives a release and a relet on a new sandbox, unchanged",
@@ -2609,6 +2637,9 @@ func TestOperant_Workflow(t *testing.T) {
 			if tt.wantToolsets != nil && !slices.EqualFunc(toolsets, tt.wantToolsets, slices.Equal) {
 				t.Errorf("requests named toolsets %q, want %q", toolsets, tt.wantToolsets)
 			}
+			if tt.wantBrief != "" && string(signals.brief) != tt.wantBrief {
+				t.Errorf("the brief records %s, want %s", signals.brief, tt.wantBrief)
+			}
 			if tt.wantSideEffects != nil && signals.sideEffects != *tt.wantSideEffects {
 				t.Errorf("recorded %d SideEffects, want %d", signals.sideEffects, *tt.wantSideEffects)
 			}
@@ -2720,8 +2751,13 @@ func TestOperant_Workflow(t *testing.T) {
 				if denied != tt.wantDenied {
 					t.Errorf("got details %+v, want %+v", denied, tt.wantDenied)
 				}
-				if !strings.Contains(app.Message(), tt.wantErrText) {
-					t.Errorf("got message %q, want it to hold %q", app.Message(), tt.wantErrText)
+				if tt.wantErrText != "" && app.Message() != tt.wantErrText {
+					t.Errorf("got message %q, want %q", app.Message(), tt.wantErrText)
+				}
+				for _, mark := range grantMarks {
+					if strings.Contains(app.Message(), mark) {
+						t.Errorf("got message %q, which holds %q", app.Message(), mark)
+					}
 				}
 				if got := queryVerdicts(t, env); len(got) != 0 {
 					t.Errorf("verdicts %v, want none", got)

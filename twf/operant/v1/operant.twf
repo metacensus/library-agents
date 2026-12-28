@@ -170,8 +170,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 
 	if (resume == null):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, or a Place pick outside Grants, costs none.
-		# One SideEffect, so a definition with no Grants records what it recorded before grant-v1, and the recorded grant,
-		# never the running definition, decides whether a replay holds one.
+		# One SideEffect, as spec Conventions grant-v1 says; Place reads a copy of the Charter.
 		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null)
 		if (brief.error != null):
 			close fail(brief.error)
@@ -533,7 +532,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										else:
 											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
 											# call's error output; any other fails the Operant, unless the lease was lost.
-											# It reads no grant through grant.Of, which Prepare, a check and After read; a guard reads it through Scope.Load.
 											out = tool.call(Session{Handle{lease.sandboxId, lease.taskQueue}, session}, args)
 								out.toolCallId = call.id
 								context = context + out
