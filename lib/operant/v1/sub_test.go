@@ -458,8 +458,10 @@ type subsRun struct {
 	// counts the SideEffects the run recorded.
 	fetched     []string
 	sideEffects int
-	// commands is each activity, timer and SideEffect the run asked for.
+	// commands is each command the run asked for, and versions what each
+	// GetVersion answered.
 	commands []string
+	versions map[string]workflow.Version
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -592,7 +594,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	env.ExecuteWorkflow("Test", args...)
 	signals.Wait()
 	out.err, out.log, out.children, out.told, out.sideEffects = env.GetWorkflowError(), signals.log, signals.children, signals.told, signals.sideEffects
-	out.commands = signals.commands
+	out.commands, out.versions = signals.commands, signals.versions
 	var can *workflow.ContinueAsNewError
 	if errors.As(out.err, &can) {
 		var raw converter.RawValue

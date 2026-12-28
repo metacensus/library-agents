@@ -2512,8 +2512,8 @@ type Archive struct {
 	TaskQueue string     `protobuf:"bytes,3,opt,name=task_queue,json=taskQueue,proto3" json:"task_queue,omitempty"`
 	Origin    *Origin    `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
 	// resume is the run's Resume, normalized: asleep, not waiting, no lease,
-	// every sub closed and the slices it held charged whole into its spend,
-	// so none is held.
+	// every sub closed, and each slice still reserved for a sub charged whole
+	// to spent, so none is reserved.
 	Resume *Resume `protobuf:"bytes,5,opt,name=resume,proto3" json:"resume,omitempty"`
 	// result is the last Result, if any.
 	Result        *Result                `protobuf:"bytes,6,opt,name=result,proto3" json:"result,omitempty"`

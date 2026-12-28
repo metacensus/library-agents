@@ -254,7 +254,15 @@ Before an infra worker older than v0.2.8 is replaced, grant its replacement `lis
 **Stopping everything** takes any version to any later one:
 
 1. Stop whatever starts or messages Operants, and read each Result you need: an operant worker at v0.3.0 or later may not answer `GetResult` for an Operant an older one continued as new.
-2. With the operant worker running, close every Operant, asleep ones too: a closable one, whose definition sets `Close` or `Idle`, with `Close` (`operant.Close` or `cmd/operant close`), which archives it, and any other with `temporal workflow cancel --query 'TaskQueue="operant" AND ExecutionStatus="Running"' --yes`. Where the operant worker's `TEMPORAL_TASK_QUEUE` is not `operant`, the query names its queue. They are closed once `temporal workflow count` prints `Total: 0` for that query; `temporal workflow terminate --query '<the same query>' --yes` closes any that does not cancel.
+2. With the operant worker running, close every Operant, asleep ones too.
+   1. A closable Operant is one whose definition sets `Close` or `Idle`. `Close` (`operant.Close` or `cmd/operant close`) wraps it up in one model call, then archives it.
+   2. Send `Close` to each closable Operant, leaves first: the deepest IDs from `cmd/operant tree`.
+   3. Check with `temporal workflow describe` that each is Completed before its delegator is closed.
+   4. A delegator's end request-cancels any sub still open, and a cancelled sub keeps no archive.
+   5. Once no closable Operant is Running, cancel the rest: `temporal workflow cancel --query 'TaskQueue="operant" AND ExecutionStatus="Running"' --yes`.
+   6. Where the operant worker's `TEMPORAL_TASK_QUEUE` is not `operant`, the query names its queue.
+   7. They are closed once `temporal workflow count` prints `Total: 0` for that query.
+   8. `temporal workflow terminate --query '<the same query>' --yes` closes any that does not cancel.
 3. Stop every operant and sandboxes worker, and check that none is left: two minutes after the last one stops, `temporal task-queue describe --task-queue sandboxes --time-format iso`, and the same for the operant worker's queue, lists no poller whose `LastAccessTime` is within the last two minutes, since the server holds a poll open for about a minute. A stopped worker drops off the list five minutes after its last poll. The infra worker may keep running.
 4. `temporal workflow terminate --workflow-id sandboxes`. The Sandbox workflows keep running, and the new workers' teardown begins once each last lease and its grace run out, at most 25 minutes after step 2, or as the new sandboxes workers start if that is later. To end one sooner, cancel it once the new sandboxes workers run: a worker older than v0.2.4 sticks on the cancel.
 5. Start the new release's workers, the infra worker's replacement among them, in any order. A sandboxes worker starts the orchestrator only as it starts itself.
@@ -264,7 +272,12 @@ Before an infra worker older than v0.2.8 is replaced, grant its replacement `lis
 
 1. From before v0.2.4, pass through one of v0.2.4 to v0.2.10: consumers bump the library keeping any match on a deny's message, then the sandboxes worker deploys, then consumers match on the cause.
 2. To v0.3.0, the sandboxes worker goes first. Stop every older one before the first new one starts, as a Deployment's `Recreate` strategy does: while both run, sandboxes and the orchestrator fail. Where an operant worker at v0.3.0 already runs, the older one also drops each Request that names toolsets, which every run started or continued there sends: those Operants fail on `SandboxLeaseTimeout`, and the orchestrator then needs [Recovering](#upgrading).
-3. Let every running Operant finish, or read its Result and close it: a closable one with `Close` (`operant.Close` or `cmd/operant close`), any other with `temporal workflow cancel --workflow-id <id>`, or `temporal workflow terminate --workflow-id <id>` where it does not cancel, then deploy the operant worker.
+3. Let every running Operant finish, or close it after reading its Result, then deploy the operant worker.
+   1. A closable Operant is one whose definition sets `Close` or `Idle`. `Close` (`operant.Close` or `cmd/operant close`) wraps it up in one model call, then archives it.
+   2. Send `Close` to each closable Operant, leaves first: the deepest IDs from `cmd/operant tree`, each Completed (`temporal workflow describe`) before its delegator is closed.
+   3. A delegator's end request-cancels any sub still open, and a cancelled sub keeps no archive.
+   4. Close any other with `temporal workflow cancel --workflow-id <id>`.
+   5. Use `temporal workflow terminate --workflow-id <id>` where it does not cancel.
 
 A consumer first sets `OneShot` in a deploy after the one that took it to v0.2.6 or later.
 
