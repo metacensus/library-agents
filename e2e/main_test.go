@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 	harness.Main(m, harness.App{
 		Operants: func(w worker.WorkflowRegistry) {
 			operant.Register(w, afterOperant())
+			operant.Register(w, canariedOperant())
 			operant.Register(w, reviewOperant("review", false))
 			operant.Register(w, reviewOperant("review-judge", true))
 			operant.Register(w, subsLead())

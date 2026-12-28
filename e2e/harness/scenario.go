@@ -145,6 +145,20 @@ func (s *Scenario) OperantWorker(binary string) (context.Context, string) {
 	return running, queue
 }
 
+// Operator runs binary on args against the suite's Temporal, as an operator runs
+// cmd/operant, and returns what it prints.
+func (s *Scenario) Operator(binary string, args ...string) string {
+	s.t.Helper()
+	cmd := exec.CommandContext(s.t.Context(), binary, args...)
+	cmd.Env = append(os.Environ(), "TEMPORAL_ADDRESS="+address, "TEMPORAL_NAMESPACE="+namespace)
+	cmd.Stderr = s.t.Output()
+	out, err := cmd.Output()
+	if err != nil {
+		s.t.Fatalf("%s %s: %v", binary, strings.Join(args, " "), err)
+	}
+	return string(out)
+}
+
 // ProviderWorker starts an operant worker on queue whose provider is p, named
 // scripted, and returns what stops it.
 func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(worker.WorkflowRegistry)) (stop func()) {
