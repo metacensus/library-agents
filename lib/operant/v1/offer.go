@@ -46,7 +46,7 @@ func Offer[C, O proto.Message](op Operant[C, O], prefill func(delegatorCharter p
 		}
 		fills = append(fills, path)
 	}
-	o := offer[C, O]{name: op.Name, prefill: prefill, fills: fills}
+	o := offerOf(op, prefill, fills)
 	tool := agent.New(name, o.description(), o.schema(md), o.call)
 	decode := tool.Decode
 	tool.Decode = func(input string) (proto.Message, error) {
@@ -68,13 +68,32 @@ func Offered(tools ...agent.Tool) agent.Toolset {
 	return agent.Toolset{Name: "operants", Tools: tools, InWorkflow: true}
 }
 
-// prefillType is the ApplicationError type of a call whose pre-fill failed.
-const prefillType = "Prefill"
+// The ApplicationError types of a call whose pre-fill failed, and of one
+// whose filled Charter the sub's resolution refuses.
+const (
+	prefillType = "Prefill"
+	narrowType  = "Narrow"
+)
 
 type offer[C, O proto.Message] struct {
 	name    string
 	prefill func(proto.Message, C) C
 	fills   []fillPath
+	// resolves is the sub's resolution's refusal over a Charter, or ""; nil
+	// where the sub holds no Grants.
+	resolves func(C) string
+}
+
+// offerOf is the offering of op, its resolution run where op holds Grants.
+func offerOf[C, O proto.Message](op Operant[C, O], prefill func(proto.Message, C) C, fills []fillPath) offer[C, O] {
+	o := offer[C, O]{name: op.Name, prefill: prefill, fills: fills}
+	if len(op.Grants) > 0 {
+		o.resolves = func(charter C) string {
+			_, refused := op.resolve(charter)
+			return refused
+		}
+	}
+	return o
 }
 
 // fillPath is a field the Agent fills, each field one of the message the field
@@ -130,11 +149,26 @@ func (o offer[C, O]) description() string {
 	if len(o.fills) == 0 {
 		return fmt.Sprintf("Starts a %s sub-Operant, its Charter set for you. Its Result arrives as input.", o.name)
 	}
+	return fmt.Sprintf("Starts a %s sub-Operant: you fill its Charter's %s, and the rest is set for you. Its Result arrives as input.", o.name, o.fields())
+}
+
+// fields is the fields the Agent fills, in order.
+func (o offer[C, O]) fields() string {
 	names := make([]string, len(o.fills))
 	for i, p := range o.fills {
 		names[i] = p.String()
 	}
-	return fmt.Sprintf("Starts a %s sub-Operant: you fill its Charter's %s, and the rest is set for you. Its Result arrives as input.", o.name, strings.Join(names, ", "))
+	return strings.Join(names, ", ")
+}
+
+// outside is the refusal of a fill the sub's resolution refuses. It names
+// the fields the Agent fills, the only part of the Charter it chose, and no
+// set, kind or scope.
+func (o offer[C, O]) outside() string {
+	if len(o.fills) == 0 {
+		return "the pre-fill's Charter: outside what this sub may reach"
+	}
+	return o.fields() + ": outside what this sub may reach"
 }
 
 // schema is finish's schema of C, cut to the fields the Agent fills, each required.
@@ -235,12 +269,15 @@ func (o offer[C, O]) fill(delegator proto.Message, fill C) C {
 
 // filling is a filled Charter as recorded: its deterministic marshal, or why
 // there is none. Panicked is separate because a panic value may be empty; a
-// history recorded before it holds Panic alone.
+// history recorded before it holds Panic alone. Outside is whether the sub's
+// resolution refuses the Charter, omitted where it does not, so an offering
+// of a sub without Grants records what it recorded before.
 type filling struct {
 	Charter       []byte
 	Panicked      bool
 	Panic         string
 	Unmarshalable string
+	Outside       bool `json:",omitempty"`
 }
 
 // refusal is why the call refuses, or "" where it holds a Charter.
@@ -255,7 +292,7 @@ func (f filling) refusal() string {
 }
 
 // filled runs the pre-fill over the delegator's Charter, recording the Charter
-// it fills, or the pre-fill's panic.
+// it fills, or the pre-fill's panic, and whether the sub's resolution refuses it.
 func (o offer[C, O]) filled(delegator proto.Message, fill C) (f filling) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -268,7 +305,8 @@ func (o offer[C, O]) filled(delegator proto.Message, fill C) (f filling) {
 	if err != nil {
 		return filling{Unmarshalable: err.Error()}
 	}
-	return filling{Charter: out}
+	// Resolved after its marshal, so nothing the sub's Place edits is recorded.
+	return filling{Charter: out, Outside: o.resolves != nil && o.resolves(filled) != ""}
 }
 
 // call starts the sub, its filled Charter recorded once, so a new pre-fill
@@ -286,6 +324,9 @@ func (o offer[C, O]) call(ctx workflow.Context, _ *agent.Session, fill C) (*agen
 	}
 	if why := recorded.refusal(); why != "" {
 		return nil, refuse(prefillType, why)
+	}
+	if recorded.Outside {
+		return nil, refuse(narrowType, o.outside())
 	}
 	charter := newMessage[C]()
 	if err := proto.Unmarshal(recorded.Charter, charter); err != nil {

@@ -443,6 +443,8 @@ type subsRun struct {
 	told map[string][]*operantv1.MessageInput
 	// archives is each Archive the run wrote.
 	archives []*operantv1.Archive
+	// heard is each model call's input, in order.
+	heard []*agentv1.CallModelInput
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -493,7 +495,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 		env.OnGetVersion(subsChange, workflow.DefaultVersion, echoesVersion).Return(workflow.Version(waitsVersion))
 	}
 	for _, r := range c.replies {
-		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Return(r, nil).Once()
+		agents.EXPECT().CallModel(mock.Anything, mock.Anything).Run(func(_ context.Context, in *agentv1.CallModelInput) {
+			out.heard = append(out.heard, proto.Clone(in).(*agentv1.CallModelInput))
+		}).Return(r, nil).Once()
 	}
 	requests := 0
 	signals.on(env, orchestratorID, sandboxv1.RequestSignalName, func(arg any) error {

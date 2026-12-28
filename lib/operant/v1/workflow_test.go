@@ -2618,6 +2618,160 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:    []string{"release sb-1"},
 		},
 	}
+	// narrowedGrant is what narrowedDelivery records: narrowed under papers and wide, askNarrow under asking, schemas dropped.
+	narrowedGrant := &operantv1.Grant{
+		Sets: []*operantv1.Set{
+			{Name: papersName, Access: []*operantv1.Access{{Kind: papersKind, Scope: narrowScope, Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_PLACED}}},
+			{Name: wideName, Access: []*operantv1.Access{{Kind: papersKind, Scope: narrowScope, Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_PLACED}}},
+			{Name: "asking", Access: []*operantv1.Access{{Kind: papersKind, Scope: askedScope, Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_ON_REQUEST}}},
+		},
+		Assets: papersGrant.GetAssets(),
+	}
+	narrowedDelivery := func(op *testOperant) {
+		narrowingTo(granting([]grant.Set{papers, wide, schemas, asking}, paper), narrowed, askNarrow)(op)
+		stepsOf(op)
+	}
+	tests = append(tests,
+		testCase{
+			name:         "success - a Narrow's Access is recorded under each set containing it, by its provider's Contains or by equality, a set containing none dropped, custody it does not return dropped; GetGrant, the Session, grant.Of, Admit, Tools and Stage each see only it, and no model call reads any mark",
+			edit:         narrowedDelivery,
+			stepRequests: true,
+			replies: []*agentv1.CallModelOutput{
+				reply("", call("c1", "lookup", `{}`)),
+				reply("", call("q", "quit", `{"reason": "done"}`)),
+			},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantToolsets:    [][]string{{"command", "lookup", needs}},
+			wantToolsRead:   []grant.Access{askNarrow},
+			wantGrant:       narrowedGrant,
+			wantResume:      func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, narrowedGrant) },
+			wantSteps: []string{
+				"admit " + strings.Join([]string{narrowScope, narrowScope, askedScope}, ","), "request sb-1", "lease sb-1",
+				stagedOn("sb-1", paperPath, narrowScope), "prepare reads " + strings.Join([]string{narrowScope, narrowScope, askedScope}, ",") + " over fix #7", "release sb-1",
+			},
+			unheard: grantMarks,
+		},
+		testCase{
+			name:            "success - a Narrow returning its Grants' Access records what no Narrow records",
+			edit:            verbatim(placing),
+			replies:         []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:      &operantv1.Result{Quit: "done"},
+			wantSideEffects: new(3),
+			wantGrant:       papersGrant,
+		},
+		testCase{
+			name:       "success - a Narrow returning nothing holds nothing, so the run admits, stages and offers nothing",
+			edit:       narrowingTo(providing(granting([]grant.Set{papers, asking}), fake{})),
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant:  &operantv1.Grant{},
+			wantSteps:  []string{"release sb-1"},
+			wantResume: func(t *testing.T, r *operantv1.Resume) { wantHeld(t, r, nil) },
+		},
+		testCase{
+			name:       "success - a Narrow and a Place each read a copy of the Charter of their own: neither's edit reaches the other, nor the run's",
+			charter:    `{"scope": "repos"}`,
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			edit: func(op *testOperant) {
+				placing(op)
+				stepsOf(op)
+				op.Narrow = func(c *agentv1.Task) []grant.Access {
+					steps = append(steps, "narrow reads "+c.GetScope())
+					c.Scope = "edited by Narrow"
+					return papers.Access
+				}
+				op.Place = func(c *agentv1.Task) []data.Asset {
+					steps = append(steps, "place reads "+c.GetScope())
+					c.Scope = "edited by Place"
+					return []data.Asset{paper}
+				}
+			},
+			wantSteps: []string{"narrow reads repos", "place reads repos", admitPapers, stagedOn("sb-1", paperPath, papersScope), "prepare reads " + papersScope + "," + pushScope + " over repos", "release sb-1"},
+		},
+		testCase{
+			name:       "success - a Charter naming a repository records that one, within the sub's sets",
+			charter:    `{"scope": "b"}`,
+			edit:       narrowing,
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant: &operantv1.Grant{Sets: []*operantv1.Set{{Name: reposName, Access: []*operantv1.Access{
+				{Kind: papersKind, Scope: reposRoot + "b", Level: operantv1.Level_LEVEL_READ, Deliver: operantv1.Deliver_DELIVER_PLACED},
+			}}}},
+			unheard: []string{reposName, reposRoot, papersKind},
+		},
+		testCase{
+			name:        "error - a Charter naming a repository outside the sub's sets fails its start as BadCharter, naming no scope",
+			charter:     `{"scope": "elsewhere"}`,
+			edit:        narrowing,
+			wantErrType: "BadCharter",
+			wantErrText: "narrow: access 1 is outside the sets",
+			wantGrant:   &operantv1.Grant{},
+			wantSteps:   []string{},
+		},
+		testCase{
+			name: "success - a scope equal to its set's own is held on a kind whose provider has no Contains",
+			edit: func(op *testOperant) {
+				narrowingTo(placing, papers.Access[0])(op)
+				op.Data[0].Provider = fake{}
+			},
+			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult: &operantv1.Result{Quit: "done"},
+			wantGrant:  &operantv1.Grant{Sets: []*operantv1.Set{{Name: papersName, Access: papersGrant.GetSets()[0].GetAccess()[:1]}}, Assets: papersGrant.GetAssets()},
+		},
+	)
+	// pushes holds a kind by custody alone, with no provider.
+	pushes := grant.Set{Name: "pushes", Access: []grant.Access{{Kind: "git", Scope: "repos/*", Level: grant.Write, Deliver: grant.Custody}}}
+	for _, refused := range []struct {
+		name, why string
+		edit      func(*testOperant)
+	}{
+		{name: "a narrowing to an Access of another kind", why: "narrow: access 2 is outside the sets", edit: narrowingTo(placing, narrowed, grant.Access{Kind: "other", Scope: papersScope, Level: grant.Read, Deliver: grant.Placed})},
+		{name: "a narrowing to an Access of another level", why: "narrow: access 2 is outside the sets", edit: narrowingTo(granting([]grant.Set{papers, asking}, paper), narrowed, grant.Access{Kind: papersKind, Scope: askScope, Level: grant.Write, Deliver: grant.OnRequest})},
+		{name: "a narrowing to an Access of another delivery", why: "narrow: access 2 is outside the sets", edit: narrowingTo(placing, narrowed, grant.Access{Kind: papersKind, Scope: papersScope, Level: grant.Read, Deliver: grant.OnRequest})},
+		{name: "a narrowing to a scope not contained", why: "narrow: access 2 is outside the sets", edit: narrowingTo(placing, narrowed, grant.Access{Kind: papersKind, Scope: elsewhereRoot + "*", Level: grant.Read, Deliver: grant.Placed})},
+		{name: "a narrowing to a scope that holds its set's own", why: "narrow: access 1 is outside the sets", edit: narrowingTo(placing, grant.Access{Kind: papersKind, Scope: "papers-*", Level: grant.Read, Deliver: grant.Placed})},
+		{name: "a narrowing to an empty scope", why: "narrow: access 2 has no scope", edit: narrowingTo(placing, narrowed, grant.Access{Kind: papersKind, Level: grant.Read, Deliver: grant.Placed})},
+		{name: "a narrowing to an unequal scope on a kind whose provider has no Contains", why: "narrow: access 1 is outside the sets", edit: func(op *testOperant) {
+			narrowingTo(placing, narrowed)(op)
+			op.Data[0].Provider = fake{}
+		}},
+		{name: "a narrowing to an unequal scope on a custody-only kind with no provider", why: "narrow: access 1 is outside the sets", edit: func(op *testOperant) {
+			narrowingTo(granting([]grant.Set{pushes}), grant.Access{Kind: "git", Scope: "repos/a", Level: grant.Write, Deliver: grant.Custody})(op)
+			op.Data = nil
+		}},
+		{name: "a Narrow that panics, its value left out", why: "narrow: Narrow panicked", edit: func(op *testOperant) {
+			placing(op)
+			op.Narrow = func(*agentv1.Task) []grant.Access { panic("narrowing " + papersScope) }
+		}},
+		{name: "a Contains that panics, its value left out", why: "narrow: Narrow panicked", edit: func(op *testOperant) {
+			narrowingTo(placing, narrowed)(op)
+			op.Data[0].Provider = container{panics: true}
+		}},
+		{name: "a Place pick in a set the narrowing dropped", why: "place: asset 1 names a set not granted", edit: narrowingTo(granting([]grant.Set{papers, schemas}, schemaAsset), narrowed)},
+	} {
+		tests = append(tests, testCase{
+			name:        "error - " + refused.name + " fails as BadCharter before any Admit, sandbox or turn",
+			edit:        refused.edit,
+			wantErrType: "BadCharter",
+			wantErrText: refused.why,
+			wantGrant:   &operantv1.Grant{},
+			wantSteps:   []string{},
+		})
+	}
+	tests = append(tests, testCase{
+		name: "success - an equal scope on a custody-only kind with no provider is held",
+		edit: func(op *testOperant) {
+			narrowingTo(granting([]grant.Set{pushes}), pushes.Access[0])(op)
+			op.Data = nil
+		},
+		replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+		wantResult: &operantv1.Result{Quit: "done"},
+		wantGrant: &operantv1.Grant{Sets: []*operantv1.Set{{Name: "pushes", Access: []*operantv1.Access{
+			{Kind: "git", Scope: "repos/*", Level: operantv1.Level_LEVEL_WRITE, Deliver: operantv1.Deliver_DELIVER_CUSTODY},
+		}}}},
+	})
 	for _, refused := range []struct {
 		name, why string
 		asset     data.Asset
@@ -3122,6 +3276,14 @@ func TestOperant_Workflow(t *testing.T) {
 func stepsPrepare(op *testOperant) {
 	op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
 		steps = append(steps, "prepare "+sandbox.GetSandboxId())
+		return nil
+	}
+}
+
+// stepsOf sets Prepare to note the scopes grant.Of reads, and the Charter's scope.
+func stepsOf(op *testOperant) {
+	op.Prepare = func(ctx workflow.Context, charter *agentv1.Task, _ *sandboxv1.Handle) error {
+		steps = append(steps, "prepare reads "+scopes(grant.Of(ctx))+" over "+charter.GetScope())
 		return nil
 	}
 }

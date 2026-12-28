@@ -57,22 +57,103 @@ func places(sets []grant.Set) bool {
 	})
 }
 
-// resolve is the grant a first run records over charter: the Grants, and
-// Place's picks, each checked against them. refused is why a pick is outside
-// them, or Place's panic. A provider's own checks are its, at staging.
+// resolve is the grant a first run records over charter: the Grants, or
+// Narrow's within them, and Place's picks, each checked against what the run
+// holds. refused is why, prefixed narrow: or place:. Narrow reads a copy of
+// charter of its own, Place charter. A provider's own checks are its, at
+// staging.
 func (op Operant[C, O]) resolve(charter C) (g *operantv1.Grant, refused string) {
+	sets := op.Grants
+	if op.Narrow != nil {
+		var why string
+		if sets, why = op.narrowed(proto.Clone(charter).(C)); why != "" {
+			return nil, "narrow: " + why
+		}
+	}
+	if g, refused = placed(sets, op.Place, charter); refused != "" {
+		return nil, "place: " + refused
+	}
+	return g, ""
+}
+
+// narrowed is the sets Narrow holds over charter, or why it is outside the
+// Grants. A panic's value is left out: a sub's failure reaches its
+// delegator's Agent, and the value may print a scope.
+func (op Operant[C, O]) narrowed(charter C) (sets []grant.Set, refused string) {
+	defer func() {
+		if p := recover(); p != nil {
+			sets, refused = nil, "Narrow panicked"
+		}
+	}()
+	return op.narrow(op.Narrow(charter))
+}
+
+// narrow is the sets a run holds under narrowed: each set of op.Grants,
+// holding each Access of narrowed one of its own contains, in narrowed's
+// order, a set holding none dropped; refused is why one is outside them all.
+func (op Operant[C, O]) narrow(narrowed []grant.Access) (sets []grant.Set, refused string) {
+	for i, a := range narrowed {
+		// Named by its place in Narrow's order alone, as an asset is.
+		if a.Scope == "" {
+			return nil, fmt.Sprintf("access %d has no scope", i+1)
+		}
+		if !slices.ContainsFunc(op.Grants, func(s grant.Set) bool { return op.holds(s, a) }) {
+			return nil, fmt.Sprintf("access %d is outside the sets", i+1)
+		}
+	}
+	for _, s := range op.Grants {
+		held := grant.Set{Name: s.Name}
+		for _, a := range narrowed {
+			if op.holds(s, a) {
+				held.Access = append(held.Access, a)
+			}
+		}
+		if len(held.Access) > 0 {
+			sets = append(sets, held)
+		}
+	}
+	return sets, ""
+}
+
+// holds is where some Access of s contains a.
+func (op Operant[C, O]) holds(s grant.Set, a grant.Access) bool {
+	return slices.ContainsFunc(s.Access, func(outer grant.Access) bool { return op.contains(outer, a) })
+}
+
+// contains holds where outer reaches inner: one kind, level and delivery, and
+// inner's scope outer's own or within it by its kind's data.Container. A kind
+// whose provider is none, or no Container, contains only its own scopes.
+func (op Operant[C, O]) contains(outer, inner grant.Access) bool {
+	switch {
+	case outer.Kind != inner.Kind || outer.Level != inner.Level || outer.Deliver != inner.Deliver:
+		return false
+	case outer.Scope == inner.Scope:
+		return true
+	}
+	i := slices.IndexFunc(op.Data, func(k data.Kind) bool { return k.Name == inner.Kind })
+	if i < 0 {
+		return false
+	}
+	c, ok := op.Data[i].Provider.(data.Container)
+	return ok && c.Contains(outer.Scope, inner.Scope)
+}
+
+// placed is sets as a grant records them, with place's picks over charter,
+// each checked against sets; refused is why a pick is outside them, or
+// place's panic.
+func placed[C proto.Message](sets []grant.Set, place func(C) []data.Asset, charter C) (g *operantv1.Grant, refused string) {
 	defer func() {
 		if p := recover(); p != nil {
 			g, refused = nil, fmt.Sprintf("Place panicked: %v", p)
 		}
 	}()
-	g = setsOf(op.Grants)
-	if op.Place == nil {
+	g = setsOf(sets)
+	if place == nil {
 		return g, ""
 	}
-	for i, a := range op.Place(charter) {
+	for i, a := range place(charter) {
 		// Named by its place in Place's order alone: a sub's failure reaches its delegator's Agent, which reads no set of it.
-		if why := placeable(op.Grants, a); why != "" {
+		if why := placeable(sets, a); why != "" {
 			return nil, fmt.Sprintf("asset %d %s", i+1, why)
 		}
 		if j := slices.IndexFunc(g.Assets, func(b *operantv1.Asset) bool { return overlaps(a.Path, b.GetPath()) }); j >= 0 {

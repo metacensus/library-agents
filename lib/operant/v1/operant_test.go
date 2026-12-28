@@ -127,6 +127,16 @@ func TestRegister(t *testing.T) {
 		{name: "error - Write delivered Placed", edit: granting([]grant.Set{{Name: papersName, Access: []grant.Access{{Kind: papersKind, Scope: pushScope, Level: grant.Write, Deliver: grant.Placed}}}}), wantPanic: "Write is valid only on request or by custody"},
 		{name: "error - Place without Grants", edit: granting(nil, paper), wantPanic: "Place without a set that delivers placed"},
 		{name: "error - Place where no set delivers placed", edit: granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}}, paper), wantPanic: "Place without a set that delivers placed"},
+		{name: "success - a Narrow beside Grants", edit: narrowingTo(placing, narrowed)},
+		{name: "error - a Narrow without Grants", edit: func(op *testOperant) {
+			op.Narrow = func(*agentv1.Task) []grant.Access { return nil }
+		}, wantPanic: "a Narrow without Grants"},
+		{name: "error - a reviewer offering a read-only toolset named for the one a kind's provider stages through", edit: func(op *testOperant) {
+			reviewedBy(func(r *testReviewer) {
+				r.Agent.Tools = append(r.Agent.Tools, agent.Toolset{Name: needs, ReadOnly: true, Tools: agent.Data("").Tools})
+			})(op)
+			placing(op)
+		}, wantPanic: "reviewer reader offers toolset data, which kind " + papersKind + "'s provider reaches its store through"},
 		{
 			name:      "error - a gate that does not parse",
 			edit:      gated(Command[*agentv1.Task, *agentv1.Instructions]("vet", "go vet {{.Scope")),

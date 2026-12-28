@@ -96,8 +96,9 @@ func TestOperant_Record(t *testing.T) {
 
 		// lead makes the definition lead(), beside standIn as Worker.
 		lead bool
-		// offering makes the definition offering("recorded"), beside standIn as Worker.
-		offering bool
+		// offering makes the definition offering("recorded"), beside standIn as Worker;
+		// narrowOffering makes it narrowOffering().
+		offering, narrowOffering bool
 		// messaging makes the definition messaging(), beside standIn as Worker.
 		messaging bool
 		// waiting makes the definition waiting(), beside standIn as Worker.
@@ -118,8 +119,9 @@ func TestOperant_Record(t *testing.T) {
 		// sends message once the run waits on its escalation.
 		canaried bool
 		// granted makes the definition grantedRecorded(placing); resumed, it
-		// is grantedRecorded(admitting), and the run's Session holds papersGrant.
-		granted bool
+		// is grantedRecorded(admitting), and the run's Session holds papersGrant;
+		// narrowed, it is grantedRecorded(narrowedPlacing).
+		granted, narrowed bool
 		// closable makes the definition closableRecorded() with idle, and closes the run once it has a Result.
 		closable bool
 		idle     time.Duration
@@ -315,6 +317,17 @@ func TestOperant_Record(t *testing.T) {
 			want:     func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			// The first fill lies outside the Worker's sets, so the offering refuses it; the second starts Worker-1.
+			// A finish standIn's Result arrives during is refused for the input, so the next turn finishes again.
+			name:           "sub-narrow-refused",
+			offering:       true,
+			narrowOffering: true,
+			turns: []*agentv1.CallModelOutput{
+				reply("", call("s1", "start_worker", `{"scope": "elsewhere"}`), call("s2", "start_worker", `{"scope": "item"}`)), reply("", finish("done")), reply("", finish("done")),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:   "sub-funded",
 			funded: true,
 			turns:  []*agentv1.CallModelOutput{reply("", call("s1", "start_worker", `{"scope": "item"}`)), reply(""), reply("", finish("done"))},
@@ -406,6 +419,14 @@ func TestOperant_Record(t *testing.T) {
 			granted: true,
 			turns:   []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`)), quit("placed")},
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "placed" },
+		},
+		{
+			// The brief's SideEffect records papers narrowed to narrowScope and its push, schemas dropped, and sb-1 stages paper.
+			name:     "granted-narrowed",
+			granted:  true,
+			narrowed: true,
+			turns:    []*agentv1.CallModelOutput{reply("", call("c1", "run", `{"command": "ls"}`)), quit("narrowed")},
+			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "narrowed" },
 		},
 		{
 			// From deliver-v1: the continued run admits papersGrant through an activity, under its lease's renewal.
@@ -560,6 +581,9 @@ func TestOperant_Record(t *testing.T) {
 			if tt.offering || tt.funded {
 				op = offering("recorded")
 			}
+			if tt.narrowOffering {
+				op = narrowOffering()
+			}
 			if tt.messaging {
 				op = messaging()
 			}
@@ -576,6 +600,9 @@ func TestOperant_Record(t *testing.T) {
 				op = grantedRecorded(placing)
 				if tt.resumed {
 					op = grantedRecorded(admitting)
+				}
+				if tt.narrowed {
+					op = grantedRecorded(narrowedPlacing)
 				}
 			}
 			if tt.closable {

@@ -73,6 +73,10 @@ type Operant[C, O proto.Message] struct {
 	Grants []grant.Set
 	// Place picks, from the Charter alone, what is placed before the first turn, within Grants.
 	Place func(charter C) []data.Asset
+	// Narrow is, from the Charter alone, what this run holds in place of Grants:
+	// each Access of a kind, level and delivery some Access of Grants has, its
+	// scope within that one's. Nil holds Grants whole; an empty result holds nothing.
+	Narrow func(charter C) []grant.Access
 	// Close, set, or with Idle, makes the Operant archive on a close rather
 	// than end as a cancel; its text is the notice a later wrap-up turn reads.
 	Close string
@@ -108,11 +112,12 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
-// placed, Data validateData refuses (spec Type), a negative Idle, Close or Idle on a one-shot Operant, or, where
-// MODEL_PROVIDERS lists the providers this worker
-// serves, a provider it leaves out. Each reviewer's workflow is registered
-// beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
-// over C and O, which Start checks.
+// placed, a Narrow without Grants, Data validateData refuses (spec Type), a
+// negative Idle, Close or Idle on a one-shot Operant, or, where
+// MODEL_PROVIDERS lists the providers this worker serves, a provider it
+// leaves out. Each reviewer's workflow is registered beside the Operant's, as
+// <Name>/review/<Reviewer.Name>. It records the name over C and O, which
+// Start checks.
 func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
@@ -177,6 +182,9 @@ func (op Operant[C, O]) validate() error {
 	}
 	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
+	}
+	if op.Narrow != nil && len(op.Grants) == 0 {
+		return errors.New("a Narrow without Grants")
 	}
 	if op.Idle < 0 {
 		return errors.New("a negative Idle")
@@ -256,8 +264,18 @@ func (op Operant[C, O]) validateData(g *operantv1.Grant) ([]data.Kind, error) {
 		held := slices.ContainsFunc(op.Grants, func(s grant.Set) bool {
 			return slices.ContainsFunc(s.Access, func(a grant.Access) bool { return a.Kind == k.Name })
 		})
-		if held && k.Needs != "" && slices.ContainsFunc(op.Agent.Tools, func(t agent.Toolset) bool { return t.Name == k.Needs }) {
+		if !held || k.Needs == "" {
+			continue
+		}
+		needed := func(t agent.Toolset) bool { return t.Name == k.Needs }
+		if slices.ContainsFunc(op.Agent.Tools, needed) {
 			return nil, fmt.Errorf("the Agent offers toolset %s, which kind %s's provider reaches its store through", k.Needs, k.Name)
+		}
+		// A reviewer reads the Operant's sandbox, so its toolsets reach the same store.
+		for _, rv := range op.reviewers() {
+			if slices.ContainsFunc(rv.Agent.Tools, needed) {
+				return nil, fmt.Errorf("reviewer %s offers toolset %s, which kind %s's provider reaches its store through", rv.Name, k.Needs, k.Name)
+			}
 		}
 	}
 	return kinds, nil

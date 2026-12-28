@@ -1391,11 +1391,14 @@ func (x *Detection) GetTag() Tag {
 }
 
 // Grant is what one Operant may reach and what is placed within it: its
-// Grants and Place's assets, resolved at its first run's start and kept by
-// its workflow under Session key operant/grant, never by the Agent.
+// Grants, or Narrow's within them, and Place's assets, resolved at its first
+// run's start and kept by its workflow under Session key operant/grant, never
+// by the Agent.
 type Grant struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// sets are the Operant's Grants, in the order it lists them.
+	// sets are the Operant's Grants, in the order it lists them; where it
+	// narrows, each holds the Access Narrow returns that it contains, and a set
+	// holding none is left out.
 	Sets []*Set `protobuf:"bytes,1,rep,name=sets,proto3" json:"sets,omitempty"`
 	// assets are Place's picks, in its order, each of a kind its set delivers placed.
 	Assets        []*Asset `protobuf:"bytes,2,rep,name=assets,proto3" json:"assets,omitempty"`
@@ -1447,7 +1450,8 @@ func (x *Grant) GetAssets() []*Asset {
 	return nil
 }
 
-// Set is one named set of Access, as application code declares it.
+// Set is one named set of Access, as application code declares it, or what a
+// narrowing leaves of it.
 type Set struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`

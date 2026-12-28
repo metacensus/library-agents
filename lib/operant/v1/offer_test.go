@@ -10,12 +10,15 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/data"
+	"github.com/metacensus/library-agents/lib/grant"
 )
 
 // workerOperant is the Operant the fake Worker stands in for.
@@ -424,6 +427,160 @@ func TestFilling_Refusal(t *testing.T) {
 			}
 			if got := f.refusal(); got != tt.want {
 				t.Errorf("refusal %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The sub's sets bound its narrowing, never its delegator's grant: the
+// delegator holds reposRoot's a by custody, and its Worker, narrowing, may
+// reach any repository under reposRoot.
+func TestOffer_Narrow(t *testing.T) {
+	worker := workerOperant()
+	narrowing(&worker)
+	prefilled := Fixed(&agentv1.Task{FinishConditions: "pre-done"})
+	start := func(id, input string) *agentv1.ToolCall { return call(id, "start_worker", input) }
+	tests := []struct {
+		name string
+		// offer, where set, is the offered tool in place of Worker's over scope.
+		offer    agent.Tool
+		turns    [][]*agentv1.ToolCall
+		want     []string
+		children []*agentv1.Task
+	}{
+		{
+			name:     "success - a fill inside the sub's sets, outside its delegator's grant, starts it",
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "b"}`)}},
+			want:     []string{"Test-1/Worker-1"},
+			children: []*agentv1.Task{{Scope: "b", FinishConditions: "pre-done"}},
+		},
+		{
+			name:     "error - a fill outside the sub's sets starts nothing, names the field, and a good fill after it starts the sub",
+			turns:    [][]*agentv1.ToolCall{{start("s1", `{"scope": "elsewhere"}`)}, {start("s2", `{"scope": "b"}`)}},
+			want:     []string{"error: scope: outside what this sub may reach", "Test-1/Worker-1"},
+			children: []*agentv1.Task{{Scope: "b", FinishConditions: "pre-done"}},
+		},
+		{
+			name:  "error - a fill of several fields outside names each, in order",
+			offer: Offer(worker, prefilled, "scope", "finish_conditions"),
+			turns: [][]*agentv1.ToolCall{{start("s1", `{"scope": "elsewhere", "finish_conditions": "done"}`)}},
+			want:  []string{"error: scope, finish_conditions: outside what this sub may reach"},
+		},
+		{
+			name:  "error - a pre-fill outside, where the Agent fills nothing, names the pre-fill's Charter",
+			offer: Offer(worker, Fixed(&agentv1.Task{Scope: "elsewhere"})),
+			turns: [][]*agentv1.ToolCall{{start("s1", `{}`)}},
+			want:  []string{"error: the pre-fill's Charter: outside what this sub may reach"},
+		},
+		{
+			name: "error - a Place pick outside the sub's sets is refused as a narrowing is",
+			offer: func() agent.Tool {
+				op := worker
+				op.Place = func(*agentv1.Task) []data.Asset {
+					return []data.Asset{{Set: schemasName, Kind: papersKind, Ref: schemaRef, Path: schemaPath}}
+				}
+				return Offer(op, prefilled, "scope")
+			}(),
+			turns: [][]*agentv1.ToolCall{{start("s1", `{"scope": "b"}`)}},
+			want:  []string{"error: scope: outside what this sub may reach"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := tt.offer
+			if tool.Name == "" {
+				tool = Offer(worker, prefilled, "scope")
+			}
+			for _, mark := range grantMarks {
+				if strings.Contains(tool.Schema, mark) || strings.Contains(tool.Description, mark) {
+					t.Errorf("the offered tool's schema %s or description %q holds %q", tool.Schema, tool.Description, mark)
+				}
+			}
+			var replies []*agentv1.CallModelOutput
+			calls := 0
+			for _, turn := range tt.turns {
+				replies, calls = append(replies, reply("", turn...)), calls+len(turn)
+			}
+			got := subsCase{
+				tools:   []agent.Toolset{agent.Command, agent.Filesystem, Offered(tool)},
+				replies: append(replies, quitReply("started")),
+				origin:  &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}},
+				edit: granting([]grant.Set{{Name: "held", Access: []grant.Access{
+					{Kind: papersKind, Scope: reposRoot + "a", Level: grant.Read, Deliver: grant.Custody},
+				}}}),
+			}.run(t)
+			if got.resume == nil {
+				t.Fatalf("want continue-as-new, got %v", got.err)
+			}
+			var outs []string
+			for _, out := range toolOutputs(got.resume)[:calls] {
+				text, _, _ := strings.Cut(out.GetOutput(), "\n")
+				if out.GetError() {
+					text = "error: " + text
+				} else if id, ok := strings.CutPrefix(text, `{"id":"`); ok {
+					text = strings.TrimSuffix(id, `"}`)
+				}
+				outs = append(outs, text)
+			}
+			if !slices.Equal(outs, tt.want) {
+				t.Errorf("outputs %q, want %q", outs, tt.want)
+			}
+			if len(got.children) != len(tt.children) {
+				t.Fatalf("started %d children, want %d", len(got.children), len(tt.children))
+			}
+			for i, child := range got.children {
+				if !proto.Equal(child.args[0].(*agentv1.Task), tt.children[i]) {
+					t.Errorf("child %d's Charter %v, want %v", i+1, child.args[0], tt.children[i])
+				}
+			}
+			// A refused call writes no Subs entry and reserves no slice.
+			if n := len(got.status.GetSubs().GetSubs()); n != len(tt.children) {
+				t.Errorf("Subs holds %d entries, want %d", n, len(tt.children))
+			}
+			if n := len(got.status.GetSpend().GetSlices()); n != len(tt.children) {
+				t.Errorf("Spend holds %d slices, want %d", n, len(tt.children))
+			}
+			for i, in := range got.heard {
+				whole, err := protojson.Marshal(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, mark := range grantMarks {
+					if strings.Contains(string(whole), mark) {
+						t.Errorf("model call %d holds %q", i, mark)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The offering records Outside alone, and only where the sub's resolution
+// refuses: an offering of a sub without Grants records the bytes it recorded
+// before.
+func TestOffer_Filled(t *testing.T) {
+	worker := workerOperant()
+	narrowing(&worker)
+	tests := []struct {
+		name string
+		op   testOperant
+		fill string
+		want string
+	}{
+		{name: "success - a sub without Grants", op: workerOperant(), fill: "elsewhere", want: `{"Charter":"CgllbHNld2hlcmU=","Panicked":false,"Panic":"","Unmarshalable":""}`},
+		{name: "success - a fill inside the sub's sets", op: worker, fill: "b", want: `{"Charter":"CgFi","Panicked":false,"Panic":"","Unmarshalable":""}`},
+		{name: "error - a fill outside the sub's sets", op: worker, fill: "elsewhere", want: `{"Charter":"CgllbHNld2hlcmU=","Panicked":false,"Panic":"","Unmarshalable":"","Outside":true}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fill := &agentv1.Task{Scope: tt.fill}
+			o := offerOf(tt.op, Fixed(&agentv1.Task{}), []fillPath{{fill.ProtoReflect().Descriptor().Fields().ByName("scope")}})
+			got, err := json.Marshal(o.filled(&agentv1.Task{}, fill))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("recorded %s, want %s", got, tt.want)
 			}
 		})
 	}
