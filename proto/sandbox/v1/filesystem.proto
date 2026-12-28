@@ -339,8 +339,9 @@ message GrantInput {
   string key = 1;
   GrantAccess access = 2;
   // scopes are the patterns over keys the run's grant reaches at access: key
-  // matches one, or Grant refuses the call. With none, Grant checks the key
-  // against no scope.
+  // matches one, or Grant refuses the call. With none, a key-holder that
+  // requires scopes refuses the call, and any other checks the key against no
+  // scope.
   repeated string scopes = 3;
 }
 
