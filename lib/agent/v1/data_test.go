@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -105,24 +106,7 @@ func TestData_Call(t *testing.T) {
 			sandboxv1.RegisterFileTransfersActivities(env, m.transfers)
 			tt.setupMock(t, m)
 
-			tool := pick(set, tt.tool)[0]
-			var got *agentv1.ToolOutput
-			var callErr error
-			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				s := NewSession(&sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, map[string]*anypb.Any{})
-				if err := s.Save(CwdKey, &agentv1.WorkingDirectory{Path: "/workspace/r"}); err != nil {
-					return err
-				}
-				args, err := tool.Decode(tt.input)
-				if err != nil {
-					return err
-				}
-				got, callErr = tool.Call(ctx, s, args)
-				return nil
-			})
-			if err := env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
+			got, callErr := callData(t, env, pick(set, tt.tool)[0], tt.input)
 			if tt.wantErr != "" {
 				var app *temporal.ApplicationError
 				if !errors.As(callErr, &app) || !app.NonRetryable() || app.Message() != tt.wantErr {
@@ -137,6 +121,30 @@ func TestData_Call(t *testing.T) {
 	}
 }
 
+// callData calls tool with input in a workflow on env, its Session's cwd
+// /workspace/r in sandbox sb-1.
+func callData(t *testing.T, env *testsuite.TestWorkflowEnvironment, tool Tool, input string) (*agentv1.ToolOutput, error) {
+	t.Helper()
+	var got *agentv1.ToolOutput
+	var callErr error
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		s := NewSession(&sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, map[string]*anypb.Any{})
+		if err := s.Save(CwdKey, &agentv1.WorkingDirectory{Path: "/workspace/r"}); err != nil {
+			return err
+		}
+		args, err := tool.Decode(input)
+		if err != nil {
+			return err
+		}
+		got, callErr = tool.Call(ctx, s, args)
+		return nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	return got, callErr
+}
+
 func TestData_Decode(t *testing.T) {
 	tests := []struct {
 		name, tool, input, wantErr string
@@ -149,6 +157,118 @@ func TestData_Decode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := pick(Data(appQueue), tt.tool)[0].Decode(tt.input); err == nil || err.Error() != tt.wantErr {
 				t.Errorf("Decode answered %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestDataWithin_Tools(t *testing.T) {
+	tests := []struct {
+		name        string
+		read, write []string
+		want        []string
+	}{
+		{name: "success - read scopes offer fetch alone", read: []string{"papers/*"}, want: []string{"fetch"}},
+		{name: "success - write scopes offer deposit alone", write: []string{"runs/op-1/**"}, want: []string{"deposit"}},
+		{name: "success - both offer both", read: []string{"papers/*"}, write: []string{"runs/op-1/**"}, want: []string{"fetch", "deposit"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := DataWithin(appQueue, tt.read, tt.write)
+			var got []string
+			for _, tool := range set.Tools {
+				got = append(got, tool.Name)
+			}
+			if set.Name != dataName || !slices.Equal(got, tt.want) {
+				t.Errorf("DataWithin offers %s %v, want %s %v", set.Name, got, dataName, tt.want)
+			}
+		})
+	}
+}
+
+func TestDataWithin_Call(t *testing.T) {
+	read, write := []string{"schemas/*", "papers/*"}, []string{"runs/op-1/**"}
+	tests := []struct {
+		name      string
+		tool      string
+		input     string
+		setupMock func(t *testing.T, m dataMocks)
+		want      string
+		wantErr   string
+	}{
+		{
+			name:  "success - a fetch's Grant carries the read scopes",
+			tool:  "fetch",
+			input: `{"ref": "p-17", "path": "in.pdf"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "p-17"})).
+					Return(&sandboxv1.ResolveResult{Key: "papers/p-17.pdf", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "papers/p-17.pdf", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ, Scopes: read})).Run(ranOn[*sandboxv1.GrantInput](t, appQueue)).
+					Return(&sandboxv1.GrantResult{Url: "https://store.test/papers/p-17.pdf?sig", Scoped: true}, nil).Once()
+				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store.test/papers/p-17.pdf?sig", Path: "/workspace/r/in.pdf", Sha256: digest, Size: 4})).
+					Return(&sandboxv1.FetchResult{Path: "/workspace/r/in.pdf"}, nil).Once()
+			},
+			want: "[fetched p-17 to /workspace/r/in.pdf, 4 bytes]",
+		},
+		{
+			name:  "success - a deposit's Grant carries the write scopes",
+			tool:  "deposit",
+			input: `{"path": "out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/workspace/r/out.csv"})).
+					Return(&sandboxv1.PlaceResult{Key: "runs/op-1/out.csv"}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-1/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, Scopes: write})).
+					Return(&sandboxv1.GrantResult{Url: "https://store.test/runs/op-1/out.csv?sig", Scoped: true}, nil).Once()
+				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store.test/runs/op-1/out.csv?sig", Key: "runs/op-1/out.csv"})).
+					Return(&sandboxv1.DepositResult{Key: "runs/op-1/out.csv", Sha256: digest, Size: 4}, nil).Once()
+			},
+			want: "[deposited /workspace/r/out.csv as runs/op-1/out.csv, 4 bytes, sha256 " + digest + "]",
+		},
+		{
+			name:  "error - the key-holder's refusal is the call's error, fetching nothing",
+			tool:  "fetch",
+			input: `{"ref": "secret", "path": "in.pdf"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "secret"})).
+					Return(&sandboxv1.ResolveResult{Key: "x/y", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "x/y", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ, Scopes: read})).
+					Return(nil, temporal.NewNonRetryableApplicationError(`read of key "x/y" is outside the run's grant`, "CODE_PERMISSION_DENIED", nil)).Once()
+			},
+			wantErr: `read of key "x/y" is outside the run's grant`,
+		},
+		{
+			name:  "error - a URL the key-holder did not check is the call's error, depositing nothing",
+			tool:  "deposit",
+			input: `{"path": "out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/workspace/r/out.csv"})).
+					Return(&sandboxv1.PlaceResult{Key: "runs/op-2/out.csv"}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-2/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, Scopes: write})).
+					Return(&sandboxv1.GrantResult{Url: "https://store.test/runs/op-2/out.csv?sig"}, nil).Once()
+			},
+			wantErr: "the granting worker did not check the grant's scope",
+		},
+	}
+	set := DataWithin(appQueue, read, write)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			m := dataMocks{sandboxmocks.NewMockResolversActivities(t), sandboxmocks.NewMockGrantsActivities(t), sandboxmocks.NewMockFileTransfersActivities(t)}
+			sandboxv1.RegisterResolversActivities(env, m.resolvers)
+			sandboxv1.RegisterGrantsActivities(env, m.grants)
+			sandboxv1.RegisterFileTransfersActivities(env, m.transfers)
+			tt.setupMock(t, m)
+
+			got, callErr := callData(t, env, pick(set, tt.tool)[0], tt.input)
+			if tt.wantErr != "" {
+				var app *temporal.ApplicationError
+				if !errors.As(callErr, &app) || !app.NonRetryable() || app.Message() != tt.wantErr {
+					t.Fatalf("want the non-retryable refusal %q, got %v", tt.wantErr, callErr)
+				}
+				return
+			}
+			if callErr != nil || got.GetOutput() != tt.want {
+				t.Fatalf("%s answered %q, %v; want %q", tt.tool, got.GetOutput(), callErr, tt.want)
 			}
 		})
 	}

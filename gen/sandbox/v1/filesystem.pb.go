@@ -1790,8 +1790,12 @@ func (x *DepositResult) GetSize() uint64 {
 type GrantInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// key names the object in the store the granting worker holds.
-	Key           string      `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Access        GrantAccess `protobuf:"varint,2,opt,name=access,proto3,enum=sandbox.v1.GrantAccess" json:"access,omitempty"`
+	Key    string      `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Access GrantAccess `protobuf:"varint,2,opt,name=access,proto3,enum=sandbox.v1.GrantAccess" json:"access,omitempty"`
+	// scopes are the patterns over keys the run's grant reaches at access: key
+	// matches one, or Grant refuses the call. With none, Grant checks the key
+	// against no scope.
+	Scopes        []string `protobuf:"bytes,3,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1840,9 +1844,18 @@ func (x *GrantInput) GetAccess() GrantAccess {
 	return GrantAccess_GRANT_ACCESS_UNSPECIFIED
 }
 
+func (x *GrantInput) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
 type GrantResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	// scoped holds where Grant checked key against the input's scopes.
+	Scoped        bool `protobuf:"varint,2,opt,name=scoped,proto3" json:"scoped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1882,6 +1895,13 @@ func (x *GrantResult) GetUrl() string {
 		return x.Url
 	}
 	return ""
+}
+
+func (x *GrantResult) GetScoped() bool {
+	if x != nil {
+		return x.Scoped
+	}
+	return false
 }
 
 var File_sandbox_v1_filesystem_proto protoreflect.FileDescriptor
@@ -2010,13 +2030,15 @@ const file_sandbox_v1_filesystem_proto_rawDesc = "" +
 	"\rDepositResult\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x04R\x04size\"O\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\"g\n" +
 	"\n" +
 	"GrantInput\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12/\n" +
-	"\x06access\x18\x02 \x01(\x0e2\x17.sandbox.v1.GrantAccessR\x06access\"\x1f\n" +
+	"\x06access\x18\x02 \x01(\x0e2\x17.sandbox.v1.GrantAccessR\x06access\x12\x16\n" +
+	"\x06scopes\x18\x03 \x03(\tR\x06scopes\"7\n" +
 	"\vGrantResult\x12\x10\n" +
-	"\x03url\x18\x01 \x01(\tR\x03url*a\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
+	"\x06scoped\x18\x02 \x01(\bR\x06scoped*a\n" +
 	"\bReadKind\x12\x19\n" +
 	"\x15READ_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eREAD_KIND_TEXT\x10\x01\x12\x13\n" +

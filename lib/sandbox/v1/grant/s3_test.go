@@ -30,6 +30,7 @@ func TestS3_Grant(t *testing.T) {
 		input       *pb.GrantInput
 		credentials aws.CredentialsProviderFunc
 		wantURL     string
+		wantScoped  bool
 		wantErrType string
 		wantMessage string
 	}{
@@ -40,6 +41,11 @@ func TestS3_Grant(t *testing.T) {
 		{name: "error - an unspecified access is refused", input: &pb.GrantInput{Key: "k"}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "access GRANT_ACCESS_UNSPECIFIED is neither read nor write"},
 		{name: "success - a read is a GET URL to the key under a path-style bucket", bucket: "http://minio:9000/data/", input: &pb.GrantInput{Key: "runs/1/in.bin", Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantURL: "http://minio:9000/data/runs/1/in.bin"},
 		{name: "success - a write is a PUT URL to the key under a virtual-hosted bucket", bucket: "https://data.s3.us-east-1.amazonaws.com", input: &pb.GrantInput{Key: "out.bin", Access: pb.GrantAccess_GRANT_ACCESS_WRITE}, wantURL: "https://data.s3.us-east-1.amazonaws.com/out.bin"},
+		{name: "success - a key inside one of several scopes is granted, and scoped", bucket: "http://store.test/data", input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"schemas/*", "papers/*"}}, wantURL: "http://store.test/data/papers/p-17.pdf", wantScoped: true},
+		{name: "success - a write inside a scope is granted, and scoped", bucket: "http://store.test/data", input: &pb.GrantInput{Key: "runs/op-1/a/out.csv", Access: pb.GrantAccess_GRANT_ACCESS_WRITE, Scopes: []string{"runs/op-1/**"}}, wantURL: "http://store.test/data/runs/op-1/a/out.csv", wantScoped: true},
+		{name: "error - a read outside every scope is refused, naming the call", input: &pb.GrantInput{Key: "x/y", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"schemas/*", "papers/*"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "x/y" is outside the run's grant`},
+		{name: "error - a write outside every scope is refused, naming the call", input: &pb.GrantInput{Key: "runs/op-2/out.csv", Access: pb.GrantAccess_GRANT_ACCESS_WRITE, Scopes: []string{"runs/op-1/**"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `write of key "runs/op-2/out.csv" is outside the run's grant`},
+		{name: "error - a malformed scope reaches no key", input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/p-*.pdf"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" is outside the run's grant`},
 		{name: "error - credentials that cannot be read fail the grant", input: &pb.GrantInput{Key: "k", Access: pb.GrantAccess_GRANT_ACCESS_READ}, credentials: func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, errCredentialsUnavailable }, wantMessage: errCredentialsUnavailable.Error()},
 	}
 	for _, tt := range tests {
@@ -57,6 +63,11 @@ func TestS3_Grant(t *testing.T) {
 				if !errors.As(err, &app) || !strings.Contains(app.Message(), tt.wantMessage) || (tt.wantErrType != "" && (app.Type() != tt.wantErrType || !app.NonRetryable())) {
 					t.Fatalf("want an error %q containing %q, got %v", tt.wantErrType, tt.wantMessage, err)
 				}
+				for _, scope := range tt.input.GetScopes() {
+					if strings.Contains(app.Message(), scope) {
+						t.Errorf("the refusal %q names the scope %q", app.Message(), scope)
+					}
+				}
 				return
 			}
 			if err != nil {
@@ -73,6 +84,9 @@ func TestS3_Grant(t *testing.T) {
 			q := u.Query()
 			if got := u.Scheme + "://" + u.Host + u.Path; got != tt.wantURL {
 				t.Errorf("URL %q, want %q", got, tt.wantURL)
+			}
+			if r.GetScoped() != tt.wantScoped {
+				t.Errorf("scoped %v, want %v", r.GetScoped(), tt.wantScoped)
 			}
 			for key, want := range map[string]string{
 				"X-Amz-Algorithm":     "AWS4-HMAC-SHA256",
