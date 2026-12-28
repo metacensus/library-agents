@@ -52,6 +52,8 @@ func TestS3_Grant(t *testing.T) {
 		{name: "success - a key inside a scope is granted where scopes are required, and scoped", bucket: "http://store.test/data", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/*"}}, wantURL: "http://store.test/data/papers/p-17.pdf", wantScoped: true},
 		{name: "error - a key outside every scope is refused where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "x/y", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"papers/*"}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "x/y" is outside the run's grant`},
 		{name: "error - a malformed key is refused as invalid where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "runs/../secrets", Access: pb.GrantAccess_GRANT_ACCESS_READ}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: `key "runs/../secrets" is not`},
+		{name: "error - an unspecified access is refused as invalid where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "k"}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "access GRANT_ACCESS_UNSPECIFIED is neither read nor write"},
+		{name: "error - an empty scope reaches no key where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{""}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" is outside the run's grant`},
 		{name: "error - credentials that cannot be read fail the grant", input: &pb.GrantInput{Key: "k", Access: pb.GrantAccess_GRANT_ACCESS_READ}, credentials: func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, errCredentialsUnavailable }, wantMessage: errCredentialsUnavailable.Error()},
 	}
 	for _, tt := range tests {
@@ -70,7 +72,7 @@ func TestS3_Grant(t *testing.T) {
 					t.Fatalf("want an error %q containing %q, got %v", tt.wantErrType, tt.wantMessage, err)
 				}
 				for _, scope := range tt.input.GetScopes() {
-					if strings.Contains(app.Message(), scope) {
+					if scope != "" && strings.Contains(app.Message(), scope) {
 						t.Errorf("the refusal %q names the scope %q", app.Message(), scope)
 					}
 				}

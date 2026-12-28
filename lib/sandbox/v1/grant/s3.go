@@ -43,10 +43,7 @@ type S3 struct {
 	Bucket      string
 	Region      string
 	Credentials aws.CredentialsProvider
-	// RequireScopes refuses a Grant whose call carries no scope, so a key-holder
-	// serving only granted runs mints no URL outside a run's grant. agent.Data's
-	// calls carry none, so its key-holder leaves it unset
-	// (spec/sandbox/v1/data-toolset.md#conventions).
+	// RequireScopes refuses a Grant whose call carries no scope.
 	RequireScopes bool
 
 	now func() time.Time

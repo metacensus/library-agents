@@ -12,7 +12,6 @@ import (
 )
 
 // Data offers fetch and deposit through the resolver served on queue; empty is the Operant's own queue.
-// Its Grant calls carry no scope, so the key-holder on queue must not require one.
 func Data(queue string) Toolset {
 	return data{queue: queue}.toolset()
 }
