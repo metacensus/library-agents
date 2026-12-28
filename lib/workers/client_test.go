@@ -41,10 +41,25 @@ func TestNewClient_InstallsTheCodec(t *testing.T) {
 	}
 }
 
-// header is the HeaderWriter a client fills before it starts a workflow.
+// header is the Temporal header a client fills before it starts a workflow,
+// and a worker reads.
 type header map[string]*commonpb.Payload
 
 func (h header) Set(k string, v *commonpb.Payload) { h[k] = v }
+
+func (h header) Get(k string) (*commonpb.Payload, bool) {
+	v, ok := h[k]
+	return v, ok
+}
+
+func (h header) ForEachKey(f func(string, *commonpb.Payload) error) error {
+	for k, v := range h {
+		if err := f(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func TestNewClient_PropagatesTheRequestID(t *testing.T) {
 	var got client.Options
@@ -63,7 +78,14 @@ func TestNewClient_PropagatesTheRequestID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(h) == 0 {
-		t.Error("the client's propagators send no header for a context's request id")
+	ctx := context.Background()
+	for _, p := range got.ContextPropagators {
+		var err error
+		if ctx, err = p.Extract(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id := kit.RequestID(ctx); id != "req-1" {
+		t.Errorf("the request id arrives as %q, want %q", id, "req-1")
 	}
 }

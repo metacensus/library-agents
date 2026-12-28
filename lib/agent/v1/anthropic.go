@@ -30,7 +30,8 @@ type Anthropic struct {
 // callTimeout fails a call the API never answers before CallModel's
 // schedule-to-close (proto/agent/v1/agent.proto), above the SDK's
 // non-streaming estimate for MaxTokens. A non-streaming reply arrives whole,
-// so the bound on the call is the bound on its answer.
+// so the bound on the call is the bound on its answer. It bounds the whole
+// response, so a streaming caller needs a client of its own.
 const callTimeout = 9 * time.Minute
 
 func NewAnthropic() *Anthropic {
