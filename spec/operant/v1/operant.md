@@ -254,11 +254,18 @@ package agent // lib/agent/v1
 type Def struct {
 	Provider string // required: a provider the operant worker serves
 	Model    string // required: no default
+	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
 	Policy   []Rule // every rule naming a tool guards its calls
 	Skills   []Skill
 	Prompt   Prompt
+}
+
+// Job is what the Agent is for, which the worker's model config maps to models.
+type Job struct {
+	Type  string   // "review", "extract", "summarize", "author", "check"
+	Allow []string // providers the run's data may go to; empty is every provider served
 }
 
 // Fixed is the system prompt, go:embed-ded in the worker, so the commit that
@@ -332,8 +339,10 @@ type Skill struct{ /* unexported */ }
 
 func NewSkill(fsys fs.FS) Skill
 
-// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a Charter
-// template that does not parse, a skill without a name or description,
+// Validate refuses an empty Provider, Model, Sandbox or Prompt.Fixed, a
+// non-empty Job Type outside ^[a-z][a-z0-9-]*$, a Job Allow entry that is not
+// a provider name or is listed twice, a non-empty Allow that leaves out
+// Provider, a Charter template that does not parse, a skill without a name or description,
 // an empty or duplicate toolset name, a Tool with no name, schema, Decode or
 // Call, a tool or skill named twice, a tool named skill, finish or quit, and a
 // rule that is zero, names skill, finish or quit or a tool no toolset offers,
@@ -668,6 +677,7 @@ The deploy order, recovery and rollback floors that follow from these are the RE
 - An Operant built before a deny's `cause`, of v0.2.3, or its `sandbox_id`, of v0.2.4, decodes no deny carrying it, and fails denied with an empty reason. A worker older than v0.2.4 decodes no Resume holding `held`. One older than v0.3.0 decodes none holding `entries` or `phase`, which every Resume since carries
 - `Resume.inbox` is read for the recorded histories that start from it, and never written. A Resume holding `running`, as one a worker older than v0.3.0 recorded mid-work does, does not decode
 - `agent.v1.State` reserves `cwd` and `cursors`, so a Resume that a worker older than v0.3.0 recorded with either does not decode. Nor does such a worker decode a Resume holding `session`
+- `agent.v1.State.model_choice` records a run's `ModelChoice`: its definition's `Job.Type`, the model config that answered and its revision, the `Flex` that bounds a move, and the order of routes the run may use, first the one it starts on. It is unset in a pinned run, and in a run recorded before the field
 - The offering is recorded, but a Tool's Decode and Call are the running definition's, and are replayed: changing or dropping one sticks a run whose current history already called it. A change takes `workflow.GetVersion` in the Call, or running Operants finished or closed first; a drop, or a Decode refusing what it accepted, takes the latter. "No longer served" answers only calls made after the drop
 - Each run reads the `stages-v1` version once, where its first conclusion begins, and nothing branches on it. A definition with only `Command` gates in one Stage emits the commands a worker older than v0.3.0 emitted for its gates, so the histories it recorded replay. An application that reorders or adds gates, or adds a `Review`, changes its own workflow code, and versions that change itself
 - A run requests a `ReadWriteSandbox` exactly when its definition holds a `Review` at the request, and records which kind it holds in `Resume.read_write`. With a reviewer, a conclusion releases its write lease and requests a read lease, and requests a write lease again before feedback wakes the Agent; the sandbox's deletion deadline only moves later, so the gap deletes nothing. A read lease is cooperative: nothing stops a holder's write

@@ -80,6 +80,41 @@ message State {
   // open calls without touching the store. Unset before the first call of a
   // run resumed from a whole context.
   Message reply = 10;
+  // model_choice is unset in a pinned run, and in a run recorded before it.
+  ModelChoice model_choice = 11;
+}
+
+// Flex is how far a job's run may move from the first route of its order.
+enum Flex {
+  FLEX_UNSPECIFIED = 0;
+  // FLEX_PINNED keeps the first route.
+  FLEX_PINNED = 1;
+  // FLEX_SAME_TIER moves only to a route of the first one's tier.
+  FLEX_SAME_TIER = 2;
+  // FLEX_ANY_CAPABLE moves to any route of the order.
+  FLEX_ANY_CAPABLE = 3;
+}
+
+// Route is one model a provider serves.
+message Route {
+  string provider = 1;
+  string model = 2;
+}
+
+// ModelChoice is a model config's answer for a run's job, recorded at the
+// run's start and at each continue-as-new, so replay reads it and never the
+// config.
+message ModelChoice {
+  // job is the definition's Job.Type.
+  string job = 1;
+  Flex flex = 2;
+  // config is the Name of the ModelConfig that answered.
+  string config = 3;
+  // revision is the config's version as it answered, such as a file's sha256.
+  string revision = 4;
+  // order is the routes the run may use, first the one it starts on, each
+  // inside the definition's Allow and served by the worker.
+  repeated Route order = 5;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,
