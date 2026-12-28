@@ -336,12 +336,22 @@ func TestOperant_CloseBudget(t *testing.T) {
 			}
 		}
 		origin := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: budget}}
-		held := subsCase{origin: origin, resume: resume(), edit: closing("", 2*time.Hour)}.run(t)
+		idling := closing("", 2*time.Hour)
+		held := subsCase{origin: origin, resume: resume(), edit: idling}.run(t)
 		if len(held.archives) != 0 || held.resume == nil || !held.resume.GetSpend().GetRequested() || held.resume.GetAsleepSince() != nil {
 			t.Errorf("got %v, %d archives and Resume %v, want the pause held through continue-as-new", held.err, len(held.archives), held.resume)
 		}
+		// A funded turn is not a grant: the request is still held.
+		worked := subsCase{
+			origin: origin, resume: resume(), edit: idling,
+			replies: []*agentv1.CallModelOutput{quitReply("again")},
+			signals: []timed{{at: time.Hour, name: MessageSignalName, arg: &operantv1.MessageInput{From: "alice", Text: "once more"}}},
+		}.run(t)
+		if len(worked.archives) != 0 || worked.resume == nil || !worked.resume.GetSpend().GetRequested() {
+			t.Errorf("got %v and %d archives, want the request held through a funded turn", worked.err, len(worked.archives))
+		}
 		again := subsCase{
-			origin: origin, resume: held.resume, edit: closing("", 2*time.Hour),
+			origin: origin, resume: held.resume, edit: idling,
 			signals: []timed{{at: 5 * time.Hour, name: BudgetGrantSignalName, arg: &operantv1.BudgetGrant{From: "alice", Tokens: granted}}},
 		}.run(t)
 		if len(again.archives) != 1 || !again.archives[0].GetArchivedAt().AsTime().Equal(closeStart.Add(7*time.Hour)) {

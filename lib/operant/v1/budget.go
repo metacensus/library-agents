@@ -65,8 +65,7 @@ func (r *run[C, O]) need() bool {
 	return r.atZero || len(r.pending) > 0 || r.holdsLifts()
 }
 
-// requested is Spend.requested: the run's need, or the request a resumed run
-// holds, which a grant or a sub's end clears.
+// requested is Spend.requested.
 func (r *run[C, O]) requested() bool {
 	return r.need() || r.held
 }
@@ -108,7 +107,6 @@ func (r *run[C, O]) readGrants(ctx workflow.Context) {
 // waitsAtZero records whether the run itself waits on a grant.
 func (r *run[C, O]) waitsAtZero(at bool) {
 	r.atZero = at
-	r.held = r.held && at
 	r.spend.Requested = r.requested()
 }
 

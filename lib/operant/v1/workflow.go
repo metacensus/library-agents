@@ -312,7 +312,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
 			r.spend = resume.GetSpend()
-			r.held = r.spend.GetRequested()
+			// An asleep run waits on no grant of its own: what it requested is a sub's.
+			r.held = r.spend.GetRequested() && r.phase == operantv1.Phase_PHASE_ASLEEP
 		}
 		r.closeNotice, r.idle = resume.GetClose(), resume.GetIdle().AsDuration()
 		if resume.GetAsleepSince() != nil {
