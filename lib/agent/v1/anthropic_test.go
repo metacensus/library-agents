@@ -52,6 +52,7 @@ func everyRoleOn(model string) *pb.CallModelInput {
 const everyRoleRequest = `{
 	"model": "claude-sonnet-5-5",
 	"max_tokens": 16000,
+	"cache_control": {"type": "ephemeral"},
 	"system": [{"type": "text", "text": "be brief"}],
 	"messages": [
 		{"role": "user", "content": [{"type": "text", "text": "list the repo"}]},
@@ -456,6 +457,61 @@ func TestAnthropic_CallModel(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestAnthropic_CallModel_sharedPrefix holds that a second call of one Agent,
+// one turn on, sends the first call's tools, system and messages as the same
+// bytes, with caching asked on both.
+func TestAnthropic_CallModel_sharedPrefix(t *testing.T) {
+	type request struct {
+		CacheControl json.RawMessage   `json:"cache_control"`
+		System       json.RawMessage   `json:"system"`
+		Tools        json.RawMessage   `json:"tools"`
+		Messages     []json.RawMessage `json:"messages"`
+	}
+	var sent []request
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got request
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode the request: %v", err)
+		}
+		sent = append(sent, got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`) //nolint:errcheck // a client that cannot read the reply fails on its side
+	}))
+	defer api.Close()
+	a := newAnthropic(time.Second, option.WithBaseURL(api.URL))
+
+	first := everyRole()
+	out, err := a.CallModel(t.Context(), "key", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := proto.Clone(first).(*pb.CallModelInput)
+	second.Context.Messages = append(second.Context.Messages, out.GetReply(), &pb.Message{Role: "user", Content: "and again"})
+	if _, err := a.CallModel(t.Context(), "key", second); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(sent) != 2 {
+		t.Fatalf("the API was sent %d requests, want 2", len(sent))
+	}
+	for i, req := range sent {
+		if string(req.CacheControl) != `{"type":"ephemeral"}` {
+			t.Errorf("request %d asked for caching with %s, want ephemeral", i, req.CacheControl)
+		}
+	}
+	if !bytes.Equal(sent[0].Tools, sent[1].Tools) || !bytes.Equal(sent[0].System, sent[1].System) {
+		t.Errorf("tools and system differ between calls:\n%s %s\n%s %s", sent[0].Tools, sent[0].System, sent[1].Tools, sent[1].System)
+	}
+	if len(sent[1].Messages) <= len(sent[0].Messages) {
+		t.Fatalf("the second call sent %d messages, want more than the first's %d", len(sent[1].Messages), len(sent[0].Messages))
+	}
+	for i, m := range sent[0].Messages {
+		if !bytes.Equal(m, sent[1].Messages[i]) {
+			t.Errorf("message %d differs between calls:\n%s\n%s", i, m, sent[1].Messages[i])
+		}
 	}
 }
 

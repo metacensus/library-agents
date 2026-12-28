@@ -52,6 +52,12 @@ var snapshotSuffix = regexp.MustCompile(`^(-\d{8})?$`)
 // CallModel sends the whole context and returns the next assistant message.
 // The workflow owns the loop and its retries, so this is one request, sent
 // once, never a tool runner.
+//
+// The request asks for automatic caching: one top-level cache_control, which
+// the API moves to the last cacheable block, so each turn of a growing
+// conversation reads the turns before it from cache. The prefix renders as
+// tools, system, then messages, all from req alone, so nothing that varies
+// per call sits ahead of the breakpoint.
 func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModelInput) (*pb.CallModelOutput, error) {
 	system, messages, err := toMessages(req.GetContext())
 	if err != nil {
@@ -62,11 +68,12 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		return nil, temporal.NewNonRetryableApplicationError("bad tools", "BadTools", err)
 	}
 	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     req.GetModel(),
-		MaxTokens: 16000,
-		System:    system,
-		Messages:  messages,
-		Tools:     tools,
+		Model:        req.GetModel(),
+		MaxTokens:    16000,
+		System:       system,
+		Messages:     messages,
+		Tools:        tools,
+		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}, option.WithAPIKey(key), option.WithMaxRetries(0))
 	if err != nil {
 		return nil, requestError(err)
