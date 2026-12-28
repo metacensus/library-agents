@@ -232,6 +232,11 @@ type Script struct {
 
 // Context is the context the model last read for the workflow.
 func (s Script) Context() *agentv1.Context {
+	return s.Call().GetContext()
+}
+
+// Call is the call the model last read for the workflow, its context beside its tools.
+func (s Script) Call() *agentv1.CallModelInput {
 	return model.last(s.id)
 }
 
