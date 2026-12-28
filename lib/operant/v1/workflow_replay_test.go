@@ -55,7 +55,8 @@ func TestOperant_Replay(t *testing.T) {
 			if strings.HasSuffix(file, "/"+continued) || strings.HasSuffix(file, "/revived.json") {
 				granted = admitting
 			}
-			Register(replayer, grantedRecorded(granted))
+			// A recorded grant is never narrowed again.
+			Register(replayer, grantedRecorded(verbatim(granted)))
 			Register(replayer, closableRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
@@ -150,14 +151,17 @@ const continued = "granted-continued.json"
 // under any change to the definition's Grants or Place, staged ones with the
 // same Data; one recorded before deliver-v1 stages nothing, under a definition
 // that delivers; a continued run admits after its lease's renewals start;
-// and a history recorded with no Grants replays under a definition that adds
-// them, with Data.
+// a history recorded with no Grants replays under a definition that adds
+// them, with Data; and a narrowing, at the run's start or at an offering, is
+// never run again.
 func TestOperant_ReplayGranted(t *testing.T) {
 	const (
-		placed  = "testdata/replay-1.53/Granted/granted-placed.json"
-		staged  = "testdata/replay-1.53/Granted/granted-staged.json"
-		failed  = "testdata/replay-1.53/Granted/granted-staging-failed.json"
-		resumed = "testdata/replay-1.53/Granted/" + continued
+		placed   = "testdata/replay-1.53/Granted/granted-placed.json"
+		staged   = "testdata/replay-1.53/Granted/granted-staged.json"
+		failed   = "testdata/replay-1.53/Granted/granted-staging-failed.json"
+		resumed  = "testdata/replay-1.53/Granted/" + continued
+		narrowed = "testdata/replay-1.53/Granted/granted-narrowed.json"
+		refused  = "testdata/replay-1.53/Offering/sub-narrow-refused.json"
 	)
 	other := grant.Set{Name: "other", Access: []grant.Access{{Kind: papersKind, Scope: "repos/*", Level: grant.Read, Deliver: grant.Placed}}}
 	type testCase struct {
@@ -186,18 +190,38 @@ func TestOperant_ReplayGranted(t *testing.T) {
 			delivering(&op)
 			return op
 		}()},
+		testCase{name: "success - the definition that recorded it", file: narrowed, op: grantedRecorded(narrowedPlacing)},
+		testCase{name: "success - a Narrow returning wider Access within the sets", file: narrowed, op: grantedRecorded(verbatim(narrowedPlacing))},
+		testCase{name: "success - no Narrow", file: narrowed, op: grantedRecorded(func(op *testOperant) {
+			narrowedPlacing(op)
+			op.Narrow = nil
+		})},
+		testCase{name: "success - a provider without Contains", file: narrowed, op: grantedRecorded(func(op *testOperant) {
+			narrowedPlacing(op)
+			op.Data[0].Provider = fake{}
+		})},
+		testCase{name: "success - the definition that recorded it", file: refused, op: narrowOffering()},
+		testCase{name: "success - a sub whose Narrow accepts every fill, the recorded refusal standing", file: refused, op: offered("recorded", verbatim(narrowing))},
+		testCase{name: "success - a sub whose Narrow refuses every fill, the recorded start standing", file: refused, op: offered("recorded", func(op *testOperant) {
+			narrowing(op)
+			op.Narrow = func(*agentv1.Task) []grant.Access {
+				return []grant.Access{{Kind: papersKind, Scope: elsewhereRoot, Level: grant.Read, Deliver: grant.Placed}}
+			}
+		})},
 	)
 	for _, tt := range tests {
 		t.Run(tt.name+"/"+tt.file, func(t *testing.T) {
 			h := histories.Read(t, tt.file)
 			switch tt.file {
 			case "testdata/replay-1.53/Test/quit.json":
+			case refused:
+				checkOutside(t, h)
 			case resumed:
 				checkContinued(t, h)
 			default:
 				checkGranted(t, h)
 			}
-			if got, want := delivered(h), tt.file == staged || tt.file == failed || tt.file == resumed; got != want {
+			if got, want := delivered(h), tt.file == staged || tt.file == failed || tt.file == resumed || tt.file == narrowed || tt.file == refused; got != want {
 				t.Fatalf("the history records %s: %t, want %t", deliverChange, got, want)
 			}
 			replayer := histories.Replayer(t)
@@ -223,6 +247,21 @@ func checkGranted(t *testing.T, h *historypb.History) {
 		return
 	}
 	t.Fatal("the history records no SideEffect")
+}
+
+// checkOutside fails unless h's offering records one fill outside, then one inside.
+func checkOutside(t *testing.T, h *historypb.History) {
+	t.Helper()
+	var fillings []string
+	for _, e := range h.GetEvents() {
+		m := e.GetMarkerRecordedEventAttributes()
+		if data := m.GetDetails()["data"]; m.GetMarkerName() == "SideEffect" && strings.Contains(string(data.GetPayloads()[0].GetData()), `"Unmarshalable":`) {
+			fillings = append(fillings, string(data.GetPayloads()[0].GetData()))
+		}
+	}
+	if len(fillings) != 2 || !strings.Contains(fillings[0], `"Outside":true`) || strings.Contains(fillings[1], "Outside") {
+		t.Fatalf("the offering records %q, want one filling outside, then one inside", fillings)
+	}
 }
 
 // checkContinued fails unless h's first commands are the version markers,
@@ -312,15 +351,29 @@ func lead() testOperant {
 	return op
 }
 
+// narrowOffering is offering("recorded")'s, its Worker narrowing, so a
+// scope of elsewhere is refused.
+func narrowOffering() testOperant {
+	return offered("recorded", narrowing)
+}
+
 // offering is recorded's, its Agent offered Worker, which the pre-fill
 // gives finishing for its finish conditions; it is named Offering. Its After
 // holds Subs to the Charter the recording's pre-fill made, "recorded",
 // whatever finishing this definition's gives.
 func offering(finishing string) testOperant {
+	return offered(finishing, nil)
+}
+
+// offered is offering(finishing)'s, Worker's definition edited by edit where set.
+func offered(finishing string, edit func(*testOperant)) testOperant {
 	op := recorded(false)
 	op.Name = "Offering"
 	worker := definition()
 	worker.Name = "Worker"
+	if edit != nil {
+		edit(&worker)
+	}
 	op.Agent.Tools = append(op.Agent.Tools, Offered(Offer(worker, Fixed(&agentv1.Task{FinishConditions: finishing}), "scope")))
 	after := op.After
 	op.After = func(ctx workflow.Context, charter *agentv1.Task, result *Result[*agentv1.Instructions], sandbox *sandboxv1.Handle) error {

@@ -237,16 +237,20 @@ message Detection {
 }
 
 // Grant is what one Operant may reach and what is placed within it: its
-// Grants and Place's assets, resolved at its first run's start and kept by
-// its workflow under Session key operant/grant, never by the Agent.
+// Grants, or Narrow's within them, and Place's assets, resolved at its first
+// run's start and kept by its workflow under Session key operant/grant, never
+// by the Agent.
 message Grant {
-  // sets are the Operant's Grants, in the order it lists them.
+  // sets are the Operant's Grants, in the order it lists them; where it
+  // narrows, each holds the Access Narrow returns that it contains, and a set
+  // holding none is left out.
   repeated Set sets = 1;
   // assets are Place's picks, in its order, each of a kind its set delivers placed.
   repeated Asset assets = 2;
 }
 
-// Set is one named set of Access, as application code declares it.
+// Set is one named set of Access, as application code declares it, or what a
+// narrowing leaves of it.
 message Set {
   string name = 1;
   repeated Access access = 2;

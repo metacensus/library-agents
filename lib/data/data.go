@@ -25,8 +25,18 @@ type Provider interface {
 	Tools(g []grant.Access) []agent.Toolset
 	// Stage places one asset inside the granted scope, through the provider's transport.
 	Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a Asset) (Placed, error)
-	// Admit tells the provider's authority (its worker or proxy) what this run may reach.
+	// Admit tells the provider's authority (its worker or proxy) what this run
+	// may reach. It runs at every run's start, so it must be idempotent.
 	Admit(ctx workflow.Context, run string, g []grant.Access) error
+}
+
+// Container is a Provider that says when one scope of its kind lies within
+// another, in its kind's own grammar. It is optional. Contains runs inside a
+// recorded SideEffect, so it reads its two arguments alone, with no I/O, clock
+// or randomness. It must be sound: never true where inner reaches anything
+// outer does not. False is always safe.
+type Container interface {
+	Contains(outer, inner string) bool
 }
 
 // Placed is where Stage put an asset: Path, absolute, in the sandbox.

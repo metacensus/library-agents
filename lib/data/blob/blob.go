@@ -30,6 +30,9 @@ func Kind(queue string) data.Kind {
 
 type provider struct{ queue string }
 
+// provider says when one key pattern lies within another, so a narrowing reshapes a blob Access.
+var _ data.Container = provider{}
+
 // Tools is agent.DataWithin over g's Read and Write scopes.
 func (p provider) Tools(g []grant.Access) []agent.Toolset {
 	read, write := scopes(g, grant.Read), scopes(g, grant.Write)

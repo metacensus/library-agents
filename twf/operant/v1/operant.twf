@@ -191,13 +191,14 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	reply = null
 
 	if (resume == null):
-		# Rendered and resolved before any sandbox, so a Charter its template rejects, or a Place pick outside Grants, costs none.
-		# One SideEffect, as spec Conventions grant-v1 and close-v1 say; Place reads a copy of the Charter.
+		# Rendered and resolved before any sandbox, so a Charter its template rejects, a narrowing outside Grants, or a Place
+		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1 and close-v1 say; Narrow
+		# and Place each read a copy of the Charter of their own.
 		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
-			close fail(BadCharter{"place: " + brief.refused})
+			close fail(BadCharter{brief.refused})
 		# pseudo-twf: the definition's Go: each provider's Admit, in the order the grant first names its kind.
 		if (deliverV1 and brief.grant != null):
 			definition.admit(workflow.id, brief.grant)
@@ -597,22 +598,28 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 											# Abandoned, so the sub outlives this run; its Result is never awaited, it comes as a signal. Refusals are in the spec's Sub-Operants.
 											# pseudo-twf: the start's workflow ID, which no id_scheme can state; an offered key is the ordinal among this delegator's subs of the name.
 											id = "{workflow.id}/{name}-{len(subs.named(name)) + 1}"
-											filled = workflow.sideEffect(offer.fill(charter, args))
-											# A delegator with a budget funds the sub with a slice of its remainder, sized by the definition's
-											# Slice over the subs not closed, the new one included; nil divides the remainder by them plus one.
-											# pseudo-twf: Start does the same; a slice still held under id, its end not yet reported, is charged whole.
-											slice = null
-											if (funds and spend.budget != null):
-												funding = workflow.sideEffect(Funding{min(definition.slice(remainder(spend), live(subs) + 1), remainder(spend)), offer.oneShot})
-												slice = funding.slice
-												ends[id] = funding.oneShot
-												spend.slices[id] = slice
-												spend.reserved = spend.reserved + slice
-											workflow Operant(filled, null, Origin{workflow.id, depth + 1, budget: Budget{slice} if slice != null else null})
-												options:
-													parent_close_policy: ABANDON
-											subs[id] = Sub{name, filled, null, false, "", false, true, false}
-											out = Started{id}
+											# pseudo-twf: the offering's Go, one SideEffect: the filled Charter, then, where the sub's definition holds
+											# Grants, its resolution over it, only whether it refused recorded; the sub's start resolves and records its own grant.
+											filling = workflow.sideEffect(offer.filled(charter, args))
+											filled = filling.charter
+											if (filling.outside):
+												out = ToolOutput{"<the fields the Agent fills>: outside what this sub may reach", error: true}
+											else:
+												# A delegator with a budget funds the sub with a slice of its remainder, sized by the definition's
+												# Slice over the subs not closed, the new one included; nil divides the remainder by them plus one.
+												# pseudo-twf: Start does the same; a slice still held under id, its end not yet reported, is charged whole.
+												slice = null
+												if (funds and spend.budget != null):
+													funding = workflow.sideEffect(Funding{min(definition.slice(remainder(spend), live(subs) + 1), remainder(spend)), offer.oneShot})
+													slice = funding.slice
+													ends[id] = funding.oneShot
+													spend.slices[id] = slice
+													spend.reserved = spend.reserved + slice
+												workflow Operant(filled, null, Origin{workflow.id, depth + 1, budget: Budget{slice} if slice != null else null})
+													options:
+														parent_close_policy: ABANDON
+												subs[id] = Sub{name, filled, null, false, "", false, true, false}
+												out = Started{id}
 										else:
 											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
 											# call's error output; any other fails the Operant, unless the lease was lost.

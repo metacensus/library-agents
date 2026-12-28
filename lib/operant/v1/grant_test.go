@@ -3,11 +3,13 @@ package operant
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -35,10 +37,19 @@ const (
 	schemaPath  = "schemas-m1a6/s.json"
 	// needs is the toolset papersKind's provider stages through, which the test type serves.
 	needs = "data"
+	// narrowScope lies within papersScope, and askedScope within askScope, by container's grammar.
+	narrowScope = "papers-m3e9/n-m2k8/*"
+	askedScope  = "ask-m7u3/q-m4j1"
+	narrowRef   = "papers-m3e9/n-m2k8/p-m9w3.pdf"
+	wideName    = "wide-m5g3"
+	// reposRoot holds every repository repos reads; elsewhereRoot lies outside every set.
+	reposName     = "repos-m6h9"
+	reposRoot     = "repos-m7v2/"
+	elsewhereRoot = "elsewhere-m8b5/"
 )
 
 // grantMarks are what no input to the Agent may hold.
-var grantMarks = []string{papersName, papersKind, papersScope, pushScope, paperRef, paperPath, askScope, schemasName, schemaScope, schemaRef, schemaPath}
+var grantMarks = []string{papersName, papersKind, papersScope, pushScope, paperRef, paperPath, askScope, schemasName, schemaScope, schemaRef, schemaPath, narrowScope, askedScope, narrowRef, wideName, reposName, reposRoot, elsewhereRoot}
 
 // papers reads its scope placed, and pushes by custody.
 var papers = grant.Set{Name: papersName, Access: []grant.Access{
@@ -84,6 +95,80 @@ var delivering = providing(granting([]grant.Set{papers, schemas, asking}, paper,
 
 // admitting is placing, fake admitting through admitActivity.
 var admitting = providing(granting([]grant.Set{papers}, paper), fake{admits: true})
+
+// narrowed reads narrowScope placed, and askNarrow askedScope on request.
+var (
+	narrowed  = grant.Access{Kind: papersKind, Scope: narrowScope, Level: grant.Read, Deliver: grant.Placed}
+	askNarrow = grant.Access{Kind: papersKind, Scope: askedScope, Level: grant.Read, Deliver: grant.OnRequest}
+	// wide reads narrowScope itself, so it holds narrowed by equality.
+	wide = grant.Set{Name: wideName, Access: []grant.Access{narrowed}}
+	// narrowedAsset lies within narrowScope, where paper does not.
+	narrowedAsset = data.Asset{Set: papersName, Kind: papersKind, Ref: narrowRef, Path: paperPath}
+)
+
+// narrowingTo is edit, then a Narrow returning access, container as papersKind's provider.
+func narrowingTo(edit func(*testOperant), access ...grant.Access) func(*testOperant) {
+	return func(op *testOperant) {
+		edit(op)
+		op.Narrow = func(*agentv1.Task) []grant.Access { return access }
+		op.Data = []data.Kind{{Name: papersKind, Needs: needs, Provider: container{}}}
+	}
+}
+
+// narrowedPlacing grants papers and schemas, narrowed to narrowed and papers'
+// push, and places narrowedAsset, container staging it.
+var narrowedPlacing = narrowingTo(granting([]grant.Set{papers, schemas}, narrowedAsset), narrowed, papers.Access[1])
+
+// verbatim is edit, then a Narrow returning every Access of its Grants, in order.
+func verbatim(edit func(*testOperant)) func(*testOperant) {
+	return func(op *testOperant) {
+		edit(op)
+		var all []grant.Access
+		for _, s := range op.Grants {
+			all = append(all, s.Access...)
+		}
+		op.Narrow = func(*agentv1.Task) []grant.Access { return slices.Clone(all) }
+	}
+}
+
+// repos reads every repository under reposRoot placed.
+var repos = grant.Set{Name: reposName, Access: []grant.Access{{Kind: papersKind, Scope: reposRoot + "*", Level: grant.Read, Deliver: grant.Placed}}}
+
+// narrowing grants repos, narrowed to the repository the Charter's scope
+// names, but one of elsewhere, which lies outside it.
+func narrowing(op *testOperant) {
+	op.Grants = []grant.Set{repos}
+	op.Narrow = func(c *agentv1.Task) []grant.Access {
+		root := reposRoot
+		if c.GetScope() == "elsewhere" {
+			root = elsewhereRoot
+		}
+		return []grant.Access{{Kind: papersKind, Scope: root + c.GetScope(), Level: grant.Read, Deliver: grant.Placed}}
+	}
+	op.Data = []data.Kind{{Name: papersKind, Needs: needs, Provider: container{}}}
+}
+
+// container is fake, its scopes patterns of a prefix and a trailing *, or
+// panicking where panics holds. Its Stage refuses a Ref no scope of g holds.
+type container struct {
+	fake
+	panics bool
+}
+
+func (c container) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a data.Asset) (data.Placed, error) {
+	if !slices.ContainsFunc(g, func(s grant.Access) bool { return s.Scope == a.Ref || c.Contains(s.Scope, a.Ref) }) {
+		return data.Placed{}, temporal.NewNonRetryableApplicationError("the ref is outside its set's scope", "CODE_PERMISSION_DENIED", nil)
+	}
+	return c.fake.Stage(ctx, sb, g, a)
+}
+
+func (c container) Contains(outer, inner string) bool {
+	if c.panics {
+		panic("contains " + inner)
+	}
+	prefix, ok := strings.CutSuffix(outer, "*")
+	return ok && strings.HasPrefix(inner, prefix)
+}
 
 // providing is edit, then fake as papersKind's provider.
 func providing(edit func(*testOperant), f fake) func(*testOperant) {

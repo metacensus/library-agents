@@ -699,8 +699,9 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 }
 
 // start renders the brief and resolves the grant before any sandbox, so a
-// Charter its template rejects, or a Place pick outside Grants, costs none,
-// then leases a new sandbox and records the Agent.
+// Charter its template rejects, a narrowing outside Grants, or a Place pick
+// outside what the run holds, costs none, then leases a new sandbox and
+// records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
 	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 and close-v1 say.
@@ -725,17 +726,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 			return out
 		}
 		// A copy, so a Place that edits its Charter never reaches the run's, which replay would not edit.
-		g, refused := r.op.resolve(proto.Clone(r.charter).(C))
-		if refused != "" {
-			out.Refused = refused
-			return out
-		}
-		recorded, err := proto.MarshalOptions{Deterministic: true}.Marshal(g)
-		if err != nil {
-			out.Refused = "the grant cannot be recorded: " + err.Error()
-			return out
-		}
-		out.Grant = recorded
+		out.Grant, out.Refused = r.op.resolve(proto.Clone(r.charter).(C))
 		return out
 	}).Get(&brief)
 	if err != nil {
@@ -746,7 +737,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		return temporal.NewNonRetryableApplicationError("charter: "+brief.Err, "BadCharter", nil)
 	}
 	if brief.Refused != "" {
-		return temporal.NewNonRetryableApplicationError("place: "+brief.Refused, "BadCharter", nil)
+		return temporal.NewNonRetryableApplicationError(brief.Refused, "BadCharter", nil)
 	}
 	if len(brief.Grant) > 0 {
 		r.reaches = &operantv1.Grant{}

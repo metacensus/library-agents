@@ -89,7 +89,7 @@ func (a Access) validate() error {
 
 // Of is the recorded grant of the run ctx belongs to, every set's Access in
 // order, for workflow code: Prepare, a check and After. It is nil in a run
-// that holds none, and in a Tool's Call.
+// that holds none, in a Tool's Call, and in a provider's Stage and Admit.
 func Of(ctx workflow.Context) []Access {
 	g, _ := ctx.Value(granted.Key{}).(Grant)
 	return slices.Clone(g.Access)
