@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -226,4 +227,9 @@ func TestAgent_Turn_beforeTranscriptV1(t *testing.T) {
 	if len(messages) != 4 || messages[2].GetRole() != "assistant" || state.GetTranscript() != nil || state.GetReply() != nil {
 		t.Errorf("the state is %v, want the reply and its interrupted call in the context", state)
 	}
+}
+
+// ChooseModel is not called: these tests choose no model.
+func (*scripted) ChooseModel(context.Context, *pb.ChooseModelInput) (*pb.ModelChoice, error) {
+	return nil, errors.New("ChooseModel is not served here")
 }

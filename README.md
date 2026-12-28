@@ -43,6 +43,13 @@ A Def names its provider and model; the operant worker calls them.
   fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
   ```
 
+- `MODEL_CONFIG` names the model config the worker asks which models a job may use; unset, the worker reads none, and `ChooseModel` fails, unretried, as `NoModelConfig`. A name the worker lacks, or two configs of one name, refuses startup. An application adds a config by implementing `agent.ModelConfig` and providing it to the fx group `model-configs`:
+
+  ```go
+  fx.Provide(fx.Annotate(newConfig, fx.As(new(agent.ModelConfig)), fx.ResultTags(`group:"model-configs"`)))
+  ```
+
+  `ChooseModel` records the config's routes for the job, kept to the providers the run allows and the worker serves; a job left with none fails, unretried, as `NoRoute`.
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 - The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
 

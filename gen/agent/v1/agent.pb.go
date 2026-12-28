@@ -662,6 +662,71 @@ func (x *ModelChoice) GetOrder() []*Route {
 	return nil
 }
 
+// ChooseModelInput is what the worker's model config is asked.
+type ChooseModelInput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// operant is the workflow type: an Operant's name, or a reviewer's
+	// <operant>/review/<name>.
+	Operant string `protobuf:"bytes,1,opt,name=operant,proto3" json:"operant,omitempty"`
+	Job     string `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	// allow is the providers the run's data may go to; empty allows every
+	// provider the worker serves.
+	Allow         []string `protobuf:"bytes,3,rep,name=allow,proto3" json:"allow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChooseModelInput) Reset() {
+	*x = ChooseModelInput{}
+	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChooseModelInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChooseModelInput) ProtoMessage() {}
+
+func (x *ChooseModelInput) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChooseModelInput.ProtoReflect.Descriptor instead.
+func (*ChooseModelInput) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ChooseModelInput) GetOperant() string {
+	if x != nil {
+		return x.Operant
+	}
+	return ""
+}
+
+func (x *ChooseModelInput) GetJob() string {
+	if x != nil {
+		return x.Job
+	}
+	return ""
+}
+
+func (x *ChooseModelInput) GetAllow() []string {
+	if x != nil {
+		return x.Allow
+	}
+	return nil
+}
+
 // TranscriptRef names the first length messages of one Agent's conversation,
 // kept in the transcript store.
 type TranscriptRef struct {
@@ -678,7 +743,7 @@ type TranscriptRef struct {
 
 func (x *TranscriptRef) Reset() {
 	*x = TranscriptRef{}
-	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -690,7 +755,7 @@ func (x *TranscriptRef) String() string {
 func (*TranscriptRef) ProtoMessage() {}
 
 func (x *TranscriptRef) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +768,7 @@ func (x *TranscriptRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptRef.ProtoReflect.Descriptor instead.
 func (*TranscriptRef) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TranscriptRef) GetId() string {
@@ -741,7 +806,7 @@ type Page struct {
 
 func (x *Page) Reset() {
 	*x = Page{}
-	mi := &file_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -753,7 +818,7 @@ func (x *Page) String() string {
 func (*Page) ProtoMessage() {}
 
 func (x *Page) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -766,7 +831,7 @@ func (x *Page) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Page.ProtoReflect.Descriptor instead.
 func (*Page) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Page) GetPrev() string {
@@ -799,7 +864,7 @@ type WorkingDirectory struct {
 
 func (x *WorkingDirectory) Reset() {
 	*x = WorkingDirectory{}
-	mi := &file_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_agent_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -811,7 +876,7 @@ func (x *WorkingDirectory) String() string {
 func (*WorkingDirectory) ProtoMessage() {}
 
 func (x *WorkingDirectory) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_agent_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -824,7 +889,7 @@ func (x *WorkingDirectory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkingDirectory.ProtoReflect.Descriptor instead.
 func (*WorkingDirectory) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkingDirectory) GetPath() string {
@@ -844,7 +909,7 @@ type Cursors struct {
 
 func (x *Cursors) Reset() {
 	*x = Cursors{}
-	mi := &file_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +921,7 @@ func (x *Cursors) String() string {
 func (*Cursors) ProtoMessage() {}
 
 func (x *Cursors) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +934,7 @@ func (x *Cursors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cursors.ProtoReflect.Descriptor instead.
 func (*Cursors) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Cursors) GetCursors() map[string]int64 {
@@ -888,7 +953,7 @@ type Context struct {
 
 func (x *Context) Reset() {
 	*x = Context{}
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -900,7 +965,7 @@ func (x *Context) String() string {
 func (*Context) ProtoMessage() {}
 
 func (x *Context) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -913,7 +978,7 @@ func (x *Context) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Context.ProtoReflect.Descriptor instead.
 func (*Context) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Context) GetMessages() []*Message {
@@ -936,7 +1001,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -948,7 +1013,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -961,7 +1026,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Message) GetRole() string {
@@ -1004,7 +1069,7 @@ type ToolCall struct {
 
 func (x *ToolCall) Reset() {
 	*x = ToolCall{}
-	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1016,7 +1081,7 @@ func (x *ToolCall) String() string {
 func (*ToolCall) ProtoMessage() {}
 
 func (x *ToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1029,7 +1094,7 @@ func (x *ToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCall.ProtoReflect.Descriptor instead.
 func (*ToolCall) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ToolCall) GetId() string {
@@ -1067,7 +1132,7 @@ type ToolOutput struct {
 
 func (x *ToolOutput) Reset() {
 	*x = ToolOutput{}
-	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1079,7 +1144,7 @@ func (x *ToolOutput) String() string {
 func (*ToolOutput) ProtoMessage() {}
 
 func (x *ToolOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1092,7 +1157,7 @@ func (x *ToolOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolOutput.ProtoReflect.Descriptor instead.
 func (*ToolOutput) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ToolOutput) GetToolCallId() string {
@@ -1138,7 +1203,7 @@ type Image struct {
 
 func (x *Image) Reset() {
 	*x = Image{}
-	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1150,7 +1215,7 @@ func (x *Image) String() string {
 func (*Image) ProtoMessage() {}
 
 func (x *Image) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1163,7 +1228,7 @@ func (x *Image) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Image.ProtoReflect.Descriptor instead.
 func (*Image) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Image) GetMediaType() string {
@@ -1215,7 +1280,7 @@ type CallModelInput struct {
 
 func (x *CallModelInput) Reset() {
 	*x = CallModelInput{}
-	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1292,7 @@ func (x *CallModelInput) String() string {
 func (*CallModelInput) ProtoMessage() {}
 
 func (x *CallModelInput) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1305,7 @@ func (x *CallModelInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallModelInput.ProtoReflect.Descriptor instead.
 func (*CallModelInput) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CallModelInput) GetContext() *Context {
@@ -1303,7 +1368,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_agent_v1_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1315,7 +1380,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_agent_v1_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1328,7 +1393,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Usage) GetInputTokens() uint64 {
@@ -1372,7 +1437,7 @@ type CallModelOutput struct {
 
 func (x *CallModelOutput) Reset() {
 	*x = CallModelOutput{}
-	mi := &file_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_agent_v1_agent_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1449,7 @@ func (x *CallModelOutput) String() string {
 func (*CallModelOutput) ProtoMessage() {}
 
 func (x *CallModelOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_agent_v1_agent_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1462,7 @@ func (x *CallModelOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallModelOutput.ProtoReflect.Descriptor instead.
 func (*CallModelOutput) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{20}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CallModelOutput) GetReply() *Message {
@@ -1469,7 +1534,11 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x04flex\x18\x02 \x01(\x0e2\x0e.agent.v1.FlexR\x04flex\x12\x16\n" +
 	"\x06config\x18\x03 \x01(\tR\x06config\x12\x1a\n" +
 	"\brevision\x18\x04 \x01(\tR\brevision\x12%\n" +
-	"\x05order\x18\x05 \x03(\v2\x0f.agent.v1.RouteR\x05order\"K\n" +
+	"\x05order\x18\x05 \x03(\v2\x0f.agent.v1.RouteR\x05order\"T\n" +
+	"\x10ChooseModelInput\x12\x18\n" +
+	"\aoperant\x18\x01 \x01(\tR\aoperant\x12\x10\n" +
+	"\x03job\x18\x02 \x01(\tR\x03job\x12\x14\n" +
+	"\x05allow\x18\x03 \x03(\tR\x05allow\"K\n" +
 	"\rTranscriptRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06length\x18\x02 \x01(\rR\x06length\x12\x12\n" +
@@ -1534,9 +1603,10 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x10FLEX_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vFLEX_PINNED\x10\x01\x12\x12\n" +
 	"\x0eFLEX_SAME_TIER\x10\x02\x12\x14\n" +
-	"\x10FLEX_ANY_CAPABLE\x10\x032|\n" +
+	"\x10FLEX_ANY_CAPABLE\x10\x032\xe2\x01\n" +
 	"\x06Agents\x12c\n" +
-	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"!\x92\xc4\x03\x1d\x12\x03\b\xd8\x04*\x02\b\x1e:\x12agent.v1.CallModel\x1a\r\x8a\xc4\x03\t\n" +
+	"\tCallModel\x12\x18.agent.v1.CallModelInput\x1a\x19.agent.v1.CallModelOutput\"!\x92\xc4\x03\x1d\x12\x03\b\xd8\x04*\x02\b\x1e:\x12agent.v1.CallModel\x12d\n" +
+	"\vChooseModel\x12\x1a.agent.v1.ChooseModelInput\x1a\x15.agent.v1.ModelChoice\"\"\x92\xc4\x03\x1e\x12\x02\b<\"\x02\b\x14:\x14agent.v1.ChooseModel\x1a\r\x8a\xc4\x03\t\n" +
 	"\aoperantB\x96\x01\n" +
 	"\fcom.agent.v1B\n" +
 	"AgentProtoP\x01Z9github.com/metacensus/library-agents/gen/agent/v1;agentv1\xa2\x02\x03AXX\xaa\x02\bAgent.V1\xca\x02\bAgent\\V1\xe2\x02\x14Agent\\V1\\GPBMetadata\xea\x02\tAgent::V1b\x06proto3"
@@ -1554,7 +1624,7 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(Flex)(0),                // 0: agent.v1.Flex
 	(*Instructions)(nil),     // 1: agent.v1.Instructions
@@ -1566,52 +1636,55 @@ var file_agent_v1_agent_proto_goTypes = []any{
 	(*State)(nil),            // 7: agent.v1.State
 	(*Route)(nil),            // 8: agent.v1.Route
 	(*ModelChoice)(nil),      // 9: agent.v1.ModelChoice
-	(*TranscriptRef)(nil),    // 10: agent.v1.TranscriptRef
-	(*Page)(nil),             // 11: agent.v1.Page
-	(*WorkingDirectory)(nil), // 12: agent.v1.WorkingDirectory
-	(*Cursors)(nil),          // 13: agent.v1.Cursors
-	(*Context)(nil),          // 14: agent.v1.Context
-	(*Message)(nil),          // 15: agent.v1.Message
-	(*ToolCall)(nil),         // 16: agent.v1.ToolCall
-	(*ToolOutput)(nil),       // 17: agent.v1.ToolOutput
-	(*Image)(nil),            // 18: agent.v1.Image
-	(*CallModelInput)(nil),   // 19: agent.v1.CallModelInput
-	(*Usage)(nil),            // 20: agent.v1.Usage
-	(*CallModelOutput)(nil),  // 21: agent.v1.CallModelOutput
-	nil,                      // 22: agent.v1.State.SessionEntry
-	nil,                      // 23: agent.v1.Cursors.CursorsEntry
-	(*anypb.Any)(nil),        // 24: google.protobuf.Any
+	(*ChooseModelInput)(nil), // 10: agent.v1.ChooseModelInput
+	(*TranscriptRef)(nil),    // 11: agent.v1.TranscriptRef
+	(*Page)(nil),             // 12: agent.v1.Page
+	(*WorkingDirectory)(nil), // 13: agent.v1.WorkingDirectory
+	(*Cursors)(nil),          // 14: agent.v1.Cursors
+	(*Context)(nil),          // 15: agent.v1.Context
+	(*Message)(nil),          // 16: agent.v1.Message
+	(*ToolCall)(nil),         // 17: agent.v1.ToolCall
+	(*ToolOutput)(nil),       // 18: agent.v1.ToolOutput
+	(*Image)(nil),            // 19: agent.v1.Image
+	(*CallModelInput)(nil),   // 20: agent.v1.CallModelInput
+	(*Usage)(nil),            // 21: agent.v1.Usage
+	(*CallModelOutput)(nil),  // 22: agent.v1.CallModelOutput
+	nil,                      // 23: agent.v1.State.SessionEntry
+	nil,                      // 24: agent.v1.Cursors.CursorsEntry
+	(*anypb.Any)(nil),        // 25: google.protobuf.Any
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	4,  // 0: agent.v1.Tools.tools:type_name -> agent.v1.Tool
 	5,  // 1: agent.v1.Verdicts.verdicts:type_name -> agent.v1.Verdict
 	3,  // 2: agent.v1.State.tools:type_name -> agent.v1.Tools
-	14, // 3: agent.v1.State.context:type_name -> agent.v1.Context
-	22, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
+	15, // 3: agent.v1.State.context:type_name -> agent.v1.Context
+	23, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
 	5,  // 5: agent.v1.State.verdicts:type_name -> agent.v1.Verdict
-	10, // 6: agent.v1.State.transcript:type_name -> agent.v1.TranscriptRef
-	15, // 7: agent.v1.State.reply:type_name -> agent.v1.Message
+	11, // 6: agent.v1.State.transcript:type_name -> agent.v1.TranscriptRef
+	16, // 7: agent.v1.State.reply:type_name -> agent.v1.Message
 	9,  // 8: agent.v1.State.model_choice:type_name -> agent.v1.ModelChoice
 	0,  // 9: agent.v1.ModelChoice.flex:type_name -> agent.v1.Flex
 	8,  // 10: agent.v1.ModelChoice.order:type_name -> agent.v1.Route
-	15, // 11: agent.v1.Page.messages:type_name -> agent.v1.Message
-	23, // 12: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
-	15, // 13: agent.v1.Context.messages:type_name -> agent.v1.Message
-	16, // 14: agent.v1.Message.tool_calls:type_name -> agent.v1.ToolCall
-	17, // 15: agent.v1.Message.tool_outputs:type_name -> agent.v1.ToolOutput
-	18, // 16: agent.v1.ToolOutput.image:type_name -> agent.v1.Image
-	14, // 17: agent.v1.CallModelInput.context:type_name -> agent.v1.Context
+	16, // 11: agent.v1.Page.messages:type_name -> agent.v1.Message
+	24, // 12: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
+	16, // 13: agent.v1.Context.messages:type_name -> agent.v1.Message
+	17, // 14: agent.v1.Message.tool_calls:type_name -> agent.v1.ToolCall
+	18, // 15: agent.v1.Message.tool_outputs:type_name -> agent.v1.ToolOutput
+	19, // 16: agent.v1.ToolOutput.image:type_name -> agent.v1.Image
+	15, // 17: agent.v1.CallModelInput.context:type_name -> agent.v1.Context
 	3,  // 18: agent.v1.CallModelInput.tools:type_name -> agent.v1.Tools
-	10, // 19: agent.v1.CallModelInput.transcript:type_name -> agent.v1.TranscriptRef
-	15, // 20: agent.v1.CallModelInput.append:type_name -> agent.v1.Message
-	15, // 21: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
-	10, // 22: agent.v1.CallModelOutput.transcript:type_name -> agent.v1.TranscriptRef
-	20, // 23: agent.v1.CallModelOutput.usage:type_name -> agent.v1.Usage
-	24, // 24: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
-	19, // 25: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
-	21, // 26: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
-	26, // [26:27] is the sub-list for method output_type
-	25, // [25:26] is the sub-list for method input_type
+	11, // 19: agent.v1.CallModelInput.transcript:type_name -> agent.v1.TranscriptRef
+	16, // 20: agent.v1.CallModelInput.append:type_name -> agent.v1.Message
+	16, // 21: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
+	11, // 22: agent.v1.CallModelOutput.transcript:type_name -> agent.v1.TranscriptRef
+	21, // 23: agent.v1.CallModelOutput.usage:type_name -> agent.v1.Usage
+	25, // 24: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
+	20, // 25: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
+	10, // 26: agent.v1.Agents.ChooseModel:input_type -> agent.v1.ChooseModelInput
+	22, // 27: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
+	9,  // 28: agent.v1.Agents.ChooseModel:output_type -> agent.v1.ModelChoice
+	27, // [27:29] is the sub-list for method output_type
+	25, // [25:27] is the sub-list for method input_type
 	25, // [25:25] is the sub-list for extension type_name
 	25, // [25:25] is the sub-list for extension extendee
 	0,  // [0:25] is the sub-list for field type_name
@@ -1628,7 +1701,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

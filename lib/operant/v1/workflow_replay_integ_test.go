@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1153,4 +1154,9 @@ func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.H
 		h.Events = append(h.Events, e)
 	}
 	return &h
+}
+
+// ChooseModel is not called: these tests choose no model.
+func (callModel) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	return nil, errors.New("ChooseModel is not served here")
 }

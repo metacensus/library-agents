@@ -18,6 +18,14 @@ service Agents {
       heartbeat_timeout: {seconds: 30}
     };
   }
+
+  rpc ChooseModel(ChooseModelInput) returns (ModelChoice) {
+    option (temporal.v1.activity) = {
+      name: "agent.v1.ChooseModel"
+      schedule_to_close_timeout: {seconds: 60}
+      start_to_close_timeout: {seconds: 20}
+    };
+  }
 }
 
 message Instructions {
@@ -115,6 +123,17 @@ message ModelChoice {
   // order is the routes the run may use, first the one it starts on, each
   // inside the definition's Allow and served by the worker.
   repeated Route order = 5;
+}
+
+// ChooseModelInput is what the worker's model config is asked.
+message ChooseModelInput {
+  // operant is the workflow type: an Operant's name, or a reviewer's
+  // <operant>/review/<name>.
+  string operant = 1;
+  string job = 2;
+  // allow is the providers the run's data may go to; empty allows every
+  // provider the worker serves.
+  repeated string allow = 3;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,

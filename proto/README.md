@@ -5,9 +5,11 @@
     - [agent.v1.Agents](#agent-v1-agents)
       - [Activities](#agent-v1-agents-activities)
         - [agent.v1.CallModel](#agent-v1-callmodel-activity)
+        - [agent.v1.ChooseModel](#agent-v1-choosemodel-activity)
   - Messages
     - [agent.v1.CallModelInput](#agent-v1-callmodelinput)
     - [agent.v1.CallModelOutput](#agent-v1-callmodeloutput)
+    - [agent.v1.ChooseModelInput](#agent-v1-choosemodelinput)
     - [agent.v1.Context](#agent-v1-context)
     - [agent.v1.Flex](#agent-v1-flex)
     - [agent.v1.Image](#agent-v1-image)
@@ -291,6 +293,105 @@ go_name: Usage</pre></td>
 <tr><td>schedule_to_close_timeout</td><td>10 minutes</td></tr>
 </table>
 
+---
+<a name="agent-v1-choosemodel-activity"></a>
+### agent.v1.ChooseModel
+
+
+
+**Input:** [agent.v1.ChooseModelInput](#agent-v1-choosemodelinput)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>allow</td>
+<td>string</td>
+<td><pre>
+allow is the providers the run's data may go to; empty allows every
+provider the worker serves.<br>
+
+json_name: allow
+go_name: Allow</pre></td>
+</tr><tr>
+<td>job</td>
+<td>string</td>
+<td><pre>
+json_name: job
+go_name: Job</pre></td>
+</tr><tr>
+<td>operant</td>
+<td>string</td>
+<td><pre>
+operant is the workflow type: an Operant's name, or a reviewer's
+<operant>/review/<name>.<br>
+
+json_name: operant
+go_name: Operant</pre></td>
+</tr>
+</table>
+
+**Output:** [agent.v1.ModelChoice](#agent-v1-modelchoice)
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>config</td>
+<td>string</td>
+<td><pre>
+config is the Name of the ModelConfig that answered.<br>
+
+json_name: config
+go_name: Config</pre></td>
+</tr><tr>
+<td>flex</td>
+<td><a href="#agent-v1-flex">agent.v1.Flex</a></td>
+<td><pre>
+json_name: flex
+go_name: Flex</pre></td>
+</tr><tr>
+<td>job</td>
+<td>string</td>
+<td><pre>
+job is the definition's Job.Type.<br>
+
+json_name: job
+go_name: Job</pre></td>
+</tr><tr>
+<td>order</td>
+<td><a href="#agent-v1-route">agent.v1.Route</a></td>
+<td><pre>
+order is the routes the run may use, first the one it starts on, each
+inside the definition's Allow and served by the worker.<br>
+
+json_name: order
+go_name: Order</pre></td>
+</tr><tr>
+<td>revision</td>
+<td>string</td>
+<td><pre>
+revision is the config's version as it answered, such as a file's sha256.<br>
+
+json_name: revision
+go_name: Revision</pre></td>
+</tr>
+</table>
+
+**Defaults:**
+
+<table>
+<tr><th>Name</th><th>Value</th></tr>
+<tr><td>schedule_to_close_timeout</td><td>1 minute</td></tr>
+<tr><td>start_to_close_timeout</td><td>20 seconds</td></tr>
+</table>
+
 <a name="agent-v1-messages"></a>
 ## Messages
 
@@ -387,6 +488,48 @@ usage is what the call spent.<br>
 
 json_name: usage
 go_name: Usage</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-choosemodelinput"></a>
+### agent.v1.ChooseModelInput
+
+<pre>
+ChooseModelInput is what the worker's model config is asked.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>allow</td>
+<td>string</td>
+<td><pre>
+allow is the providers the run's data may go to; empty allows every
+provider the worker serves.<br>
+
+json_name: allow
+go_name: Allow</pre></td>
+</tr><tr>
+<td>job</td>
+<td>string</td>
+<td><pre>
+json_name: job
+go_name: Job</pre></td>
+</tr><tr>
+<td>operant</td>
+<td>string</td>
+<td><pre>
+operant is the workflow type: an Operant's name, or a reviewer's
+<operant>/review/<name>.<br>
+
+json_name: operant
+go_name: Operant</pre></td>
 </tr>
 </table>
 

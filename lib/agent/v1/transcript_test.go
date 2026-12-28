@@ -99,3 +99,8 @@ func TestTranscribed_CallModel(t *testing.T) {
 		t.Errorf("a call naming no transcript was sent %v and returned ref %v", provider.sent[len(provider.sent)-1], out.GetTranscript())
 	}
 }
+
+// ChooseModel is not called: these tests choose no model.
+func (*echo) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	return nil, errors.New("ChooseModel is not served here")
+}
