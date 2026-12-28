@@ -2327,7 +2327,7 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 			wantResult: finished("done"),
 			wantGrant:  papersGrant,
-			wantSteps:  []string{"admit " + papersScope + "," + pushScope, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
+			wantSteps:  []string{admitPapers, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare 2", "guard " + papersName, "call 0", "check 2", "after 2", "release sb-1"},
 		},
 		{
 			name: "success - a Place that edits its Charter edits a copy: Prepare reads the run's own",
@@ -2345,7 +2345,7 @@ func TestOperant_Workflow(t *testing.T) {
 			replies:    []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
 			wantResult: &operantv1.Result{Quit: "done"},
 			wantGrant:  papersGrant,
-			wantSteps:  []string{"admit " + papersScope + "," + pushScope, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare fix #7", "release sb-1"},
+			wantSteps:  []string{admitPapers, "stage " + paperPath + " on sb-1 reading " + papersScope, "prepare fix #7", "release sb-1"},
 		},
 		{
 			name: "success - the grant survives a release and a relet on a new sandbox, unchanged",
@@ -2421,7 +2421,7 @@ func TestOperant_Workflow(t *testing.T) {
 			wantAdmits:      1,
 			wantSaid:        map[int][]string{1: {"found"}},
 			wantSteps: []string{
-				"admit " + strings.Join([]string{papersScope, pushScope, schemaScope, askScope}, ","), "request sb-1",
+				"admit " + strings.Join([]string{papersScope, schemaScope, askScope}, ","), "request sb-1",
 				stagedOn("sb-1", paperPath, papersScope), stagedOn("sb-1", schemaPath, schemaScope), "prepare sb-1", "release sb-1",
 			},
 			unheard: grantMarks,
@@ -2558,6 +2558,25 @@ func TestOperant_Workflow(t *testing.T) {
 			wantErrText:   "a kind the grant holds has no provider",
 		},
 		{
+			name:        "error - a provider's Admit that refuses fails the run before its Request, its text withheld",
+			edit:        providing(granting([]grant.Set{papers}, paper), fake{refuses: true}),
+			wantErrType: AdmitFailedType,
+			wantErrText: "the grant was not admitted",
+			wantSteps:   []string{admitPapers},
+		},
+		{
+			name: "success - kinds are visited in the order the recorded grant first names them, and a kind no asset names asks for no Needs",
+			edit: func(op *testOperant) {
+				placing(op)
+				op.Grants = append(op.Grants, grant.Set{Name: "notes", Access: []grant.Access{{Kind: "notes", Scope: "notes/*", Level: grant.Read, Deliver: grant.Placed}}})
+				op.Data = []data.Kind{{Name: "notes", Needs: "notes", Provider: fake{}}, op.Data[0]}
+			},
+			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
+			wantResult:   &operantv1.Result{Quit: "done"},
+			wantToolsets: [][]string{{"command", needs}},
+			wantSteps:    []string{admitPapers, "admit notes/*", stagedOn("sb-1", paperPath, papersScope), "release sb-1"},
+		},
+		{
 			name:         "success - a kind granted by custody alone is staged, offered and asked for nothing",
 			edit:         granting([]grant.Set{{Name: papersName, Access: papers.Access[1:]}}),
 			replies:      []*agentv1.CallModelOutput{reply("", call("q", "quit", `{"reason": "done"}`))},
@@ -2579,9 +2598,9 @@ func TestOperant_Workflow(t *testing.T) {
 		{name: "the working directory", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "."}},
 		{name: "its parent", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: ".."}},
 		{name: "a path outside it", why: "asset 1 has a path that is not clean and relative", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: "../x"}},
-		{name: "another asset's path", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath}},
-		{name: "a path under another asset's", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath + "/x"}},
-		{name: "a path another asset's lies under", why: "asset 1 places a path asset 1 places", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: path.Dir(schemaPath)}},
+		{name: "another asset's path", why: "asset 1 places a path that overlaps asset 1's", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath}},
+		{name: "a path under another asset's", why: "asset 1 places a path that overlaps asset 1's", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: schemaPath + "/x"}},
+		{name: "a path another asset's lies under", why: "asset 1 places a path that overlaps asset 1's", asset: data.Asset{Set: papersName, Kind: papersKind, Ref: paperRef, Path: path.Dir(schemaPath)}},
 	} {
 		tests = append(tests, testCase{
 			name:        "error - a pick of " + refused.name + " fails as BadCharter before any sandbox, with no turn",
@@ -2844,7 +2863,7 @@ func TestOperant_Workflow(t *testing.T) {
 				t.Errorf("requested the lease %d times, want %d", leaseRequests, tt.wantLeaseRequests)
 			}
 			wantRequests := 1 + tt.wantRelets
-			if tt.resume != nil || tt.wantErrType == "BadCharter" {
+			if tt.resume != nil || tt.wantErrType == "BadCharter" || tt.wantErrType == AdmitFailedType {
 				wantRequests = tt.wantRelets
 			}
 			if requests != wantRequests {
@@ -3067,7 +3086,7 @@ func stepsPrepare(op *testOperant) {
 }
 
 // admitPapers is the step fake's Admit adds for papers.
-const admitPapers = "admit " + papersScope + "," + pushScope
+const admitPapers = "admit " + papersScope
 
 // stagedOn is the step fake's Stage adds for the asset at p, read under scope.
 func stagedOn(sandbox, p, scope string) string {

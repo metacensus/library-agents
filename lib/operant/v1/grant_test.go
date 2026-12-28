@@ -104,8 +104,8 @@ var toolsRead []grant.Access
 
 // fake is papersKind's provider: Stage fetches an asset to its Path through
 // the sandbox, Admit notes what it reads, and runs admitActivity where admits
-// holds, and Tools offers lookup.
-type fake struct{ admits bool }
+// holds, or refuses, naming a scope, where refuses does, and Tools offers lookup.
+type fake struct{ admits, refuses bool }
 
 func (fake) Tools(g []grant.Access) []agent.Toolset {
 	toolsRead = g
@@ -127,6 +127,9 @@ func (fake) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, 
 
 func (f fake) Admit(ctx workflow.Context, run string, g []grant.Access) error {
 	steps = append(steps, "admit "+scopes(g))
+	if f.refuses {
+		return fmt.Errorf("refused %s", scopes(g))
+	}
 	if !f.admits {
 		return nil
 	}

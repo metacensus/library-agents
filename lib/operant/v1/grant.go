@@ -3,7 +3,7 @@ package operant
 import (
 	"context"
 	"fmt"
-	"path"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -30,12 +30,10 @@ const (
 	grantChange = "grant-v1"
 	// deliverChange gates each provider's delivery of the grant (spec Conventions).
 	deliverChange = "deliver-v1"
-	// StagingFailedType fails a run whose first sandbox, or a relet whose new sandbox, an asset was not placed on.
+	// The error types delivery fails a run with (spec Grant).
 	StagingFailedType = "StagingFailed"
-	// AdmitFailedType fails a run a kind's provider did not admit.
-	AdmitFailedType = "AdmitFailed"
-	// NoProviderType fails a run whose recorded grant holds a kind, placed or on request, that the running definition provides none for.
-	NoProviderType = "NoProvider"
+	AdmitFailedType   = "AdmitFailed"
+	NoProviderType    = "NoProvider"
 )
 
 // GetGrant reads the Operant's recorded grant, through continue-as-new;
@@ -78,7 +76,7 @@ func (op Operant[C, O]) resolve(charter C) (g *operantv1.Grant, refused string) 
 			return nil, fmt.Sprintf("asset %d %s", i+1, why)
 		}
 		if j := slices.IndexFunc(g.Assets, func(b *operantv1.Asset) bool { return overlaps(a.Path, b.GetPath()) }); j >= 0 {
-			return nil, fmt.Sprintf("asset %d places a path asset %d places", i+1, j+1)
+			return nil, fmt.Sprintf("asset %d places a path that overlaps asset %d's", i+1, j+1)
 		}
 		g.Assets = append(g.Assets, &operantv1.Asset{Set: a.Set, Kind: a.Kind, Ref: a.Ref, Path: a.Path})
 	}
@@ -110,7 +108,7 @@ func placeable(sets []grant.Set, a data.Asset) string {
 		return "has no ref"
 	case a.Path == "":
 		return "has no path"
-	case path.IsAbs(a.Path), path.Clean(a.Path) != a.Path, a.Path == ".", a.Path == "..", strings.HasPrefix(a.Path, "../"):
+	case !fs.ValidPath(a.Path) || a.Path == ".":
 		return "has a path that is not clean and relative"
 	case i < 0:
 		return "names a set not granted"
@@ -140,13 +138,14 @@ func (op Operant[C, O]) providers(g *operantv1.Grant) (kinds []data.Kind, missin
 	return kinds, ""
 }
 
-// accessOf is g's Access of kind, every set's in order, kept where keep holds.
-func accessOf(g *operantv1.Grant, kind string, keep func(set string, a grant.Access) bool) []grant.Access {
+// accessOf is g's Access of kind delivered one of the ways given, every set's
+// in order, or only set's where set is not empty.
+func accessOf(g *operantv1.Grant, kind, set string, deliver ...grant.Deliver) []grant.Access {
 	var of []grant.Access
 	for _, s := range g.GetSets() {
 		for _, a := range s.GetAccess() {
 			access := grant.Access{Kind: a.GetKind(), Scope: a.GetScope(), Level: grant.Level(a.GetLevel()), Deliver: grant.Deliver(a.GetDeliver())}
-			if access.Kind == kind && keep(s.GetName(), access) {
+			if access.Kind == kind && (set == "" || s.GetName() == set) && slices.Contains(deliver, access.Deliver) {
 				of = append(of, access)
 			}
 		}
@@ -154,13 +153,11 @@ func accessOf(g *operantv1.Grant, kind string, keep func(set string, a grant.Acc
 	return of
 }
 
-func onRequest(_ string, a grant.Access) bool { return a.Deliver == grant.OnRequest }
-
 // provided is each kind's toolsets over its OnRequest Access in g, in kinds' order.
 func provided(kinds []data.Kind, g *operantv1.Grant) []agent.Toolset {
 	var sets []agent.Toolset
 	for _, k := range kinds {
-		if on := accessOf(g, k.Name, onRequest); len(on) > 0 {
+		if on := accessOf(g, k.Name, "", grant.OnRequest); len(on) > 0 {
 			sets = append(sets, k.Tools(on)...)
 		}
 	}
@@ -173,22 +170,25 @@ func withTools(def agent.Def, sets []agent.Toolset) agent.Def {
 	return def
 }
 
-// deliver finds each provider of the recorded grant's kinds, where deliver-v1
-// holds and the run holds a grant, and admits the run through each, at every
-// run's start. A provider's error is the run's failure, its text kept from
-// the message, which a delegator's Agent reads, as a staging failure's is.
-func (r *run[C, O]) deliver(ctx workflow.Context) error {
+// findProviders sets kinds to the providers of the recorded grant's kinds,
+// where deliver-v1 holds and the run holds a grant.
+func (r *run[C, O]) findProviders() error {
 	if !r.deliverV1 || r.reaches == nil {
 		return nil
 	}
 	kinds, missing := r.op.providers(r.reaches)
 	if missing != "" {
-		// A later definition dropped a provider the recorded grant needs.
 		return temporal.NewNonRetryableApplicationError("a kind the grant holds has no provider", NoProviderType, nil)
 	}
-	r.delivers, r.kinds = true, kinds
-	for _, k := range kinds {
-		err := k.Admit(ctx, r.me.GetWorkflowId(), accessOf(r.reaches, k.Name, func(string, grant.Access) bool { return true }))
+	r.kinds = kinds
+	return nil
+}
+
+// admit tells each provider's authority what the run's sandbox may reach:
+// its kind's Placed and OnRequest Access, never its Custody, and no grant through grant.Of.
+func (r *run[C, O]) admit(ctx workflow.Context) error {
+	for _, k := range r.kinds {
+		err := k.Admit(withoutGrant(ctx), r.me.GetWorkflowId(), accessOf(r.reaches, k.Name, "", grant.Placed, grant.OnRequest))
 		switch {
 		case err == nil:
 		case temporal.IsCanceledError(err):
@@ -200,9 +200,9 @@ func (r *run[C, O]) deliver(ctx workflow.Context) error {
 	return nil
 }
 
-// def is the Agent's Def, each provider's toolsets offered after its own where the run delivers.
+// def is the Agent's Def, each provider's toolsets offered after its own.
 func (r *run[C, O]) def() agent.Def {
-	if !r.delivers {
+	if len(r.kinds) == 0 {
 		return r.op.Agent
 	}
 	return withTools(r.op.Agent, provided(r.kinds, r.reaches))
@@ -210,22 +210,23 @@ func (r *run[C, O]) def() agent.Def {
 
 // stages holds where a new sandbox stages assets.
 func (r *run[C, O]) stages() bool {
-	return r.delivers && len(r.reaches.GetAssets()) > 0
+	return len(r.kinds) > 0 && len(r.reaches.GetAssets()) > 0
 }
 
 // stage places each recorded asset on the leased sandbox, in order, through
-// its kind's Stage, which reads only its own set's Placed Access of its kind.
-// A failure names the asset by its place alone, as resolution does: an Agent
-// reads the message, an operator the provider's cause in history.
+// its kind's Stage, which reads only its own set's Placed Access of its kind,
+// and no grant through grant.Of.
 func (r *run[C, O]) stage(ctx workflow.Context) error {
 	for i, a := range r.reaches.GetAssets() {
 		k := r.kinds[slices.IndexFunc(r.kinds, func(k data.Kind) bool { return k.Name == a.GetKind() })]
-		own := accessOf(r.reaches, a.GetKind(), func(set string, g grant.Access) bool { return set == a.GetSet() && g.Deliver == grant.Placed })
-		placed, err := k.Stage(ctx, r.handle(), own, data.Asset{Set: a.GetSet(), Kind: a.GetKind(), Ref: a.GetRef(), Path: a.GetPath()})
+		own := accessOf(r.reaches, a.GetKind(), a.GetSet(), grant.Placed)
+		placed, err := k.Stage(withoutGrant(ctx), r.handle(), own, data.Asset{Set: a.GetSet(), Kind: a.GetKind(), Ref: a.GetRef(), Path: a.GetPath()})
 		switch {
 		case err == nil:
-		case temporal.IsCanceledError(err) || ctx.Err() != nil:
+		case temporal.IsCanceledError(err):
 			return err
+		case ctx.Err() != nil:
+			return ctx.Err()
 		default:
 			return temporal.NewApplicationErrorWithCause(fmt.Sprintf("asset %d was not placed", i+1), StagingFailedType, err)
 		}

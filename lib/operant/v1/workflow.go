@@ -173,11 +173,10 @@ type run[C, O proto.Message] struct {
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
-	// deliverV1 is deliverChange; delivers holds where it does and the run
-	// holds a grant, and kinds is each provider of the grant's kinds, in the
-	// order the grant first names them.
-	deliverV1, delivers bool
-	kinds               []data.Kind
+	// deliverV1 is deliverChange; kinds is each provider of the recorded
+	// grant's kinds where it holds, in the order the grant first names them.
+	deliverV1 bool
+	kinds     []data.Kind
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -295,7 +294,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		if err := r.loadGrant(resume.GetAgent()); err != nil {
 			return err
 		}
-		if err := r.deliver(ctx); err != nil {
+		if err := r.findProviders(); err != nil {
 			return err
 		}
 		if err := r.newAgent(ctx, resume.GetAgent()); err != nil {
@@ -339,6 +338,12 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	defer cancel()
 	if r.lease != nil {
 		r.keep(ctx, cancel)
+	}
+	// Under the lease's renewals, which a slow Admit would otherwise outlast.
+	if resume != nil {
+		if err := r.admit(ctx); err != nil {
+			return err
+		}
 	}
 
 	if resume == nil {
@@ -481,17 +486,15 @@ func (r *run[C, O]) prepare(ctx workflow.Context) error {
 	return r.op.Prepare(r.working(ctx), r.charter, r.handle())
 }
 
-// setUp readies a new sandbox as one step on its lease: each recorded asset
-// staged, then Prepare, which may read what was placed.
+// setUp readies a new sandbox: each recorded asset staged, then Prepare,
+// which may read what was placed, each a step on the lease.
 func (r *run[C, O]) setUp(ctx workflow.Context) error {
-	if !r.stages() {
-		return r.prepare(ctx)
+	if r.stages() {
+		if err := r.stage(r.working(ctx)); err != nil {
+			return err
+		}
 	}
-	ctx = r.working(ctx)
-	if err := r.stage(ctx); err != nil || r.op.Prepare == nil {
-		return err
-	}
-	return r.op.Prepare(ctx, r.charter, r.handle())
+	return r.prepare(ctx)
 }
 
 // working is ctx for a step on the lease, cancelled if the lease is lost.
@@ -599,7 +602,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 		return err
 	}
 	if warm {
-		// Its files, Session and cursors stand, so nothing is staged, and Prepare has run; it runs again where PrepareWarm holds.
+		// Its files, Session and cursors stand, and Prepare has run; it runs again where PrepareWarm holds.
 		r.keep(ctx, cancel)
 		note := sameSandbox
 		if r.prepareWarm && r.op.PrepareWarm {
@@ -639,8 +642,7 @@ func (r *run[C, O]) relet(ctx workflow.Context, cancel workflow.CancelFunc) erro
 
 // start renders the brief and resolves the grant before any sandbox, so a
 // Charter its template rejects, or a Place pick outside Grants, costs none,
-// and admits the grant before any sandbox, so an authority that refuses costs
-// none, then leases a new sandbox and records the Agent.
+// then leases a new sandbox and records the Agent.
 func (r *run[C, O]) start(ctx workflow.Context) error {
 	def := r.op.Agent
 	// Grant is an operantv1.Grant's deterministic marshal; its JSON names are recorded, as spec Conventions grant-v1 says.
@@ -684,7 +686,10 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 			return err
 		}
 	}
-	if err := r.deliver(ctx); err != nil {
+	if err := r.findProviders(); err != nil {
+		return err
+	}
+	if err := r.admit(ctx); err != nil {
 		return err
 	}
 

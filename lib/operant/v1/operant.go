@@ -102,10 +102,7 @@ type LeaseDenied struct {
 // parse or names a field C or O lacks, a reviewer its workflow cannot run, a
 // canary without a name, a tag or a mark, a canary name used twice, an empty
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
-// placed, a Data kind with no name, a name used twice, no Provider or a Needs
-// that is no toolset name, a kind Grants deliver placed or on request with no
-// Data kind, a toolset of the Agent's named for the Needs of a kind Grants
-// hold, a provider's tool that collides with the Agent's, or, where
+// placed, Data validateData refuses (spec Type), or, where
 // MODEL_PROVIDERS lists the providers this worker
 // serves, a provider it leaves out. Each reviewer's workflow is registered
 // beside the Operant's, as <Name>/review/<Reviewer.Name>. It records the name
@@ -175,12 +172,13 @@ func (op Operant[C, O]) validate() error {
 	if op.Place != nil && !places(op.Grants) {
 		return errors.New("a Place without a set that delivers placed")
 	}
-	if err := op.validateData(); err != nil {
+	// The Def a run offers: each provider's tools over its kind's OnRequest Access added.
+	g := setsOf(op.Grants)
+	kinds, err := op.validateData(g)
+	if err != nil {
 		return err
 	}
-	// The Def a run offers: each provider's tools over its kind's OnRequest Access added.
-	kinds, _ := op.providers(setsOf(op.Grants))
-	if err := withTools(op.Agent, provided(kinds, setsOf(op.Grants))).Validate(); err != nil {
+	if err := withTools(op.Agent, provided(kinds, g)).Validate(); err != nil {
 		return err
 	}
 	filled := fill(newMessage[C]().ProtoReflect(), map[protoreflect.FullName]bool{}).Interface().(C)
@@ -217,39 +215,40 @@ func (op Operant[C, O]) validate() error {
 	return nil
 }
 
-// validateData refuses what Register refuses of Data (spec Type).
-func (op Operant[C, O]) validateData() error {
+// validateData refuses what Register refuses of Data (spec Type), and is the
+// providers of the kinds g delivers.
+func (op Operant[C, O]) validateData(g *operantv1.Grant) ([]data.Kind, error) {
 	names := map[string]bool{}
 	for i, k := range op.Data {
 		switch {
 		case k.Name == "":
-			return fmt.Errorf("data kind %d has no name", i+1)
+			return nil, fmt.Errorf("data kind %d has no name", i+1)
 		case names[k.Name]:
-			return fmt.Errorf("data kind %s is named twice", k.Name)
+			return nil, fmt.Errorf("data kind %s is named twice", k.Name)
 		case k.Provider == nil:
-			return fmt.Errorf("data kind %s has no provider", k.Name)
+			return nil, fmt.Errorf("data kind %s has no provider", k.Name)
 		}
 		names[k.Name] = true
 		if k.Needs == "" {
 			continue
 		}
 		if err := toolset.CheckName(k.Needs); err != nil {
-			return fmt.Errorf("data kind %s: %w", k.Name, err)
+			return nil, fmt.Errorf("data kind %s: %w", k.Name, err)
 		}
 	}
-	g := setsOf(op.Grants)
-	if _, missing := op.providers(g); missing != "" {
-		return fmt.Errorf("kind %s in Grants has no provider in Data", missing)
+	kinds, missing := op.providers(g)
+	if missing != "" {
+		return nil, fmt.Errorf("kind %s in Grants has no provider in Data", missing)
 	}
 	for _, k := range op.Data {
 		held := slices.ContainsFunc(op.Grants, func(s grant.Set) bool {
 			return slices.ContainsFunc(s.Access, func(a grant.Access) bool { return a.Kind == k.Name })
 		})
 		if held && k.Needs != "" && slices.ContainsFunc(op.Agent.Tools, func(t agent.Toolset) bool { return t.Name == k.Needs }) {
-			return fmt.Errorf("the Agent offers toolset %s, which kind %s's provider reaches its store through", k.Needs, k.Name)
+			return nil, fmt.Errorf("the Agent offers toolset %s, which kind %s's provider reaches its store through", k.Needs, k.Name)
 		}
 	}
-	return nil
+	return kinds, nil
 }
 
 // fill sets every message field, and gives every list one element and every

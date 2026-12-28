@@ -140,6 +140,9 @@ func TestOperant_ReplayGranted(t *testing.T) {
 			testCase{name: "success - another Place", file: file, op: grantedRecorded(providing(granting([]grant.Set{papers}, data.Asset{Set: papersName, Kind: papersKind, Ref: "papers-m3e9/other.pdf", Path: "other.pdf"}), fake{}))},
 		)
 	}
+	for _, file := range []string{staged, failed} {
+		tests = append(tests, testCase{name: "success - Grants removed, Data kept", file: file, op: grantedRecorded(dataKinds(data.Kind{Name: papersKind, Needs: needs, Provider: fake{}}))})
+	}
 	tests = append(tests,
 		testCase{name: "success - no Grants at all", file: placed, op: grantedRecorded(nil)},
 		testCase{name: "success - a definition that delivers, admitting through an activity and offering a tool", file: placed, op: grantedRecorded(delivering)},

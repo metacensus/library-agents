@@ -11,7 +11,6 @@ import (
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
-	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 // Every lease signal a run sends is sent from here: the request and its
@@ -66,10 +65,9 @@ func (r *run[C, O]) leaseSandbox(ctx workflow.Context) error {
 	return nil
 }
 
-// toolsetNames is every toolset the Agent and its reviewers offer, once
-// each, the Agent's first, leaving out InWorkflow toolsets, which the sandbox
-// does not serve; then, where the run delivers, each provider's toolsets, and
-// the Needs of each kind an asset names, which its Stage reaches the store through.
+// toolsetNames is every toolset the Agent, its reviewers and its providers
+// offer, once each, in that order, leaving out InWorkflow toolsets, which the
+// sandbox does not serve; then the Needs of each kind an asset names.
 func (r *run[C, O]) toolsetNames() []string {
 	names := make([]string, 0, len(r.op.Agent.Tools))
 	add := func(name string) {
@@ -77,18 +75,13 @@ func (r *run[C, O]) toolsetNames() []string {
 			names = append(names, name)
 		}
 	}
-	defs := []agent.Def{r.op.Agent}
+	sets := slices.Clone(r.op.Agent.Tools)
 	for _, rv := range r.op.reviewers() {
-		defs = append(defs, rv.Agent)
+		sets = append(sets, rv.Agent.Tools...)
 	}
-	if r.delivers {
-		defs = append(defs, agent.Def{Tools: provided(r.kinds, r.reaches)})
-	}
-	for _, def := range defs {
-		for _, set := range def.Tools {
-			if !set.InWorkflow {
-				add(set.Name)
-			}
+	for _, set := range append(sets, provided(r.kinds, r.reaches)...) {
+		if !set.InWorkflow {
+			add(set.Name)
 		}
 	}
 	for _, k := range r.kinds {
