@@ -106,14 +106,15 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	run := s.Operant("granted", &agentv1.Task{Scope: "p-17"},
 		harness.Sh("cat paper.pdf schema.json"),
 		harness.Call("fetch").With("ref", "s-3").With("path", "again.json"),
+		harness.Call("fetch").With("ref", "p-17").With("path", "again.pdf"),
 		harness.Done(),
 	)
 	answered := run.ToolOutputs()
 	harness.Asleep[*agentv1.Instructions](run)
 	h := history(t, s.Temporal(), t.Name())
 
-	if len(answered) != 2 {
-		t.Fatalf("the step answered %d calls, want 2: %v", len(answered), answered)
+	if len(answered) != 3 {
+		t.Fatalf("the step answered %d calls, want 3: %v", len(answered), answered)
 	}
 	if printed, status := harness.Cut(answered[0]); answered[0].GetError() || printed != "the paper's bytes\n{\"the\": \"schema\"}\n" || !strings.HasPrefix(status, "[exited 0 ") {
 		t.Errorf("the first turn's first call was answered %v, want the paper's bytes then the schema's, placed before it", answered[0])
@@ -130,29 +131,23 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 			}
 		}
 	}
-	if len(fetches) != 2 || firstCall < 0 || fetches[1] > firstCall {
-		t.Errorf("the history schedules Fetch at events %v and the first CallModel at event %d, want both assets fetched before it", fetches, firstCall)
+	if len(fetches) != 3 || firstCall < 0 || fetches[1] > firstCall || fetches[2] < firstCall {
+		t.Errorf("the history schedules Fetch at events %v and the first CallModel at event %d, want both assets fetched before it and the on-request fetch after", fetches, firstCall)
 	}
 	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != `read of key "schemas/s-3.json" is outside the run's grant` {
 		t.Errorf("the fetch of a key placed but not on request was answered %v, want grant.S3's refusal alone", refused)
 	}
-	leaks := []string{"papers-read", "papers/*", "schemas/*"}
-	for _, m := range run.Context().GetMessages() {
-		for _, leak := range leaks {
-			if strings.Contains(protojson.Format(m), leak) {
-				t.Errorf("a %s message reached the Agent holding %q: %v", m.GetRole(), leak, m)
-			}
-		}
+	if fetched := answered[2]; fetched.GetError() || fetched.GetOutput() != "[fetched p-17 to /workspace/again.pdf, 18 bytes]" {
+		t.Errorf("the fetch of a key on request was answered %v, want it fetched", fetched)
 	}
-	tools := run.Tools().GetTools()
-	if !slices.ContainsFunc(tools, func(tool *agentv1.Tool) bool { return tool.GetName() == "fetch" }) {
-		t.Errorf("the Agent was offered %v, want fetch among them", tools)
+	call := run.Call()
+	if !slices.ContainsFunc(call.GetTools().GetTools(), func(tool *agentv1.Tool) bool { return tool.GetName() == "fetch" }) {
+		t.Errorf("the Agent was offered %v, want fetch among them", call.GetTools())
 	}
-	for _, tool := range tools {
-		for _, leak := range leaks {
-			if strings.Contains(tool.GetName()+tool.GetDescription(), leak) {
-				t.Errorf("the Agent was offered tool %s holding %q: %v", tool.GetName(), leak, tool)
-			}
+	// Scopes and not their prefixes, since a refusal names the key it read.
+	for _, leak := range []string{"papers-read", "papers/*", "schemas/*"} {
+		if strings.Contains(protojson.Format(call), leak) {
+			t.Errorf("the Agent's last call held %q: %v", leak, call)
 		}
 	}
 

@@ -232,12 +232,12 @@ type Script struct {
 
 // Context is the context the model last read for the workflow.
 func (s Script) Context() *agentv1.Context {
-	return model.last(s.id).GetContext()
+	return s.Call().GetContext()
 }
 
-// Tools is the tools the model was last offered for the workflow.
-func (s Script) Tools() *agentv1.Tools {
-	return model.last(s.id).GetTools()
+// Call is the call the model last read for the workflow, its context beside its tools.
+func (s Script) Call() *agentv1.CallModelInput {
+	return model.last(s.id)
 }
 
 // Holder starts a workflow named name within the test on a queue no worker
