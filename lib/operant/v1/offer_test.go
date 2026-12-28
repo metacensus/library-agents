@@ -540,7 +540,7 @@ func TestOffer_Narrow(t *testing.T) {
 			if n := len(got.status.GetSpend().GetSlices()); n != len(tt.children) {
 				t.Errorf("Spend holds %d slices, want %d", n, len(tt.children))
 			}
-			for i, in := range got.inputs {
+			for i, in := range got.heard {
 				whole, err := protojson.Marshal(in)
 				if err != nil {
 					t.Fatal(err)

@@ -184,6 +184,10 @@ type run[C, O proto.Message] struct {
 	closer      workflow.ReceiveChannel
 	heard       bool
 	asleepSince time.Time
+	// wraps is closingChange: a closable run takes a wrap-up turn before it archives.
+	wraps bool
+	// wrapping holds while the wrap-up turn's conclusion runs.
+	wrapping bool
 	// deliverV1 is deliverChange; kinds is each provider of the recorded
 	// grant's kinds where it holds, in the order the grant first names them.
 	deliverV1 bool
@@ -290,6 +294,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
 	r.scope.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
+	r.wraps = workflow.GetVersion(ctx, closingChange, workflow.DefaultVersion, 1) == 1
 	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
@@ -380,6 +385,14 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		}
 	}
 
+	if err := r.loop(ctx, cancel, raw); !errors.Is(err, errClose) {
+		return err
+	}
+	return r.wrapUp(ctx, cancel)
+}
+
+// loop is the run's phases, until it ends or is asked to close.
+func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw converter.RawValue) error {
 	var stopped *stop[O] // what Concluding judges
 	slept := false
 	for {

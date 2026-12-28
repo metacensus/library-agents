@@ -426,9 +426,15 @@ type subsCase struct {
 	// edit, where set, edits the definition, and signals are sent the run at their times.
 	edit    func(*testOperant)
 	signals []timed
-	// beforeClose is a run before close-v1, and resume, where set, resumes the run.
-	beforeClose bool
-	resume      *operantv1.Resume
+	// beforeClose is a run before close-v1, beforeClosing one before closing-v1,
+	// and resume, where set, resumes the run.
+	beforeClose, beforeClosing bool
+	resume                     *operantv1.Resume
+	// during, where set, runs inside the nth model call, 1 the first, with the
+	// run's signal.
+	during func(n int, signal func(name string, arg any))
+	// refuseAt is the model call, 1 the first, the provider refuses at its spend limit.
+	refuseAt int
 }
 
 type subsRun struct {
@@ -444,8 +450,8 @@ type subsRun struct {
 	told map[string][]*operantv1.MessageInput
 	// archives is each Archive the run wrote.
 	archives []*operantv1.Archive
-	// inputs is each model call's input, in order.
-	inputs []*agentv1.CallModelInput
+	// heard is each model call's input.
+	heard []*agentv1.CallModelInput
 }
 
 func (c subsCase) run(t *testing.T) subsRun {
@@ -483,6 +489,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.beforeClose {
 		env.OnGetVersion(closeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
+	if c.beforeClosing {
+		env.OnGetVersion(closingChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
 	for _, in := range c.signals {
 		env.RegisterDelayedCallback(func() { env.SignalWorkflow(in.name, in.arg) }, in.at)
 	}
@@ -497,7 +506,13 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	for _, r := range c.replies {
 		agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-			out.inputs = append(out.inputs, in)
+			out.heard = append(out.heard, proto.CloneOf(in))
+			if c.during != nil {
+				c.during(len(out.heard), env.SignalWorkflow)
+			}
+			if len(out.heard) == c.refuseAt {
+				return nil, atLimit()
+			}
 			return r, nil
 		}).Once()
 	}

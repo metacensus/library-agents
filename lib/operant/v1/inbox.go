@@ -10,6 +10,9 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 )
 
+// closingNotice opens a wrap-up turn's notice, which the definition's Close follows.
+const closingNotice = "You have been closed, and this is your last turn."
+
 // inbox is what the Agent's next turn reads.
 type inbox struct {
 	entries []*operantv1.Entry
@@ -47,6 +50,11 @@ func render(e *operantv1.Entry) string {
 		return "Answer from your delegator:\n" + e.GetText()
 	case operantv1.Kind_KIND_INFLUENCE:
 		return "From your delegator:\n" + e.GetText()
+	case operantv1.Kind_KIND_CLOSING:
+		if e.GetText() == "" {
+			return closingNotice
+		}
+		return closingNotice + "\n" + e.GetText()
 	}
 	return e.GetText()
 }

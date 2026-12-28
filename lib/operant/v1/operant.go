@@ -75,8 +75,10 @@ type Operant[C, O proto.Message] struct {
 	Place func(charter C) []data.Asset
 	// Narrow is, from the Charter alone, what this run holds in place of Grants (spec Grant).
 	Narrow func(charter C) []grant.Access
-	// Close, set, or with Idle, makes the Operant archive on a close rather
-	// than end as a cancel; its text is the notice a later wrap-up turn reads.
+	// Close, set, or with Idle, makes the Operant take one wrap-up turn and
+	// archive on a close rather than end as a cancel; its text is the notice
+	// the Agent reads on that turn, which it may use to write down what it
+	// would need to come back with its context.
 	Close string
 	// Idle is how long a run sleeps with its Result set and no escalation
 	// open before it closes itself. Zero never closes it.

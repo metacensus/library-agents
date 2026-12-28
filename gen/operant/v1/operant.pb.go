@@ -40,6 +40,8 @@ const (
 	Kind_KIND_ESCALATION  Kind = 5
 	Kind_KIND_ANSWER      Kind = 6
 	Kind_KIND_INFLUENCE   Kind = 7
+	// The Operant's Close notice, which opens its wrap-up turn.
+	Kind_KIND_CLOSING Kind = 8
 )
 
 // Enum value maps for Kind.
@@ -53,6 +55,7 @@ var (
 		5: "KIND_ESCALATION",
 		6: "KIND_ANSWER",
 		7: "KIND_INFLUENCE",
+		8: "KIND_CLOSING",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
@@ -63,6 +66,7 @@ var (
 		"KIND_ESCALATION":  5,
 		"KIND_ANSWER":      6,
 		"KIND_INFLUENCE":   7,
+		"KIND_CLOSING":     8,
 	}
 )
 
@@ -2821,7 +2825,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\varchived_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"archivedAt\"&\n" +
 	"\x12WriteArchiveOutput\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key*\xa0\x01\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key*\xb2\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2831,7 +2835,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\x0fKIND_SUB_RESULT\x10\x04\x12\x13\n" +
 	"\x0fKIND_ESCALATION\x10\x05\x12\x0f\n" +
 	"\vKIND_ANSWER\x10\x06\x12\x12\n" +
-	"\x0eKIND_INFLUENCE\x10\a*Y\n" +
+	"\x0eKIND_INFLUENCE\x10\a\x12\x10\n" +
+	"\fKIND_CLOSING\x10\b*Y\n" +
 	"\x05Phase\x12\x15\n" +
 	"\x11PHASE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rPHASE_WORKING\x10\x01\x12\x14\n" +

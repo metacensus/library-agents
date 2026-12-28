@@ -1300,6 +1300,11 @@ The entry was a string of Resume.inbox.
 </tr><tr>
 <td>KIND_INFLUENCE</td>
 <td></td>
+</tr><tr>
+<td>KIND_CLOSING</td>
+<td><pre>
+The Operant's Close notice, which opens its wrap-up turn.
+</pre></td>
 </tr>
 </table>
 

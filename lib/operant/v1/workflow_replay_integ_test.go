@@ -125,6 +125,8 @@ func TestOperant_Record(t *testing.T) {
 		// closable makes the definition closableRecorded() with idle, and closes the run once it has a Result.
 		closable bool
 		idle     time.Duration
+		// wrapped, with closable, grants the lease sb-1 is asked for again by the run's wrap-up turn.
+		wrapped bool
 		// staging, with granted, releases the first sandbox, wakes it warm, loses
 		// it during make build, and wakes again on sb-2, which stages anew;
 		// stagingFails fails sb-2's Fetch, so the run sleeps.
@@ -441,6 +443,14 @@ func TestOperant_Record(t *testing.T) {
 			name:     "closed",
 			closable: true,
 			turns:    []*agentv1.CallModelOutput{quit("blocked")},
+			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
+		},
+		{
+			// From closing-v1: the Close signal wakes the run, warm, into one wrap-up turn whose tool call runs, and it archives with the Result before.
+			name:     "wrapped",
+			closable: true,
+			wrapped:  true,
+			turns:    []*agentv1.CallModelOutput{quit("blocked"), reply("", call("c1", "run", `{"command": "ls"}`))},
 			want:     func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
@@ -812,6 +822,9 @@ func TestOperant_Record(t *testing.T) {
 					if err := Close(ctx, c, run.GetID()); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if tt.wrapped {
+					grant(2, sandboxID)
 				}
 				// The archive is written and the run completes with its Result.
 				var result *operantv1.Result

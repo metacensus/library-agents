@@ -49,6 +49,8 @@ enum Kind {
   KIND_ESCALATION = 5;
   KIND_ANSWER = 6;
   KIND_INFLUENCE = 7;
+  // The Operant's Close notice, which opens its wrap-up turn.
+  KIND_CLOSING = 8;
 }
 
 message Entry {
