@@ -2856,8 +2856,7 @@ const (
 
 // GrantsActivities describes available worker activities
 type GrantsActivities interface {
-	// Grant returns a URL for key alone, at access alone, valid 5 minutes,
-	// where key matches one of scopes or scopes is empty.
+	// Grant returns a URL for key alone, at access alone, valid 5 minutes.
 	Grant(ctx context.Context, req *GrantInput) (*GrantResult, error)
 }
 
@@ -2896,14 +2895,12 @@ func (f *GrantFuture) Select(sel workflow.Selector, fn func(*GrantFuture)) workf
 	})
 }
 
-// Grant returns a URL for key alone, at access alone, valid 5 minutes,
-// where key matches one of scopes or scopes is empty.
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
 func Grant(ctx workflow.Context, req *GrantInput, options ...*GrantActivityOptions) (*GrantResult, error) {
 	return GrantAsync(ctx, req, options...).Get(ctx)
 }
 
-// Grant returns a URL for key alone, at access alone, valid 5 minutes,
-// where key matches one of scopes or scopes is empty.
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
 func GrantAsync(ctx workflow.Context, req *GrantInput, options ...*GrantActivityOptions) *GrantFuture {
 	var o *GrantActivityOptions
 	if len(options) > 0 && options[0] != nil {
@@ -2925,14 +2922,12 @@ func GrantAsync(ctx workflow.Context, req *GrantInput, options ...*GrantActivity
 	return future
 }
 
-// Grant returns a URL for key alone, at access alone, valid 5 minutes,
-// where key matches one of scopes or scopes is empty.
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
 func GrantLocal(ctx workflow.Context, req *GrantInput, options ...*GrantLocalActivityOptions) (*GrantResult, error) {
 	return GrantLocalAsync(ctx, req, options...).Get(ctx)
 }
 
-// Grant returns a URL for key alone, at access alone, valid 5 minutes,
-// where key matches one of scopes or scopes is empty.
+// Grant returns a URL for key alone, at access alone, valid 5 minutes.
 func GrantLocalAsync(ctx workflow.Context, req *GrantInput, options ...*GrantLocalActivityOptions) *GrantFuture {
 	var o *GrantLocalActivityOptions
 	if len(options) > 0 && options[0] != nil {

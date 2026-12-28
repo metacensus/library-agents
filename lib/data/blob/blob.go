@@ -30,8 +30,7 @@ func Kind(queue string) data.Kind {
 
 type provider struct{ queue string }
 
-// Tools is the data toolset over g's Read and Write scopes, fetch and deposit
-// each offered only where it holds one.
+// Tools is agent.DataWithin over g's Read and Write scopes.
 func (p provider) Tools(g []grant.Access) []agent.Toolset {
 	read, write := scopes(g, grant.Read), scopes(g, grant.Write)
 	if len(read) == 0 && len(write) == 0 {
@@ -40,8 +39,7 @@ func (p provider) Tools(g []grant.Access) []agent.Toolset {
 	return []agent.Toolset{agent.DataWithin(p.queue, read, write)}
 }
 
-// Stage resolves a's reference to a key, refuses one outside g's scopes, and
-// fetches it to a.Path through a URL the key-holder grants within them.
+// Stage fetches a's object to a.Path, its key checked against g's Read scopes first.
 func (p provider) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Access, a data.Asset) (data.Placed, error) {
 	object, err := sandboxv1.Resolve(ctx, &sandboxv1.ResolveInput{Ref: a.Ref}, sandboxv1.NewResolveActivityOptions().WithTaskQueue(p.queue))
 	if err != nil {
@@ -51,16 +49,11 @@ func (p provider) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Ac
 	if !slices.ContainsFunc(read, func(s string) bool { return s3grant.Match(s, object.GetKey()) }) {
 		return data.Placed{}, temporal.NewNonRetryableApplicationError(fmt.Sprintf("key %q is outside its set's scope", object.GetKey()), "CODE_PERMISSION_DENIED", nil)
 	}
-	in := &sandboxv1.GrantInput{Key: object.GetKey(), Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ, Scopes: read}
-	granted, err := sandboxv1.Grant(ctx, in, sandboxv1.NewGrantActivityOptions().WithTaskQueue(p.queue))
+	url, err := agent.GrantWithin(ctx, p.queue, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, read)
 	if err != nil {
 		return data.Placed{}, err
 	}
-	if !granted.GetScoped() {
-		// A key-holder built before scopes rode the call grants any key.
-		return data.Placed{}, temporal.NewNonRetryableApplicationError("the granting worker did not check the grant's scope", "CODE_FAILED_PRECONDITION", nil)
-	}
-	fetch := &sandboxv1.FetchInput{Url: granted.GetUrl(), Path: a.Path, Sha256: object.GetSha256(), Size: object.GetSize()}
+	fetch := &sandboxv1.FetchInput{Url: url, Path: a.Path, Sha256: object.GetSha256(), Size: object.GetSize()}
 	r, err := sandboxv1.Fetch(ctx, fetch, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sb.GetTaskQueue()))
 	if err != nil {
 		return data.Placed{}, err

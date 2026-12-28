@@ -271,8 +271,7 @@ service FileTransfers {
 // application's that holds the store's credential, never on a sidecar, which
 // holds no secret.
 service Grants {
-  // Grant returns a URL for key alone, at access alone, valid 5 minutes,
-  // where key matches one of scopes or scopes is empty.
+  // Grant returns a URL for key alone, at access alone, valid 5 minutes.
   rpc Grant(GrantInput) returns (GrantResult) {
     option (temporal.v1.activity) = {
       name: "sandbox.v1.Grant"
@@ -340,7 +339,8 @@ message GrantInput {
   string key = 1;
   GrantAccess access = 2;
   // scopes are the patterns over keys the run's grant reaches at access: key
-  // matches one, or Grant refuses the call. With none, Grant checks no key.
+  // matches one, or Grant refuses the call. With none, Grant checks the key
+  // against no scope.
   repeated string scopes = 3;
 }
 

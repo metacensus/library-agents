@@ -57,7 +57,7 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	if err != nil {
 		return nil, err
 	}
-	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
+	url, err := GrantWithin(ctx, d.queue, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	if err != nil {
 		return nil, err
 	}
-	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
+	url, err := GrantWithin(ctx, d.queue, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
 	if err != nil {
 		return nil, err
 	}
@@ -90,15 +90,15 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
 }
 
-// grant is a URL for key at access, within scopes where any are given: a
-// result the key-holder did not check against them is refused.
-func (d data) grant(ctx workflow.Context, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
-	r, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: access, Scopes: scopes}, sandboxv1.NewGrantActivityOptions().WithTaskQueue(d.queue))
+// GrantWithin is a URL for key at access, granted by Grant on queue within
+// scopes where any are given: a result the key-holder did not mark scoped is
+// refused, so a key-holder that ignores scopes fails closed.
+func GrantWithin(ctx workflow.Context, queue, key string, access sandboxv1.GrantAccess, scopes []string) (string, error) {
+	r, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: access, Scopes: scopes}, sandboxv1.NewGrantActivityOptions().WithTaskQueue(queue))
 	if err != nil {
 		return "", err
 	}
 	if len(scopes) > 0 && !r.GetScoped() {
-		// A key-holder built before scopes rode the call grants any key.
 		return "", temporal.NewNonRetryableApplicationError("the granting worker did not check the grant's scope", "CODE_FAILED_PRECONDITION", nil)
 	}
 	return r.GetUrl(), nil

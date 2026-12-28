@@ -5,11 +5,14 @@ import (
 	"strings"
 )
 
-// segment is one segment of a key, as key holds it.
-var segment = regexp.MustCompile(`^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$`)
+// segmentChars is one segment of a key.
+const segmentChars = `[A-Za-z0-9_~-][A-Za-z0-9._~-]*`
+
+var segment = regexp.MustCompile(`^` + segmentChars + `$`)
 
 // Match holds where key falls inside scope, a pattern over keys
-// (spec/sandbox/v1/data-toolset.md#ontology); a malformed scope matches none.
+// (spec/sandbox/v1/data-toolset.md#ontology, which says how the grammar
+// changes); a malformed scope matches none.
 func Match(scope, key string) bool {
 	return Contains(scope, key) && !strings.ContainsAny(key, "*")
 }

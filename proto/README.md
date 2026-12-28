@@ -1804,8 +1804,7 @@ holds no secret.
 ### sandbox.v1.Grant
 
 <pre>
-Grant returns a URL for key alone, at access alone, valid 5 minutes,
-where key matches one of scopes or scopes is empty.
+Grant returns a URL for key alone, at access alone, valid 5 minutes.
 </pre>
 
 **Input:** [sandbox.v1.GrantInput](#sandbox-v1-grantinput)
@@ -1835,7 +1834,8 @@ go_name: Key</pre></td>
 <td>string</td>
 <td><pre>
 scopes are the patterns over keys the run's grant reaches at access: key
-matches one, or Grant refuses the call. With none, Grant checks no key.<br>
+matches one, or Grant refuses the call. With none, Grant checks the key
+against no scope.<br>
 
 json_name: scopes
 go_name: Scopes</pre></td>
@@ -2844,7 +2844,8 @@ go_name: Key</pre></td>
 <td>string</td>
 <td><pre>
 scopes are the patterns over keys the run's grant reaches at access: key
-matches one, or Grant refuses the call. With none, Grant checks no key.<br>
+matches one, or Grant refuses the call. With none, Grant checks the key
+against no scope.<br>
 
 json_name: scopes
 go_name: Scopes</pre></td>

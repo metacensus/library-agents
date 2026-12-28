@@ -12,7 +12,7 @@
 - **Reference:** a string naming data, as the Agent's charter writes it; the application gives it meaning
 - **Resolver:** the application's `sandbox.v1.Resolvers`, mapping a reference to an object and a deposit to a key
 - **Object:** a key in the store, with its sha256 and size
-- **Scope:** a pattern over keys, `/`-separated segments: a key's own segment (`[A-Za-z0-9_~-][A-Za-z0-9._~-]*`) matches itself, `*` any one segment, and `**`, only last, one or more. `papers/*` matches `papers/p-17.pdf` but not `papers/a/b.pdf`; `runs/op-1/**` any key below `runs/op-1/`. Any other pattern, as `p-*.pdf` or `**/x`, is malformed and matches no key
+- **Scope:** a pattern over keys, `/`-separated segments: a key's own segment (`[A-Za-z0-9_~-][A-Za-z0-9._~-]*`) matches itself, `*` any one segment, and `**`, only last, one or more. `papers/*` matches `papers/p-17.pdf` but not `papers/a/b.pdf`; `runs/op-1/**` any key below `runs/op-1/`. Any other pattern, as `p-*.pdf` or `**/x`, is malformed and matches no key. Blob's `Stage` matches in workflow code, so a change to the grammar goes behind a version check in `Stage`
 
 ## Toolset
 
@@ -48,11 +48,11 @@ deposit(path: Path) -> {output: string}
 
 - The definition supplies its resolver as `agent.Data(queue)`: `queue` is where the application's worker registers `Resolvers` and `Grants`, its store credential with them; empty is the Operant's own queue. Its `Grant` calls carry no scopes
 - An Operant whose grant holds kind `blob` lists `blob.Kind(queue)` in its `Data`, on the same `queue`: `Tools` offers `agent.DataWithin(queue, read, write)`, `fetch` where the grant holds a `Read` scope on request and `deposit` where it holds a `Write` one, and `Stage` places a recorded asset by `Resolve`, `Grant` and `Fetch`, refusing a key outside its set's `Read` scopes before `Grant`. Neither shows the Agent a scope
-- The resolver maps references and paths to keys, and never passes `ref` or `path` through as a key; `grant.S3` is the authority over which keys a granted run reaches, refusing a key that matches none of the scopes a `Grant` call carries. A caller that sent scopes refuses a URL whose `GrantResult` is not `scoped`, so a key-holder built before scopes rode the call fails closed
+- The resolver maps references and paths to keys, and never passes `ref` or `path` through as a key; `grant.S3` is the authority over which keys a granted run reaches, refusing a key that matches none of the scopes a `Grant` call carries with the non-retryable `CODE_PERMISSION_DENIED` `read of key "<key>" is outside the run's grant`, or `write of`, naming the call and never a scope. A caller that sent scopes refuses a URL whose `GrantResult` is not `scoped` with the non-retryable `CODE_FAILED_PRECONDITION` `the granting worker did not check the grant's scope`, so a key-holder that ignores scopes fails closed. Each reaches the model as the call's error output, fetching or depositing nothing
+- The application's `Grants` worker is upgraded to one that reads scopes before any workflow worker lists `blob.Kind`
 - `Place`'s path is lexical: it chooses the key, but cannot confine what `Deposit` reads, as through a symlink
 - A sandbox type lists `data` in `SANDBOX_TYPE_<NAME>_TOOLSETS` where its sidecar reaches the store, as chart `sealed`'s does once `SANDBOX_STORE_ADDRESS` is set; every sidecar registers `Fetch` and `Deposit`
 - Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does. Any other failure of `Resolve` or `Place`, a schedule-to-start timeout included, ends the run
-- `grant.S3` refuses a key outside the call's scopes with the non-retryable `CODE_PERMISSION_DENIED` `read of key "<key>" is outside the run's grant`, or `write of`, naming the call and never a scope; an unscoped `GrantResult` is the non-retryable `CODE_FAILED_PRECONDITION` `the granting worker did not check the grant's scope`. Each reaches the model as the call's error output, fetching or depositing nothing
 
 ## Orchestration
 

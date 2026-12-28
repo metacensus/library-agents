@@ -1793,7 +1793,8 @@ type GrantInput struct {
 	Key    string      `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Access GrantAccess `protobuf:"varint,2,opt,name=access,proto3,enum=sandbox.v1.GrantAccess" json:"access,omitempty"`
 	// scopes are the patterns over keys the run's grant reaches at access: key
-	// matches one, or Grant refuses the call. With none, Grant checks no key.
+	// matches one, or Grant refuses the call. With none, Grant checks the key
+	// against no scope.
 	Scopes        []string `protobuf:"bytes,3,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
