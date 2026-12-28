@@ -2859,6 +2859,16 @@ key names the object in the store the granting worker holds.<br>
 
 json_name: key
 go_name: Key</pre></td>
+</tr><tr>
+<td>scopes</td>
+<td>string</td>
+<td><pre>
+scopes are the patterns over keys the run's grant reaches at access: key
+matches one, or Grant refuses the call. With none, Grant checks the key
+against no scope.<br>
+
+json_name: scopes
+go_name: Scopes</pre></td>
 </tr>
 </table>
 
@@ -2871,6 +2881,14 @@ go_name: Key</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>scoped</td>
+<td>bool</td>
+<td><pre>
+scoped holds where Grant checked key against the input's scopes.<br>
+
+json_name: scoped
+go_name: Scoped</pre></td>
+</tr><tr>
 <td>url</td>
 <td>string</td>
 <td><pre>
@@ -3851,6 +3869,16 @@ key names the object in the store the granting worker holds.<br>
 
 json_name: key
 go_name: Key</pre></td>
+</tr><tr>
+<td>scopes</td>
+<td>string</td>
+<td><pre>
+scopes are the patterns over keys the run's grant reaches at access: key
+matches one, or Grant refuses the call. With none, Grant checks the key
+against no scope.<br>
+
+json_name: scopes
+go_name: Scopes</pre></td>
 </tr>
 </table>
 
@@ -3866,6 +3894,14 @@ go_name: Key</pre></td>
 <th>Description</th>
 </tr>
 <tr>
+<td>scoped</td>
+<td>bool</td>
+<td><pre>
+scoped holds where Grant checked key against the input's scopes.<br>
+
+json_name: scoped
+go_name: Scoped</pre></td>
+</tr><tr>
 <td>url</td>
 <td>string</td>
 <td><pre>

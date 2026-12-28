@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,17 +23,19 @@ import (
 // Expiry is how long a URL Grant mints is good for.
 const Expiry = 5 * time.Minute
 
-// key is the characters a SigV4 path signs unescaped, in segments neither
+// key is /-separated segments, each a SigV4 path signs unescaped and neither
 // empty, "." nor "..": what is left is a key that needs no escaping.
-var key = regexp.MustCompile(`^[A-Za-z0-9_~-][A-Za-z0-9._~-]*(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*$`)
+var key = regexp.MustCompile(`^` + segmentChars + `(/` + segmentChars + `)*$`)
 
-var methods = map[pb.GrantAccess]string{
-	pb.GrantAccess_GRANT_ACCESS_READ:  http.MethodGet,
-	pb.GrantAccess_GRANT_ACCESS_WRITE: http.MethodPut,
+// accesses is each access's method and the verb a refusal names it by.
+var accesses = map[pb.GrantAccess]struct{ method, verb string }{
+	pb.GrantAccess_GRANT_ACCESS_READ:  {http.MethodGet, "read"},
+	pb.GrantAccess_GRANT_ACCESS_WRITE: {http.MethodPut, "write"},
 }
 
 // S3 grants URLs to objects in one bucket of an S3-compatible store, presigned
-// with SigV4, so the URL alone carries its authority.
+// with SigV4, so the URL alone carries its authority, each within the scopes
+// its call carries.
 type S3 struct {
 	// Bucket is the bucket's URL as a sidecar reaches it: path-style,
 	// http://minio:9000/data, or virtual-hosted,
@@ -73,18 +76,21 @@ func (s *S3) Grant(ctx context.Context, input *pb.GrantInput) (*pb.GrantResult, 
 	if err != nil {
 		return nil, err
 	}
-	return &pb.GrantResult{Url: signed}, nil
+	return &pb.GrantResult{Url: signed, Scoped: len(input.GetScopes()) > 0}, nil
 }
 
 func checkGrant(input *pb.GrantInput) (string, error) {
 	if len(input.GetKey()) > 1024 || !key.MatchString(input.GetKey()) {
 		return "", invalid("key %q is not 1 to 1024 bytes of /-separated segments of [A-Za-z0-9._~-], none starting with a dot", input.GetKey())
 	}
-	method, ok := methods[input.GetAccess()]
+	access, ok := accesses[input.GetAccess()]
 	if !ok {
 		return "", invalid("access %s is neither read nor write", input.GetAccess())
 	}
-	return method, nil
+	if scopes := input.GetScopes(); len(scopes) > 0 && !slices.ContainsFunc(scopes, func(s string) bool { return Match(s, input.GetKey()) }) {
+		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q is outside the run's grant", access.verb, input.GetKey()), "CODE_PERMISSION_DENIED", nil)
+	}
+	return access.method, nil
 }
 
 func invalid(format string, args ...any) error {
