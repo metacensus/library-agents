@@ -59,10 +59,7 @@ func canariedOperant() operant.Operant[*agentv1.Task, *agentv1.Instructions] {
 
 func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.T) {
 	t.Parallel()
-	cli := filepath.Join(t.TempDir(), "operant")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-C", "..", "-o", cli, "./cmd/operant").CombinedOutput(); err != nil {
-		t.Fatalf("building cmd/operant: %v\n%s", err, out)
-	}
+	cli := operatorCLI(t)
 	s := harness.New(t)
 	run := s.Operant("canaried", &agentv1.Task{Scope: t.Name()},
 		harness.Sh("cat "+canaries[0].file), harness.Sh("cat "+canaries[1].file), harness.Done(),
@@ -129,6 +126,16 @@ func TestLedger_KeepsEveryCallThroughANewSandboxAndDetectsEachCanary(t *testing.
 	if d := after.GetEntries()[len(before.GetEntries())].GetDetections(); len(d) != 0 {
 		t.Errorf("the call on the new sandbox detects %v, want none", d)
 	}
+}
+
+// operatorCLI builds cmd/operant for the test and returns its path.
+func operatorCLI(t *testing.T) string {
+	t.Helper()
+	cli := filepath.Join(t.TempDir(), "operant")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-C", "..", "-o", cli, "./cmd/operant").CombinedOutput(); err != nil {
+		t.Fatalf("building cmd/operant: %v\n%s", err, out)
+	}
+	return cli
 }
 
 func ledger(t *testing.T, s *harness.Scenario, cli string) *operantv1.Ledger {
