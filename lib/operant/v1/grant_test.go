@@ -328,6 +328,7 @@ func TestStagingFailed(t *testing.T) {
 		{name: "error - a non-retryable PanicError is withheld", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("panic: index out of range", "PanicError", nil), want: "asset 2 was not placed"},
 		{name: "error - a non-retryable type of the application's own is withheld", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("resolver lost "+paperRef, "ResolverLost", nil), want: "asset 2 was not placed"},
 		{name: "error - a refusal holding a URL is withheld", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("no object at https://store.example/k?X-Amz-Signature=s", "CODE_NOT_FOUND", nil), want: "asset 2 was not placed"},
+		{name: "error - a retryable allowlisted type is withheld", grant: papersGrant, err: temporal.NewApplicationError("no such object", "CODE_NOT_FOUND"), want: "asset 2 was not placed"},
 		{name: "error - a retryable error is withheld", grant: papersGrant, err: temporal.NewApplicationError("store unreachable", "Unavailable"), want: "asset 2 was not placed"},
 		{name: "error - an internal error is withheld", grant: papersGrant, err: errors.New("dial tcp: refused"), want: "asset 2 was not placed"},
 		{name: "error - an empty refusal adds nothing", grant: papersGrant, err: temporal.NewNonRetryableApplicationError("", "CODE_NOT_FOUND", nil), want: "asset 2 was not placed"},
