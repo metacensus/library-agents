@@ -124,7 +124,7 @@ func TestModelChoice_AJobsRoutePicksTheModelAndReplaysWithoutTheConfig(t *testin
 	}
 	want := &agentv1.ModelChoice{
 		Job: "author", Flex: agentv1.Flex_FLEX_SAME_TIER, Config: "file", Revision: revisionOf(first),
-		Order: []*agentv1.Route{{Provider: "scripted", Model: "model-a"}, {Provider: "scripted", Model: "model-b"}},
+		Order: []*agentv1.Route{{Provider: "scripted", Model: "model-a", Tier: "t"}, {Provider: "scripted", Model: "model-b", Tier: "t"}},
 	}
 	firstHistory := history(t, s.Temporal(), firstID)
 	if got := stateOf(t, firstHistory).GetModelChoice(); !proto.Equal(got, want) {
