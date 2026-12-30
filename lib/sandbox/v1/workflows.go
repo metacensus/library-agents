@@ -24,6 +24,7 @@ import (
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const (
@@ -124,9 +125,9 @@ func (o *orchestrator) Execute(ctx workflow.Context) error {
 }
 
 func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
-	typ := cmp.Or(req.GetTypeName(), defaultType)
+	typ := cmp.Or(req.GetTypeName(), config.DefaultSandboxType)
 	// A run that served before the gate serves containers alone until it continues as new.
-	served := typ == defaultType
+	served := typ == config.DefaultSandboxType
 	var spec *pb.TypeSpec
 	if workflow.GetVersion(ctx, typesChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
 		var err error
@@ -213,7 +214,7 @@ func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSigna
 		return pod{}, errors.New("sandbox_id is required")
 	}
 	typ, ok := typeOf(input.GetSpec()), input.GetSpec() != nil
-	name := cmp.Or(input.GetTypeName(), defaultType)
+	name := cmp.Or(input.GetTypeName(), config.DefaultSandboxType)
 	if !ok {
 		typ, ok = w.types[name]
 	}

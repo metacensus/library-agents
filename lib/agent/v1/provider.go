@@ -88,7 +88,7 @@ type ProvidersIn struct {
 }
 
 // NewProviders is the operant worker's CallModel and ChooseModel. It serves the providers
-// MODEL_PROVIDERS lists, as the config holds them, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
+// MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
 // names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
 // serve as listed, and any group member, listed or not, that is given twice
 // or whose name cannot be such a <NAME>. It reads the model config MODEL_CONFIG
@@ -133,11 +133,11 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	if len(serving) == 0 {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
 	}
-	config, err := modelConfig(in.Configs, in.Config.Model.Config)
+	mc, err := modelConfig(in.Configs, in.Config.Model.Config)
 	if err != nil {
 		return nil, err
 	}
-	return &providers{served: serving, config: config}, nil
+	return &providers{served: serving, config: mc}, nil
 }
 
 // CallModel reads the key at each call, so a rotated file takes effect

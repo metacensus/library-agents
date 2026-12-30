@@ -42,12 +42,11 @@ const (
 
 	// microVMRuntimeClass runs a microVM's sandbox pod, not its sidecar's.
 	microVMRuntimeClass = "kata-fc"
-	// healthPort is where the sidecar serves /ready, and its readiness probe asks.
+	// healthPort is the sidecar's /ready port.
 	healthPort = 8080
 	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
 	podExecdPort = 7070
 
-	defaultType  = config.DefaultSandboxType
 	defaultChart = "sandbox"
 	sealedChart  = "sealed"
 	// sealedExecd is where chart sealed's init container copies execd.
@@ -79,8 +78,8 @@ var chartSpecs = map[string]map[string]any{
 var defaultToolsets = []string{"command", "filesystem"}
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
-	"microvm":   {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
+	config.DefaultSandboxType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
+	"microvm":                 {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
