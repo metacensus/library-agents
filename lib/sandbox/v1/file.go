@@ -274,7 +274,7 @@ func answered(resp *http.Response, what string) error {
 	case resp.StatusCode < 300:
 		return nil
 	case resp.StatusCode < 500:
-		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s; grant a new URL", resp.Status, what)
+		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s; %s", resp.Status, what, handle.URLExpired)
 	default:
 		return fmt.Errorf("the store answered %s to %s", resp.Status, what)
 	}

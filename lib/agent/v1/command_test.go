@@ -20,10 +20,11 @@ func equals[T proto.Message](want T) any {
 	return mock.MatchedBy(func(got T) bool { return proto.Equal(got, want) })
 }
 
-func onQueue[In any](t *testing.T) func(context.Context, In) {
+// ranOn fails t unless the activity runs on queue.
+func ranOn[In any](t *testing.T, queue string) func(context.Context, In) {
 	return func(ctx context.Context, _ In) {
-		if got := activity.GetInfo(ctx).TaskQueue; got != "sandbox-sb-1" {
-			t.Errorf("ran on %q", got)
+		if got := activity.GetInfo(ctx).TaskQueue; got != queue {
+			t.Errorf("ran on %q, want %q", got, queue)
 		}
 	}
 }
@@ -37,15 +38,15 @@ func TestToolsets_Session(t *testing.T) {
 	sandboxv1.RegisterCommandsActivities(env, commands)
 	sandboxv1.RegisterFilesActivities(env, files)
 
-	commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd lib && make"}})).Run(onQueue[*sandboxv1.RunInput](t)).
+	commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd lib && make"}})).Run(ranOn[*sandboxv1.RunInput](t, "sandbox-sb-1")).
 		Return(&sandboxv1.RunResult{Process: "p1", Cwd: "/work/lib", Cursor: 4, Output: "building"}, nil).Once()
-	commands.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1"}, Since: 4})).Run(onQueue[*sandboxv1.OutputInput](t)).
+	commands.EXPECT().Output(mock.Anything, equals(&sandboxv1.OutputInput{Args: &sandboxv1.OutputArgs{Process: "p1"}, Since: 4})).Run(ranOn[*sandboxv1.OutputInput](t, "sandbox-sb-1")).
 		Return(&sandboxv1.OutputResult{Cursor: 9, Output: "built"}, nil).Once()
-	commands.EXPECT().Send(mock.Anything, equals(&sandboxv1.SendInput{Args: &sandboxv1.SendArgs{Process: "p1", Input: "y"}, Since: 9})).Run(onQueue[*sandboxv1.SendInput](t)).
+	commands.EXPECT().Send(mock.Anything, equals(&sandboxv1.SendInput{Args: &sandboxv1.SendArgs{Process: "p1", Input: "y"}, Since: 9})).Run(ranOn[*sandboxv1.SendInput](t, "sandbox-sb-1")).
 		Return(&sandboxv1.OutputResult{Cursor: 12, Output: "sent"}, nil).Once()
-	files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.go"}, Cwd: "/work/lib", ImageLimits: imageLimits("", "")})).Run(onQueue[*sandboxv1.ReadInput](t)).
+	files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.go"}, Cwd: "/work/lib", ImageLimits: imageLimits("", "")})).Run(ranOn[*sandboxv1.ReadInput](t, "sandbox-sb-1")).
 		Return(&sandboxv1.ReadResult{Output: "package a"}, nil).Once()
-	commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd .."}, Cwd: "/work/lib"})).Run(onQueue[*sandboxv1.RunInput](t)).
+	commands.EXPECT().Run(mock.Anything, equals(&sandboxv1.RunInput{Args: &sandboxv1.RunArgs{Command: "cd .."}, Cwd: "/work/lib"})).Run(ranOn[*sandboxv1.RunInput](t, "sandbox-sb-1")).
 		Return(&sandboxv1.RunResult{Process: "p2", Cwd: "/work", Cursor: 2, Output: "done"}, nil).Once()
 
 	calls := []struct{ tool, input, want string }{
