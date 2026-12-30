@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 )
@@ -35,6 +37,9 @@ type RouteQuery struct {
 	Job string
 	// Allow is the providers the run's data may go to; empty is every one.
 	Allow []string
+	// Model is the one model the caller pins the job to, the maker's id; empty
+	// pins none.
+	Model string
 }
 
 // Routes is a ModelConfig's answer.
@@ -47,9 +52,42 @@ type Routes struct {
 	Order []Route
 }
 
-// Route is one model a provider serves.
+// Route is one model a provider serves, with what decides a call to it.
 type Route struct {
-	Provider, Model string
+	Provider string
+	// Model is the maker's id; the adapter sends its provider's spelling.
+	Model string
+	// Tier is what FLEX_SAME_TIER compares for equality; empty matches none.
+	Tier string
+	// Effort is low, medium, high, xhigh or max; empty is the model's default.
+	Effort string
+	// MaxOutput is the most tokens a reply may hold; zero is the adapter's default.
+	MaxOutput uint32
+	// Timeout bounds one attempt; zero is the adapter's.
+	Timeout  time.Duration
+	Endpoint string
+	ZDR      bool
+	Price    Price
+}
+
+// Price is USD per million tokens.
+type Price struct {
+	Input, CacheWrite, CacheRead, Output float64
+}
+
+// proto is r as ModelChoice records it.
+func (r Route) proto() *agentv1.Route {
+	out := &agentv1.Route{
+		Provider: r.Provider, Model: r.Model, Tier: r.Tier, Effort: r.Effort, MaxOutput: r.MaxOutput,
+		Endpoint: r.Endpoint, Zdr: r.ZDR,
+	}
+	if r.Timeout > 0 {
+		out.Timeout = durationpb.New(r.Timeout)
+	}
+	if r.Price != (Price{}) {
+		out.Price = &agentv1.Price{Input: r.Price.Input, CacheWrite: r.Price.CacheWrite, CacheRead: r.Price.CacheRead, Output: r.Price.Output}
+	}
+	return out
 }
 
 // Refusal types of ChooseModel, non-retryable.
@@ -87,12 +125,14 @@ func modelConfig(configs []ModelConfig) (ModelConfig, error) {
 }
 
 // ChooseModel asks the worker's model config for the job's routes and keeps
-// those whose provider the run allows and the worker serves, in order.
+// those whose provider the run allows and the worker serves, in order. Where
+// the input pins a model, it keeps only that model's routes, by exact id, and
+// records flex FLEX_SAME_MODEL.
 func (p *providers) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
 	if p.config == nil {
 		return nil, temporal.NewNonRetryableApplicationError("the worker reads no model config", NoModelConfigType, nil)
 	}
-	routes, err := p.config.Routes(ctx, RouteQuery{Operant: in.GetOperant(), Job: in.GetJob(), Allow: in.GetAllow()})
+	routes, err := p.config.Routes(ctx, RouteQuery{Operant: in.GetOperant(), Job: in.GetJob(), Allow: in.GetAllow(), Model: in.GetModel()})
 	if err != nil {
 		var appErr *temporal.ApplicationError
 		if errors.As(err, &appErr) && appErr.NonRetryable() {
@@ -101,14 +141,20 @@ func (p *providers) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInpu
 		return nil, temporal.NewApplicationError("model config: "+err.Error(), "ModelConfig", err)
 	}
 	choice := &agentv1.ModelChoice{Job: in.GetJob(), Flex: routes.Flex, Config: p.config.Name(), Revision: routes.Revision}
+	if in.GetModel() != "" {
+		choice.Flex = agentv1.Flex_FLEX_SAME_MODEL
+	}
 	for _, r := range routes.Order {
+		if in.GetModel() != "" && r.Model != in.GetModel() {
+			continue
+		}
 		if _, ok := p.served[r.Provider]; !ok {
 			continue
 		}
 		if len(in.GetAllow()) > 0 && !slices.Contains(in.GetAllow(), r.Provider) {
 			continue
 		}
-		choice.Order = append(choice.Order, &agentv1.Route{Provider: r.Provider, Model: r.Model})
+		choice.Order = append(choice.Order, r.proto())
 	}
 	if len(choice.Order) == 0 {
 		return nil, temporal.NewNonRetryableApplicationError(

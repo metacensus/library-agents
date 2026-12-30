@@ -542,3 +542,41 @@ func TestToMessages_image(t *testing.T) {
 		t.Errorf("sent %s, want %s", sent, want)
 	}
 }
+
+func TestAnthropic_CallModel_effortAndMaxOutput(t *testing.T) {
+	tests := []struct {
+		name       string
+		effort     string
+		maxOutput  uint32
+		wantEffort any
+		wantMax    float64
+	}{
+		{name: "success - a route sets neither", wantMax: 16000},
+		{name: "success - a route sets both", effort: "xhigh", maxOutput: 32000, wantEffort: "xhigh", wantMax: 32000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent map[string]any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					t.Errorf("decode the request: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": []}`) //nolint:errcheck // a client that cannot read the reply fails on its side
+			}))
+			defer api.Close()
+			req := everyRole()
+			req.Effort, req.MaxOutput = tt.effort, tt.maxOutput
+			if _, err := newAnthropic(time.Second, option.WithBaseURL(api.URL)).CallModel(t.Context(), "k", req); err != nil {
+				t.Fatal(err)
+			}
+			var gotEffort any
+			if oc, ok := sent["output_config"].(map[string]any); ok {
+				gotEffort = oc["effort"]
+			}
+			if gotEffort != tt.wantEffort || sent["max_tokens"] != tt.wantMax {
+				t.Errorf("sent effort %v and max_tokens %v, want %v and %v", gotEffort, sent["max_tokens"], tt.wantEffort, tt.wantMax)
+			}
+		})
+	}
+}

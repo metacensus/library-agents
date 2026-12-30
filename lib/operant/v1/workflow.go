@@ -723,6 +723,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		Close     string        `json:"Close,omitempty"`
 		Idle      time.Duration `json:"Idle,omitempty"`
 		Job       string        `json:"Job,omitempty"`
+		Model     string        `json:"Model,omitempty"`
 	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -732,7 +733,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		}
 		out := rendered{Text: text}
 		if r.chooses && def.Provider == "" {
-			out.Job = def.Job.Type
+			out.Job, out.Model = def.Job.Type, def.Model
 		}
 		if r.scope.closes {
 			out.Close, out.Idle = r.op.Close, r.op.Idle
@@ -763,7 +764,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	// The recorded job, never the running definition, decides whether a run chooses.
 	var choice *agentv1.ModelChoice
 	if brief.Job != "" {
-		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}); err != nil {
+		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}, brief.Model); err != nil {
 			return err
 		}
 	}

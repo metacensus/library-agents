@@ -42,6 +42,7 @@ func TestOpenRouter_CallModel(t *testing.T) {
 	tests := []struct {
 		name      string
 		model     string
+		wantSent  string
 		status    int
 		reply     string
 		want      *pb.CallModelOutput
@@ -61,6 +62,13 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			want: &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
 				{Id: "toolu_9", Name: "run", Input: `{"command": "ls"}`},
 			}}, Usage: &pb.Usage{}},
+		},
+		{
+			name:     "success - a maker's id is sent as OpenRouter spells it",
+			model:    "claude-opus-5-5",
+			wantSent: "anthropic/claude-opus-5.5",
+			reply:    `{"model": "anthropic/claude-opus-5.5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			want:     &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:    "error - another model served is a mismatch",
@@ -139,8 +147,8 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			if !reflect.DeepEqual(sent["provider"], wantPin) {
 				t.Errorf("got provider %v, want %v", sent["provider"], wantPin)
 			}
-			if sent["model"] != tt.model {
-				t.Errorf("got model %v, want %s", sent["model"], tt.model)
+			if want := cmp.Or(tt.wantSent, tt.model); sent["model"] != want {
+				t.Errorf("got model %v, want %s", sent["model"], want)
 			}
 			for _, field := range []string{"tool_choice", "thinking", "temperature"} {
 				if _, ok := sent[field]; ok {
@@ -177,6 +185,20 @@ func TestImageLimits_openRouter(t *testing.T) {
 	} {
 		if got := imageLimits("openrouter", model); !proto.Equal(got, want) {
 			t.Errorf("imageLimits(openrouter, %q) = %v, want %v", model, got, want)
+		}
+	}
+}
+
+func TestOpenRouterModel(t *testing.T) {
+	tests := map[string]string{
+		"claude-opus-5-5":            "anthropic/claude-opus-5.5",
+		"claude-sonnet-5-5-20261015": "anthropic/claude-sonnet-5.5-20261015",
+		"anthropic/claude-opus-5.5":  "anthropic/claude-opus-5.5",
+		"openai/gpt-5":               "openai/gpt-5",
+	}
+	for model, want := range tests {
+		if got := openRouterModel(model); got != want {
+			t.Errorf("openRouterModel(%q) = %q, want %q", model, got, want)
 		}
 	}
 }

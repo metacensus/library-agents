@@ -199,7 +199,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, a narrowing outside Grants, or a Place
 		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1, close-v1 and model-choice-v1
 		# say; Narrow and Place each read a copy of the Charter of their own.
-		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null, definition.agent.job.type if (modelChoiceV1 and definition.agent.provider == null) else null)
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null, definition.agent.job.type if (modelChoiceV1 and definition.agent.provider == null) else null, definition.agent.model if (modelChoiceV1 and definition.agent.provider == null) else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
@@ -207,7 +207,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# The recorded job, never the running definition, decides whether a run chooses; a choice that fails fails the run, before any sandbox.
 		modelChoice = null
 		if (brief.job != null):
-			activity agent.ChooseModel(workflow.getInfo().workflowType, brief.job, definition.agent.job.allow) -> modelChoice
+			activity agent.ChooseModel(workflow.getInfo().workflowType, brief.job, definition.agent.job.allow, brief.model) -> modelChoice
 				options:
 					schedule_to_close_timeout: 60s
 					start_to_close_timeout: 20s
@@ -328,7 +328,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			if (modelChoiceV1):
 				modelChoice = null
 				if (revived.provider == null):
-					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow, revived.model) -> modelChoice
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s
@@ -352,8 +352,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			# past its retries, other than by a cancel, is logged, and the run keeps its recorded modelChoice and route.
 			if (modelChoiceV1 and modelChoice != null and modelChoice.flex != Pinned):
 				allow = workflow.sideEffect(definition.agent.job.allow if definition.agent.provider == null else null)
+				pin = workflow.sideEffect(definition.agent.model if definition.agent.provider == null else null)
 				if (allow != null):
-					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, allow) -> chosen
+					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, allow, pin) -> chosen
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s
@@ -545,7 +546,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 									options:
 										schedule_to_close_timeout: 10m
 										heartbeat_timeout: 30s
@@ -969,7 +970,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
 		context = context + inbox
 		inbox = []
-		activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 			options:
 				schedule_to_close_timeout: 10m
 				heartbeat_timeout: 30s
@@ -1088,7 +1089,7 @@ workflow Review(input: ReviewInput) -> (Review):
 	# A definition that pins no model, as recorded, chooses as an Operant's first run does, before its Agent's first call.
 	modelChoice = null
 	if (modelChoiceV1 and provider == null):
-		activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+		activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow, model) -> modelChoice
 			options:
 				schedule_to_close_timeout: 60s
 				start_to_close_timeout: 20s
@@ -1107,7 +1108,7 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 						options:
 							schedule_to_close_timeout: 10m
 							heartbeat_timeout: 30s

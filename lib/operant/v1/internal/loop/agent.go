@@ -141,6 +141,10 @@ func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
 	options := pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
 	in := &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Tools: a.state.GetTools()}
+	// The recorded choice's first route is the run's.
+	if first := a.state.GetModelChoice().GetOrder(); len(first) > 0 {
+		in.Effort, in.MaxOutput = first[0].GetEffort(), first[0].GetMaxOutput()
+	}
 	if !a.transcribes {
 		in.Context = a.state.GetContext()
 		out, err := pb.CallModel(ctx, in, options)

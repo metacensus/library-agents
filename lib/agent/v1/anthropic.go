@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -30,13 +31,15 @@ type Anthropic struct {
 
 // route is what a provider serving Anthropic's Messages API differs in: its
 // name, how it sends the key, what it adds to each request, which of its
-// refusals are a spent key limit, and how it spells a model it serves.
+// refusals are a spent key limit, how it spells a model it serves, and how it
+// spells the maker's id in a request.
 type route struct {
 	name       string
 	auth       func(key string) option.RequestOption
 	request    []option.RequestOption
 	spent      func(status int, body apiErrorBody) bool
 	modelNamed func(string) string
+	wireModel  func(string) string
 }
 
 func anthropicRoute() route {
@@ -45,6 +48,7 @@ func anthropicRoute() route {
 		auth:       option.WithAPIKey,
 		spent:      anthropicSpent,
 		modelNamed: func(m string) string { return m },
+		wireModel:  func(m string) string { return m },
 	}
 }
 
@@ -74,6 +78,9 @@ func (a *Anthropic) Name() string { return a.via.name }
 
 var snapshotSuffix = regexp.MustCompile(`^(-\d{8})?$`)
 
+// defaultMaxOutput is the most tokens a reply may hold where a route sets none.
+const defaultMaxOutput = 16000
+
 // CallModel sends the whole context and returns the next assistant message.
 // The workflow owns the loop and its retries, so this is one request, sent
 // once, never a tool runner.
@@ -92,14 +99,23 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad tools", "BadTools", err)
 	}
-	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:        req.GetModel(),
-		MaxTokens:    16000,
+	params := anthropic.MessageNewParams{
+		Model:        a.via.wireModel(req.GetModel()),
+		MaxTokens:    int64(cmp.Or(req.GetMaxOutput(), defaultMaxOutput)),
 		System:       system,
 		Messages:     messages,
 		Tools:        tools,
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
-	}, append([]option.RequestOption{a.via.auth(key), option.WithMaxRetries(0)}, a.via.request...)...)
+	}
+	if req.GetEffort() != "" {
+		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(req.GetEffort())}
+	}
+	opts := append([]option.RequestOption{a.via.auth(key), option.WithMaxRetries(0)}, a.via.request...)
+	if req.GetMaxOutput() > 0 {
+		// A route's own bound may pass what the SDK sends non-streaming; callTimeout is the bound on the call.
+		opts = append(opts, option.WithRequestTimeout(callTimeout))
+	}
+	resp, err := a.client.Messages.New(ctx, params, opts...)
 	if err != nil {
 		return nil, a.requestError(err)
 	}

@@ -15,11 +15,12 @@ import (
 const modelChoiceChange = "model-choice-v1"
 
 // chooseModel asks the worker's model config, on the run's own task queue,
-// which models job may use. Its answer holds at least one route.
-func chooseModel(ctx workflow.Context, job agent.Job) (*agentv1.ModelChoice, error) {
+// which models job may use, only model's where it is not empty. Its answer
+// holds at least one route.
+func chooseModel(ctx workflow.Context, job agent.Job, model string) (*agentv1.ModelChoice, error) {
 	info := workflow.GetInfo(ctx)
 	options := agentv1.NewChooseModelActivityOptions().WithTaskQueue(info.TaskQueueName)
-	choice, err := agentv1.ChooseModel(ctx, &agentv1.ChooseModelInput{Operant: info.WorkflowType.Name, Job: job.Type, Allow: job.Allow}, options)
+	choice, err := agentv1.ChooseModel(ctx, &agentv1.ChooseModelInput{Operant: info.WorkflowType.Name, Job: job.Type, Allow: job.Allow, Model: model}, options)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +31,7 @@ func chooseModel(ctx workflow.Context, job agent.Job) (*agentv1.ModelChoice, err
 }
 
 // rechoose keeps a choice whose flex is pinned, asking nothing, and asks again
-// for any other's job, with the running definition's Allow. It takes the
+// for any other's job, with the running definition's Allow and model pin. It takes the
 // answer only where its first route is on the provider the run holds, as a
 // change of provider fails a revived run, so the recorded choice's first route
 // is always the run's. A definition that now pins a model asks nothing, so an
@@ -47,14 +48,14 @@ func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
 		if r.op.Agent.Provider != "" {
 			return &agentv1.ChooseModelInput{}
 		}
-		return &agentv1.ChooseModelInput{Job: job, Allow: r.op.Agent.Job.Allow}
+		return &agentv1.ChooseModelInput{Job: job, Allow: r.op.Agent.Job.Allow, Model: r.op.Agent.Model}
 	}).Get(&ask); err != nil {
 		return err
 	}
 	if ask.GetJob() == "" {
 		return nil
 	}
-	choice, err := chooseModel(ctx, agent.Job{Type: ask.GetJob(), Allow: ask.GetAllow()})
+	choice, err := chooseModel(ctx, agent.Job{Type: ask.GetJob(), Allow: ask.GetAllow()}, ask.GetModel())
 	if err != nil {
 		if temporal.IsCanceledError(err) || ctx.Err() != nil {
 			return err
