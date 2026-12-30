@@ -31,8 +31,7 @@ var Module = fx.Module("operant-worker",
 	fx.Invoke(agent.RegisterActivities, operant.RegisterActivities),
 )
 
-// probePrefix holds no keys while no workflow ID is ".probe": a transcript's
-// keys begin with its workflow ID.
+// probePrefix holds no keys unless a workflow ID is `.probe`: a transcript's keys begin with its workflow ID.
 // Listing under it costs one empty page however many transcripts the bucket
 // holds, so the start stays cheap as it grows.
 const probePrefix = ".probe/"

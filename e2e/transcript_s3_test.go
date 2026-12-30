@@ -36,18 +36,14 @@ func TestS3Store_Conforms(t *testing.T) {
 	})
 }
 
-// coldReadBudget is the 5 s a cold Read of coldReadMessages must stay under.
 const (
 	coldReadBudget   = 5 * time.Second
 	coldReadMessages = 1000
+	perPage          = 2
 )
 
-// A Read with an empty cache, as a worker's first after a restart or a viewer's
-// every one, lists and fetches every page of a 1,000-message transcript from
-// the harness's object store, a call's two messages of about 1 KiB each to a
-// page. It must finish within coldReadBudget; the time is logged. Run against
-// a local object-store container of the harness's image, three runs took 72 ms,
-// 121 ms and 388 ms, about 0.1 s against the 5 s.
+// A Read with an empty cache of a 1,000-message transcript finishes within
+// coldReadBudget, and the time is logged.
 func TestS3Store_ColdRead(t *testing.T) {
 	t.Parallel()
 	objects := harness.New(t).ObjectStore()
@@ -62,7 +58,7 @@ func TestS3Store_ColdRead(t *testing.T) {
 	ref := transcript.FirstRef(t.Name(), "run-1")
 	writer := transcript.New(store)
 	body := strings.Repeat("x", 1<<10)
-	for i := 0; i < coldReadMessages; i += 2 {
+	for i := 0; i < coldReadMessages; i += perPage {
 		ref, err = writer.Append(ctx, ref, []*pb.Message{
 			{Role: "assistant", Content: fmt.Sprintf("%d %s", i, body)},
 			{Role: "user", Content: fmt.Sprintf("%d %s", i+1, body)},
@@ -76,6 +72,6 @@ func TestS3Store_ColdRead(t *testing.T) {
 	took := time.Since(began)
 	require.NoError(t, err)
 	require.Len(t, got, coldReadMessages)
-	t.Logf("a cold read of %d messages in %d pages took %v", coldReadMessages, coldReadMessages/2, took)
+	t.Logf("a cold read of %d messages in %d pages took %v", coldReadMessages, coldReadMessages/perPage, took)
 	require.Less(t, took, coldReadBudget)
 }
