@@ -54,7 +54,7 @@ deposit(path: Path) -> {output: string}
 - The application's `Grants` worker is upgraded to one that reads scopes before any workflow worker lists `blob.Kind`
 - `Place`'s path is lexical: it chooses the key, but cannot confine what `Deposit` reads, as through a symlink
 - A sandbox type lists `data` in `SANDBOX_TYPE_<NAME>_TOOLSETS` where its sidecar reaches the store, as chart `sealed`'s does once `SANDBOX_STORE_ADDRESS` is set; every sidecar registers `Fetch` and `Deposit`
-- Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does. Any other failure of `Resolve` or `Place`, a schedule-to-start timeout included, ends the run
+- Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does. Any other failure of `Resolve` or `Place` that has exhausted its retries, a schedule-to-start timeout included, reaches the model the same way, as a refusal carrying its message
 
 ## Orchestration
 

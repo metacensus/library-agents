@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/mock"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -94,6 +95,33 @@ func TestData_Call(t *testing.T) {
 					Return(nil, temporal.NewNonRetryableApplicationError("deposits stay under /workspace", "CODE_INVALID_ARGUMENT", nil)).Once()
 			},
 			wantErr: "deposits stay under /workspace",
+		},
+		{
+			name:  "error - a resolver that fails every attempt is the call's error",
+			tool:  "fetch",
+			input: `{"ref": "rows/2027", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2027"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "store unreachable",
+		},
+		{
+			name:  "error - a deposit whose resolver fails every attempt is the call's error",
+			tool:  "deposit",
+			input: `{"path": "/tmp/out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/tmp/out.csv"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "store unreachable",
+		},
+		{
+			name:  "error - a resolver whose worker never picks up is the call's error",
+			tool:  "fetch",
+			input: `{"ref": "rows/2027", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START, nil)).Maybe()
+			},
+			wantErr: "Test timeout (type: ScheduleToStart)",
 		},
 	}
 	set := Data(appQueue)
