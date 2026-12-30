@@ -25,6 +25,27 @@ import (
 // environment: each call carries the key it is given.
 type Anthropic struct {
 	client anthropic.Client
+	via    route
+}
+
+// route is what a provider serving Anthropic's Messages API differs in: its
+// name, how it sends the key, what it adds to each request, which of its
+// refusals are a spent key limit, and how it spells a model it serves.
+type route struct {
+	name       string
+	auth       func(key string) option.RequestOption
+	request    []option.RequestOption
+	spent      func(status int, body apiErrorBody) bool
+	modelNamed func(string) string
+}
+
+func anthropicRoute() route {
+	return route{
+		name:       builtinProvider,
+		auth:       option.WithAPIKey,
+		spent:      anthropicSpent,
+		modelNamed: func(m string) string { return m },
+	}
 }
 
 // callTimeout fails a call the API never answers before CallModel's
@@ -39,13 +60,17 @@ func NewAnthropic() *Anthropic {
 }
 
 func newAnthropic(timeout time.Duration, opts ...option.RequestOption) *Anthropic {
-	return &Anthropic{client: anthropic.NewClient(append([]option.RequestOption{
+	return newRouted(anthropicRoute(), timeout, opts...)
+}
+
+func newRouted(via route, timeout time.Duration, opts ...option.RequestOption) *Anthropic {
+	return &Anthropic{via: via, client: anthropic.NewClient(append([]option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
 		option.WithHTTPClient(kit.NewClient(timeout)),
 	}, opts...)...)}
 }
 
-func (a *Anthropic) Name() string { return builtinProvider }
+func (a *Anthropic) Name() string { return a.via.name }
 
 var snapshotSuffix = regexp.MustCompile(`^(-\d{8})?$`)
 
@@ -74,11 +99,11 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		Messages:     messages,
 		Tools:        tools,
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
-	}, option.WithAPIKey(key), option.WithMaxRetries(0))
+	}, append([]option.RequestOption{a.via.auth(key), option.WithMaxRetries(0)}, a.via.request...)...)
 	if err != nil {
-		return nil, requestError(err)
+		return nil, a.requestError(err)
 	}
-	if suffix, ok := strings.CutPrefix(resp.Model, req.GetModel()); !ok || !snapshotSuffix.MatchString(suffix) {
+	if suffix, ok := strings.CutPrefix(a.via.modelNamed(resp.Model), a.via.modelNamed(req.GetModel())); !ok || !snapshotSuffix.MatchString(suffix) {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model served: %s, not %s", resp.Model, req.GetModel()), "ModelMismatch", nil)
 	}
@@ -123,15 +148,14 @@ const setLimitPrefix = "You have reached your specified"
 
 // requestError decides by status, as a proxy's 5xx may carry no Anthropic error type.
 // A spent budget does not recover by retrying, so it fails at once under a type of its own.
-func requestError(err error) error {
+func (a *Anthropic) requestError(err error) error {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) {
 		return err
 	}
 	body := errorBody(apiErr)
 	switch {
-	case apiErr.StatusCode == http.StatusTooManyRequests && body.Details.ErrorCode == spendLimitCode,
-		apiErr.StatusCode == http.StatusBadRequest && body.Type == "invalid_request_error" && strings.HasPrefix(body.Message, setLimitPrefix):
+	case a.via.spent(apiErr.StatusCode, body):
 		return temporal.NewNonRetryableApplicationError("spend limit reached", SpendLimitType, err)
 	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
 		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After")) //nolint:errcheck // a Retry-After that is absent or not seconds gives no hint, zero
@@ -143,12 +167,20 @@ func requestError(err error) error {
 	}
 }
 
+func anthropicSpent(status int, body apiErrorBody) bool {
+	return status == http.StatusTooManyRequests && body.Details.ErrorCode == spendLimitCode ||
+		status == http.StatusBadRequest && body.Type == "invalid_request_error" && strings.HasPrefix(body.Message, setLimitPrefix)
+}
+
 type apiErrorBody struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
 	Details struct {
 		ErrorCode string `json:"error_code"`
 	} `json:"details"`
+	Metadata struct {
+		LimitSource string `json:"limit_source"`
+	} `json:"metadata"`
 }
 
 func errorBody(apiErr *anthropic.Error) apiErrorBody {

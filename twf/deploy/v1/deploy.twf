@@ -8,7 +8,7 @@ import "github.com/metacensus/library-temporal-kube/twf/kube/v1"
 
 # An application builds this worker on the module, registering its own Operants
 # and any plain workflow that delegates to them, which starts them on its own queue.
-# It serves the providers MODEL_PROVIDERS lists, anthropic built in and others
+# It serves the providers MODEL_PROVIDERS lists, anthropic and openrouter built in and others
 # the application's Go adds, each keyed by MODEL_PROVIDER_<NAME>_KEY_FILE.
 # It refuses to start on an Operant whose provider MODEL_PROVIDERS leaves out.
 # It reads the model config MODEL_CONFIG names from the fx group model-configs, and refuses to start on a name the group lacks or a config given twice.

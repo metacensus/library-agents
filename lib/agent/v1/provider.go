@@ -53,6 +53,9 @@ var snapshotDate = regexp.MustCompile(`-\d{8}$`)
 
 // imageLimits is the image tier of provider's model.
 func imageLimits(provider, model string) *sandboxv1.ImageLimits {
+	if provider == openRouterProvider {
+		provider, model = builtinProvider, anthropicModel(model)
+	}
 	if slices.Contains(highResolution[cmp.Or(provider, builtinProvider)], snapshotDate.ReplaceAllString(model, "")) {
 		return &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}
 	}
