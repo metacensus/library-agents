@@ -97,8 +97,16 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 		return nil, err
 	}
 	info := activity.GetInfo(ctx)
-	if info.Attempt > 1 {
-		a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), info.Attempt-1))
+	// Each earlier attempt is closed, as one may have failed before it closed
+	// those before it.
+	var open error
+	for earlier := int32(1); earlier < info.Attempt; earlier++ {
+		if err := a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), earlier)); err != nil {
+			open = errors.Join(open, fmt.Errorf("cannot close attempt %d: %w", earlier, err))
+		}
+	}
+	if open != nil {
+		return nil, fmt.Errorf("fetch %s: %w", input.GetPath(), open)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, input.GetUrl(), nil)
 	if err != nil {
@@ -128,21 +136,28 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 
 // abandon closes the stdin of the process spawned at key, an earlier attempt's
 // fetch, so it ends and removes its partial file. Where none was spawned, it
-// spawns true there, which ends at once.
-func (a *Activities) abandon(ctx context.Context, key string) {
+// spawns true there, which ends at once. execd refuses the close of a process
+// that has ended, or has no stdin, as a failed precondition: it needs none.
+func (a *Activities) abandon(ctx context.Context, key string) error {
 	client := execd.Client(a.address)
 	spawned, err := client.Spawn(ctx, &execdv1.SpawnRequest{Key: key, Argv: []string{"true"}})
 	if err != nil {
-		return
+		return err
 	}
-	_, _ = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true}) //nolint:errcheck // a process that has ended already needs no close
+	_, err = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true})
+	var refused *execd.Error
+	if errors.As(err, &refused) && refused.Code == execdv1.Code_CODE_FAILED_PRECONDITION {
+		return nil
+	}
+	return err
 }
 
 func checkFetch(input *pb.FetchInput) error {
 	if !digest.MatchString(input.GetSha256()) {
 		return refuse("CODE_INVALID_ARGUMENT", "sha256 %q is not 64 lowercase hex digits", input.GetSha256())
 	}
-	return checkURL(input.GetUrl())
+	_, err := checkURL(input.GetUrl())
+	return err
 }
 
 // Deposit reads in chunks, as GetFile does, each attempt in processes of its
@@ -197,10 +212,11 @@ func checkDeposit(input *pb.DepositInput) error {
 	if input.GetKey() == "" {
 		return refuse("CODE_INVALID_ARGUMENT", "a deposit names the key its url writes")
 	}
-	if err := checkURL(input.GetUrl()); err != nil {
+	u, err := checkURL(input.GetUrl())
+	if err != nil {
 		return err
 	}
-	if u, _ := url.Parse(input.GetUrl()); !strings.HasSuffix(u.Path, "/"+input.GetKey()) { //nolint:errcheck // checkURL parsed it
+	if !strings.HasSuffix(u.Path, "/"+input.GetKey()) {
 		return refuse("CODE_INVALID_ARGUMENT", "the url writes %s, not key %q", u.Path, input.GetKey())
 	}
 	return nil
@@ -234,12 +250,12 @@ func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w
 	return nil
 }
 
-func checkURL(raw string) error {
+func checkURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return refuse("CODE_INVALID_ARGUMENT", "the url is not an http or https URL a Grant mints")
+		return nil, refuse("CODE_INVALID_ARGUMENT", "the url is not an http or https URL a Grant mints")
 	}
-	return nil
+	return u, nil
 }
 
 // unURL drops the URL, and the signature in its query, from a request's error.

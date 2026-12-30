@@ -508,7 +508,9 @@ func TestActivities_Abandon(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			a.abandon(t.Context(), "k")
+			if err := a.abandon(t.Context(), "k"); err != nil {
+				t.Fatal(err)
+			}
 			spawned, err := client.Spawn(t.Context(), &execdv1.SpawnRequest{Key: "k", Argv: []string{"false"}})
 			if err != nil {
 				t.Fatal(err)
@@ -538,18 +540,23 @@ func TestActivities_Abandon(t *testing.T) {
 
 // TestActivities_FetchRetry strands a fetch at attempt 1, as a worker that
 // died mid-stream does, and runs the later attempts against a store answering
-// each in turn.
+// each GET in turn.
 func TestActivities_FetchRetry(t *testing.T) {
 	gnuTools(t)
 	object := []byte("hello")
 	tests := []struct {
 		name string
-		// statuses answer each attempt's GET in turn.
+		// statuses answer each GET in turn.
 		statuses []int
-		wantErr  bool
+		attempts int32
+		// unreachable is an attempt that reaches no execd, so it fails before it
+		// closes attempt 1 or spawns.
+		unreachable int32
+		wantErr     bool
 	}{
-		{name: "error - an attempt whose GET fails still closes the attempt before it", statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, wantErr: true},
-		{name: "success - an attempt whose GET succeeds closes the attempt before it, and lands the object", statuses: []int{http.StatusServiceUnavailable, http.StatusOK}},
+		{name: "error - an attempt whose GET fails still closes the attempt before it", statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, attempts: 2, wantErr: true},
+		{name: "success - an attempt whose GET succeeds closes the attempt before it, and lands the object", statuses: []int{http.StatusServiceUnavailable, http.StatusOK}, attempts: 2},
+		{name: "success - an attempt closes every attempt before it, though the one between failed before closing any, and lands the object", statuses: []int{http.StatusServiceUnavailable, http.StatusOK}, attempts: 3, unreachable: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -569,7 +576,14 @@ func TestActivities_FetchRetry(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			pb.RegisterFileTransfersActivities(env, a)
+			var between error
+			pb.RegisterFetchActivity(env, func(ctx context.Context, input *pb.FetchInput) (*pb.FetchResult, error) {
+				if activity.GetInfo(ctx).Attempt != tt.unreachable {
+					return a.Fetch(ctx, input)
+				}
+				_, between = (&Activities{address: "unix:/nonexistent/execd.sock"}).Fetch(ctx, input)
+				return nil, between
+			})
 			var stranded string
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 				if info.Attempt != 1 {
@@ -586,11 +600,14 @@ func TestActivities_FetchRetry(t *testing.T) {
 			})
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				_, err := pb.Fetch(ctx, &pb.FetchInput{Url: server.URL + "/data/obj", Path: "f.bin", Sha256: sha(object), Size: uint64(len(object))},
-					pb.NewFetchActivityOptions().WithRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: int32(len(tt.statuses))}))
+					pb.NewFetchActivityOptions().WithRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: tt.attempts}))
 				return err
 			})
 			if err := env.GetWorkflowError(); (err != nil) != tt.wantErr {
 				t.Fatalf("workflow error %v, want error %v", err, tt.wantErr)
+			}
+			if tt.unreachable != 0 && (between == nil || !strings.Contains(between.Error(), "fetch f.bin: cannot close attempt 1: ")) {
+				t.Errorf("attempt %d failed with %v, want it to say it cannot close attempt 1", tt.unreachable, between)
 			}
 			// Bounded, so a process left running fails the test rather than hangs it.
 			ended, cancel := context.WithTimeout(t.Context(), 10*time.Second)
