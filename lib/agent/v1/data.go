@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"path"
 
@@ -56,7 +57,7 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	}
 	object, err := sandboxv1.Resolve(ctx, &sandboxv1.ResolveInput{Ref: args.GetRef()}, sandboxv1.NewResolveActivityOptions().WithTaskQueue(d.queue))
 	if err != nil {
-		return nil, err
+		return nil, resolverRefusal(err)
 	}
 	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
 	if err != nil {
@@ -77,7 +78,7 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	}
 	placed, err := sandboxv1.Place(ctx, &sandboxv1.PlaceInput{Path: p}, sandboxv1.NewPlaceActivityOptions().WithTaskQueue(d.queue))
 	if err != nil {
-		return nil, err
+		return nil, resolverRefusal(err)
 	}
 	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
 	if err != nil {
@@ -89,6 +90,21 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 		return nil, err
 	}
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
+}
+
+// resolverRefusal is a failure of Resolve or Place, a timeout included, as the call's Refuse; any other error, a cancellation among them, passes as it is.
+func resolverRefusal(err error) error {
+	var app *temporal.ApplicationError
+	var timeout *temporal.TimeoutError
+	switch {
+	case errors.As(err, &app) && app.NonRetryable():
+		return err
+	case errors.As(err, &app):
+		return Refuse("%s", app.Message())
+	case errors.As(err, &timeout):
+		return Refuse("%s", timeout.Error())
+	}
+	return err
 }
 
 // grant is a URL for key at access: GrantWithin scopes where d is scoped, and

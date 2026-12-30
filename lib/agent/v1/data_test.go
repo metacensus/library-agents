@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/mock"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -95,6 +96,24 @@ func TestData_Call(t *testing.T) {
 			},
 			wantErr: "deposits stay under /workspace",
 		},
+		{
+			name:  "error - a resolver that fails every attempt is the call's error",
+			tool:  "fetch",
+			input: `{"ref": "rows/2027", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2027"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "store unreachable",
+		},
+		{
+			name:  "error - a deposit whose resolver fails every attempt is the call's error",
+			tool:  "deposit",
+			input: `{"path": "/tmp/out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/tmp/out.csv"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "store unreachable",
+		},
 	}
 	set := Data(appQueue)
 	for _, tt := range tests {
@@ -116,6 +135,36 @@ func TestData_Call(t *testing.T) {
 			}
 			if callErr != nil || got.GetOutput() != tt.want {
 				t.Fatalf("%s answered %q, %v; want %q", tt.tool, got.GetOutput(), callErr, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolverRefusal(t *testing.T) {
+	timeout := temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START, nil)
+	tests := []struct {
+		name        string
+		err         error
+		wantRefusal string
+	}{
+		{name: "refused - a retried failure carries its message", err: temporal.NewApplicationError("store unreachable", ""), wantRefusal: "store unreachable"},
+		{name: "refused - a schedule-to-start timeout carries its text", err: timeout, wantRefusal: timeout.Error()},
+		{name: "unchanged - a cancellation", err: temporal.NewCanceledError()},
+		{name: "unchanged - a termination", err: errors.New("workflow terminated")},
+		{name: "unchanged - the resolver's own refusal", err: temporal.NewNonRetryableApplicationError("no input", "CODE_NOT_FOUND", nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolverRefusal(tt.err)
+			if tt.wantRefusal == "" {
+				if got != tt.err {
+					t.Errorf("answered %v, want it unchanged", got)
+				}
+				return
+			}
+			var app *temporal.ApplicationError
+			if !errors.As(got, &app) || app.Type() != "Refused" || app.Message() != tt.wantRefusal {
+				t.Errorf("answered %v, want a Refused %q", got, tt.wantRefusal)
 			}
 		})
 	}
