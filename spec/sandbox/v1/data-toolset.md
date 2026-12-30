@@ -55,8 +55,3 @@ deposit(path: Path) -> {output: string}
 - `Place`'s path is lexical: it chooses the key, but cannot confine what `Deposit` reads, as through a symlink
 - A sandbox type lists `data` in `SANDBOX_TYPE_<NAME>_TOOLSETS` where its sidecar reaches the store, as chart `sealed`'s does once `SANDBOX_STORE_ADDRESS` is set; every sidecar registers `Fetch` and `Deposit`
 - Errors: the resolver's non-retryable `ApplicationError` refuses the call, granting nothing, and reaches the model as `ToolOutput.error = true` with its message, as a refusal from `Fetch` or `Deposit` does. Any other failure of `Resolve` or `Place`, a schedule-to-start timeout included, is refused with its message the same way
-
-## Orchestration
-
-- Three activities per call, each recorded, so the resolver may read anything and the workflow stays deterministic
-- History holds references, keys, URLs, digests and sizes, never the bytes

@@ -1,7 +1,7 @@
 [
   {
     "name": "fetch",
-    "description": "Brings the data a reference names into the sandbox as a file, its size and digest checked; read it with the filesystem and command tools after. Name the data by a reference your charter writes, never by its content.",
+    "description": "Brings the data a reference names into the sandbox as a file, its size and digest checked; read it with the filesystem and command tools after.",
     "input_schema": {
       "type": "object",
       "properties": {

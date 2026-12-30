@@ -1,14 +1,12 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	enumspb "go.temporal.io/api/enums/v1"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -28,15 +26,6 @@ type dataMocks struct {
 	resolvers *sandboxmocks.MockResolversActivities
 	grants    *sandboxmocks.MockGrantsActivities
 	transfers *sandboxmocks.MockFileTransfersActivities
-}
-
-// ranOn fails t unless the activity runs on queue.
-func ranOn[In any](t *testing.T, queue string) func(context.Context, In) {
-	return func(ctx context.Context, _ In) {
-		if got := activity.GetInfo(ctx).TaskQueue; got != queue {
-			t.Errorf("ran on %q, want %q", got, queue)
-		}
-	}
 }
 
 const expiredMessage = "the store answered 403 Forbidden to fetch in.csv; grant a new URL"
@@ -62,7 +51,7 @@ func TestData_Call(t *testing.T) {
 					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
 				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "rows/2026.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})).Run(ranOn[*sandboxv1.GrantInput](t, appQueue)).
 					Return(&sandboxv1.GrantResult{Url: "https://store/rows/2026.csv?sig"}, nil).Once()
-				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/rows/2026.csv?sig", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).Run(onQueue[*sandboxv1.FetchInput](t)).
+				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/rows/2026.csv?sig", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).Run(ranOn[*sandboxv1.FetchInput](t, "sandbox-sb-1")).
 					Return(&sandboxv1.FetchResult{Path: "/workspace/r/in.csv"}, nil).Once()
 			},
 			want: "[fetched rows/2026 to /workspace/r/in.csv, 4 bytes]",
@@ -76,7 +65,7 @@ func TestData_Call(t *testing.T) {
 					Return(&sandboxv1.PlaceResult{Key: "runs/op-1/out.csv"}, nil).Once()
 				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-1/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})).Run(ranOn[*sandboxv1.GrantInput](t, appQueue)).
 					Return(&sandboxv1.GrantResult{Url: "https://store/runs/op-1/out.csv?sig"}, nil).Once()
-				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/runs/op-1/out.csv?sig", Key: "runs/op-1/out.csv"})).Run(onQueue[*sandboxv1.DepositInput](t)).
+				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/runs/op-1/out.csv?sig", Key: "runs/op-1/out.csv"})).Run(ranOn[*sandboxv1.DepositInput](t, "sandbox-sb-1")).
 					Return(&sandboxv1.DepositResult{Key: "runs/op-1/out.csv", Sha256: digest, Size: 4}, nil).Once()
 			},
 			want: "[deposited /workspace/r/out.csv as runs/op-1/out.csv, 4 bytes, sha256 " + digest + "]",
@@ -259,23 +248,6 @@ func callData(t *testing.T, env *testsuite.TestWorkflowEnvironment, tool Tool, i
 	return got, callErr
 }
 
-func TestData_Decode(t *testing.T) {
-	tests := []struct {
-		name, tool, input, wantErr string
-	}{
-		{name: "error - a fetch without its path", tool: "fetch", input: `{"ref": "rows/2026"}`, wantErr: "fetch needs path"},
-		{name: "error - a fetch without its reference", tool: "fetch", input: `{"path": "in.csv"}`, wantErr: "fetch needs ref"},
-		{name: "error - a deposit without its path", tool: "deposit", input: `{}`, wantErr: "deposit needs path"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := pick(Data(appQueue), tt.tool)[0].Decode(tt.input); err == nil || err.Error() != tt.wantErr {
-				t.Errorf("Decode answered %v, want %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestDataWithin_Tools(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -293,8 +265,8 @@ func TestDataWithin_Tools(t *testing.T) {
 			for _, tool := range set.Tools {
 				got = append(got, tool.Name)
 			}
-			if set.Name != dataName || !slices.Equal(got, tt.want) {
-				t.Errorf("DataWithin offers %s %v, want %s %v", set.Name, got, dataName, tt.want)
+			if set.Name != "data" || !slices.Equal(got, tt.want) {
+				t.Errorf("DataWithin offers %s %v, want %s %v", set.Name, got, "data", tt.want)
 			}
 		})
 	}

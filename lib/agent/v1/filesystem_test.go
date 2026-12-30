@@ -80,7 +80,7 @@ func TestRead_image(t *testing.T) {
 				files := sandboxmocks.NewMockFilesActivities(t)
 				sandboxv1.RegisterFilesActivities(env, files)
 				files.EXPECT().Read(mock.Anything, equals(&sandboxv1.ReadInput{Args: &sandboxv1.ReadArgs{Path: "a.png"}, ImageLimits: tt.wantLimits, ImageBudgetHeld: tt.wantHeld})).
-					Run(onQueue[*sandboxv1.ReadInput](t)).Return(tt.result, nil).Once()
+					Run(ranOn[*sandboxv1.ReadInput](t, "sandbox-sb-1")).Return(tt.result, nil).Once()
 
 				var got *agentv1.ToolOutput
 				var callErr error
