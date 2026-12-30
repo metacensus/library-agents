@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,45 @@ func TestAgent_Turn_images(t *testing.T) {
 	}
 	if got, w := state.GetContext().GetMessages(), (&pb.ToolOutput{ToolCallId: "c3", Error: true, Output: refused}); len(got) != 1 || !proto.Equal(got[0].GetToolOutputs()[0], w) {
 		t.Errorf("the second turn left %v, want %v", got, w)
+	}
+}
+
+// A resolver that fails every attempt answers the call with its error, and the
+// Agent reads it and goes on to the next turn.
+func TestAgent_Turn_resolverFailure(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	model := agentmocks.NewMockAgentsActivities(t)
+	resolvers := sandboxmocks.NewMockResolversActivities(t)
+	pb.RegisterAgentsActivities(env, agent.Transcribed(model, transcript.New(transcript.NewMemory())))
+	sandboxv1.RegisterResolversActivities(env, resolvers)
+
+	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
+		{Id: "c1", Name: "fetch", Input: `{"ref":"rows/2026","path":"/workspace/in.csv"}`},
+	}}}, nil).Once()
+	model.EXPECT().CallModel(mock.Anything, mock.Anything).Return(&pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}}, nil).Once()
+	resolvers.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, errors.New("store unreachable")).Times(3)
+
+	def := agent.Def{Model: "claude-sonnet-5-5", Tools: []agent.Toolset{agent.Data("")}}
+	state := &pb.State{Model: def.Model, Tools: def.Offered()}
+	var first []*pb.Message
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ag, err := NewAgent(ctx, def, state, &sandboxv1.Handle{SandboxId: "sb-1", TaskQueue: "sandbox-sb-1"}, nil)
+		if err != nil {
+			return err
+		}
+		if _, _, err = ag.Turn(ctx, []string{"fetch it"}, func(*pb.ToolCall) (bool, error) { return false, nil }); err != nil {
+			return err
+		}
+		first = slices.Clone(state.GetContext().GetMessages())
+		_, _, err = ag.Turn(ctx, nil, func(*pb.ToolCall) (bool, error) { return false, nil })
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.ToolOutput{ToolCallId: "c1", Error: true, Output: "store unreachable"}
+	if len(first) != 1 || !proto.Equal(first[0].GetToolOutputs()[0], want) {
+		t.Errorf("the model read %v, want %v", first, want)
 	}
 }
 

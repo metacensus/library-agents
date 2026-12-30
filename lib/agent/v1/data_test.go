@@ -114,15 +114,6 @@ func TestData_Call(t *testing.T) {
 			},
 			wantErr: "store unreachable",
 		},
-		{
-			name:  "error - a resolver whose worker never picks up is the call's error",
-			tool:  "fetch",
-			input: `{"ref": "rows/2027", "path": "in.csv"}`,
-			setupMock: func(t *testing.T, m dataMocks) {
-				m.resolvers.EXPECT().Resolve(mock.Anything, mock.Anything).Return(nil, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START, nil)).Maybe()
-			},
-			wantErr: "Test timeout (type: ScheduleToStart)",
-		},
 	}
 	set := Data(appQueue)
 	for _, tt := range tests {
@@ -144,6 +135,36 @@ func TestData_Call(t *testing.T) {
 			}
 			if callErr != nil || got.GetOutput() != tt.want {
 				t.Fatalf("%s answered %q, %v; want %q", tt.tool, got.GetOutput(), callErr, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolverRefusal(t *testing.T) {
+	timeout := temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START, nil)
+	tests := []struct {
+		name        string
+		err         error
+		wantRefusal string
+	}{
+		{name: "refused - a retried failure carries its message", err: temporal.NewApplicationError("store unreachable", ""), wantRefusal: "store unreachable"},
+		{name: "refused - a schedule-to-start timeout carries its text", err: timeout, wantRefusal: timeout.Error()},
+		{name: "unchanged - a cancellation", err: temporal.NewCanceledError()},
+		{name: "unchanged - a termination", err: errors.New("workflow terminated")},
+		{name: "unchanged - the resolver's own refusal", err: temporal.NewNonRetryableApplicationError("no input", "CODE_NOT_FOUND", nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolverRefusal(tt.err)
+			if tt.wantRefusal == "" {
+				if got != tt.err {
+					t.Errorf("answered %v, want it unchanged", got)
+				}
+				return
+			}
+			var app *temporal.ApplicationError
+			if !errors.As(got, &app) || app.Type() != "Refused" || app.Message() != tt.wantRefusal {
+				t.Errorf("answered %v, want a Refused %q", got, tt.wantRefusal)
 			}
 		})
 	}

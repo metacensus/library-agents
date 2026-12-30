@@ -92,16 +92,11 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
 }
 
-// resolverRefusal is a failure of Resolve or Place as the call's refusal, so
-// the model reads it: the resolver's own non-retryable error as it is, and a
-// failure that exhausted its retries, a schedule-to-start timeout included, as
-// a Refuse of its message. Cancellation passes through.
+// resolverRefusal is a failure of Resolve or Place, a timeout included, as the call's Refuse; any other error, a cancellation among them, passes as it is.
 func resolverRefusal(err error) error {
 	var app *temporal.ApplicationError
 	var timeout *temporal.TimeoutError
 	switch {
-	case temporal.IsCanceledError(err):
-		return err
 	case errors.As(err, &app) && app.NonRetryable():
 		return err
 	case errors.As(err, &app):
@@ -109,7 +104,7 @@ func resolverRefusal(err error) error {
 	case errors.As(err, &timeout):
 		return Refuse("%s", timeout.Error())
 	}
-	return Refuse("%s", err.Error())
+	return err
 }
 
 // grant is a URL for key at access: GrantWithin scopes where d is scoped, and
