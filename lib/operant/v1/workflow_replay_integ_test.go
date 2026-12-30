@@ -671,7 +671,7 @@ func TestOperant_Record(t *testing.T) {
 			}
 
 			operants := worker.New(c, "operant", options)
-			Register(operants, op)
+			Register(operants, unconfigured, op)
 			RegisterActivities(operants, transcript.NewMemory())
 			if tt.lead || tt.offering || tt.messaging || tt.waiting || tt.funded {
 				serveStandIn(operants, c, tt.subLimited)

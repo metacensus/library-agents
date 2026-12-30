@@ -14,6 +14,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 // fake answers with its name and the key it was given.
@@ -108,11 +109,7 @@ func TestNewProviders(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MODEL_PROVIDERS", "")
-			for name, value := range tt.env {
-				t.Setenv(name, value)
-			}
-			_, err := NewProviders(ProvidersIn{Providers: tt.providers})
+			_, err := NewProviders(ProvidersIn{Providers: tt.providers, Config: configtest.New(t, tt.env)})
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -131,10 +128,8 @@ func TestProviders_CallModel(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte("k1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODEL_PROVIDERS", "anthropic,scripted")
-	t.Setenv("MODEL_PROVIDER_ANTHROPIC_KEY_FILE", keyFile)
-	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
-	p, err := NewProviders(ProvidersIn{Providers: []Provider{fake("anthropic"), fake("scripted")}})
+	cfg := configtest.New(t, map[string]string{"MODEL_PROVIDERS": "anthropic,scripted", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": keyFile, "MODEL_PROVIDER_SCRIPTED_KEY_FILE": keyFile})
+	p, err := NewProviders(ProvidersIn{Providers: []Provider{fake("anthropic"), fake("scripted")}, Config: cfg})
 	if err != nil {
 		t.Fatal(err)
 	}

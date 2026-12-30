@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 // fakeConfig answers every query with routes, or err, and records the query.
@@ -36,13 +38,9 @@ func newServing(t *testing.T, env map[string]string, configs ...ModelConfig) (ag
 	if err := os.WriteFile(keyFile, []byte("k\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODEL_PROVIDERS", "anthropic,scripted")
-	t.Setenv("MODEL_PROVIDER_ANTHROPIC_KEY_FILE", keyFile)
-	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
-	for name, value := range env {
-		t.Setenv(name, value)
-	}
-	return NewProviders(ProvidersIn{Providers: []Provider{fake("anthropic"), fake("scripted")}, Configs: configs})
+	vars := map[string]string{"MODEL_PROVIDERS": "anthropic,scripted", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": keyFile, "MODEL_PROVIDER_SCRIPTED_KEY_FILE": keyFile}
+	maps.Copy(vars, env)
+	return NewProviders(ProvidersIn{Providers: []Provider{fake("anthropic"), fake("scripted")}, Configs: configs, Config: configtest.New(t, vars)})
 }
 
 func TestNewProviders_ModelConfig(t *testing.T) {

@@ -25,7 +25,6 @@ var Module = fx.Module("operant-worker",
 		fx.Annotate(agent.NewOpenRouter, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)),
 		fx.Annotate(agent.NewFileModelConfig, fx.As(new(agent.ModelConfig)), fx.ResultTags(`group:"model-configs"`)),
 		agent.NewProviders,
-		config.TranscriptFromEnv,
 		newStore,
 		transcript.New,
 	),
@@ -40,7 +39,11 @@ const probePrefix = ".probe/"
 // newStore checks once at start that the bucket can be listed with the
 // worker's credential, so a bucket or credential the worker cannot use stops
 // it there and never fails a model call after the provider has billed it.
-func newStore(lc fx.Lifecycle, c *config.TranscriptConfig) (transcript.Store, error) {
+func newStore(lc fx.Lifecycle, cfg *config.Config) (transcript.Store, error) {
+	c := cfg.Transcript
+	if err := c.Err(); err != nil {
+		return nil, err
+	}
 	store, err := s3store.New(s3store.Config{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region})
 	if err != nil {
 		return nil, err

@@ -31,6 +31,27 @@ These stay as they are, so an application's configuration and workflow histories
 - Charts `sandbox`, `microvm` and `sealed`.
 - Pod labels `app.kubernetes.io/name: sandbox`, `agents.metacensus.org/sandbox-id: <id>` and `agents.metacensus.org/sandbox-type: <type's name>` on every sandbox pod and, in charts `microvm` and `sealed`, `app.kubernetes.io/component: sandbox` or `sidecar`.
 
+## Worker environment
+
+Every worker reads its environment once at start, through `lib/workers/config`, which names each of the Temporal variables, the task queue and the health address it lacks at once. A worker's own code reads none, and `forbidigo` refuses `os.Getenv`, `os.LookupEnv` and `os.Environ` outside that package, the local-dev CLIs and the tests.
+
+| Variable | Read by | |
+|---|---|---|
+| `TEMPORAL_ADDRESS` | every worker | required, `host:port` to dial |
+| `TEMPORAL_NAMESPACE` | every worker | required |
+| `TEMPORAL_TASK_QUEUE` | every worker | required |
+| `HEALTH_CHECK_ADDRESS` | every worker | required, `host:port` the health endpoint listens on |
+| `TEMPORAL_TLS_CA_PATH`, `TEMPORAL_TLS_CERT_PATH`, `TEMPORAL_TLS_KEY_PATH`, `TEMPORAL_TLS_SERVER_NAME` | every worker | the three paths are set together or not at all |
+| `EXECD_ADDRESS` | sidecar | required |
+| `KUBECONFIG` | infra | in-cluster credentials where unset |
+| `SANDBOX_*` | sandboxes, infra | `SANDBOX_SIDECAR_IMAGE` is required; `SANDBOX_NAMESPACE` is `default` where unset |
+| `MODEL_*` | operant | as [Model providers](#model-providers) says |
+| `TRANSCRIPT_*` | operant | as [Transcripts](#transcripts) says |
+
+Each sandbox chart sets the sidecar's `HEALTH_CHECK_ADDRESS` and its readiness probe's port from the one value `healthPort`.
+
+`operant.Register` takes the worker's `*config.Config`, which an `fx.Invoke` function receives; its `Model.Providers` is what `MODEL_PROVIDERS` lists.
+
 ## Model providers
 
 A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record; the operant worker calls them.

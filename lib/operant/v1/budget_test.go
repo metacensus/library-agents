@@ -320,7 +320,6 @@ func TestOperant_Budget(t *testing.T) {
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
-			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			registerModel(env, agents)
 			if tt.closes {
@@ -334,7 +333,7 @@ func TestOperant_Budget(t *testing.T) {
 			}
 			op := definition()
 			op.Conclude = nil
-			Register(env, op)
+			Register(env, unconfigured, op)
 			if tt.version != 0 {
 				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
 			}
@@ -866,12 +865,11 @@ func TestOperant_FundsSubs(t *testing.T) {
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals := &signalsSent{}
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
-			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			registerModel(env, agents)
 			worker := workerOperant()
 			worker.OneShot = tt.oneShotWorker
-			Register(env, worker)
+			Register(env, unconfigured, worker)
 			op := definition()
 			op.Conclude = nil
 			op.Agent.Tools = offerWorker(Fixed(&agentv1.Task{}))
@@ -879,7 +877,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			if tt.check != nil {
 				op.Conclude = []testStage{{Gates: []testGate{Check("start", func(ctx workflow.Context, _ *testRound) error { return tt.check(ctx) })}}}
 			}
-			Register(env, op)
+			Register(env, unconfigured, op)
 			fakeWorker(env)
 			if tt.version != 0 {
 				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)

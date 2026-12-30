@@ -2,7 +2,8 @@ package sandbox
 
 import (
 	"errors"
-	"os"
+
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 type Activities struct {
@@ -10,10 +11,9 @@ type Activities struct {
 }
 
 // NewActivities reaches execd at EXECD_ADDRESS.
-func NewActivities() (*Activities, error) {
-	address := os.Getenv("EXECD_ADDRESS")
-	if address == "" {
+func NewActivities(cfg *config.Config) (*Activities, error) {
+	if cfg.ExecdAddress == "" {
 		return nil, errors.New("EXECD_ADDRESS is required")
 	}
-	return &Activities{address: address}, nil
+	return &Activities{address: cfg.ExecdAddress}, nil
 }

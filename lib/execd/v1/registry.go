@@ -202,7 +202,7 @@ func (g *registry) spawn(req *pb.SpawnRequest) (*pb.SpawnReply, error) {
 	}
 	cmd := exec.Command(req.GetArgv()[0], req.GetArgv()[1:]...) //nolint:noctx // a spawned process outlives the request that spawns it, and ends by its own exit or a Signal request
 	cmd.Dir = req.GetCwd()
-	cmd.Env = os.Environ()
+	cmd.Env = os.Environ() //nolint:forbidigo // a process starts with its parent's environment; this is not config
 	for k, v := range req.GetEnv() {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

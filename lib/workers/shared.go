@@ -52,8 +52,9 @@ func newLogger() *slog.Logger { return kit.NewLogger(os.Stderr) }
 // activity and child workflow, and the SDK logs through log.
 func newClient(lc fx.Lifecycle, cfg *config.Config, log *slog.Logger) (client.Client, error) {
 	c, err := dialUntilBound(client.Options{
-		HostPort:           cfg.TemporalAddress,
-		Namespace:          cfg.TemporalNamespace,
+		HostPort:           cfg.Temporal.Address,
+		Namespace:          cfg.Temporal.Namespace,
+		ConnectionOptions:  client.ConnectionOptions{TLS: cfg.Temporal.TLS},
 		DataConverter:      codec.Converter(),
 		ContextPropagators: []workflow.ContextPropagator{propagate.RequestID()},
 		Logger:             temporallog.NewStructuredLogger(log),

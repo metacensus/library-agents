@@ -15,6 +15,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // A Provider sends one request to its models, with the key read from its
@@ -83,10 +84,11 @@ type ProvidersIn struct {
 	fx.In
 	Providers []Provider    `group:"providers"`
 	Configs   []ModelConfig `group:"model-configs"`
+	Config    *config.Config
 }
 
 // NewProviders is the operant worker's CallModel and ChooseModel. It serves the providers
-// MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
+// MODEL_PROVIDERS lists, as the config holds them, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
 // names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
 // serve as listed, and any group member, listed or not, that is given twice
 // or whose name cannot be such a <NAME>. It reads the model config MODEL_CONFIG
@@ -105,7 +107,8 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	}
 	serving := map[string]served{}
 	keys := map[string]string{}
-	for _, name := range ModelProviders() {
+	for _, mp := range in.Config.Model.Providers {
+		name := mp.Name
 		if _, ok := serving[name]; ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS lists %q twice", name)
 		}
@@ -113,12 +116,12 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 		if !ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS: %q is not a provider this worker has", name)
 		}
-		key := "MODEL_PROVIDER_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_KEY_FILE"
+		key := mp.KeyVar
 		if other, ok := keys[key]; ok {
 			return nil, fmt.Errorf("MODEL_PROVIDERS: %q and %q both read %s", other, name, key)
 		}
 		keys[key] = name
-		file := os.Getenv(key)
+		file := mp.KeyFile
 		if file == "" {
 			return nil, fmt.Errorf("%s is required", key)
 		}
@@ -130,22 +133,11 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 	if len(serving) == 0 {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
 	}
-	config, err := modelConfig(in.Configs)
+	config, err := modelConfig(in.Configs, in.Config.Model.Config)
 	if err != nil {
 		return nil, err
 	}
 	return &providers{served: serving, config: config}, nil
-}
-
-// ModelProviders is what MODEL_PROVIDERS lists.
-func ModelProviders() []string {
-	var names []string
-	for _, name := range strings.Split(os.Getenv("MODEL_PROVIDERS"), ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 // CallModel reads the key at each call, so a rotated file takes effect

@@ -28,6 +28,7 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
 )
 
@@ -49,10 +50,10 @@ func definition(typ string) operant.Operant[*agentv1.Task, *agentv1.Instructions
 	}
 }
 
-func registerOperants(types []string) func(worker.Worker) {
-	return func(w worker.Worker) {
+func registerOperants(types []string) func(worker.Worker, *config.Config) {
+	return func(w worker.Worker, cfg *config.Config) {
 		for _, typ := range types {
-			operant.Register(w, definition(typ))
+			operant.Register(w, cfg, definition(typ))
 		}
 	}
 }
@@ -160,7 +161,7 @@ func (s *Scenario) Operator(binary string, args ...string) string {
 
 // ProviderWorker starts an operant worker on queue whose provider is p, named
 // scripted, and returns what stops it.
-func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(worker.WorkflowRegistry)) (stop func()) {
+func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(worker.WorkflowRegistry, *config.Config)) (stop func()) {
 	s.t.Helper()
 	running, err := startWorker(s.t.Context(), queue, operantModule(p, operants))
 	if err != nil {
@@ -173,7 +174,7 @@ func (s *Scenario) ProviderWorker(queue string, p agent.Provider, operants func(
 
 // ModelConfigWorker is ProviderWorker with MODEL_CONFIG set to file and
 // MODEL_CONFIG_FILE to path, which the worker reads as it starts.
-func (s *Scenario) ModelConfigWorker(queue string, p agent.Provider, path string, operants func(worker.WorkflowRegistry)) (stop func()) {
+func (s *Scenario) ModelConfigWorker(queue string, p agent.Provider, path string, operants func(worker.WorkflowRegistry, *config.Config)) (stop func()) {
 	s.t.Helper()
 	env := map[string]string{"MODEL_CONFIG": "file", "MODEL_CONFIG_FILE": path}
 	running, err := startWorkerWith(s.t.Context(), queue, operantModule(p, operants), env)
