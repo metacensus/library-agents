@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"strings"
@@ -72,10 +73,19 @@ func (t Transcript) Err() error {
 	return nil
 }
 
+// TranscriptFromEnv reads the transcript section alone, for a command that
+// reaches the store without being a worker.
+func TranscriptFromEnv() (Transcript, error) {
+	r := env.New(os.Getenv)
+	t := Transcript{Endpoint: r.Optional("TRANSCRIPT_ENDPOINT"), Bucket: r.Optional("TRANSCRIPT_BUCKET"), Region: r.Optional("TRANSCRIPT_REGION")}
+	return t, t.Err()
+}
+
 // FromEnv reads the process's environment.
 func FromEnv() (*Config, error) { return New(os.Getenv) }
 
-// New reads getenv, and names every required variable it lacks at once.
+// New reads getenv, and names each of Temporal's variables, the task queue and
+// the health address it lacks at once.
 func New(getenv func(string) string) (*Config, error) {
 	r := env.New(getenv)
 	c := &Config{
@@ -85,7 +95,7 @@ func New(getenv func(string) string) (*Config, error) {
 		ExecdAddress:   r.Optional("EXECD_ADDRESS"),
 		KubeconfigPath: r.Optional("KUBECONFIG"),
 		Sandbox: Sandbox{
-			Namespace:       r.Optional("SANDBOX_NAMESPACE"),
+			Namespace:       cmp.Or(r.Optional("SANDBOX_NAMESPACE"), "default"),
 			SidecarImage:    r.Optional("SANDBOX_SIDECAR_IMAGE"),
 			TemporalAddress: r.Optional("SANDBOX_TEMPORAL_ADDRESS"),
 			StoreAddress:    r.Optional("SANDBOX_STORE_ADDRESS"),

@@ -1,7 +1,6 @@
 package infra
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 
@@ -33,7 +32,7 @@ func startReaper(lc fx.Lifecycle, cfg *config.Config, rc *rest.Config, c client.
 	if err != nil {
 		return err
 	}
-	r := newReaper(typed, c, cmp.Or(cfg.Sandbox.Namespace, "default"), s, log)
+	r := newReaper(typed, c, cfg.Sandbox.Namespace, s, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	lc.Append(fx.Hook{

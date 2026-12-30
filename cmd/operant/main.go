@@ -89,8 +89,8 @@ func clientOptions(w io.Writer) client.Options {
 
 // openStore opens the transcript store as the worker's TRANSCRIPT_* env names it.
 func openStore() (transcript.Store, error) {
-	c := config.Transcript{Endpoint: os.Getenv("TRANSCRIPT_ENDPOINT"), Bucket: os.Getenv("TRANSCRIPT_BUCKET"), Region: os.Getenv("TRANSCRIPT_REGION")}
-	if err := c.Err(); err != nil {
+	c, err := config.TranscriptFromEnv()
+	if err != nil {
 		return nil, err
 	}
 	return s3store.New(s3store.Config{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region})

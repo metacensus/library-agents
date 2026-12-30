@@ -156,6 +156,9 @@ func TestCharts_SidecarHealthAddressIsItsReadinessPort(t *testing.T) {
 			if err != nil {
 				t.Fatalf("HEALTH_CHECK_ADDRESS is %q: %v", address, err)
 			}
+			if p, err := strconv.Atoi(port); err != nil || p <= 0 {
+				t.Errorf("HEALTH_CHECK_ADDRESS port is %q, want one above 0", port)
+			}
 			if probe := sidecar.ReadinessProbe.HTTPGet.Port.String(); probe != port {
 				t.Errorf("HEALTH_CHECK_ADDRESS port is %s, the readiness probe's is %s", port, probe)
 			}

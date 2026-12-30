@@ -7,15 +7,20 @@ import (
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
-// New reads vars over the variables every worker requires, which vars may override.
-func New(t testing.TB, vars map[string]string) *config.Config {
-	t.Helper()
-	env := map[string]string{
+// Required is a fresh map of the variables every worker requires.
+func Required() map[string]string {
+	return map[string]string{
 		"TEMPORAL_ADDRESS":     "temporal:7233",
 		"TEMPORAL_NAMESPACE":   "tns",
 		"TEMPORAL_TASK_QUEUE":  "queue",
 		"HEALTH_CHECK_ADDRESS": "127.0.0.1:0",
 	}
+}
+
+// New reads vars over Required, which vars may override.
+func New(t testing.TB, vars map[string]string) *config.Config {
+	t.Helper()
+	env := Required()
 	for k, v := range vars {
 		env[k] = v
 	}

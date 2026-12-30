@@ -32,7 +32,9 @@ import (
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/workers"
+
 	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 	"github.com/metacensus/library-agents/lib/workers/infra"
 	"github.com/metacensus/library-agents/lib/workers/operant"
 	"github.com/metacensus/library-agents/lib/workers/sandboxes"
@@ -333,7 +335,8 @@ func startWorkerWith(ctx context.Context, queue string, module fx.Option, env ma
 	if env == nil {
 		env = map[string]string{}
 	}
-	maps.Copy(env, map[string]string{"TEMPORAL_ADDRESS": address, "TEMPORAL_NAMESPACE": namespace, "TEMPORAL_TASK_QUEUE": queue, "HEALTH_CHECK_ADDRESS": "127.0.0.1:0"})
+	maps.Copy(env, configtest.Required())
+	maps.Copy(env, map[string]string{"TEMPORAL_ADDRESS": address, "TEMPORAL_NAMESPACE": namespace, "TEMPORAL_TASK_QUEUE": queue})
 	for key, value := range env {
 		if before, had := os.LookupEnv(key); had {
 			defer os.Setenv(key, before) //nolint:errcheck // the key was set a moment ago

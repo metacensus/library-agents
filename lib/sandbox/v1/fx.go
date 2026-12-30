@@ -26,7 +26,7 @@ var Module = fx.Module("sandbox",
 // worker does, which holds wherever the two share a network.
 func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	pods := Pods{
-		Namespace:         cmp.Or(cfg.Sandbox.Namespace, "default"),
+		Namespace:         cfg.Sandbox.Namespace,
 		SidecarImage:      cfg.Sandbox.SidecarImage,
 		TemporalAddress:   cmp.Or(cfg.Sandbox.TemporalAddress, cfg.Temporal.Address),
 		TemporalNamespace: cfg.Temporal.Namespace,

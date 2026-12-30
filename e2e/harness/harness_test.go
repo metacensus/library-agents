@@ -20,6 +20,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 func TestRunTests_RefusesAnAppWithoutOperants(t *testing.T) {
@@ -65,7 +66,7 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(model.key+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, value := range map[string]string{"TEMPORAL_ADDRESS": "temporal:7233", "TEMPORAL_NAMESPACE": "default", "TEMPORAL_TASK_QUEUE": "operant", "HEALTH_CHECK_ADDRESS": "127.0.0.1:0"} {
+	for name, value := range configtest.Required() {
 		t.Setenv(name, value)
 	}
 	t.Setenv("MODEL_PROVIDERS", model.Name())

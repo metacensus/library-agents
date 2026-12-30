@@ -33,7 +33,7 @@ These stay as they are, so an application's configuration and workflow histories
 
 ## Worker environment
 
-Every worker reads its environment once at start, through `lib/workers/config`, which names every required variable it lacks at once. A worker's own code reads none, and `forbidigo` refuses `os.Getenv`, `os.LookupEnv` and `os.Environ` outside that package, the local-dev CLIs and the tests.
+Every worker reads its environment once at start, through `lib/workers/config`, which names each of the Temporal variables, the task queue and the health address it lacks at once. A worker's own code reads none, and `forbidigo` refuses `os.Getenv`, `os.LookupEnv` and `os.Environ` outside that package, the local-dev CLIs and the tests.
 
 | Variable | Read by | |
 |---|---|---|

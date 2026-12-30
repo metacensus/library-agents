@@ -21,6 +21,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 // registry drops what is registered on it.
@@ -32,7 +33,7 @@ func (registry) RegisterActivityWithOptions(any, activity.RegisterOptions) {}
 // the names every worker requires set beside what the test sets.
 func configured(t *testing.T) fx.Option {
 	t.Helper()
-	for name, value := range map[string]string{"TEMPORAL_ADDRESS": "temporal:7233", "TEMPORAL_NAMESPACE": "default", "TEMPORAL_TASK_QUEUE": "operant", "HEALTH_CHECK_ADDRESS": "127.0.0.1:0"} {
+	for name, value := range configtest.Required() {
 		t.Setenv(name, value)
 	}
 	return fx.Provide(config.FromEnv)
