@@ -345,16 +345,15 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			inbox = inbox[:-1] + [Entry{Revived, "", "You were archived {workflow.now() - resume.revivedFrom} ago" + ("; the files placed for you are back." if grant.assets != [] else ".")}] + inbox[-1:]
 		else:
 			# A run continued as new whose recorded flex is Pinned keeps its modelChoice and route, asking nothing. Any other
-			# chooses again for its recorded job, under the running definition's allow, recorded so a
-			# definition that changes in flight never reaches replay; one that now pins a model asks nothing, so an empty allow
+			# chooses again for its recorded job, under the running definition's allow and model, recorded together so a
+			# definition that changes in flight never reaches replay; one that now pins a provider asks nothing, so an empty allow
 			# never widens the run. The run takes the answer only where its first route is on its own provider, since a change
 			# of provider fails a revived run, so modelChoice.order[0] is always its route. pseudo-twf: a ChooseModel that fails
 			# past its retries, other than by a cancel, is logged, and the run keeps its recorded modelChoice and route.
 			if (modelChoiceV1 and modelChoice != null and modelChoice.flex != Pinned):
-				allow = workflow.sideEffect(definition.agent.job.allow if definition.agent.provider == null else null)
-				pin = workflow.sideEffect(definition.agent.model if definition.agent.provider == null else null)
-				if (allow != null):
-					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, allow, pin) -> chosen
+				ask = workflow.sideEffect(AskPin{definition.agent.job.allow, definition.agent.model} if definition.agent.provider == null else null)
+				if (ask != null):
+					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, ask.allow, ask.model) -> chosen
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s

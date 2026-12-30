@@ -97,7 +97,6 @@ func TestFileModelConfig_RefusesAtStartAndOnRead(t *testing.T) {
 		{name: "route without model", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p}]\n", wantErr: "needs a provider and a model"},
 		{name: "route without provider", body: "jobs:\n  a:\n    flex: pinned\n    order: [{model: m}]\n", wantErr: "needs a provider and a model"},
 		{name: "same-tier without a tier", body: "jobs:\n  a:\n    flex: same-tier\n    order: [{provider: p, model: m, tier: t}, {provider: p, model: n}]\n", wantErr: "route 2 has no tier"},
-		{name: "bad effort", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, effort: extreme}]\n", wantErr: `effort "extreme"`},
 		{name: "bad timeout", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, timeout: soon}]\n", wantErr: "timeout"},
 		{name: "unknown price key", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, price: {cost: 1}}]\n", wantErr: "cost"},
 		{name: "unknown key", body: "jobs:\n  a:\n    flex: pinned\n    effort: high\n    order: [{provider: p, model: m}]\n", wantErr: "effort"},

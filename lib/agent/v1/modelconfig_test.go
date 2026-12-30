@@ -267,3 +267,16 @@ func TestProviders_ChooseModel_routeFields(t *testing.T) {
 		t.Errorf("recorded %v, want %v", got.GetOrder()[0], want)
 	}
 }
+
+func TestProviders_ChooseModel_refusesEffort(t *testing.T) {
+	bad := Route{Provider: "anthropic", Model: "claude-opus-5-5", Effort: "extreme"}
+	p, err := newServing(t, map[string]string{"MODEL_CONFIG": "memory"}, memoryConfig{"author": {Order: []Route{bad}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.ChooseModel(t.Context(), &agentv1.ChooseModelInput{Job: "author"})
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || appErr.Type() != BadRouteType || !appErr.NonRetryable() {
+		t.Fatalf("got error %v, want non-retryable %s", err, BadRouteType)
+	}
+}

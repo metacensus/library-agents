@@ -90,8 +90,21 @@ func (r Route) proto() *agentv1.Route {
 	return out
 }
 
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// validate refuses a route no adapter could send.
+func (r Route) validate() error {
+	if r.Effort != "" && !slices.Contains(efforts, r.Effort) {
+		return fmt.Errorf("route %s %s: effort %q is not low, medium, high, xhigh or max", r.Provider, r.Model, r.Effort)
+	}
+	return nil
+}
+
 // Refusal types of ChooseModel, non-retryable.
 const (
+	// BadRouteType is the type of the error ChooseModel returns where a
+	// config's route is not one an adapter could send.
+	BadRouteType = "BadRoute"
 	// NoModelConfigType is the type of the error ChooseModel returns where the
 	// worker reads no config.
 	NoModelConfigType = "NoModelConfig"
@@ -145,6 +158,9 @@ func (p *providers) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInpu
 		choice.Flex = agentv1.Flex_FLEX_SAME_MODEL
 	}
 	for _, r := range routes.Order {
+		if err := r.validate(); err != nil {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), BadRouteType, err)
+		}
 		if in.GetModel() != "" && r.Model != in.GetModel() {
 			continue
 		}

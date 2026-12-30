@@ -50,12 +50,21 @@ func openRouterSpent(status int, body apiErrorBody) bool {
 		status == http.StatusForbidden && body.Metadata.LimitSource == keyLimitSource
 }
 
-var makerID = regexp.MustCompile(`^(claude-[a-z]+)-(\d+)-(\d+)(-\d{8})?$`)
+var makerID = regexp.MustCompile(`^(claude-[a-z]+)-(\d+)(?:-(\d{1,2}))?(-\d{8})?$`)
 
 // openRouterModel is OpenRouter's spelling of a model: the maker's id
-// claude-opus-5-5 as anthropic/claude-opus-5.5, and any other id as it is.
+// claude-opus-5-5 as anthropic/claude-opus-5.5 and claude-opus-4 as
+// anthropic/claude-opus-4, and any other id as it is.
 func openRouterModel(model string) string {
-	return makerID.ReplaceAllString(model, "anthropic/$1-$2.$3$4")
+	m := makerID.FindStringSubmatch(model)
+	if m == nil {
+		return model
+	}
+	version := m[2]
+	if m[3] != "" {
+		version += "." + m[3]
+	}
+	return "anthropic/" + m[1] + "-" + version + m[4]
 }
 
 // anthropicModel is a model's Anthropic id, whether OpenRouter's

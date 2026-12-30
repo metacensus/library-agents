@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -88,8 +87,6 @@ var flexes = map[string]agentv1.Flex{
 	"any-capable": agentv1.Flex_FLEX_ANY_CAPABLE,
 }
 
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
-
 type fileRoute struct {
 	Provider  string `json:"provider"`
 	Model     string `json:"model"`
@@ -156,9 +153,6 @@ func (c *FileModelConfig) read() (*modelConfigFile, string, error) {
 			}
 			if job.Flex == "same-tier" && r.Tier == "" {
 				return nil, "", fmt.Errorf("%s: job %q: route %d has no tier, which flex same-tier compares", c.path, name, i+1)
-			}
-			if r.Effort != "" && !slices.Contains(efforts, r.Effort) {
-				return nil, "", fmt.Errorf("%s: job %q: route %d: effort %q is not low, medium, high, xhigh or max", c.path, name, i+1, r.Effort)
 			}
 			if _, err := r.route(); err != nil {
 				return nil, "", fmt.Errorf("%s: job %q: route %d: %w", c.path, name, i+1, err)
