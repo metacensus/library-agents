@@ -76,9 +76,12 @@ func (t Transcript) Err() error {
 // TranscriptFromEnv reads the transcript section alone, for a command that
 // reaches the store without being a worker.
 func TranscriptFromEnv() (Transcript, error) {
-	r := env.New(os.Getenv)
-	t := Transcript{Endpoint: r.Optional("TRANSCRIPT_ENDPOINT"), Bucket: r.Optional("TRANSCRIPT_BUCKET"), Region: r.Optional("TRANSCRIPT_REGION")}
+	t := readTranscript(env.New(os.Getenv))
 	return t, t.Err()
+}
+
+func readTranscript(r *env.Reader) Transcript {
+	return Transcript{Endpoint: r.Optional("TRANSCRIPT_ENDPOINT"), Bucket: r.Optional("TRANSCRIPT_BUCKET"), Region: r.Optional("TRANSCRIPT_REGION")}
 }
 
 // FromEnv reads the process's environment.
@@ -101,12 +104,8 @@ func New(getenv func(string) string) (*Config, error) {
 			StoreAddress:    r.Optional("SANDBOX_STORE_ADDRESS"),
 			TemporalPeer:    r.Optional("SANDBOX_TEMPORAL_PEER"),
 		},
-		Model: Model{Config: r.Optional("MODEL_CONFIG"), ConfigFile: r.Optional("MODEL_CONFIG_FILE")},
-		Transcript: Transcript{
-			Endpoint: r.Optional("TRANSCRIPT_ENDPOINT"),
-			Bucket:   r.Optional("TRANSCRIPT_BUCKET"),
-			Region:   r.Optional("TRANSCRIPT_REGION"),
-		},
+		Model:      Model{Config: r.Optional("MODEL_CONFIG"), ConfigFile: r.Optional("MODEL_CONFIG_FILE")},
+		Transcript: readTranscript(r),
 	}
 	types := r.Optional("SANDBOX_TYPES")
 	if types == "" {

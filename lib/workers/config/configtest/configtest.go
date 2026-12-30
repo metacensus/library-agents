@@ -2,6 +2,7 @@
 package configtest
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/metacensus/library-agents/lib/workers/config"
@@ -21,9 +22,7 @@ func Required() map[string]string {
 func New(t testing.TB, vars map[string]string) *config.Config {
 	t.Helper()
 	env := Required()
-	for k, v := range vars {
-		env[k] = v
-	}
+	maps.Copy(env, vars)
 	c, err := config.New(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)

@@ -25,11 +25,12 @@ import (
 	"sigs.k8s.io/yaml"
 
 	charts "github.com/metacensus/library-agents/helm"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 func renderChart(t *testing.T, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
 	t.Helper()
-	return renderType(t, defaultType, typ, id, pods)
+	return renderType(t, config.DefaultSandboxType, typ, id, pods)
 }
 
 func renderType(t *testing.T, name string, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
@@ -307,7 +308,7 @@ func TestChartValues_Defaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			set, err := chartValues("sb-1", defaultType, Pods{}, typ)
+			set, err := chartValues("sb-1", config.DefaultSandboxType, Pods{}, typ)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -61,8 +61,8 @@ const (
 	NoRouteType = "NoRoute"
 )
 
-// modelConfig selects the config name, MODEL_CONFIG, names from configs: none when
-// it is unset, and an error when it names one the worker lacks or two share.
+// modelConfig selects the config called name (MODEL_CONFIG) from configs: none
+// when name is empty, an error when it is absent or two configs share a name.
 func modelConfig(configs []ModelConfig, name string) (ModelConfig, error) {
 	byName := map[string]ModelConfig{}
 	for _, c := range configs {
