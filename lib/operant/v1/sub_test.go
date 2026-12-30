@@ -48,7 +48,7 @@ func startWorker(ctx workflow.Context, key string) (testSub, error) {
 func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 	op := definition()
 	op.Name = "Worker"
-	Register(env, op)
+	Register(env, unconfigured, op)
 }
 
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
@@ -481,7 +481,6 @@ func (c subsCase) run(t *testing.T) subsRun {
 	agents := agentmocks.NewMockAgentsActivities(t)
 	registerModel(env, agents)
 	sandboxv1.RegisterCommandsActivities(env, sandboxmocks.NewMockCommandsActivities(t))
-	t.Setenv("MODEL_PROVIDERS", "")
 	registerWorker(env)
 	op := definition()
 	if c.check != nil {
@@ -494,7 +493,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.edit != nil {
 		c.edit(&op)
 	}
-	Register(env, op)
+	Register(env, unconfigured, op)
 	fakeWorker(env)
 	var out subsRun
 	archived := opmocks.NewMockArchivesActivities(t)

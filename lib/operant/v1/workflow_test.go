@@ -3013,12 +3013,11 @@ func TestOperant_Workflow(t *testing.T) {
 				admitted.Add(1)
 				return nil
 			}, activity.RegisterOptions{Name: admitActivity})
-			t.Setenv("MODEL_PROVIDERS", "")
 			op := definition()
 			if tt.edit != nil {
 				tt.edit(&op)
 			}
-			Register(env, op)
+			Register(env, unconfigured, op)
 			if tt.oldVersion {
 				env.OnGetVersion(releaseChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}

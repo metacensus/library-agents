@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 
 	"go.temporal.io/sdk/temporal"
@@ -62,9 +61,9 @@ const (
 	NoRouteType = "NoRoute"
 )
 
-// modelConfig selects the config MODEL_CONFIG names from configs: none when
+// modelConfig selects the config name, MODEL_CONFIG, names from configs: none when
 // it is unset, and an error when it names one the worker lacks or two share.
-func modelConfig(configs []ModelConfig) (ModelConfig, error) {
+func modelConfig(configs []ModelConfig, name string) (ModelConfig, error) {
 	byName := map[string]ModelConfig{}
 	for _, c := range configs {
 		if !providerName.MatchString(c.Name()) {
@@ -75,7 +74,6 @@ func modelConfig(configs []ModelConfig) (ModelConfig, error) {
 		}
 		byName[c.Name()] = c
 	}
-	name := os.Getenv("MODEL_CONFIG")
 	if name == "" {
 		return nil, nil
 	}

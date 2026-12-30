@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,7 +68,7 @@ var (
 type App struct {
 	// Operants registers the app's Operants, required. MODEL_PROVIDERS is
 	// scripted, so each Operant's Def.Provider is scripted too.
-	Operants func(worker.WorkflowRegistry)
+	Operants func(worker.WorkflowRegistry, *config.Config)
 	// Activities registers the app's activities on the worker its Operants
 	// run on; nil registers none.
 	Activities func(worker.ActivityRegistry)
@@ -322,11 +323,17 @@ func startWorker(ctx context.Context, queue string, module fx.Option) (*fx.App, 
 	return startWorkerWith(ctx, queue, module, nil)
 }
 
-// startWorkerWith starts the worker with env set in the process environment
-// for as long as it takes to start, which is when a worker reads it.
+// startWorkerWith starts the worker on queue with env, and the suite's Temporal,
+// set in the process environment for as long as it takes to start, which is
+// when a worker reads it.
 func startWorkerWith(ctx context.Context, queue string, module fx.Option, env map[string]string) (*fx.App, error) {
 	startMu.Lock()
 	defer startMu.Unlock()
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, map[string]string{"TEMPORAL_ADDRESS": address, "TEMPORAL_NAMESPACE": namespace, "TEMPORAL_TASK_QUEUE": queue, "HEALTH_CHECK_ADDRESS": "127.0.0.1:0"})
 	for key, value := range env {
 		if before, had := os.LookupEnv(key); had {
 			defer os.Setenv(key, before) //nolint:errcheck // the key was set a moment ago
@@ -337,9 +344,7 @@ func startWorkerWith(ctx context.Context, queue string, module fx.Option, env ma
 			return nil, err
 		}
 	}
-	running := fx.New(workers.Module, module, fx.NopLogger, fx.Replace(&config.Config{
-		TemporalAddress: address, TemporalNamespace: namespace, TaskQueue: queue, HealthAddress: "127.0.0.1:0",
-	}))
+	running := fx.New(workers.Module, module, fx.NopLogger)
 	return running, running.Start(ctx)
 }
 

@@ -20,12 +20,23 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // registry drops what is registered on it.
 type registry struct{ worker.Worker }
 
 func (registry) RegisterActivityWithOptions(any, activity.RegisterOptions) {}
+
+// configured provides the config the worker reads from the test's environment,
+// the names every worker requires set beside what the test sets.
+func configured(t *testing.T) fx.Option {
+	t.Helper()
+	for name, value := range map[string]string{"TEMPORAL_ADDRESS": "temporal:7233", "TEMPORAL_NAMESPACE": "default", "TEMPORAL_TASK_QUEUE": "operant", "HEALTH_CHECK_ADDRESS": "127.0.0.1:0"} {
+		t.Setenv(name, value)
+	}
+	return fx.Provide(config.FromEnv)
+}
 
 // scripted is an application's provider: it answers with the key it was given.
 type scripted struct{}
@@ -52,6 +63,7 @@ func TestModule_ServesAnApplicationsProvider(t *testing.T) {
 	fxtest.New(t,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 		fx.Populate(&models),
 	).RequireStart().RequireStop()
@@ -111,6 +123,7 @@ func TestModule_ProbesUnderAPrefixHoldingNoKeys(t *testing.T) {
 		fx.NopLogger,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 	)
 	if err := app.Start(t.Context()); err != nil {
@@ -135,6 +148,7 @@ func TestModule_RefusesToStartOnAStoreItCannotList(t *testing.T) {
 		fx.NopLogger,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 	).Start(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "transcript store") {
@@ -156,6 +170,7 @@ func TestModule_RefusesToStartWithoutATranscriptStore(t *testing.T) {
 		fx.NopLogger,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 	).Err()
 	if err == nil || !strings.Contains(err.Error(), "TRANSCRIPT_BUCKET") {
@@ -185,6 +200,7 @@ func TestModule_ReadsTheFileModelConfig(t *testing.T) {
 	fxtest.New(t,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 		fx.Populate(&models),
 	).RequireStart().RequireStop()
@@ -213,6 +229,7 @@ func TestModule_RefusesToStartOnAFileModelConfigWithoutAFile(t *testing.T) {
 		fx.NopLogger,
 		fx.Supply(fx.Annotate(registry{}, fx.As(new(worker.Worker)))),
 		Module,
+		configured(t),
 		fx.Provide(fx.Annotate(func() scripted { return scripted{} }, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`))),
 	).Err()
 	if err == nil || !strings.Contains(err.Error(), "MODEL_CONFIG_FILE") {

@@ -34,12 +34,14 @@ spec:
           value: {{ .Values.temporal.namespace | quote }}
         - name: TEMPORAL_TASK_QUEUE
           value: {{ .Values.taskQueue | quote }}
+        - name: HEALTH_CHECK_ADDRESS
+          value: {{ printf ":%d" (int .Values.healthPort) | quote }}
       securityContext: {{- include "sealed.restricted" .Values.uids.sidecar | nindent 8 }}
       # /ready answers once the sidecar reaches Temporal, so Ready means polling.
       readinessProbe:
         httpGet:
           path: /ready
-          port: 8080
+          port: {{ .Values.healthPort }}
         periodSeconds: 2
       volumeMounts:
         - name: data

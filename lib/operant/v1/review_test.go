@@ -402,14 +402,13 @@ func TestOperant_Review(t *testing.T) {
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
 			signals, started := &signalsSent{}, &children{}
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals, started}})
-			t.Setenv("MODEL_PROVIDERS", "")
 			agents := agentmocks.NewMockAgentsActivities(t)
 			registerModel(env, agents)
 			op := reviewed()
 			if tt.conclude != nil {
 				op.Conclude = tt.conclude
 			}
-			Register(env, op)
+			Register(env, unconfigured, op)
 
 			var heard, briefs []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -673,8 +672,7 @@ func TestReviewer_Workflow(t *testing.T) {
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 			agents := agentmocks.NewMockAgentsActivities(t)
 			registerModel(env, agents)
-			t.Setenv("MODEL_PROVIDERS", "")
-			Register(env, reviewed())
+			Register(env, unconfigured, reviewed())
 			var heard []*agentv1.CallModelInput
 			for _, r := range tt.replies {
 				env.OnActivity(agentv1.CallModelActivityName, mock.Anything, mock.Anything).

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"reflect"
 	"slices"
@@ -120,6 +121,43 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 			}
 			if !slices.Equal(dirs, []string{"/workspace"}) {
 				t.Errorf("sandbox workingDirs are %q, want [/workspace]", dirs)
+			}
+		})
+	}
+}
+
+// The sidecar's health address and its readiness probe are one port, or Ready
+// never means polling.
+func TestCharts_SidecarHealthAddressIsItsReadinessPort(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
+			var sidecar *corev1.Container
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, "sb-1", Pods{}) {
+				var pod corev1.Pod
+				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+					if c.Name == "sidecar" {
+						sidecar = &c
+					}
+				}
+			}
+			if sidecar == nil || sidecar.ReadinessProbe == nil || sidecar.ReadinessProbe.HTTPGet == nil {
+				t.Fatalf("no sidecar with an HTTP readiness probe in the %s chart", chart)
+			}
+			var address string
+			for _, e := range sidecar.Env {
+				if e.Name == "HEALTH_CHECK_ADDRESS" {
+					address = e.Value
+				}
+			}
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				t.Fatalf("HEALTH_CHECK_ADDRESS is %q: %v", address, err)
+			}
+			if probe := sidecar.ReadinessProbe.HTTPGet.Port.String(); probe != port {
+				t.Errorf("HEALTH_CHECK_ADDRESS port is %s, the readiness probe's is %s", port, probe)
 			}
 		})
 	}

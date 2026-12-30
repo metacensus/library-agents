@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,10 +26,10 @@ var Module = fx.Module("sandbox",
 // worker does, which holds wherever the two share a network.
 func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	pods := Pods{
-		Namespace:         PodNamespace(),
-		SidecarImage:      os.Getenv("SANDBOX_SIDECAR_IMAGE"),
-		TemporalAddress:   cmp.Or(os.Getenv("SANDBOX_TEMPORAL_ADDRESS"), cfg.TemporalAddress),
-		TemporalNamespace: cfg.TemporalNamespace,
+		Namespace:         cmp.Or(cfg.Sandbox.Namespace, "default"),
+		SidecarImage:      cfg.Sandbox.SidecarImage,
+		TemporalAddress:   cmp.Or(cfg.Sandbox.TemporalAddress, cfg.Temporal.Address),
+		TemporalNamespace: cfg.Temporal.Namespace,
 	}
 	if pods.SidecarImage == "" {
 		return Workflows{}, errors.New("SANDBOX_SIDECAR_IMAGE is required")
@@ -40,13 +39,13 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 		return Workflows{}, err
 	}
 	var err error
-	if pods.StoreCIDRs, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
+	if pods.StoreCIDRs, pods.StorePort, err = parseStore(cfg.Sandbox.StoreAddress); err != nil {
 		return Workflows{}, err
 	}
-	if pods.TemporalPeers, err = parseTemporalPeer(os.Getenv("SANDBOX_TEMPORAL_PEER")); err != nil {
+	if pods.TemporalPeers, err = parseTemporalPeer(cfg.Sandbox.TemporalPeer); err != nil {
 		return Workflows{}, err
 	}
-	types, err := parseTypes(cmp.Or(os.Getenv("SANDBOX_TYPES"), defaultType))
+	types, err := parseTypes(cfg.Sandbox.Types)
 	if err != nil {
 		return Workflows{}, err
 	}
@@ -130,11 +129,6 @@ func hostPort(name, address string) (string, int, error) {
 	return host, int(port), nil
 }
 
-// PodNamespace is where sandbox pods run.
-func PodNamespace() string {
-	return cmp.Or(os.Getenv("SANDBOX_NAMESPACE"), "default")
-}
-
 // typeLabel is what a type's name matches: a label value, which every pod of
 // the type carries as agents.metacensus.org/sandbox-type.
 var typeLabel = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
@@ -155,29 +149,28 @@ var (
 //
 // A type is safe to drop only once the orchestrator has continued as new past
 // sandbox-type-spec, and every sandbox it started before then has ended.
-func parseTypes(list string) (map[string]sandboxType, error) {
+func parseTypes(specs []config.SandboxType) (map[string]sandboxType, error) {
 	types := map[string]sandboxType{}
 	names := map[string]string{}
-	for _, name := range strings.Split(list, ",") {
-		name = strings.TrimSpace(name)
+	for _, spec := range specs {
+		name, key := spec.Name, spec.Key
 		if !typeLabel.MatchString(name) {
 			return nil, fmt.Errorf("SANDBOX_TYPES: %q is not a label value: at most 63 characters of [A-Za-z0-9._-], alphanumeric at each end", name)
 		}
-		key := "SANDBOX_TYPE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 		if other, ok := names[key]; ok && other != name {
 			return nil, fmt.Errorf("SANDBOX_TYPES: %q and %q both read %s_*", other, name, key)
 		}
 		names[key] = name
 		typ, ok := builtinTypes[name]
 		if !ok {
-			typ = sandboxType{chart: cmp.Or(os.Getenv(key+"_CHART"), defaultChart), image: os.Getenv(key + "_IMAGE"), sidecarImage: os.Getenv(key + "_SIDECAR_IMAGE")}
+			typ = sandboxType{chart: cmp.Or(spec.Chart, defaultChart), image: spec.Image, sidecarImage: spec.SidecarImage}
 			if typ.image == "" {
 				return nil, fmt.Errorf("SANDBOX_TYPES: %q is not built in and %s_IMAGE is unset", name, key)
 			}
 			if _, ok := chartSpecs[typ.chart]; !ok {
 				return nil, fmt.Errorf("%s_CHART: %q is not a chart this worker renders", key, typ.chart)
 			}
-			for set := range strings.SplitSeq(cmp.Or(os.Getenv(key+"_TOOLSETS"), strings.Join(defaultToolsets, ",")), ",") {
+			for set := range strings.SplitSeq(cmp.Or(spec.Toolsets, strings.Join(defaultToolsets, ",")), ",") {
 				set = strings.TrimSpace(set)
 				if err := toolset.CheckName(set); err != nil {
 					return nil, fmt.Errorf("%s_TOOLSETS: %w", key, err)

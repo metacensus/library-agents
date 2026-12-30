@@ -41,24 +41,24 @@ func TestOperant_Replay(t *testing.T) {
 				checkTranscribed(t, h)
 			}
 			replayer := histories.Replayer(t)
-			Register(replayer, recorded(false))
-			Register(replayer, recorded(true))
-			Register(replayer, staged())
-			Register(replayer, reviewedRecorded())
-			Register(replayer, lead())
-			Register(replayer, offering("replayed"))
-			Register(replayer, messaging())
-			Register(replayer, waiting())
-			Register(replayer, guarded("rm -rf /"))
-			Register(replayer, canariedRecorded(netrc, metadata))
+			Register(replayer, unconfigured, recorded(false))
+			Register(replayer, unconfigured, recorded(true))
+			Register(replayer, unconfigured, staged())
+			Register(replayer, unconfigured, reviewedRecorded())
+			Register(replayer, unconfigured, lead())
+			Register(replayer, unconfigured, offering("replayed"))
+			Register(replayer, unconfigured, messaging())
+			Register(replayer, unconfigured, waiting())
+			Register(replayer, unconfigured, guarded("rm -rf /"))
+			Register(replayer, unconfigured, canariedRecorded(netrc, metadata))
 			granted := placing
 			if strings.HasSuffix(file, "/"+continued) || strings.HasSuffix(file, "/revived.json") {
 				granted = admitting
 			}
 			// A recorded grant is never narrowed again.
-			Register(replayer, grantedRecorded(verbatim(granted)))
-			Register(replayer, closableRecorded())
-			Register(replayer, chosenRecorded())
+			Register(replayer, unconfigured, grantedRecorded(verbatim(granted)))
+			Register(replayer, unconfigured, closableRecorded())
+			Register(replayer, unconfigured, chosenRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -80,7 +80,7 @@ func TestOperant_ReplayClosable(t *testing.T) {
 				op := closableRecorded()
 				edit(&op)
 				replayer := histories.Replayer(t)
-				Register(replayer, op)
+				Register(replayer, unconfigured, op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -115,7 +115,7 @@ func TestOperant_ReplayChosen(t *testing.T) {
 			t.Run(tt.name+"/"+file, func(t *testing.T) {
 				histories.Read(t, file)
 				replayer := histories.Replayer(t)
-				Register(replayer, tt.op)
+				Register(replayer, unconfigured, tt.op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -145,7 +145,7 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			histories.Read(t, file)
 			replayer := histories.Replayer(t)
-			Register(replayer, tt.op)
+			Register(replayer, unconfigured, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestOperant_ReplayCanaried(t *testing.T) {
 			t.Run(tt.name+"/"+file, func(t *testing.T) {
 				histories.Read(t, file)
 				replayer := histories.Replayer(t)
-				Register(replayer, tt.op)
+				Register(replayer, unconfigured, tt.op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -264,7 +264,7 @@ func TestOperant_ReplayGranted(t *testing.T) {
 				t.Fatalf("the history records %s: %t, want %t", deliverChange, got, want)
 			}
 			replayer := histories.Replayer(t)
-			Register(replayer, tt.op)
+			Register(replayer, unconfigured, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, tt.file); err != nil {
 				t.Fatal(err)
 			}

@@ -51,7 +51,7 @@ require (
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/klauspost/pgzip v1.2.6 // indirect
 	github.com/matoous/go-nanoid/v2 v2.0.0 // indirect
-	github.com/metacensus/library-api v0.81.0 // indirect
+	github.com/metacensus/library-api v0.83.0 // indirect
 	github.com/metacensus/library-temporal-kube v0.1.0 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.26 // indirect
 	github.com/minio/crc64nvme v1.1.1 // indirect

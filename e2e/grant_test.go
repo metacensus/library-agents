@@ -31,6 +31,7 @@ import (
 	"github.com/metacensus/library-agents/lib/grant"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	s3grant "github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const grantedQueue = "granted-data"
@@ -182,7 +183,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	operant.Register(replayer, grantedOperant("granted", "papers-read"))
+	operant.Register(replayer, &config.Config{}, grantedOperant("granted", "papers-read"))
 	if err := replayer.ReplayWorkflowHistoryWithOptions(nil, h, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: t.Name()}}); err != nil {
 		t.Errorf("the run's history does not replay: %v", err)
 	}
