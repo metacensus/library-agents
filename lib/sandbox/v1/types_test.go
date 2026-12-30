@@ -347,7 +347,7 @@ type podPair struct {
 }
 
 // pairPods reach Temporal by a name, and a sealed sidecar the store at one address.
-var pairPods = Pods{TemporalAddress: "temporal-1:7233", StoreCIDR: "10.0.0.5/32", StorePort: 9000}
+var pairPods = Pods{TemporalAddress: "temporal-1:7233", StoreCIDRs: []string{"10.0.0.5/32"}, StorePort: 9000}
 
 func renderPodPair(t *testing.T, chart, id string) podPair {
 	t.Helper()
@@ -575,6 +575,15 @@ func TestSealedChart_Policies(t *testing.T) {
 		}
 		return egressTo(renderPodPairOn(t, "sealed", "sb-1", pods).policies["sandbox-sb-1-sidecar"])
 	}
+	// stored is the sidecar's egress where SANDBOX_STORE_ADDRESS is address.
+	stored := func(address string) []string {
+		pods := pairPods
+		var err error
+		if pods.StoreCIDRs, pods.StorePort, err = parseStore(address); err != nil {
+			t.Fatal(err)
+		}
+		return egressTo(renderPodPairOn(t, "sealed", "sb-1", pods).policies["sandbox-sb-1-sidecar"])
+	}
 	everyPod := []corev1.Pod{own.sandbox, own.sidecar, other.sandbox, other.sidecar}
 	admitsAny := func(policy networkingv1.NetworkPolicySpec, pods ...corev1.Pod) bool {
 		return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return admits(policy, pod) })
@@ -595,6 +604,7 @@ func TestSealedChart_Policies(t *testing.T) {
 		{"success - sandbox-<id>-sidecar lets out cluster DNS, its own sandbox at execd's port, Temporal's port to any address where no peer is configured, and the store alone", slices.Equal(egressTo(sidecar), append(sidecarNeeds("anywhere"), store))},
 		{"success - sandbox-<id>-sidecar lets out Temporal at its IP or CIDR alone where one is configured", slices.Equal(peered("10.0.1.0/24"), append(sidecarNeeds("10.0.1.0/24"), store))},
 		{"success - sandbox-<id>-sidecar lets out Temporal at the pods its labels select in its namespace alone where they are configured", slices.Equal(peered("temporal/app.kubernetes.io/component=frontend"), append(sidecarNeeds("namespace kubernetes.io/metadata.name=temporal pod app.kubernetes.io/component=frontend"), store))},
+		{"success - sandbox-<id>-sidecar lets out the store at each of its addresses, an ipBlock apiece, at its one port", slices.Equal(stored("10.0.0.5,10.0.1.0/24:9000"), append(sidecarNeeds("anywhere"), "10.0.0.5/32 10.0.1.0/24 at TCP/9000"))},
 		{"success - sandbox-<id>-sidecar lets out no store where none is configured", slices.Equal(egressTo(storeless.policies["sandbox-sb-1-sidecar"]), sidecarNeeds("anywhere"))},
 		{"success - sandbox-<id>-sidecar admits nothing", len(sidecar.Ingress) == 0 && !admitsAny(sidecar, everyPod...)},
 		{"success - both policies are created before either pod", strings.HasPrefix(own.order[0], "networkpolicy-") && strings.HasPrefix(own.order[1], "networkpolicy-")},

@@ -28,8 +28,8 @@ temporal:
   # The NetworkPolicy peers the sidecar reaches Temporal at; none, any address.
   peers: []
 execdPort: null
-# The addresses and port the sidecar reaches the store at; no cidr, no store.
+# The addresses and port the sidecar reaches the store at; no cidrs, no store.
 store:
-  cidr: ""
+  cidrs: []
   port: null
 terminationGracePeriodSeconds: null

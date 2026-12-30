@@ -56,10 +56,12 @@ spec:
       {{- with .Values.temporal.peers }}
       to: {{- toYaml . | nindent 8 }}
       {{- end }}
-    {{- with .Values.store.cidr }}
+    {{- with .Values.store.cidrs }}
     - to:
+        {{- range . }}
         - ipBlock:
             cidr: {{ . }}
+        {{- end }}
       ports:
         - port: {{ $.Values.store.port }}
     {{- end }}
