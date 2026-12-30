@@ -34,8 +34,8 @@ read(path: Path, offset?: int, limit?: int, page?: int) -> {output: string, path
 - **Class:** read
 - **Underlying:** one `exec` reads the file's head to judge its kind; then
   - text: one `exec`: check the file is text, count the lines, `sed -n` over the run
-  - image: `exec`s read the file in ranges under execd's 1 MiB buffer; the sidecar scales it, so a 3 MiB PNG over the pixel limits is read whole and returned scaled down
-  - PDF: `pdfinfo` gives the page count, `pdftoppm -f N -l N -png` renders page N, the PNG kept in a temporary file the `exec`s read in ranges and then remove; the sidecar scales it
+  - image: one `exec` reads the file a chunk at a time, each under execd's 1 MiB buffer; the sidecar scales it, so a 3 MiB PNG over the pixel limits is read whole and returned scaled down
+  - PDF: `pdfinfo` gives the page count, `pdftoppm -f N -l N -png` renders page N, the PNG kept in a temporary file one `exec` reads a chunk at a time and another removes; the sidecar scales it
 - **Axes:**
   - the kind is judged from the file's head: PNG, JPEG, GIF and WebP signatures are images, `%PDF-` a PDF, and what else is UTF-8 without NUL is text
   - text: whole lines from `offset` (default 1) for `limit` lines (default all), within the text ceiling; a lone line past it is cut, marked; an empty file reads empty

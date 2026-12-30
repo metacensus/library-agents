@@ -30,6 +30,7 @@ func TestS3_Grant(t *testing.T) {
 		requireScopes bool
 		input         *pb.GrantInput
 		credentials   aws.CredentialsProviderFunc
+		noCredentials bool
 		wantURL       string
 		wantScoped    bool
 		wantErrType   string
@@ -55,12 +56,16 @@ func TestS3_Grant(t *testing.T) {
 		{name: "error - an unspecified access is refused as invalid where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "k"}, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "access GRANT_ACCESS_UNSPECIFIED is neither read nor write"},
 		{name: "error - an empty scope reaches no key where scopes are required", requireScopes: true, input: &pb.GrantInput{Key: "papers/p-17.pdf", Access: pb.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{""}}, wantErrType: "CODE_PERMISSION_DENIED", wantMessage: `read of key "papers/p-17.pdf" is outside the run's grant`},
 		{name: "error - credentials that cannot be read fail the grant", input: &pb.GrantInput{Key: "k", Access: pb.GrantAccess_GRANT_ACCESS_READ}, credentials: func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, errCredentialsUnavailable }, wantMessage: errCredentialsUnavailable.Error()},
+		{name: "error - no credentials are refused as invalid", input: &pb.GrantInput{Key: "k", Access: pb.GrantAccess_GRANT_ACCESS_READ}, noCredentials: true, wantErrType: "CODE_INVALID_ARGUMENT", wantMessage: "grant.S3 holds no Credentials"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			credentials := tt.credentials
-			if credentials == nil {
-				credentials = static
+			var credentials aws.CredentialsProvider = tt.credentials
+			switch {
+			case tt.noCredentials:
+				credentials = nil
+			case tt.credentials == nil:
+				credentials = aws.CredentialsProviderFunc(static)
 			}
 			s := &S3{Bucket: tt.bucket, Region: "us-east-1", Credentials: credentials, RequireScopes: tt.requireScopes, now: func() time.Time { return signedAt }}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
