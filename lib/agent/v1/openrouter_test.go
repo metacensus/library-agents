@@ -105,6 +105,10 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			wantErr: "Rejected",
 		},
 	}
+	// The key given each call is the only one sent: none comes from the environment.
+	t.Setenv("ANTHROPIC_API_KEY", "from-env")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "from-env")
+	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var path, auth, apiKey string

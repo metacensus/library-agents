@@ -39,9 +39,9 @@ func newOpenRouter(timeout time.Duration, opts ...option.RequestOption) *Anthrop
 	}, timeout, append([]option.RequestOption{option.WithBaseURL(openRouterBaseURL)}, opts...)...)
 }
 
-// openRouterSpent is a refusal from the key's own limit. A 402 is a
-// payment refusal, which no retry lifts; a 403 is one only when it names the
-// key limit.
+// openRouterSpent is a refusal from a spent budget: any 402, the key's limit
+// or an account out of credit alike, which no retry lifts; a 403 only when it
+// names the key limit.
 func openRouterSpent(status int, body apiErrorBody) bool {
 	return status == http.StatusPaymentRequired ||
 		status == http.StatusForbidden && body.Metadata.LimitSource == keyLimitSource
