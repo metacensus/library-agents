@@ -89,11 +89,6 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
 		},
 		{
-			name:    "error - a store named among its addresses",
-			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,minio:9000"},
-			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
-		},
-		{
 			name:    "error - a store's empty entry",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,,10.0.1.0/24:9000"},
 			wantErr: `SANDBOX_STORE_ADDRESS: "" is neither an IP nor a CIDR`,

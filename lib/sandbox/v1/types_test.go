@@ -575,7 +575,6 @@ func TestSealedChart_Policies(t *testing.T) {
 		}
 		return egressTo(renderPodPairOn(t, "sealed", "sb-1", pods).policies["sandbox-sb-1-sidecar"])
 	}
-	// stored is the sidecar's egress where SANDBOX_STORE_ADDRESS is address.
 	stored := func(address string) []string {
 		pods := pairPods
 		var err error
@@ -605,6 +604,7 @@ func TestSealedChart_Policies(t *testing.T) {
 		{"success - sandbox-<id>-sidecar lets out Temporal at its IP or CIDR alone where one is configured", slices.Equal(peered("10.0.1.0/24"), append(sidecarNeeds("10.0.1.0/24"), store))},
 		{"success - sandbox-<id>-sidecar lets out Temporal at the pods its labels select in its namespace alone where they are configured", slices.Equal(peered("temporal/app.kubernetes.io/component=frontend"), append(sidecarNeeds("namespace kubernetes.io/metadata.name=temporal pod app.kubernetes.io/component=frontend"), store))},
 		{"success - sandbox-<id>-sidecar lets out the store at each of its addresses, an ipBlock apiece, at its one port", slices.Equal(stored("10.0.0.5,10.0.1.0/24:9000"), append(sidecarNeeds("anywhere"), "10.0.0.5/32 10.0.1.0/24 at TCP/9000"))},
+		{"success - sandbox-<id>-sidecar lets out a store's IPv6 addresses, bracketed together, each masked", slices.Equal(stored("[fd00::1,fd00::2/64]:443"), append(sidecarNeeds("anywhere"), "fd00::1/128 fd00::/64 at TCP/443"))},
 		{"success - sandbox-<id>-sidecar lets out no store where none is configured", slices.Equal(egressTo(storeless.policies["sandbox-sb-1-sidecar"]), sidecarNeeds("anywhere"))},
 		{"success - sandbox-<id>-sidecar admits nothing", len(sidecar.Ingress) == 0 && !admitsAny(sidecar, everyPod...)},
 		{"success - both policies are created before either pod", strings.HasPrefix(own.order[0], "networkpolicy-") && strings.HasPrefix(own.order[1], "networkpolicy-")},

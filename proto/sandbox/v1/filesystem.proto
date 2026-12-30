@@ -271,7 +271,7 @@ service FileTransfers {
 // application's that holds the store's credential, never on a sidecar, which
 // holds no secret.
 service Grants {
-  // Grant returns a URL for key alone, at access alone, valid 5 minutes.
+  // Grant returns a URL for key alone, at access alone, valid for grant.Expiry.
   rpc Grant(GrantInput) returns (GrantResult) {
     option (temporal.v1.activity) = {
       name: "sandbox.v1.Grant"

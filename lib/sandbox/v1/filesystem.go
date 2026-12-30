@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"time"
 
@@ -50,6 +51,7 @@ var refusals = map[int32]struct{ code, format string }{
 	16: {"CODE_FAILED_PRECONDITION", "%s changed since edit read it; edit it again"},
 	17: {"CODE_FAILED_PRECONDITION", "%s is not a regular file"},
 	18: {"CODE_FAILED_PRECONDITION", "%s arrived at another size or sha256 than named, so it was not written"},
+	19: {"CODE_INTERNAL", "%s changed while it was read; call again"},
 }
 
 // pruned are the directories list and search never enter below their path.
@@ -58,7 +60,7 @@ var pruned = []string{".git", "node_modules", ".venv", "__pycache__"}
 // script runs body after resolved, as exec does, its args from $2, and
 // returns path made absolute and what body printed.
 func (a *Activities) script(ctx context.Context, step, cwd, path string, stdin io.Reader, body string, args ...string) (string, []byte, error) {
-	out, exit, err := a.stream(ctx, step, cwd, stdin, append([]string{"bash", "-c", resolved + body, "bash", path}, args...)...)
+	out, exit, err := a.Exec(ctx, step, cwd, stdin, append([]string{"bash", "-c", resolved + body, "bash", path}, args...)...)
 	if err != nil {
 		return "", nil, err
 	}
@@ -83,54 +85,64 @@ func exitError(step string, exit int32, path string) error {
 // returns its output and exit code. It spawns with no holder, keyed so that a
 // retry of the calling activity finds the process its first attempt spawned
 // at step. execd's refusals fail the activity unretried.
-func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin []byte, argv ...string) ([]byte, int32, error) {
-	var r io.Reader
-	if stdin != nil {
-		r = bytes.NewReader(stdin)
-	}
-	return a.stream(ctx, step, cwd, r, argv...)
-}
-
-// stream is Exec, its stdin read from r unless nil.
-func (a *Activities) stream(ctx context.Context, step, cwd string, stdin io.Reader, argv ...string) (_ []byte, _ int32, err error) {
+func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin io.Reader, argv ...string) (_ []byte, _ int32, err error) {
 	defer func() { err = refusal(err) }()
-	info := activity.GetInfo(ctx)
 	client := execd.Client(a.address)
-	spawn := &execdv1.SpawnRequest{Key: key(info) + "/" + step, Argv: argv, Cwd: cwd, Env: map[string]string{"LC_ALL": "C.UTF-8"}}
-	if stdin != nil {
-		spawn.Stdin = execdv1.Stdin_STDIN_PIPE
-	}
-	spawned, err := client.Spawn(ctx, spawn)
+	process, err := launch(ctx, client, step, cwd, stdin != nil, argv...)
 	if err != nil {
 		return nil, 0, err
 	}
-	process := spawned.GetProcess()
 	if err := feed(ctx, client, process, stdin); err != nil {
 		return nil, 0, err
 	}
-	var out []byte
-	for {
-		read, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: int64(len(out)), Wait: durationpb.New(time.Until(info.Deadline))})
+	var out bytes.Buffer
+	_, exit, _, err := copyOutput(ctx, client, step, process, 0, math.MaxInt64, &out)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out.Bytes(), exit, nil
+}
+
+// launch spawns argv at step with no holder, its stdin a pipe where piped.
+func launch(ctx context.Context, client execd.Client, step, cwd string, piped bool, argv ...string) (string, error) {
+	spawn := &execdv1.SpawnRequest{Key: key(activity.GetInfo(ctx)) + "/" + step, Argv: argv, Cwd: cwd, Env: map[string]string{"LC_ALL": "C.UTF-8"}}
+	if piped {
+		spawn.Stdin = execdv1.Stdin_STDIN_PIPE
+	}
+	spawned, err := client.Spawn(ctx, spawn)
+	return spawned.GetProcess(), err
+}
+
+// copyOutput writes process's output to w from cursor until it reaches until
+// or the process ends, and returns the cursor it stopped at and, once the
+// process has ended, its exit code.
+func copyOutput(ctx context.Context, client execd.Client, step, process string, cursor, until int64, w io.Writer) (_ int64, exit int32, ended bool, _ error) {
+	deadline := activity.GetInfo(ctx).Deadline
+	for cursor < until {
+		read, err := client.Read(ctx, &execdv1.ReadRequest{Process: process, Cursor: cursor, Wait: durationpb.New(time.Until(deadline))})
 		switch {
 		case err != nil:
-			return nil, 0, err
+			return 0, 0, false, err
 		case read.GetDropped():
-			return nil, 0, internal("%s's output passed execd's buffer", step)
+			return 0, 0, false, internal("%s's output passed execd's buffer", step)
 		}
-		out = append(out, read.GetBytes()...)
+		if _, err := w.Write(read.GetBytes()); err != nil {
+			return 0, 0, false, err
+		}
+		cursor = read.GetCursor()
 		switch state := read.GetState(); {
-		case state.GetStatus() == execdv1.Status_STATUS_RUNNING || read.GetCursor() < read.GetEnd():
-			continue
+		case state.GetStatus() == execdv1.Status_STATUS_RUNNING || cursor < read.GetEnd():
 		case state.GetStatus() == execdv1.Status_STATUS_EXITED:
-			return out, state.GetExit(), nil
+			return cursor, state.GetExit(), true, nil
 		case state.GetStatus() == execdv1.Status_STATUS_SIGNALED:
-			return nil, 0, internal("%s was signaled %s", step, state.GetSignal())
+			return 0, 0, false, internal("%s was signaled %s", step, state.GetSignal())
 		case state.GetStatus() == execdv1.Status_STATUS_FAULTED:
-			return nil, 0, internal("execd could not observe %s's end or output", step)
+			return 0, 0, false, internal("execd could not observe %s's end or output", step)
 		default:
-			return nil, 0, fmt.Errorf("execd lost %s's process %s", step, process)
+			return 0, 0, false, fmt.Errorf("execd lost %s's process %s", step, process)
 		}
 	}
+	return cursor, 0, false, nil
 }
 
 // feed writes stdin to process, closing it with the last write. A process

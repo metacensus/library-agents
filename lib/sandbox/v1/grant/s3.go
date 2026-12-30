@@ -65,6 +65,9 @@ func (s *S3) Grant(ctx context.Context, input *pb.GrantInput) (*pb.GrantResult, 
 	if err != nil {
 		return nil, err
 	}
+	if s.Credentials == nil {
+		return nil, invalid("grant.S3 holds no Credentials")
+	}
 	creds, err := s.Credentials.Retrieve(ctx)
 	if err != nil {
 		return nil, err

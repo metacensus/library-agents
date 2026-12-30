@@ -3130,7 +3130,7 @@ holds no secret.
 ### sandbox.v1.Grant
 
 <pre>
-Grant returns a URL for key alone, at access alone, valid 5 minutes.
+Grant returns a URL for key alone, at access alone, valid for grant.Expiry.
 </pre>
 
 **Input:** [sandbox.v1.GrantInput](#sandbox-v1-grantinput)

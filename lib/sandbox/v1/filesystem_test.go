@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestActivities_Exec(t *testing.T) {
 		restarted bool     // execd, between that attempt and this one
 		cwd       string   // the workspace W when empty
 		argv      []string
-		stdin     []byte
+		stdin     io.Reader
 		// wantOutput writes the workspace as W.
 		wantOutput    string
 		wantExit      int32
@@ -58,18 +59,18 @@ func TestActivities_Exec(t *testing.T) {
 		{
 			name:       "success - stdin reaches the process in writes under execd's request, the last closing it",
 			argv:       sh("wc -c | tr -d ' '"),
-			stdin:      big,
+			stdin:      bytes.NewReader(big),
 			wantOutput: "4718592\n",
 		},
 		{
 			name:  "success - empty stdin closes it",
 			argv:  sh("cat"),
-			stdin: []byte{},
+			stdin: bytes.NewReader(nil),
 		},
 		{
 			name:     "success - a process that ends before taking its stdin reports its exit",
 			argv:     sh("exit 4"),
-			stdin:    big,
+			stdin:    bytes.NewReader(big),
 			wantExit: 4,
 		},
 		{
@@ -138,7 +139,7 @@ func TestActivities_Exec(t *testing.T) {
 
 // attempt runs a.exec as the first activity a test environment schedules, so
 // that each call is an attempt of one activity.
-func attempt(t *testing.T, a *Activities, cwd string, stdin []byte, argv []string) (string, int32, error) {
+func attempt(t *testing.T, a *Activities, cwd string, stdin io.Reader, argv []string) (string, int32, error) {
 	t.Helper()
 	type result struct {
 		Output string

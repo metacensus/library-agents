@@ -261,9 +261,9 @@ func unW(err error, dir string) error {
 	return temporal.NewNonRetryableApplicationError(strings.ReplaceAll(app.Message(), dir, "W"), app.Type(), nil)
 }
 
-// store holds one object: GET serves serve, or status where set, or half of
-// serve and a dropped connection where drop is set, and PUT keeps its body and
-// declared length.
+// store holds one object: GET serves serve, or status where set, a redirect
+// to the store itself, or half of serve and a dropped connection where drop is
+// set, and PUT keeps its body and declared length.
 type store struct {
 	serve    []byte
 	status   int
@@ -279,6 +279,7 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.requests++
 	if s.status != 0 {
+		w.Header().Set("Location", r.URL.Path)
 		w.WriteHeader(s.status)
 		return
 	}
@@ -368,7 +369,9 @@ func TestActivities_Fetch(t *testing.T) {
 		{name: "error - an object past its size is not written", path: "f.bin", object: big, serve: append(slices.Clone(big), 0), wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "W/f.bin arrived at another size or sha256 than named, so it was not written"},
 		{name: "error - an object of another sha256 is not written, and the old file stays", path: "f.bin", object: big, sha256: sha([]byte("other")), existing: []byte("old"), wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "W/f.bin arrived at another size or sha256 than named, so it was not written"},
 		{name: "error - a URL the store refuses, as one expired, is refused unretried", path: "f.bin", object: big, status: http.StatusForbidden, wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "the store answered 403 Forbidden to fetch f.bin; grant a new URL"},
+		{name: "error - a redirect is refused unretried, never followed", path: "f.bin", object: big, status: http.StatusFound, wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "the store answered 302 Found to fetch f.bin, a redirect, which a transfer never follows"},
 		{name: "error - a store failing fails for a retry", path: "f.bin", object: big, status: http.StatusServiceUnavailable, wantRetryable: true, wantMessage: "the store answered 503 Service Unavailable to fetch f.bin"},
+		{name: "error - a store throttling fails for a retry", path: "f.bin", object: big, status: http.StatusTooManyRequests, wantRetryable: true, wantMessage: "the store answered 429 Too Many Requests to fetch f.bin"},
 		{name: "error - a connection dropped mid-object fails for a retry, and nothing is written", path: "f.bin", object: big, drop: true, existing: []byte("old"), wantRetryable: true, wantMessage: "fetch f.bin: unexpected EOF"},
 	}
 	for _, tt := range tests {
@@ -388,6 +391,9 @@ func TestActivities_Fetch(t *testing.T) {
 			r, err := transfer[pb.FetchResult](t, a, pb.FetchActivityName, input)
 			if left := leftovers(t, dir); len(left) > 0 {
 				t.Errorf("left %v beside the path", left)
+			}
+			if tt.status != 0 && s.asked() != 1 {
+				t.Errorf("the store was asked %d times, not once", s.asked())
 			}
 			switch {
 			case tt.wantRetryable:
@@ -443,7 +449,9 @@ func TestActivities_Deposit(t *testing.T) {
 		{name: "success - an empty file reaches the store at length 0", path: "empty", data: []byte{}, key: "runs/1/empty"},
 		{name: "error - a missing file is not found", path: "nope", key: "k", wantErrType: "CODE_NOT_FOUND", wantMessage: "W/nope does not exist; list or search for it"},
 		{name: "error - a URL the store refuses, as one expired, is refused unretried", path: "f.bin", data: big, key: "k", status: http.StatusForbidden, wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "the store answered 403 Forbidden to deposit W/f.bin; grant a new URL"},
+		{name: "error - a redirect is refused unretried, never followed", path: "f.bin", data: big, key: "k", status: http.StatusFound, wantErrType: "CODE_FAILED_PRECONDITION", wantMessage: "the store answered 302 Found to deposit W/f.bin, a redirect, which a transfer never follows"},
 		{name: "error - a store failing fails for a retry", path: "f.bin", data: big, key: "k", status: http.StatusInternalServerError, wantRetryable: true, wantMessage: "the store answered 500 Internal Server Error to deposit"},
+		{name: "error - a store throttling fails for a retry", path: "f.bin", data: big, key: "k", status: http.StatusTooManyRequests, wantRetryable: true, wantMessage: "the store answered 429 Too Many Requests to deposit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -457,6 +465,9 @@ func TestActivities_Deposit(t *testing.T) {
 			s := &store{status: tt.status}
 			input := &pb.DepositInput{Path: tt.path, Url: cmp.Or(tt.url, s.url(t, cmp.Or(tt.urlKey, tt.key))), Key: tt.key}
 			r, err := transfer[pb.DepositResult](t, a, pb.DepositActivityName, input)
+			if tt.status != 0 && s.asked() != 1 {
+				t.Errorf("the store was asked %d times, not once", s.asked())
+			}
 			switch {
 			case tt.wantRetryable:
 				assertRetryable(t, err, tt.wantMessage)
@@ -478,6 +489,75 @@ func TestActivities_Deposit(t *testing.T) {
 			}
 			if r.GetKey() != tt.key || r.GetSha256() != sha(tt.data) || r.GetSize() != uint64(len(tt.data)) {
 				t.Errorf("result %v, want key %q, sha256 %s, size %d", r, tt.key, sha(tt.data), len(tt.data))
+			}
+		})
+	}
+}
+
+// TestActivities_DepositKeepsRecords deposits a file of more chunks than execd
+// holds processes, once a process of an Agent's has ended.
+func TestActivities_DepositKeepsRecords(t *testing.T) {
+	gnuTools(t)
+	a, dir := newExecd(t), workspace(t)
+	t.Chdir(dir)
+	client := execd.Client(a.address)
+	ran, err := client.Spawn(t.Context(), &execdv1.SpawnRequest{Key: "agent", Holder: "agent", Argv: []string{"true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read, err := client.Read(t.Context(), &execdv1.ReadRequest{Process: ran.GetProcess(), Wait: durationpb.New(5 * time.Second)}); err != nil || read.GetState().GetStatus() != execdv1.Status_STATUS_EXITED {
+		t.Fatalf("the Agent's process is %v, not exited: %v", read.GetState(), err)
+	}
+	if err := os.WriteFile("f.bin", binary(65*getChunk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &store{}
+	if _, err := transfer[pb.DepositResult](t, a, pb.DepositActivityName, &pb.DepositInput{Path: "f.bin", Url: s.url(t, "k"), Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := client.List(t.Context(), &execdv1.ListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(list.GetProcesses(), func(p *execdv1.Process) bool { return p.GetProcess() == ran.GetProcess() }) {
+		t.Errorf("the deposit left execd %d processes, the Agent's not among them", len(list.GetProcesses()))
+	}
+}
+
+func TestActivities_Chunks(t *testing.T) {
+	gnuTools(t)
+	data := binary(2*getChunk + 1)
+	tests := []struct {
+		name        string
+		size        int64
+		wantErrType string
+		wantMessage string
+	}{
+		{name: "success - a file of several chunks comes back whole", size: int64(len(data))},
+		{name: "error - a file of another size than named is refused as changed", size: int64(len(data)) + 1, wantErrType: "CODE_INTERNAL", wantMessage: "W/f.bin changed while it was read; call again"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, dir := newExecd(t), workspace(t)
+			abs := filepath.Join(dir, "f.bin")
+			if err := os.WriteFile(abs, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var got bytes.Buffer
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivityWithOptions(func(ctx context.Context) error {
+				return a.chunks(ctx, "get", abs, tt.size, &got)
+			}, activity.RegisterOptions{Name: "chunks"})
+			_, err := env.ExecuteActivity("chunks")
+			if tt.wantErrType != "" {
+				assertRefused(t, unW(err, dir), tt.wantErrType, tt.wantMessage)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Bytes(), data) {
+				t.Errorf("got %d bytes, not the %d written", got.Len(), len(data))
 			}
 		})
 	}
