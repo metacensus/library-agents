@@ -1,0 +1,182 @@
+package agent
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/option"
+	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/metacensus/library-agents/gen/agent/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+)
+
+func TestNewOpenRouter(t *testing.T) {
+	p := NewOpenRouter()
+	if p.Name() != "openrouter" {
+		t.Errorf("got name %q, want openrouter", p.Name())
+	}
+	opts := p.client.Options
+	cfg := reflect.New(reflect.ValueOf(opts[0]).MethodByName("Apply").Type().In(0).Elem())
+	for _, o := range opts {
+		if err, _ := reflect.ValueOf(o).MethodByName("Apply").Call([]reflect.Value{cfg})[0].Interface().(error); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cfg.Elem().FieldByName("BaseURL").Interface().(*url.URL).String(); got != "https://openrouter.ai/api/" {
+		t.Errorf("got base URL %q, want https://openrouter.ai/api/", got)
+	}
+}
+
+func TestOpenRouter_CallModel(t *testing.T) {
+	const served = `"model": "anthropic/claude-opus-5.5"`
+	tests := []struct {
+		name      string
+		model     string
+		status    int
+		reply     string
+		want      *pb.CallModelOutput
+		wantErr   string
+		wantRetry bool
+	}{
+		{
+			name:  "success - a reply under OpenRouter's model id",
+			model: "anthropic/claude-opus-5.5",
+			reply: `{"usage": {"input_tokens": 10, "output_tokens": 3}, ` + served + `, "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{InputTokens: 10, OutputTokens: 3}},
+		},
+		{
+			name:  "success - a reply under Anthropic's id for the model",
+			model: "anthropic/claude-opus-5.5",
+			reply: `{"model": "claude-opus-5-5-20261015", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_9", "name": "run", "input": {"command": "ls"}}]}`,
+			want: &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
+				{Id: "toolu_9", Name: "run", Input: `{"command": "ls"}`},
+			}}, Usage: &pb.Usage{}},
+		},
+		{
+			name:    "error - another model served is a mismatch",
+			model:   "anthropic/claude-opus-5.5",
+			reply:   `{"model": "openai/gpt-5", "stop_reason": "end_turn", "content": []}`,
+			wantErr: "ModelMismatch",
+		},
+		{
+			name:    "error - a key at its limit fails at once as a spent budget, with 402",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusPaymentRequired,
+			reply:   `{"error": {"code": 402, "message": "Key limit exceeded", "metadata": {"limit_source": "openrouter_key_limit"}}}`,
+			wantErr: "SpendLimit",
+		},
+		{
+			name:    "error - a key at its limit fails at once as a spent budget, with 403",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusForbidden,
+			reply:   `{"type": "error", "error": {"type": "permission_error", "message": "Key limit exceeded", "metadata": {"limit_source": "openrouter_key_limit"}}}`,
+			wantErr: "SpendLimit",
+		},
+		{
+			name:    "error - another 403 is rejected",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusForbidden,
+			reply:   `{"error": {"code": 403, "message": "model not allowed", "metadata": {"limit_source": "guardrail"}}}`,
+			wantErr: "Rejected",
+		},
+		{
+			name:      "error - a rate limit retries",
+			model:     "anthropic/claude-opus-5.5",
+			status:    http.StatusTooManyRequests,
+			reply:     `{"error": {"code": 429, "message": "slow down"}}`,
+			wantErr:   "Unavailable",
+			wantRetry: true,
+		},
+		{
+			name:    "error - a refused key is rejected",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusUnauthorized,
+			reply:   `{"error": {"code": 401, "message": "No auth credentials found"}}`,
+			wantErr: "Rejected",
+		},
+	}
+	// The key given each call is the only one sent: none comes from the environment.
+	t.Setenv("ANTHROPIC_API_KEY", "from-env")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "from-env")
+	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var path, auth, apiKey string
+			var sent map[string]any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path, auth, apiKey = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key")
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					t.Errorf("decode the request: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(cmp.Or(tt.status, http.StatusOK))
+				_, _ = io.WriteString(w, tt.reply) //nolint:errcheck // a client that cannot read the reply fails on its side
+			}))
+			defer api.Close()
+			// What the endpoint is given, as the real one is built but for the base URL.
+			p := newOpenRouter(time.Second, option.WithBaseURL(api.URL+"/api"))
+
+			req := everyRoleOn(tt.model)
+			got, err := p.CallModel(t.Context(), "or-key", req)
+
+			if path != "/api/v1/messages" {
+				t.Errorf("got path %q, want /api/v1/messages", path)
+			}
+			if auth != "Bearer or-key" || apiKey != "" {
+				t.Errorf("got authorization %q and key %q, want the bearer alone", auth, apiKey)
+			}
+			wantPin := map[string]any{"order": []any{"anthropic"}, "allow_fallbacks": false}
+			if !reflect.DeepEqual(sent["provider"], wantPin) {
+				t.Errorf("got provider %v, want %v", sent["provider"], wantPin)
+			}
+			if sent["model"] != tt.model {
+				t.Errorf("got model %v, want %s", sent["model"], tt.model)
+			}
+			for _, field := range []string{"tool_choice", "thinking", "temperature"} {
+				if _, ok := sent[field]; ok {
+					t.Errorf("the request sets %s, which the Claude 5.5 models refuse", field)
+				}
+			}
+			if tt.wantErr != "" {
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) || appErr.Type() != tt.wantErr || appErr.NonRetryable() == tt.wantRetry {
+					t.Fatalf("got error %v, want one of type %s, retryable %t", err, tt.wantErr, tt.wantRetry)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !proto.Equal(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestImageLimits_openRouter(t *testing.T) {
+	standard := &sandboxv1.ImageLimits{LongEdge: 1568, VisualTokens: 1568}
+	high := &sandboxv1.ImageLimits{LongEdge: 2576, VisualTokens: 4784}
+	for model, want := range map[string]*sandboxv1.ImageLimits{
+		"anthropic/claude-opus-5.5":     high,
+		"anthropic/claude-sonnet-5.5":   high,
+		"anthropic/claude-sonnet-4.6":   standard,
+		"anthropic/claude-haiku-4.5":    standard,
+		"openai/gpt-5":                  standard,
+		"anthropic/claude-opus-5.5-xyz": standard,
+	} {
+		if got := imageLimits("openrouter", model); !proto.Equal(got, want) {
+			t.Errorf("imageLimits(openrouter, %q) = %v, want %v", model, got, want)
+		}
+	}
+}
