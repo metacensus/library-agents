@@ -232,10 +232,7 @@ func checkDeposit(input *pb.DepositInput) error {
 	return nil
 }
 
-// chunks writes the size bytes of abs to w, heartbeating each chunk, from one
-// process per attempt at step/read/<attempt>, which prints a chunk each time
-// it is asked: execd's buffer holds less than a whole file, so the process
-// never runs a chunk ahead of what was read.
+// chunks writes the size bytes of abs to w, heartbeating each chunk.
 func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w io.Writer) (err error) {
 	defer func() { err = refusal(err) }()
 	client := execd.Client(a.address)
@@ -244,6 +241,11 @@ func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			closeStdin(ctx, client, process)
+		}
+	}()
 	for from, cursor := int64(0), int64(0); ; from += getChunk {
 		// A process that has ended refuses the ask; the read finds its exit.
 		if _, err := client.Write(ctx, &execdv1.WriteRequest{Process: process, Bytes: []byte("\n")}); err != nil && !errors.As(err, new(*execd.Error)) {
@@ -282,8 +284,7 @@ func unURL(err error) error {
 	return err
 }
 
-// answered fails on a store's 429 or 5xx for a retry, and refuses a redirect
-// unretried, as it does any other 4xx, a URL past grant.Expiry's among them.
+// answered fails a 429 or 5xx for a retry and refuses any other non-2xx unretried.
 func answered(resp *http.Response, what string) error {
 	switch {
 	case resp.StatusCode < 300:

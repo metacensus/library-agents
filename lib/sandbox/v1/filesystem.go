@@ -21,7 +21,7 @@ import (
 const (
 	// stdinWrite keeps each write under execd's 4 MiB request.
 	stdinWrite = 1 << 20
-	// closeWait bounds closing a stdin whose source failed.
+	// closeWait bounds closing a stdin after a failure.
 	closeWait = 10 * time.Second
 )
 
@@ -103,7 +103,6 @@ func (a *Activities) Exec(ctx context.Context, step, cwd string, stdin io.Reader
 	return out.Bytes(), exit, nil
 }
 
-// launch spawns argv at step with no holder, its stdin a pipe where piped.
 func launch(ctx context.Context, client execd.Client, step, cwd string, piped bool, argv ...string) (string, error) {
 	spawn := &execdv1.SpawnRequest{Key: key(activity.GetInfo(ctx)) + "/" + step, Argv: argv, Cwd: cwd, Env: map[string]string{"LC_ALL": "C.UTF-8"}}
 	if piped {
@@ -146,17 +145,14 @@ func copyOutput(ctx context.Context, client execd.Client, step, process string, 
 }
 
 // feed writes stdin to process, closing it with the last write. A process
-// that ends first has read what it wanted. A failure closes stdin too, past
-// the activity's end, so the process ends rather than waits.
+// that ends first has read what it wanted. A failure closes stdin too.
 func feed(ctx context.Context, client execd.Client, process string, stdin io.Reader) (err error) {
 	if stdin == nil {
 		return nil
 	}
 	defer func() {
 		if err != nil {
-			closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
-			defer cancel()
-			_, _ = client.Write(closing, &execdv1.WriteRequest{Process: process, Eof: true}) //nolint:errcheck // the activity has failed already; a process that ended needs no close
+			closeStdin(ctx, client, process)
 		}
 	}()
 	buf := make([]byte, stdinWrite)
@@ -174,6 +170,14 @@ func feed(ctx context.Context, client execd.Client, process string, stdin io.Rea
 			return err
 		}
 	}
+}
+
+// closeStdin closes process's stdin past the activity's end, so the process
+// ends rather than waits.
+func closeStdin(ctx context.Context, client execd.Client, process string) {
+	closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+	defer cancel()
+	_, _ = client.Write(closing, &execdv1.WriteRequest{Process: process, Eof: true}) //nolint:errcheck // the activity has failed already; a process that ended needs no close
 }
 
 func field(b []byte) (string, []byte) {

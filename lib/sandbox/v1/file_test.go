@@ -524,17 +524,65 @@ func TestActivities_DepositKeepsRecords(t *testing.T) {
 	}
 }
 
+// afterFirst holds what chunks writes, and runs then once it holds the first
+// chunk, failing the write with what then returns.
+type afterFirst struct {
+	bytes.Buffer
+	then func() error
+}
+
+func (w *afterFirst) Write(p []byte) (int, error) {
+	n, _ := w.Buffer.Write(p)
+	if w.then == nil || w.Len() < getChunk {
+		return n, nil
+	}
+	then := w.then
+	w.then = nil
+	return n, then()
+}
+
 func TestActivities_Chunks(t *testing.T) {
 	gnuTools(t)
 	data := binary(2*getChunk + 1)
+	errPipe := errors.New("the PUT closed its body")
 	tests := []struct {
-		name        string
-		size        int64
+		name string
+		size int64
+		// then runs on the file once the first chunk is read.
+		then        func(abs string) error
 		wantErrType string
 		wantMessage string
+		wantErr     error
 	}{
 		{name: "success - a file of several chunks comes back whole", size: int64(len(data))},
 		{name: "error - a file of another size than named is refused as changed", size: int64(len(data)) + 1, wantErrType: "CODE_INTERNAL", wantMessage: "W/f.bin changed while it was read; call again"},
+		{
+			name: "error - a file that grows after the first chunk is refused as changed",
+			size: int64(len(data)),
+			then: func(abs string) error {
+				f, err := os.OpenFile(abs, os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					return err
+				}
+				_, err = f.Write([]byte("more"))
+				return errors.Join(err, f.Close())
+			},
+			wantErrType: "CODE_INTERNAL",
+			wantMessage: "W/f.bin changed while it was read; call again",
+		},
+		{
+			name:        "error - a file that shrinks after the first chunk is refused as changed",
+			size:        int64(len(data)),
+			then:        func(abs string) error { return os.Truncate(abs, getChunk+1) },
+			wantErrType: "CODE_INTERNAL",
+			wantMessage: "W/f.bin changed while it was read; call again",
+		},
+		{
+			name:    "error - a writer that fails ends the reading process at once",
+			size:    int64(len(data)),
+			then:    func(string) error { return errPipe },
+			wantErr: errPipe,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -543,13 +591,23 @@ func TestActivities_Chunks(t *testing.T) {
 			if err := os.WriteFile(abs, data, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			var got bytes.Buffer
+			got := &afterFirst{}
+			if tt.then != nil {
+				got.then = func() error { return tt.then(abs) }
+			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			env.RegisterActivityWithOptions(func(ctx context.Context) error {
-				return a.chunks(ctx, "get", abs, tt.size, &got)
+				return a.chunks(ctx, "get", abs, tt.size, got)
 			}, activity.RegisterOptions{Name: "chunks"})
 			_, err := env.ExecuteActivity("chunks")
-			if tt.wantErrType != "" {
+			switch {
+			case tt.wantErr != nil:
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr.Error()) {
+					t.Fatalf("want %v, got %v", tt.wantErr, err)
+				}
+				assertEnded(t, a)
+				return
+			case tt.wantErrType != "":
 				assertRefused(t, unW(err, dir), tt.wantErrType, tt.wantMessage)
 				return
 			}
@@ -560,6 +618,27 @@ func TestActivities_Chunks(t *testing.T) {
 				t.Errorf("got %d bytes, not the %d written", got.Len(), len(data))
 			}
 		})
+	}
+}
+
+// assertEnded asserts every process execd holds ends within 10 seconds.
+func assertEnded(t *testing.T, a *Activities) {
+	t.Helper()
+	client := execd.Client(a.address)
+	ended, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	list, err := client.List(ended, &execdv1.ListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range list.GetProcesses() {
+		read, err := client.Read(ended, &execdv1.ReadRequest{Process: p.GetProcess(), Cursor: p.GetEnd(), Wait: durationpb.New(5 * time.Second)})
+		for err == nil && read.GetState().GetStatus() == execdv1.Status_STATUS_RUNNING {
+			read, err = client.Read(ended, &execdv1.ReadRequest{Process: p.GetProcess(), Cursor: read.GetEnd(), Wait: durationpb.New(5 * time.Second)})
+		}
+		if err != nil {
+			t.Errorf("process %s did not end: %v", p.GetProcess(), err)
+		}
 	}
 }
 
