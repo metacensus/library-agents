@@ -81,13 +81,14 @@ var builtinTypes = map[string]sandboxType{
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
+	temporal := map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace}
 	values := map[string]any{
 		"sandboxId":                     id,
 		"typeName":                      typeName,
 		"taskQueue":                     TaskQueue(id),
 		"namespace":                     pods.Namespace,
 		"images":                        map[string]any{"sandbox": typ.image, "sidecar": cmp.Or(typ.sidecarImage, pods.SidecarImage), "pullPolicy": pullPolicy},
-		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
+		"temporal":                      temporal,
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
 		"dataSizeLimit":                 dataSizeLimit,
@@ -99,6 +100,7 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 	}
 	maps.Copy(values, chartSpecs[typ.chart])
 	if typ.chart == sealedChart {
+		temporal["peers"] = pods.TemporalPeers
 		values["store"] = map[string]any{"cidr": pods.StoreCIDR, "port": pods.StorePort}
 	}
 	out, err := yaml.Marshal(values)

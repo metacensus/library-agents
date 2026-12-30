@@ -43,6 +43,9 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	if pods.StoreCIDR, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
 		return Workflows{}, err
 	}
+	if pods.TemporalPeers, err = parseTemporalPeer(os.Getenv("SANDBOX_TEMPORAL_PEER")); err != nil {
+		return Workflows{}, err
+	}
 	types, err := parseTypes(cmp.Or(os.Getenv("SANDBOX_TYPES"), defaultType))
 	if err != nil {
 		return Workflows{}, err
@@ -60,15 +63,54 @@ func parseStore(address string) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
+	cidr, ok := cidrOf(host)
+	if !ok {
+		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+	}
+	return cidr, port, nil
+}
+
+// parseTemporalPeer reads where a sealed sidecar reaches Temporal, as the
+// NetworkPolicy peers that match it: an IP or a CIDR, or
+// <namespace>/<label>=<value>,…, the pods those labels select in that
+// namespace; empty is any address.
+func parseTemporalPeer(peer string) ([]map[string]any, error) {
+	if peer == "" {
+		return nil, nil
+	}
+	if cidr, ok := cidrOf(peer); ok {
+		return []map[string]any{{"ipBlock": map[string]any{"cidr": cidr}}}, nil
+	}
+	invalid := fmt.Errorf("SANDBOX_TEMPORAL_PEER: %q is not an IP, a CIDR or <namespace>/<label>=<value>,…", peer)
+	namespace, selector, _ := strings.Cut(peer, "/")
+	if !namespaceName.MatchString(namespace) {
+		return nil, invalid
+	}
+	pods := map[string]string{}
+	for pair := range strings.SplitSeq(selector, ",") {
+		key, value, _ := strings.Cut(pair, "=")
+		if !labelKey.MatchString(key) || !typeLabel.MatchString(value) {
+			return nil, invalid
+		}
+		pods[key] = value
+	}
+	return []map[string]any{{
+		"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": namespace}},
+		"podSelector":       map[string]any{"matchLabels": pods},
+	}}, nil
+}
+
+// cidrOf reads an IP or a CIDR as the masked CIDR a policy's ipBlock takes.
+func cidrOf(host string) (string, bool) {
 	prefix, err := netip.ParsePrefix(host)
 	if err != nil {
 		ip, ipErr := netip.ParseAddr(host)
 		if ipErr != nil {
-			return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+			return "", false
 		}
 		prefix = netip.PrefixFrom(ip, ip.BitLen())
 	}
-	return prefix.Masked().String(), port, nil
+	return prefix.Masked().String(), true
 }
 
 // hostPort splits the address variable name holds, its port 1 to 65535.
@@ -92,6 +134,13 @@ func PodNamespace() string {
 // typeLabel is what a type's name matches: a label value, which every pod of
 // the type carries as agents.metacensus.org/sandbox-type.
 var typeLabel = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
+
+// namespaceName is what a namespace's name matches, and labelKey a label's
+// key: a name, with an optional DNS-subdomain prefix.
+var (
+	namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	labelKey      = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
+)
 
 // A name is a built-in, or the image SANDBOX_TYPE_<NAME>_IMAGE names on
 // SANDBOX_TYPE_<NAME>_CHART, sandbox by default, beside

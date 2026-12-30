@@ -25,6 +25,8 @@ dataSizeLimit: ""
 temporal:
   address: ""
   namespace: ""
+  # The NetworkPolicy peers the sidecar reaches Temporal at; none, any address.
+  peers: []
 execdPort: null
 # The addresses and port the sidecar reaches the store at; no cidr, no store.
 store:

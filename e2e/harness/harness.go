@@ -259,6 +259,7 @@ func runTests(m *testing.M, app App) (code int, err error) {
 		"SANDBOX_SIDECAR_IMAGE":            sidecarImage,
 		"SANDBOX_STORE_ADDRESS":            storeIP + ":9000",
 		"SANDBOX_TEMPORAL_ADDRESS":         temporalPod + ":7233",
+		"SANDBOX_TEMPORAL_PEER":            temporalPod,
 		"SANDBOX_TYPES":                    strings.Join(types, ","),
 		"TRANSCRIPT_ENDPOINT":              objects.Endpoint,
 		"TRANSCRIPT_BUCKET":                "transcripts",
