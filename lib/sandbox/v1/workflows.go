@@ -61,14 +61,14 @@ func TaskQueue(sandboxID string) string {
 // Pods is where sandbox pods run, the sidecar image a type runs unless it
 // names one, how pods reach Temporal and where a sealed sidecar's policy
 // admits it, any address where TemporalPeers is empty, and the addresses and
-// port a sealed sidecar reaches the store at, none where StoreCIDR is empty.
+// port a sealed sidecar reaches the store at, none where StoreCIDRs is empty.
 type Pods struct {
 	Namespace         string
 	SidecarImage      string
 	TemporalAddress   string
 	TemporalNamespace string
 	TemporalPeers     []map[string]any
-	StoreCIDR         string
+	StoreCIDRs        []string
 	StorePort         int
 }
 

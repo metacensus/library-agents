@@ -89,6 +89,16 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
 		},
 		{
+			name:    "error - a store named among its addresses",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,minio:9000"},
+			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
+		},
+		{
+			name:    "error - a store's empty entry",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,,10.0.1.0/24:9000"},
+			wantErr: `SANDBOX_STORE_ADDRESS: "" is neither an IP nor a CIDR`,
+		},
+		{
 			name:    "error - a Temporal peer neither an address nor a namespace's labels",
 			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal"},
 			wantErr: `SANDBOX_TEMPORAL_PEER: "temporal" is not an IP, a CIDR or <namespace>/<label>=<value>,…`,
@@ -131,13 +141,19 @@ func TestNewWorkflows(t *testing.T) {
 		{
 			name:      "success - a store's IP is its one address",
 			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5:9000"},
-			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "10.0.0.5/32", StorePort: 9000},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"10.0.0.5/32"}, StorePort: 9000},
 			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
 		},
 		{
 			name:      "success - a store's CIDR is masked, and an IPv6 one bracketed",
 			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "[fd00::5/64]:443"},
-			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "fd00::/64", StorePort: 443},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"fd00::/64"}, StorePort: 443},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
+			name:      "success - a store's several addresses are each its own CIDR at its one port",
+			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,10.0.1.0/24:9000"},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"10.0.0.5/32", "10.0.1.0/24"}, StorePort: 9000},
 			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
 		},
 		{

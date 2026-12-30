@@ -101,7 +101,7 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 	maps.Copy(values, chartSpecs[typ.chart])
 	if typ.chart == sealedChart {
 		temporal["peers"] = pods.TemporalPeers
-		values["store"] = map[string]any{"cidr": pods.StoreCIDR, "port": pods.StorePort}
+		values["store"] = map[string]any{"cidrs": pods.StoreCIDRs, "port": pods.StorePort}
 	}
 	out, err := yaml.Marshal(values)
 	return string(out), err

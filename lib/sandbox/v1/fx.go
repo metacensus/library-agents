@@ -40,7 +40,7 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 		return Workflows{}, err
 	}
 	var err error
-	if pods.StoreCIDR, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
+	if pods.StoreCIDRs, pods.StorePort, err = parseStore(os.Getenv("SANDBOX_STORE_ADDRESS")); err != nil {
 		return Workflows{}, err
 	}
 	if pods.TemporalPeers, err = parseTemporalPeer(os.Getenv("SANDBOX_TEMPORAL_PEER")); err != nil {
@@ -53,21 +53,25 @@ func NewWorkflows(cfg *config.Config) (Workflows, error) {
 	return Workflows{pods: pods, types: types}, nil
 }
 
-// parseStore reads host:port, the host an IP or a CIDR, as NetworkPolicy
+// parseStore reads host,…:port, each host an IP or a CIDR, as NetworkPolicy
 // matches addresses and no names; empty is no store.
-func parseStore(address string) (string, int, error) {
+func parseStore(address string) ([]string, int, error) {
 	if address == "" {
-		return "", 0, nil
+		return nil, 0, nil
 	}
-	host, port, err := hostPort("SANDBOX_STORE_ADDRESS", address)
+	hosts, port, err := hostPort("SANDBOX_STORE_ADDRESS", address)
 	if err != nil {
-		return "", 0, err
+		return nil, 0, err
 	}
-	cidr, ok := cidrOf(host)
-	if !ok {
-		return "", 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+	var cidrs []string
+	for host := range strings.SplitSeq(hosts, ",") {
+		cidr, ok := cidrOf(host)
+		if !ok {
+			return nil, 0, fmt.Errorf("SANDBOX_STORE_ADDRESS: %q is neither an IP nor a CIDR, which is all NetworkPolicy matches", host)
+		}
+		cidrs = append(cidrs, cidr)
 	}
-	return cidr, port, nil
+	return cidrs, port, nil
 }
 
 // parseTemporalPeer reads where a sealed sidecar reaches Temporal, as the
