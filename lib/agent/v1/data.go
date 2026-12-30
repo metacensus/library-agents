@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -59,12 +60,12 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	if err != nil {
 		return nil, resolverRefusal(err)
 	}
-	url, err := d.grant(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read)
-	if err != nil {
-		return nil, err
-	}
-	in := &sandboxv1.FetchInput{Url: url, Path: p, Sha256: object.GetSha256(), Size: object.GetSize()}
-	r, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+	var r *sandboxv1.FetchResult
+	err = d.transfer(ctx, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read, func(url string) (err error) {
+		in := &sandboxv1.FetchInput{Url: url, Path: p, Sha256: object.GetSha256(), Size: object.GetSize()}
+		r, err = sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +81,12 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	if err != nil {
 		return nil, resolverRefusal(err)
 	}
-	url, err := d.grant(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write)
-	if err != nil {
-		return nil, err
-	}
-	in := &sandboxv1.DepositInput{Path: p, Url: url, Key: placed.GetKey()}
-	r, err := sandboxv1.Deposit(ctx, in, sandboxv1.NewDepositActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+	var r *sandboxv1.DepositResult
+	err = d.transfer(ctx, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write, func(url string) (err error) {
+		in := &sandboxv1.DepositInput{Path: p, Url: url, Key: placed.GetKey()}
+		r, err = sandboxv1.Deposit(ctx, in, sandboxv1.NewDepositActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +106,29 @@ func resolverRefusal(err error) error {
 		return Refuse("%s", timeout.Error())
 	}
 	return err
+}
+
+// urlExpired is the advice with which Fetch and Deposit refuse a URL the store no longer honors.
+const urlExpired = "grant a new URL"
+
+// transfer runs move with a URL for key at access. A move refused as its URL
+// expired runs once more with a URL granted anew, through the same grant.
+func (d data) transfer(ctx workflow.Context, key string, access sandboxv1.GrantAccess, scopes []string, move func(url string) error) error {
+	for attempt := 0; ; attempt++ {
+		url, err := d.grant(ctx, key, access, scopes)
+		if err != nil {
+			return err
+		}
+		if err = move(url); err == nil || attempt > 0 || !expired(err) {
+			return err
+		}
+	}
+}
+
+// expired is whether err is a transfer's refusal of an expired URL.
+func expired(err error) bool {
+	var app *temporal.ApplicationError
+	return errors.As(err, &app) && app.NonRetryable() && app.Type() == "CODE_FAILED_PRECONDITION" && strings.HasSuffix(app.Message(), urlExpired)
 }
 
 // grant is a URL for key at access: GrantWithin scopes where d is scoped, and
