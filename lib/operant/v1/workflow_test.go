@@ -2028,6 +2028,14 @@ func TestOperant_Workflow(t *testing.T) {
 				if got := len(conversation(r.GetAgent()).GetMessages()); got != 1+2*turnsPerRun {
 					t.Errorf("resume carries %d messages, want %d", got, 1+2*turnsPerRun)
 				}
+				// The transcript holds the conversation, and the context only what it does not yet: nothing, after a reply.
+				a := r.GetAgent()
+				if got, want := int(a.GetTranscript().GetLength()), 1+2*turnsPerRun; got != want {
+					t.Errorf("the transcript holds %d messages, want %d", got, want)
+				}
+				if got := len(a.GetContext().GetMessages()); got != 0 {
+					t.Errorf("Resume.agent.context holds %d messages, want only the increment, none", got)
+				}
 			},
 		},
 		{

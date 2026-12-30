@@ -384,7 +384,7 @@ func resultKind(res *operantv1.Result, failed string) string {
 
 // printTranscript prints the conversation of the Operant's Agent, as of its
 // latest model call: one block per message, by role, with its tool calls and
-// their outputs.
+// their outputs, whose lines after the first are indented by two spaces.
 func printTranscript(ctx context.Context, c client.Client, open func() (transcript.Store, error), id string, out io.Writer) error {
 	var ref *agentv1.TranscriptRef
 	var store transcript.Store
@@ -406,7 +406,7 @@ func printTranscript(ctx context.Context, c client.Client, open func() (transcri
 		return err
 	default:
 		if ref = status.GetTranscript(); ref == nil {
-			_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
+			_, err = fmt.Fprintf(out, "%s: no transcript yet: the run predates transcript-v1 or has made no model call\n", id)
 			return err
 		}
 		if store, err = open(); err != nil {
@@ -441,7 +441,7 @@ func printTranscript(ctx context.Context, c client.Client, open func() (transcri
 			if o.GetError() {
 				kind = "error"
 			}
-			if _, err := fmt.Fprintf(out, "%s %s: %s\n", kind, o.GetToolCallId(), o.GetOutput()); err != nil {
+			if _, err := fmt.Fprintf(out, "%s %s: %s\n", kind, o.GetToolCallId(), strings.ReplaceAll(o.GetOutput(), "\n", "\n  ")); err != nil {
 				return err
 			}
 			if img := o.GetImage(); img != nil {
