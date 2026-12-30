@@ -34,7 +34,7 @@ func chooseModel(ctx workflow.Context, job agent.Job, model string) (*agentv1.Mo
 // for any other's job, with the running definition's Allow and model pin. It takes the
 // answer only where its first route is on the provider the run holds, as a
 // change of provider fails a revived run, so the recorded choice's first route
-// is always the run's. A definition that now pins a model asks nothing, so an
+// is always the run's. A definition that now pins a provider asks nothing, so an
 // empty Allow never widens a run, and a choice that fails other than by a
 // cancel leaves the recorded one.
 func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {

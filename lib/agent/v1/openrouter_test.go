@@ -194,6 +194,8 @@ func TestOpenRouterModel(t *testing.T) {
 		"claude-opus-5-5":            "anthropic/claude-opus-5.5",
 		"claude-sonnet-5-5-20261015": "anthropic/claude-sonnet-5.5-20261015",
 		"anthropic/claude-opus-5.5":  "anthropic/claude-opus-5.5",
+		"claude-opus-4":              "anthropic/claude-opus-4",
+		"claude-sonnet-4-20250514":   "anthropic/claude-sonnet-4-20250514",
 		"openai/gpt-5":               "openai/gpt-5",
 	}
 	for model, want := range tests {
