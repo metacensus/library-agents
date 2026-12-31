@@ -153,14 +153,14 @@ type run[C, O proto.Message] struct {
 	grants  workflow.ReceiveChannel
 	// funds gates, from slicesVersion, a delegator's funding of its subs and
 	// a run's BudgetRequest. requests is its BudgetRequest signals, and
-	// pending each sub whose request waits, in run memory alone; atZero holds
+	// pending each sub whose request waits; atZero holds
 	// while the run waits on a grant itself, asked once its BudgetRequest for
 	// the wait went up, and dirty once the remainder may fund a request.
 	// ends is whether each funded sub is one-shot, so its Result ends it.
 	funds                bool
 	requests             workflow.ReceiveChannel
 	pending              []request
-	ends                 map[string]bool
+	ends, carried        map[string]bool
 	atZero, asked, dirty bool
 	// held is a request a resumed run holds, which Spend.requested keeps until a grant or a sub's end.
 	held bool
@@ -170,6 +170,8 @@ type run[C, O proto.Message] struct {
 	// short of tokens, answered at the next grant, lifted once it arrives.
 	limits, limited, lifted bool
 	lifts                   []string
+	// carries gates, from carriedVersion, the requests, lifts and one-shot flags a continue-as-new carries in Spend.
+	carries bool
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
@@ -290,8 +292,9 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.warms = workflow.GetVersion(ctx, warmChange, workflow.DefaultVersion, 1) == 1
 	r.warmsPrepared = workflow.GetVersion(ctx, preparedChange, workflow.DefaultVersion, 1) == 1
 	r.prepareWarm = workflow.GetVersion(ctx, prepareChange, workflow.DefaultVersion, 1) == 1
-	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, limitsVersion)
+	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, carriedVersion)
 	r.budgets, r.funds, r.limits = budgets >= 1, budgets >= slicesVersion && r.subsV1, budgets >= limitsVersion
+	r.carries = r.funds && budgets >= carriedVersion
 	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
 		r.ledger = &operantv1.Ledger{}
 	}
@@ -346,6 +349,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 		r.escalation, r.waiting = resume.GetEscalation(), resume.GetWaiting()
 		if resume.GetSpend() != nil {
 			r.spend = resume.GetSpend()
+			r.takeHeld()
 			// An asleep run waits on no grant of its own: what it requested is a sub's.
 			r.held = r.spend.GetRequested() && r.phase == operantv1.Phase_PHASE_ASLEEP
 		}
@@ -1077,6 +1081,23 @@ func (r *run[C, O]) recordedSpend() *operantv1.Spend {
 		return nil
 	}
 	return r.spend
+}
+
+// carriedSpend is the Spend a continue-as-new carries: the run's, and from
+// carriedVersion the requests, lifts and one-shot flags it holds.
+func (r *run[C, O]) carriedSpend() *operantv1.Spend {
+	if !r.carries {
+		return r.recordedSpend()
+	}
+	spend := proto.CloneOf(r.spend)
+	for _, p := range r.pending {
+		spend.Pending = append(spend.Pending, &operantv1.SubRequest{Id: p.id, Drawn: p.drawn})
+	}
+	spend.Lifts = slices.Clone(r.lifts)
+	if len(r.ends) > 0 {
+		spend.OneShots = maps.Clone(r.ends)
+	}
+	return spend
 }
 
 // report signals the delegator, where the Origin names one. A signal it can

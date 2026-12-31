@@ -49,8 +49,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			asked = false
 			set funding
 
-	# From a sub this run funds and has not closed, each time a wait on a grant begins. Held in run memory alone:
-	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
+	# From a sub this run funds and has not closed, each time a wait on a grant begins. From budget-v1's version 4 a
+	# held request rides continue-as-new in Spend.pending, which the next run answers as it would one just heard; before it the
+	# request is held in run memory alone, and the sub asks again at its next run's first wait.
 	# From budget-v1's version 3, a request under the slice held for the sub, or from a sub given none, is not short of tokens:
 	# the sub waits at the provider's limit, and its request is held in atLimit, never funded from the remainder.
 	signal BudgetRequest(request: BudgetRequest):
@@ -180,17 +181,28 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
 	drawn = {}
-	# ends is whether each funded sub is one-shot, which its Result ends; a resumed run records it again for each slice it holds.
+	# ends is whether each funded sub is one-shot, which its Result ends.
 	ends = {}
-	if (funds and resume != null and spend.slices != {}):
-		ends = workflow.sideEffect(definition.oneShots(subs, spend.slices))
 	atZero = false
 	asked = false
 	# limited holds from a call the provider refused at its spend limit until the next grant; atLimit is each sub held at
-	# its own, and lifting each the next grant lifts, both in run memory alone.
+	# its own, and lifting each the next grant lifts.
 	limited = false
 	atLimit = []
 	lifting = []
+	# From budget-v1's version 4, pending, atLimit and ends ride continue-as-new in Spend.pending, Spend.lifts and Spend.oneShots,
+	# and a resumed run takes them back, answering each request held as it would one just heard. A resumed run records the one-shot flag
+	# again only for a slice whose flag the resume does not carry, and before version 4 for each slice it holds.
+	if (funds and resume != null):
+		# pseudo-twf: pending is each SubRequest's id, in order, and drawn each one's drawn.
+		pending = resume.spend.pending.ids()
+		drawn = resume.spend.pending.drawn()
+		atLimit = resume.spend.lifts
+		ends = resume.spend.oneShots
+		if (pending != [] or atLimit != []):
+			set funding
+		if (spend.slices.without(ends) != {}):
+			ends = ends + workflow.sideEffect(definition.oneShots(subs, spend.slices.without(ends)))
 	transcript = null
 	# The latest reply, held in the transcript.
 	reply = null

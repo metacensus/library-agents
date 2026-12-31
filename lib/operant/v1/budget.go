@@ -3,6 +3,7 @@ package operant
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
 
 	"go.temporal.io/sdk/converter"
@@ -27,6 +28,9 @@ const (
 	// waits on a grant, as at zero, and a delegator holds a request not short
 	// of tokens until a grant reaches it.
 	limitsVersion = 3
+	// carriedVersion is where a run carries its subs' requests, held lifts and
+	// one-shot flags across a continue-as-new.
+	carriedVersion = 4
 )
 
 // tokens is what one model call spent: its four counts summed, unweighted.
@@ -212,25 +216,49 @@ func (r *run[C, O]) reserve(ctx workflow.Context, id, name string) (*operantv1.B
 	return &operantv1.Budget{Tokens: f.Slice}, undo, nil
 }
 
-// learnEnds records, for each sub holding a slice when a run resumes, whether
-// it is one-shot, which the run that started it knew in memory alone.
-func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
-	if len(r.spend.GetSlices()) == 0 {
-		return nil
+// takeHeld reads the requests, lifts and one-shot flags a resumed run's Spend
+// carries, and leaves the run's own memory as the one place they live.
+func (r *run[C, O]) takeHeld() {
+	if !r.carries {
+		return
 	}
+	for _, p := range r.spend.GetPending() {
+		r.pending = append(r.pending, request{p.GetId(), p.GetDrawn()})
+	}
+	r.lifts = slices.Clone(r.spend.GetLifts())
+	r.carried = maps.Clone(r.spend.GetOneShots())
+	r.spend.Pending, r.spend.Lifts, r.spend.OneShots = nil, nil, nil
+	// A request carried waits for the remainder the next run holds.
+	r.dirty = len(r.pending) > 0
+	r.lifted = len(r.lifts) > 0
+}
+
+// learnEnds records, for each sub holding a slice when a run resumes, whether
+// it is one-shot: as its worker registers it, for a slice whose flag the
+// resume does not carry.
+func (r *run[C, O]) learnEnds(ctx workflow.Context) error {
+	maps.Copy(r.ends, r.carried)
 	names := map[string]string{}
 	//workflowcheck:ignore each entry is written once, so the map comes out the same in any order
 	for id := range r.spend.GetSlices() {
-		names[id] = r.scope.subs[id].GetName()
+		if _, known := r.carried[id]; !known {
+			names[id] = r.scope.subs[id].GetName()
+		}
 	}
-	return workflow.SideEffect(ctx, func(workflow.Context) any {
+	if len(names) == 0 {
+		return nil
+	}
+	var learned map[string]bool
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
 		ends := map[string]bool{}
 		//workflowcheck:ignore as above, inside a SideEffect
 		for id, name := range names {
 			ends[id] = oneShot(name)
 		}
 		return ends
-	}).Get(&r.ends)
+	}).Get(&learned)
+	maps.Copy(r.ends, learned)
+	return err
 }
 
 // settle is the scope's: a sub's slice returns to the remainder at the

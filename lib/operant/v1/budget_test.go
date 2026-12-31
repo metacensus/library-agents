@@ -335,7 +335,7 @@ func TestOperant_Budget(t *testing.T) {
 			op.Conclude = nil
 			Register(env, unconfigured, op)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, carriedVersion).Return(tt.version)
 			}
 
 			var heard []*agentv1.CallModelInput
@@ -448,8 +448,8 @@ func TestOperant_Budget(t *testing.T) {
 			if resume.GetPhase() != tt.wantPhase {
 				t.Errorf("resumes %v, want %v", resume.GetPhase(), tt.wantPhase)
 			}
-			if !proto.Equal(resume.GetSpend(), tt.wantSpend) {
-				t.Errorf("Resume.spend is %v, want %v", resume.GetSpend(), tt.wantSpend)
+			if got := uncarried(resume.GetSpend()); !proto.Equal(got, tt.wantSpend) {
+				t.Errorf("Resume.spend is %v, want %v", got, tt.wantSpend)
 			}
 			if st := queryStatus(t, env); !proto.Equal(st.GetSpend(), tt.wantSpend) {
 				t.Errorf("Status.spend is %v, want %v", st.GetSpend(), tt.wantSpend)
@@ -572,6 +572,15 @@ func TestOperant_FundsSubs(t *testing.T) {
 	drained := func(from string) timed {
 		return timed{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: from, Spent: budget}}
 	}
+	// carrying resumes a delegator holding spend, with w1 started.
+	carrying := func(spend *operantv1.Spend) *operantv1.Resume {
+		return &operantv1.Resume{
+			Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(),
+				Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}},
+				Session: map[string]*anypb.Any{SubsKey: wrapped(&operantv1.Subs{Subs: map[string]*operantv1.Sub{w1: {Name: "Worker", Start: 1, Offered: true}}})}},
+			Spend: spend,
+		}
+	}
 	held := func(s ...uint64) map[string]uint64 { return map[string]uint64{w1: s[0], w2: s[1]} }
 	tests := []struct {
 		name    string
@@ -593,6 +602,8 @@ func TestOperant_FundsSubs(t *testing.T) {
 		wantAt       *operantv1.Spend
 		wantSpend    *operantv1.Spend
 		wantReported uint64
+		// wantCarried, where set, is what Resume.spend holds of the requests, lifts and flags a continue-as-new carries.
+		wantCarried *operantv1.Spend
 	}{
 		{
 			name:        "success - each sub starts with a slice of the remainder, a half then a third",
@@ -745,6 +756,8 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget}},
 			wantAt:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
 			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
+			// The request, and each sub's one-shot flag, ride the continue-as-new.
+			wantCarried: &operantv1.Spend{Pending: []*operantv1.SubRequest{{Id: w1, Drawn: budget}}, OneShots: map[string]bool{w1: false, w2: false}},
 		},
 		{
 			name:        "success - a closed sub returns its slice, and what it spent is charged",
@@ -831,6 +844,33 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Slices: map[string]uint64{}},
 		},
 		{
+			name:      "success - a resumed delegator ends a one-shot sub on its Result by the flag its resume carries",
+			origin:    root,
+			resume:    carrying(&operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}, OneShots: map[string]bool{w1: true}}),
+			replies:   []*agentv1.CallModelOutput{quitReply("read")},
+			signals:   []timed{{time.Hour, ResultSignalName, &operantv1.OperantResult{From: w1, Start: 1, Result: &operantv1.Result{Quit: "worked"}, Spent: charged}}},
+			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged, Slices: map[string]uint64{}},
+		},
+		{
+			name:    "success - a resumed delegator answers the sub's request its resume carries",
+			origin:  root,
+			resume:  carrying(&operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}, Pending: []*operantv1.SubRequest{{Id: w1, Drawn: half + 500}}}),
+			replies: []*agentv1.CallModelOutput{quitReply("read")},
+			signals: []timed{{3 * time.Hour, MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"}}},
+			// What it drew past its slice, 500, plus the remainder over the one live sub and the delegator.
+			wantGranted: map[string][]uint64{w1: {500 + 1980}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + 500 + 1980, Slices: map[string]uint64{w1: half + 500 + 1980}},
+		},
+		{
+			name:        "success - a resumed delegator lifts a sub held at the provider's limit that its resume carries",
+			origin:      root,
+			resume:      carrying(&operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}, Lifts: []string{w1}}),
+			replies:     []*agentv1.CallModelOutput{quitReply("read")},
+			signals:     []timed{{3 * time.Hour, MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"}}},
+			wantGranted: map[string][]uint64{w1: {0}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}},
+		},
+		{
 			name:   "success - a key started again before its end is reported charges the earlier slice whole",
 			origin: root,
 			check: func(ctx workflow.Context) error {
@@ -880,7 +920,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			Register(env, unconfigured, op)
 			fakeWorker(env)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, carriedVersion).Return(tt.version)
 			}
 			var heard []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -902,6 +942,12 @@ func TestOperant_FundsSubs(t *testing.T) {
 				asked = append(asked, arg.(*operantv1.BudgetRequest))
 				return nil
 			}).Maybe()
+			// A resumed delegator's subs run in no env of this test, so the grants to them are answered here.
+			for id := range tt.wantGranted {
+				if tt.resume != nil {
+					signals.on(env, id, BudgetGrantSignalName, func(any) error { return nil })
+				}
+			}
 			for _, s := range tt.signals {
 				env.RegisterDelayedCallback(func() { env.SignalWorkflow(s.name, s.arg) }, s.at)
 			}
@@ -942,10 +988,16 @@ func TestOperant_FundsSubs(t *testing.T) {
 					t.Errorf("sub %d starts with %v, want %v", i, got, tt.wantBudgets[i])
 				}
 			}
-			if !proto.Equal(resume.GetSpend(), tt.wantSpend) {
-				t.Errorf("Resume.spend is %v, want %v", resume.GetSpend(), tt.wantSpend)
+			if got := uncarried(resume.GetSpend()); !proto.Equal(got, tt.wantSpend) {
+				t.Errorf("Resume.spend is %v, want %v", got, tt.wantSpend)
 			}
-			if tt.wantAt != nil && !proto.Equal(at.GetSpend(), tt.wantAt) {
+			if tt.wantCarried != nil {
+				got := &operantv1.Spend{Pending: resume.GetSpend().GetPending(), Lifts: resume.GetSpend().GetLifts(), OneShots: resume.GetSpend().GetOneShots()}
+				if !proto.Equal(got, tt.wantCarried) {
+					t.Errorf("Resume.spend carries %v, want %v", got, tt.wantCarried)
+				}
+			}
+			if tt.wantAt != nil && !proto.Equal(uncarried(at.GetSpend()), tt.wantAt) {
 				t.Errorf("Status.spend at two hours is %v, want %v", at.GetSpend(), tt.wantAt)
 			}
 			if fmt.Sprint(signals.granted) != fmt.Sprint(tt.wantGranted) {
@@ -985,4 +1037,14 @@ func TestRenderSubResult_HoldsNoFigure(t *testing.T) {
 			}
 		}
 	}
+}
+
+// uncarried is spend without the requests, lifts and one-shot flags a continue-as-new carries.
+func uncarried(spend *operantv1.Spend) *operantv1.Spend {
+	if spend == nil {
+		return nil
+	}
+	spend = proto.CloneOf(spend)
+	spend.Pending, spend.Lifts, spend.OneShots = nil, nil, nil
+	return spend
 }

@@ -43,8 +43,10 @@
     - [operant.v1.Result](#operant-v1-result)
     - [operant.v1.Resume](#operant-v1-resume)
     - [operant.v1.Spend](#operant-v1-spend)
+    - [operant.v1.Spend.OneShotsEntry](#operant-v1-spend-oneshotsentry)
     - [operant.v1.Spend.SlicesEntry](#operant-v1-spend-slicesentry)
     - [operant.v1.Standing](#operant-v1-standing)
+    - [operant.v1.SubRequest](#operant-v1-subrequest)
     - [operant.v1.WriteArchiveOutput](#operant-v1-writearchiveoutput)
 - [sandbox.v1](#sandbox-v1)
   - Services
@@ -1887,6 +1889,35 @@ budget is as started, plus every grant; unset, spend is unlimited.<br>
 json_name: budget
 go_name: Budget</pre></td>
 </tr><tr>
+<td>lifts</td>
+<td>string</td>
+<td><pre>
+lifts is each sub-Operant whose BudgetRequest this run holds as not short
+of tokens, answered with a grant of no tokens once any grant reaches it. It
+is written from budget-v1's version 4.<br>
+
+json_name: lifts
+go_name: Lifts</pre></td>
+</tr><tr>
+<td>one_shots</td>
+<td><a href="#operant-v1-spend-oneshotsentry">operant.v1.Spend.OneShotsEntry</a></td>
+<td><pre>
+one_shots is whether each sub-Operant in slices is one-shot, so its Result
+ends it. It is written from budget-v1's version 4.<br>
+
+json_name: oneShots
+go_name: OneShots</pre></td>
+</tr><tr>
+<td>pending</td>
+<td><a href="#operant-v1-subrequest">operant.v1.SubRequest</a></td>
+<td><pre>
+pending is each sub-Operant's BudgetRequest this run holds for a grant its
+remainder cannot yet fund, in the order it asked. It is written from
+budget-v1's version 4, and read where a run resumes.<br>
+
+json_name: pending
+go_name: Pending</pre></td>
+</tr><tr>
 <td>requested</td>
 <td>bool</td>
 <td><pre>
@@ -1920,6 +1951,32 @@ closed sub-Operant reported spent.<br>
 
 json_name: spent
 go_name: Spent</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-spend-oneshotsentry"></a>
+### operant.v1.Spend.OneShotsEntry
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>key</td>
+<td>string</td>
+<td><pre>
+json_name: key
+go_name: Key</pre></td>
+</tr><tr>
+<td>value</td>
+<td>bool</td>
+<td><pre>
+json_name: value
+go_name: Value</pre></td>
 </tr>
 </table>
 
@@ -2000,6 +2057,40 @@ go_name: Reasons</pre></td>
 <td><pre>
 json_name: reviewer
 go_name: Reviewer</pre></td>
+</tr>
+</table>
+
+
+
+<a name="operant-v1-subrequest"></a>
+### operant.v1.SubRequest
+
+<pre>
+SubRequest is a sub-Operant's BudgetRequest, held by its delegator.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>drawn</td>
+<td>uint64</td>
+<td><pre>
+drawn is the `BudgetRequest.spent` it reported.<br>
+
+json_name: drawn
+go_name: Drawn</pre></td>
+</tr><tr>
+<td>id</td>
+<td>string</td>
+<td><pre>
+id is the sub's workflow ID.<br>
+
+json_name: id
+go_name: Id</pre></td>
 </tr>
 </table>
 
