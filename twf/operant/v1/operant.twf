@@ -661,6 +661,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 													options:
 														parent_close_policy: ABANDON
 												subs[id] = Sub{name, filled, null, false, "", false, true, false}
+												# pseudo-twf: from the sub-terminated version, a funded sub whose child close is a termination, which reports
+												# nothing, settles as OperantResult{id, failed: "terminated"}: its slice returns to the remainder, none of it charged.
 												out = Started{id}
 										else:
 											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the

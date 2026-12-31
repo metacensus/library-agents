@@ -67,6 +67,9 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				return nil, err
 			}
 			switch {
+			case strings.HasSuffix(id, "-terminated"):
+				// An operator's terminate ends a sub with no OperantResult.
+				return nil, &temporal.TerminatedError{}
 			case strings.HasSuffix(id, "-done"):
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
 			case strings.HasSuffix(id, "-broke"), charter.GetScope() == "broke":
