@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestHandler(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		Handler(origin).ServeHTTP(rec, req)
+		Handler(0, origin).ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status %d: %s", path, rec.Code, rec.Body)
 		}
@@ -124,7 +125,7 @@ func TestHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/decode", nil)
 	req.Header.Set("Origin", origin)
 	rec := httptest.NewRecorder()
-	Handler(origin).ServeHTTP(rec, req)
+	Handler(0, origin).ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("preflight status %d", rec.Code)
 	}
@@ -135,7 +136,7 @@ func TestHandlerUnlistedOrigin(t *testing.T) {
 		req := httptest.NewRequest(method, "/decode", strings.NewReader(`{"payloads":[]}`))
 		req.Header.Set("Origin", "https://other.example")
 		rec := httptest.NewRecorder()
-		Handler(origin).ServeHTTP(rec, req)
+		Handler(0, origin).ServeHTTP(rec, req)
 		if rec.Header().Get("Vary") != "Origin" {
 			t.Errorf("%s from an unlisted origin is not varied by Origin", method)
 		}
@@ -168,5 +169,52 @@ func TestEncodedSizeThreshold(t *testing.T) {
 				t.Errorf("compressed = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandlerCapsInflation(t *testing.T) {
+	p, err := converter.GetDefaultDataConverter().ToPayload(&agentv1.Message{Content: strings.Repeat("a", 4*Threshold)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := newCodec().Encode([]*commonpb.Payload{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(proto.Size(p))
+	body, err := protojson.Marshal(&commonpb.Payloads{Payloads: enc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		max  int64
+		want int
+	}{
+		{"success - the cap is the inflated size", size, http.StatusOK},
+		{"success - the default cap", 0, http.StatusOK},
+		{"failure - one byte under the inflated size", size - 1, http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			Handler(tt.max, origin).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/decode", strings.NewReader(string(body))))
+			if rec.Code != tt.want {
+				t.Errorf("status %d, want %d: %s", rec.Code, tt.want, rec.Body)
+			}
+		})
+	}
+}
+
+func TestHandlerVariesByOriginForListedOrigin(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/decode", strings.NewReader(`{"payloads":[]}`))
+	req.Header.Set("Origin", origin)
+	rec := httptest.NewRecorder()
+	Handler(0, origin).ServeHTTP(rec, req)
+	if got := rec.Header().Values("Vary"); !slices.Equal(got, []string{"Origin"}) {
+		t.Errorf("Vary = %q, want Origin once", got)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != origin {
+		t.Error("the listed origin got no CORS origin")
 	}
 }

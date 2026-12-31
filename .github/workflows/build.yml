@@ -142,6 +142,9 @@ jobs:
           - image: worker-agents-sidecar
             dockerfile: cmd/workers/sidecar/Dockerfile
             context: .
+          - image: service-agents-codec
+            dockerfile: cmd/codec/Dockerfile
+            context: .
           - image: sandbox-base
             dockerfile: lib/sandbox/v1/Dockerfile
             context: lib/sandbox/v1
@@ -182,7 +185,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: scripts/image-scan.sh "$IMAGE:ci"
 
-  # A pull request builds the four images one after another in one job, for amd64 only, each from
+  # A pull request builds the five images one after another in one job, for amd64 only, each from
   # its own layer cache: one runner's setup, and no QEMU.
   images-pr:
     name: Images
@@ -235,6 +238,19 @@ jobs:
         run: scripts/image-check.sh worker-agents-sidecar worker-agents-sidecar:ci
       - name: Fail on a HIGH or CRITICAL finding with a fix in worker-agents-sidecar
         run: scripts/image-scan.sh worker-agents-sidecar:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: cmd/codec/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: service-agents-codec:ci
+          cache-to: type=gha,scope=service-agents-codec-${{ steps.day.outputs.day }},mode=max
+          cache-from: type=gha,scope=service-agents-codec-${{ steps.day.outputs.day }}
+      - name: Check what service-agents-codec promises
+        run: scripts/image-check.sh service-agents-codec service-agents-codec:ci
+      - name: Fail on a HIGH or CRITICAL finding with a fix in service-agents-codec
+        run: scripts/image-scan.sh service-agents-codec:ci
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: lib/sandbox/v1
