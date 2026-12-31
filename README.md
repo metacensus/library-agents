@@ -277,10 +277,9 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 - Every image runs as a user other than root: the three workers and the codec server as 65532:65532, the base image as `sandbox`. The sidecar writes nothing to its image's filesystem, and its `/data` volume is unused.
 - The codec image has `/bin/codec`, the server `cmd/codec` builds, which listens on 8081 as 65532:65532. It refuses to start with `CODEC_ALLOWED_ORIGINS` empty. These limits are read from the environment, each with its default:
   - `CODEC_MAX_BODY`: bytes one request body may hold, 16777216 (16 MiB); a larger body is refused.
-  - `CODEC_MAX_INFLATED`: bytes one compressed payload may inflate to, 67108864 (64 MiB); `/decode` refuses a larger one.
+  - `CODEC_MAX_INFLATED`: bytes one request's compressed payloads may inflate to, together, 33554432 (32 MiB); `/decode` refuses a request that inflates to more.
   - `CODEC_READ_TIMEOUT` and `CODEC_WRITE_TIMEOUT`: Go durations, 30s each, for reading a whole request and writing its response.
-  - `CODEC_ADDR`, default `:8081`, is the listen address.
-  A limit that is not positive, or does not parse, stops the server at startup.
+  A limit that is not positive, or does not parse, stops the server at startup. `CODEC_ADDR`, default `:8081`, is the listen address.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make, archivers and Poppler (`pdfinfo` and `pdftoppm`, which read a PDF page). It has no `git` and no `gh`.
 - The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
 

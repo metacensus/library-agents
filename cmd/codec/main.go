@@ -7,7 +7,7 @@
 //	CODEC_ADDR            listen address, default :8081
 //	CODEC_ALLOWED_ORIGINS comma-separated origins of the UI that may call it; required
 //	CODEC_MAX_BODY        bytes one request body may hold, default 16777216 (16 MiB)
-//	CODEC_MAX_INFLATED    bytes one compressed payload may inflate to, default 67108864 (64 MiB)
+//	CODEC_MAX_INFLATED    bytes one request's compressed payloads may inflate to, together, default 33554432 (32 MiB)
 //	CODEC_READ_TIMEOUT    time to read a whole request, a Go duration, default 30s
 //	CODEC_WRITE_TIMEOUT   time to write a response, a Go duration, default 30s
 package main

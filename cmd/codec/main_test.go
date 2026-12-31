@@ -49,7 +49,7 @@ func env(vars map[string]string) func(string) string {
 }
 
 func TestConfigure(t *testing.T) {
-	defaults := config{Addr: ":8081", Origins: []string{"http://ui"}, MaxBody: 16 << 20, MaxInflated: 64 << 20, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	defaults := config{Addr: ":8081", Origins: []string{"http://ui"}, MaxBody: 16 << 20, MaxInflated: 32 << 20, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	tests := []struct {
 		name string
 		vars map[string]string

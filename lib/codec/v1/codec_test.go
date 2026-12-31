@@ -218,3 +218,34 @@ func TestHandlerVariesByOriginForListedOrigin(t *testing.T) {
 		t.Error("the listed origin got no CORS origin")
 	}
 }
+
+func TestHandlerCapsInflationPerRequest(t *testing.T) {
+	// Each payload inflates to under the cap; together they inflate to over it.
+	p, err := converter.GetDefaultDataConverter().ToPayload(&agentv1.Message{Content: strings.Repeat("a", 4*Threshold)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := newCodec().Encode([]*commonpb.Payload{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(proto.Size(p))
+	post := func(n int, max int64) int {
+		body, err := protojson.Marshal(&commonpb.Payloads{Payloads: slices.Repeat(enc, n)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		Handler(max, origin).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/decode", strings.NewReader(string(body))))
+		return rec.Code
+	}
+	if got := post(1, 3*size); got != http.StatusOK {
+		t.Errorf("one payload under the cap = %d, want 200", got)
+	}
+	if got := post(3, 3*size); got != http.StatusOK {
+		t.Errorf("three payloads at the cap together = %d, want 200", got)
+	}
+	if got := post(4, 3*size); got != http.StatusBadRequest {
+		t.Errorf("four payloads, each under the cap and over it together = %d, want 400", got)
+	}
+}

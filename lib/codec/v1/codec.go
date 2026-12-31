@@ -53,11 +53,11 @@ func (c codec) Decode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error)
 	return c.zlib.Decode(payloads)
 }
 
-// DefaultMaxInflated is the Handler's cap on one payload's inflated size.
-const DefaultMaxInflated = 64 << 20
+// DefaultMaxInflated is the Handler's cap on what one request's payloads inflate to, together.
+const DefaultMaxInflated = 32 << 20
 
-// bounded is codec with a cap on what one compressed payload inflates to, so a
-// small request cannot make the server hold a payload of any size.
+// bounded is codec with a cap on what one request's compressed payloads inflate
+// to, together, so a small request cannot make the server hold more than max.
 type bounded struct {
 	codec
 	max int64
@@ -65,6 +65,7 @@ type bounded struct {
 
 func (b bounded) Decode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
 	out := make([]*commonpb.Payload, len(payloads))
+	remaining := b.max
 	for i, p := range payloads {
 		if string(p.GetMetadata()[converter.MetadataEncoding]) != Encoding {
 			out[i] = p
@@ -74,16 +75,17 @@ func (b bounded) Decode(payloads []*commonpb.Payload) ([]*commonpb.Payload, erro
 		if err != nil {
 			return payloads, err
 		}
-		inflated, err := kit.ReadAll(r, b.max)
+		inflated, err := kit.ReadAll(r, remaining)
 		if closeErr := r.Close(); err == nil {
 			err = closeErr
 		}
 		if errors.Is(err, kit.ErrTooLarge) {
-			return payloads, fmt.Errorf("payload %d inflates past %d bytes", i, b.max)
+			return payloads, fmt.Errorf("payload %d inflates the request past %d bytes", i, b.max)
 		}
 		if err != nil {
 			return payloads, err
 		}
+		remaining -= int64(len(inflated))
 		out[i] = &commonpb.Payload{}
 		if err := proto.Unmarshal(inflated, out[i]); err != nil {
 			return payloads, err
@@ -102,7 +104,7 @@ func Converter() converter.DataConverter {
 // answering its CORS preflight and allowing the headers the UI sends. It sends
 // CORS headers only to a request whose Origin is one of allowedOrigins, and
 // varies every response by Origin so a cache never serves one origin's answer to another.
-// Decoding refuses a payload that inflates past maxInflated bytes, DefaultMaxInflated where it is not positive.
+// Decoding refuses a request whose payloads inflate past maxInflated bytes together, DefaultMaxInflated where it is not positive.
 func Handler(maxInflated int64, allowedOrigins ...string) http.Handler {
 	if maxInflated <= 0 {
 		maxInflated = DefaultMaxInflated
