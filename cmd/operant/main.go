@@ -52,6 +52,9 @@ const taskQueue = "operant"
 
 var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
 
+// errZeroBudget refuses -budget 0, which would start the root unlimited.
+var errZeroBudget = errors.New("-budget must be at least 1; leave the flag off for unlimited")
+
 func main() {
 	c, err := client.NewLazyClient(clientOptions(os.Stderr))
 	if err != nil {
@@ -102,11 +105,20 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 		flags := flag.NewFlagSet("start", flag.ContinueOnError)
 		id := flags.String("id", "", "workflow ID; <Name>-<YYYYMMDD-HHMMSS> when unset")
 		budget := flags.Uint64("budget", 0, "the root's budget in tokens; unlimited when unset")
-		if err := flags.Parse(args[3:]); err != nil {
+		err := flags.Parse(args[3:])
+		if err != nil {
 			return err
 		}
 		if flags.NArg() > 0 {
 			return errUsage
+		}
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "budget" && *budget == 0 {
+				err = errZeroBudget
+			}
+		})
+		if err != nil {
+			return err
 		}
 		return start(ctx, c, args[1], args[2], *id, *budget, out)
 	case len(args) == 3 && args[0] == "send" && args[2] != "":
