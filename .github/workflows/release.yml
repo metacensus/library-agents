@@ -95,7 +95,8 @@ jobs:
       - id: day
         run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
       # Every image takes the git tag, once, so a re-run reads back and attests
-      # the digest already there; `latest` goes only to the highest release.
+      # the digest already there; `latest` goes only to the highest release, and
+      # never to `sandbox-base`, whose every tag is one a scan reads.
       - id: tags
         env:
           IMAGE: ${{ matrix.image }}
@@ -113,7 +114,7 @@ jobs:
           {
             echo 'list<<EOF'
             echo 'type=ref,event=tag'
-            [ "$TAG" != "$highest" ] || echo 'type=raw,value=latest'
+            [ "$TAG" != "$highest" ] || [ "$IMAGE" = sandbox-base ] || echo 'type=raw,value=latest'
             echo EOF
           } >> "$GITHUB_OUTPUT"
       - id: meta
