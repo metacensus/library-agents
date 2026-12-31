@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// crossingChange gates a delegator's reading of BudgetRequest.budget.
+	crossingChange = "budget-crossing"
 	// BudgetGrantSignalName takes an operantv1.BudgetGrant.
 	BudgetGrantSignalName = "BudgetGrant"
 	// BudgetRequestSignalName takes an operantv1.BudgetRequest, from a sub-Operant to its delegator.
@@ -319,7 +321,7 @@ func (r *run[C, O]) readRequests() {
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 		r.dropLift(id)
 		switch {
-		case r.limits && funded && in.GetBudget() != nil && in.GetBudget().GetTokens() < held:
+		case r.crosses && r.limits && funded && in.GetBudget() != nil && in.GetBudget().GetTokens() < held:
 			// A grant is in flight to the sub, which asks again if it still waits.
 		case r.limits && (!funded || in.GetSpent() < held):
 			r.lifts = append(r.lifts, id)

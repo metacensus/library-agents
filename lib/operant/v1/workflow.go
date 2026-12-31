@@ -170,6 +170,8 @@ type run[C, O proto.Message] struct {
 	// short of tokens, answered at the next grant, lifted once it arrives.
 	limits, limited, lifted bool
 	lifts                   []string
+	// crosses is crossingChange.
+	crosses bool
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
@@ -369,6 +371,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		r.scope.fund, r.scope.settle = r.reserve, r.settle
+		r.crosses = workflow.GetVersion(ctx, crossingChange, workflow.DefaultVersion, 1) == 1
 		workflow.Go(ctx, r.serve)
 	}
 
