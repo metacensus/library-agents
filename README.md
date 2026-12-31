@@ -282,7 +282,7 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 
 ## Using a release
 
-A semver tag is the module's release, and publishes the four images at that version. `latest` moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+A semver tag is the module's release, and publishes the four images at that version. `latest` of the three worker images moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` has no `latest`: every tag it serves is one a scan reads. It is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.
