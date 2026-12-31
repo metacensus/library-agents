@@ -327,6 +327,7 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 // terminated settles the start of sub id an operator terminated, which sends
 // no OperantResult, as a failure reporting nothing spent.
 func (s *scope) terminated(id string, start int32) {
+	s.drain()
 	if sub := s.subs[id]; sub != nil && sub.GetStart() == start && !sub.GetClosed() {
 		s.take(&operantv1.OperantResult{From: id, Start: start, Failed: "terminated"})
 	}

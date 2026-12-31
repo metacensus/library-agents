@@ -67,6 +67,10 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				return nil, err
 			}
 			switch {
+			case strings.HasSuffix(id, "-reported-terminated"):
+				// A report already sent is settled before the termination.
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart(), Failed: "cancelled", Spent: 1009})
+				return nil, &temporal.TerminatedError{}
 			case strings.HasSuffix(id, "-terminated"):
 				// An operator's terminate ends a sub with no OperantResult.
 				return nil, &temporal.TerminatedError{}
