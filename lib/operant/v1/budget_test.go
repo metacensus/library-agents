@@ -196,7 +196,7 @@ func TestOperant_Budget(t *testing.T) {
 			wantCalledAt: []time.Duration{0, 2 * time.Hour},
 			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
 			wantReported: 15326,
-			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: budget}}},
 		},
 		{
 			name:         "success - a grant that leaves a sub at zero asks again",
@@ -208,7 +208,7 @@ func TestOperant_Budget(t *testing.T) {
 			wantCalledAt: []time.Duration{0, 2 * time.Hour},
 			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
 			wantReported: 15326,
-			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}, {From: workflowID, Spent: 8014}},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: budget}}, {From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: budget + 1}}},
 		},
 		{
 			name: "success - a sub resumed at zero asks again at its first wait",
@@ -222,7 +222,7 @@ func TestOperant_Budget(t *testing.T) {
 			origin:    &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: &operantv1.Budget{Tokens: budget}},
 			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: 8014, Requested: true},
 			wantPhase: operantv1.Phase_PHASE_WORKING,
-			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: budget}}},
 		},
 		{
 			name:         "success - a sub at budget-v1's first version waits at zero and asks nothing",
@@ -293,7 +293,7 @@ func TestOperant_Budget(t *testing.T) {
 			wantAgain:    []int{1},
 			wantPhase:    operantv1.Phase_PHASE_ASLEEP,
 			wantReported: 7312,
-			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID}},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Budget: &operantv1.Budget{Tokens: budget}}},
 		},
 		{
 			name:         "error - a run at budget-v1's second version fails at the provider's limit",
@@ -645,7 +645,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 				{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: delegatorID, Tokens: granted}},
 			},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
-			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: budget + 3001}},
+			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: budget + 3001, Budget: &operantv1.Budget{Tokens: budget}}},
 			// What it drew past its slice, 3001, plus the new remainder, 107369, over the two live subs and the middle.
 			wantGranted: map[string][]uint64{w1: {3001 + 35789}},
 			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
@@ -674,7 +674,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			},
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
 			wantGranted: map[string][]uint64{w1: {0}},
-			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: half + third}},
+			wantAsked:   []*operantv1.BudgetRequest{{From: workflowID, Spent: half + third, Budget: &operantv1.Budget{Tokens: budget}}},
 			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third), Requested: true},
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third, Slices: held(half, third)},
 		},
@@ -724,6 +724,18 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
 		},
 		{
+			// The second request carries the budget the sub held before the first's grant landed.
+			name:   "success - a request that crosses a grant in flight is answered from the grant, not read as limited",
+			origin: root, replies: []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				asking(w1),
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half, Budget: &operantv1.Budget{Tokens: half}}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantGranted: map[string][]uint64{w1: {880}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
+		},
+		{
 			name:        "success - a request the remainder cannot fund waits for a person at a root, whose grant funds it",
 			origin:      root,
 			slice:       all,
@@ -742,7 +754,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			signals:     []timed{drained(w1)},
 			wantBudgets: []*operantv1.Budget{{Tokens: budget}, {Tokens: 0}},
 			// What it has drawn: its slices to its subs.
-			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget}},
+			wantAsked: []*operantv1.BudgetRequest{{From: workflowID, Spent: budget, Budget: &operantv1.Budget{Tokens: budget}}},
 			wantAt:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
 			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: budget, Slices: held(budget, 0), Requested: true},
 		},

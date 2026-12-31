@@ -120,6 +120,10 @@ message BudgetRequest {
   // delegator reads a request under the slice it holds as not short of
   // tokens.
   uint64 spent = 2;
+  // budget is the budget the sub holds when it asks, unset where it has none.
+  // A delegator holding a larger slice for the sub has a grant in flight to
+  // it, which answers the request.
+  Budget budget = 3;
 }
 
 // BudgetGrant is the signal that raises an Operant's budget, on its
