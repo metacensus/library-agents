@@ -230,7 +230,6 @@ func (r *run[C, O]) takeHeld() {
 	r.spend.Pending, r.spend.Lifts, r.spend.OneShots = nil, nil, nil
 	// A request carried waits for the remainder the next run holds.
 	r.dirty = len(r.pending) > 0
-	r.lifted = len(r.lifts) > 0
 }
 
 // learnEnds records, for each sub holding a slice when a run resumes, whether

@@ -862,13 +862,14 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + 500 + 1980, Slices: map[string]uint64{w1: half + 500 + 1980}},
 		},
 		{
-			name:        "success - a resumed delegator lifts a sub held at the provider's limit that its resume carries",
+			name:        "success - a resumed delegator holds a sub at the provider's limit until a grant reaches it, then lifts it with none",
 			origin:      root,
 			resume:      carrying(&operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}, Lifts: []string{w1}}),
 			replies:     []*agentv1.CallModelOutput{quitReply("read")},
-			signals:     []timed{{3 * time.Hour, MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"}}},
+			signals:     []timed{{3 * time.Hour, BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted}}, {4 * time.Hour, MessageSignalName, &operantv1.MessageInput{From: "alice", Text: "once more"}}},
 			wantGranted: map[string][]uint64{w1: {0}},
-			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half, Slices: map[string]uint64{w1: half}, Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget + granted}, Reserved: half, Slices: map[string]uint64{w1: half}},
 		},
 		{
 			name:   "success - a key started again before its end is reported charges the earlier slice whole",

@@ -1034,6 +1034,11 @@ func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) 
 		return errClose
 	}
 	r.readGrants(ctx)
+	// A grant just read lifts the subs held at the provider's limit before the next run carries the rest.
+	if r.carries && r.lifted {
+		r.lifted = false
+		r.lift(ctx)
+	}
 	// Raw too: the SDK sends only the raw values of arguments that mix both.
 	resume, err := converter.GetDefaultDataConverter().ToPayload(r.resume())
 	if err != nil {
