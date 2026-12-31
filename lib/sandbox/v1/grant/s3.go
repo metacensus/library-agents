@@ -93,10 +93,10 @@ func checkGrant(input *pb.GrantInput, requireScopes bool) (string, error) {
 		return "", invalid("access %s is neither read nor write", input.GetAccess())
 	}
 	if requireScopes && len(input.GetScopes()) == 0 {
-		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q carries no scope", access.verb, input.GetKey()), "CODE_PERMISSION_DENIED", nil)
+		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s is not permitted", access.verb), "CODE_PERMISSION_DENIED", nil)
 	}
 	if scopes := input.GetScopes(); len(scopes) > 0 && !slices.ContainsFunc(scopes, func(s string) bool { return Match(s, input.GetKey()) }) {
-		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s of key %q is outside the run's grant", access.verb, input.GetKey()), "CODE_PERMISSION_DENIED", nil)
+		return "", temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s is not permitted", access.verb), "CODE_PERMISSION_DENIED", nil)
 	}
 	return access.method, nil
 }

@@ -142,7 +142,7 @@ func TestProvider_Check(t *testing.T) {
 }
 
 func TestProvider_Stage(t *testing.T) {
-	const refusal = `read of key "papers/p-17.pdf" is outside the run's grant`
+	const refusal = "read is not permitted"
 	refused := temporal.NewNonRetryableApplicationError(refusal, "CODE_PERMISSION_DENIED", nil)
 	grantIn := &sandboxv1.GrantInput{Key: "papers/p-17.pdf", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ, Scopes: []string{"schemas/*", "papers/*"}}
 	tests := []struct {
@@ -169,7 +169,7 @@ func TestProvider_Stage(t *testing.T) {
 				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "p-17"})).
 					Return(&sandboxv1.ResolveResult{Key: "secrets/k", Sha256: digest, Size: 4}, nil).Once()
 			},
-			wantErr: `key "secrets/k" is outside its set's scope`,
+			wantErr: `read of "p-17" is not permitted`,
 		},
 		{
 			name: "error - the key-holder's refusal is returned, fetching nothing",
@@ -209,7 +209,7 @@ func TestProvider_Stage(t *testing.T) {
 				if !errors.As(err, &app) || !app.NonRetryable() || app.Message() != tt.wantErr {
 					t.Fatalf("want the non-retryable %q, got %v", tt.wantErr, err)
 				}
-				if strings.Contains(app.Message(), "papers/*") || strings.Contains(app.Message(), "schemas/*") {
+				if strings.Contains(app.Message(), "papers/*") || strings.Contains(app.Message(), "schemas/*") || strings.Contains(app.Message(), "secrets/k") {
 					t.Errorf("the refusal %q names a scope", app.Message())
 				}
 				return
@@ -230,7 +230,7 @@ func TestProvider_Tools_Fetch(t *testing.T) {
 		wantErr string
 	}{
 		{name: "success - a key inside the scope is fetched", key: "papers/p-17.pdf"},
-		{name: "error - a key outside the scope is refused by grant.S3, fetching nothing", key: "secrets/k", wantErr: `read of key "secrets/k" is outside the run's grant`},
+		{name: "error - a key outside the scope is refused by grant.S3, fetching nothing", key: "secrets/k", wantErr: "read is not permitted"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

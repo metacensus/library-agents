@@ -1,9 +1,9 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
 	"path"
+	"slices"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -57,14 +57,14 @@ func (d data) fetch(ctx workflow.Context, s *Session, args *sandboxv1.FetchArgs)
 	}
 	object, err := sandboxv1.Resolve(ctx, &sandboxv1.ResolveInput{Ref: args.GetRef()}, sandboxv1.NewResolveActivityOptions().WithTaskQueue(d.queue))
 	if err != nil {
-		return nil, resolverRefusal(err)
+		return nil, d.refusal(ctx, "fetch", err)
 	}
 	r, err := transfer(ctx, d, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, d.read, func(url string) (*sandboxv1.FetchResult, error) {
 		in := &sandboxv1.FetchInput{Url: url, Path: p, Sha256: object.GetSha256(), Size: object.GetSize()}
 		return sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
 	})
 	if err != nil {
-		return nil, err
+		return nil, d.refusal(ctx, "fetch", err)
 	}
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[fetched %s to %s, %d bytes]", args.GetRef(), r.GetPath(), object.GetSize())}, nil
 }
@@ -76,31 +76,32 @@ func (d data) deposit(ctx workflow.Context, s *Session, args *sandboxv1.DepositA
 	}
 	placed, err := sandboxv1.Place(ctx, &sandboxv1.PlaceInput{Path: p}, sandboxv1.NewPlaceActivityOptions().WithTaskQueue(d.queue))
 	if err != nil {
-		return nil, resolverRefusal(err)
+		return nil, d.refusal(ctx, "deposit", err)
 	}
 	r, err := transfer(ctx, d, placed.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_WRITE, d.write, func(url string) (*sandboxv1.DepositResult, error) {
 		in := &sandboxv1.DepositInput{Path: p, Url: url, Key: placed.GetKey()}
 		return sandboxv1.Deposit(ctx, in, sandboxv1.NewDepositActivityOptions().WithTaskQueue(s.Sandbox.GetTaskQueue()))
 	})
 	if err != nil {
-		return nil, err
+		return nil, d.refusal(ctx, "deposit", err)
 	}
 	return &agentv1.ToolOutput{Output: fmt.Sprintf("[deposited %s as %s, %d bytes, sha256 %s]", p, r.GetKey(), r.GetSize(), r.GetSha256())}, nil
 }
 
-// resolverRefusal is a failure of Resolve or Place, a timeout included, as the call's Refuse; any other error, a cancellation among them, passes as it is.
-func resolverRefusal(err error) error {
-	var app *temporal.ApplicationError
-	var timeout *temporal.TimeoutError
-	switch {
-	case errors.As(err, &app) && app.NonRetryable():
+// refusal is a failure of tool's Resolve, Place, Grant or transfer as the
+// call's Refuse, a timeout included. The Agent reads the failure's message only
+// where ProviderRefusal passes it, over the scopes d carries; any other failure
+// refuses the call bare, and stays with operators in full, in the cause and in
+// a Warn line. A cancellation passes as it is.
+func (d data) refusal(ctx workflow.Context, tool string, err error) error {
+	if temporal.IsCanceledError(err) || ctx.Err() != nil {
 		return err
-	case errors.As(err, &app):
-		return Refuse("%s", app.Message())
-	case errors.As(err, &timeout):
-		return Refuse("%s", timeout.Error())
 	}
-	return err
+	if why, ok := ProviderRefusal(err, slices.Concat(d.read, d.write)); ok {
+		return temporal.NewNonRetryableApplicationError(why, "Refused", err)
+	}
+	workflow.GetLogger(ctx).Warn("a data tool's call was refused", "tool", tool, "error", err)
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf("the %s call was refused", tool), "Refused", err)
 }
 
 // transfer runs move with a URL for key at access, and once more with a URL
