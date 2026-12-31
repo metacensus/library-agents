@@ -95,7 +95,7 @@ message Budget {
 // Spend is what an Operant's workflow holds of its budget. The Agent never
 // reads any of it.
 message Spend {
-  // budget is as started, plus every grant; unset, spend is unlimited.
+  // budget is the Origin's plus every grant; unset, spend is unlimited.
   Budget budget = 1;
   // spent is the tokens the run's own model calls spent, plus what each
   // closed sub-Operant reported spent.
@@ -142,7 +142,7 @@ message Origin {
   int32 start = 3;
   // budget is what the run starts with: a sub-Operant's its slice of its
   // delegator's remainder, or under a plain workflow what that workflow
-  // gives it; unset, its spend is unlimited.
+  // gives it.
   Budget budget = 4;
 }
 
