@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/metacensus/library-agents/gen/agent/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/internal/toolset"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
@@ -232,4 +233,12 @@ func TestAgent_Turn_beforeTranscriptV1(t *testing.T) {
 // ChooseModel is not called: these tests choose no model.
 func (*scripted) ChooseModel(context.Context, *pb.ChooseModelInput) (*pb.ModelChoice, error) {
 	return nil, errors.New("ChooseModel is not served here")
+}
+
+// A relet keeps the Session keys that begin with the Operant's prefix, and the
+// images the transcript holds count against the budget only while it does.
+func TestImagesKey_isAnOperantKey(t *testing.T) {
+	if !strings.HasPrefix(imagesKey, toolset.OperantPrefix) {
+		t.Errorf("imagesKey %q lacks the prefix %q a relet keeps", imagesKey, toolset.OperantPrefix)
+	}
 }
