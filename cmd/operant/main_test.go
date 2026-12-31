@@ -251,7 +251,7 @@ func TestTranscript(t *testing.T) {
 		{Role: "user", Content: "fix #7"},
 		{Role: "assistant", Content: "looking", ToolCalls: []*agentv1.ToolCall{{Id: "c1", Name: "command", Input: `{"cmd":"ls"}`}}},
 		{Role: "tool", ToolOutputs: []*agentv1.ToolOutput{
-			{ToolCallId: "c1", Output: "a.go"},
+			{ToolCallId: "c1", Output: "a.go\nb.go\n\nc.go"},
 			{ToolCallId: "c2", Output: "refused", Error: true},
 			{ToolCallId: "c3", Output: "shot", Image: &agentv1.Image{MediaType: "image/png", Width: 4, Height: 3}},
 		}},
@@ -282,21 +282,23 @@ func TestTranscript(t *testing.T) {
 			open:   opened,
 			want: "[user]\nfix #7\n\n" +
 				"[assistant]\nlooking\ncall c1 command: {\"cmd\":\"ls\"}\n\n" +
-				"[tool]\noutput c1: a.go\nerror c2: refused\noutput c3: shot\nimage c3: image/png 4x3\n",
+				"[tool]\noutput c1: a.go\n  b.go\n  \n  c.go\nerror c2: refused\noutput c3: shot\nimage c3: image/png 4x3\n",
 		},
 		{
-			name:   "success - a run with no ref says it predates transcripts, and opens no store",
+			name:   "success - a run with no ref yet says so, and opens no store",
 			args:   []string{"transcript", "author-7"},
 			status: &operantv1.Status{},
 			open:   func() (transcript.Store, error) { return nil, errors.New("opened") },
-			want:   "author-7: no transcript; the run predates transcripts\n",
+			want:   "author-7: no transcript yet: the run predates transcript-v1 or has made no model call\n",
 		},
 		{
-			name:    "error - a store that cannot be opened",
-			args:    []string{"transcript", "author-7"},
-			status:  &operantv1.Status{Transcript: ref},
-			open:    func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") },
-			wantErr: "TRANSCRIPT_BUCKET",
+			name:   "error - a store that cannot be opened",
+			args:   []string{"transcript", "author-7"},
+			status: &operantv1.Status{Transcript: ref},
+			open: func() (transcript.Store, error) {
+				return nil, errors.New("TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required")
+			},
+			wantErr: "TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required",
 		},
 		{
 			name:    "error - pages the store lacks",
@@ -573,7 +575,9 @@ func TestArchivedReads(t *testing.T) {
 		{name: "error - another status failure does not read the archive", args: []string{"transcript", "author-7"}, query: "GetStatus", err: serviceerror.NewQueryFailed("worker down"),
 			open: func() (transcript.Store, error) { return nil, errors.New("opened") }, wantErr: "worker down"},
 		{name: "error - an archive read needs a store", args: []string{"ledger", "author-7"}, query: "GetLedger", err: missing,
-			open: func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") }, wantErr: "author-7: no running Operant; reading its archive: TRANSCRIPT_BUCKET"},
+			open: func() (transcript.Store, error) {
+				return nil, errors.New("TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required")
+			}, wantErr: "author-7: no running Operant; reading its archive: TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -627,8 +631,10 @@ func TestRevive(t *testing.T) {
 		{name: "error - revive of an ID with no archive", args: []string{"revive", "nobody", "pick it up"}, open: opened, wantErr: "nobody: no archive record"},
 		{name: "error - revive of an ID that is running", args: []string{"revive", "author-7", "pick it up"}, open: opened, starts: true,
 			start: serviceerror.NewWorkflowExecutionAlreadyStarted("started", "author-7", "run-1"), wantErr: operant.ErrReviveRunning.Error()},
-		{name: "error - revive needs a store", args: []string{"revive", "author-7", "pick it up"}, open: func() (transcript.Store, error) { return nil, errors.New("TRANSCRIPT_BUCKET is required") },
-			wantErr: "author-7: reading its archive: TRANSCRIPT_BUCKET"},
+		{name: "error - revive needs a store", args: []string{"revive", "author-7", "pick it up"}, open: func() (transcript.Store, error) {
+			return nil, errors.New("TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required")
+		},
+			wantErr: "author-7: reading its archive: TRANSCRIPT_ENDPOINT and TRANSCRIPT_BUCKET are required"},
 		{name: "error - revive without text", args: []string{"revive", "author-7"}, open: opened, wantErr: "usage"},
 		{name: "error - revive with empty text", args: []string{"revive", "author-7", ""}, open: opened, wantErr: "usage"},
 	}
