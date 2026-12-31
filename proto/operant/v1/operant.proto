@@ -333,6 +333,10 @@ message Finding {
 // Review is a reviewer's finish, and its workflow's result.
 message Review {
   repeated Finding findings = 1;
+  // spent is the tokens the reviewer's model calls used, set where its input is counted.
+  uint64 spent = 2;
+  // limited is set where the provider refused a call at its spend limit: the Operant waits on a grant and reviews again, and findings is empty.
+  bool limited = 3;
 }
 
 // Decline is the Agent's answer to a finding it will not apply.
@@ -366,6 +370,8 @@ message ReviewInput {
   repeated Standing standing = 6;
   // settled is this reviewer's findings that left the gate: not raised again.
   repeated Standing settled = 7;
+  // counted is set where the Operant counts the reviewer's calls against its budget and reviews again after a spend limit.
+  bool counted = 8;
 }
 
 // Concluding is what a conclusion keeps between attempts.

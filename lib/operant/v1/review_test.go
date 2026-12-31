@@ -741,3 +741,91 @@ func TestStopTools(t *testing.T) {
 		})
 	}
 }
+
+// A reviewer's calls count against the budget that funds its Operant, and one
+// the provider refuses at its spend limit waits on a grant, as any Operant does.
+func TestOperant_ReviewBudget(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		// reviewer is the reviewer's script, an error for a call refused at the limit.
+		reviewer []any
+		// grantAt sends a grant of granted tokens at that time.
+		grantAt time.Duration
+		// wantAt is Status.spend at an hour, wantSpend at the end.
+		wantAt, wantSpend *operantv1.Spend
+		wantCalledAt      []time.Duration
+	}{
+		{
+			name:         "success - the reviewer's calls are counted with the Agent's",
+			reviewer:     []any{spending(verdict(sayBeta), spentAgain), spending(verdict(), overspent)},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 2*8014 + 7312 + 8014},
+			wantCalledAt: []time.Duration{0, 0, 0, 0},
+		},
+		{
+			name:         "success - a reviewer refused at the provider's limit waits on a grant, then reviews again",
+			reviewer:     []any{atLimit(), spending(verdict(), spentAgain)},
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
+			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartTime(start)
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			signals := &signalsSent{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+			agents := agentmocks.NewMockAgentsActivities(t)
+			registerModel(env, agents)
+			Register(env, unconfigured, reviewed())
+
+			var calledAt []time.Duration
+			reviews := 0
+			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				calledAt = append(calledAt, env.Now().Sub(start))
+				if !strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
+					// Work and its first finish, then the finish after the reviewer's finding.
+					if len(calledAt) == 1 {
+						return spending(reply("", finish("first")), overspent), nil
+					}
+					return spending(reply("", finish("done")), overspent), nil
+				}
+				reviews++
+				switch got := tt.reviewer[reviews-1].(type) {
+				case error:
+					return nil, got
+				default:
+					return got.(*agentv1.CallModelOutput), nil
+				}
+			}).Maybe()
+			serveSandbox(t, env, signals, new([]*sandboxv1.RequestInput))
+			if tt.grantAt > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
+				}, tt.grantAt)
+			}
+			var at *operantv1.Status
+			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, time.Hour)
+
+			env.ExecuteWorkflow("Test", charter(charterJSON), nil, &operantv1.Origin{Budget: &operantv1.Budget{Tokens: 1000000}})
+			signals.Wait()
+
+			var can *workflow.ContinueAsNewError
+			if err := env.GetWorkflowError(); !errors.As(err, &can) {
+				t.Fatalf("want continue-as-new after a day asleep, got %v", err)
+			}
+			if st := queryStatus(t, env); !proto.Equal(st.GetSpend(), tt.wantSpend) {
+				t.Errorf("Status.spend is %v, want %v", st.GetSpend(), tt.wantSpend)
+			}
+			if tt.wantAt != nil && !proto.Equal(at.GetSpend(), tt.wantAt) {
+				t.Errorf("Status.spend at an hour is %v, want %v", at.GetSpend(), tt.wantAt)
+			}
+			if !slices.Equal(calledAt, tt.wantCalledAt) {
+				t.Errorf("called the model at %v, want %v", calledAt, tt.wantCalledAt)
+			}
+		})
+	}
+}

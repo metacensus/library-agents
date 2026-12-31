@@ -335,7 +335,7 @@ func TestOperant_Budget(t *testing.T) {
 			op.Conclude = nil
 			Register(env, unconfigured, op)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, reviewsVersion).Return(tt.version)
 			}
 
 			var heard []*agentv1.CallModelInput
@@ -880,7 +880,7 @@ func TestOperant_FundsSubs(t *testing.T) {
 			Register(env, unconfigured, op)
 			fakeWorker(env)
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, reviewsVersion).Return(tt.version)
 			}
 			var heard []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {

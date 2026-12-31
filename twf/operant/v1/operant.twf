@@ -169,13 +169,15 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# run holding a modelChoice whose flex is not Pinned records the running definition's allow and chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
 	# job and holds no modelChoice adds no command beyond the marker.
 	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 4, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
-	# provider's spend limit, and a delegator's hold on a request not short of tokens.
+	# provider's spend limit, and a delegator's hold on a request not short of tokens. Version 4 counts a reviewer's calls and
+	# waits on a grant when a reviewer is refused at the spend limit.
 	budgetVersion = workflow.getVersion("budget-v1")
 	budgets = budgetVersion >= 1
 	funds = budgetVersion >= 2 and subsV1
 	limits = budgetVersion >= 3
+	reviews = budgetVersion >= 4
 	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
@@ -801,9 +803,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 													findings = findings + Feedback{gate, verdict.finding}
 											case "review":
 												# Cold: the brief, and what became of its last findings, is all its Agent starts from.
-												workflow Review(ReviewInput{workflow.id, gate.name, conclusions, lease.sandboxId, gate.brief.render(round), standing.of(gate), settled.of(gate)}) -> review
+												workflow Review(ReviewInput{workflow.id, gate.name, conclusions, lease.sandboxId, gate.brief.render(round), standing.of(gate), settled.of(gate), counted: reviews}) -> review
 													options:
 														parent_close_policy: REQUEST_CANCEL
+												# pseudo-twf: from budget-v1's version 4, spend.spent adds review.spent; a limited review sets limited, the run
+												# waits on a grant as it does for its own call, without continuing as new, and the reviewer starts again.
 												# pseudo-twf: a finding returned with a standing id is held; one without is new and
 												# takes the reviewer's next id; a standing finding not returned is dropped. A judge's
 												# finding held against a decline joins leftOut and settled, and is no feedback.
@@ -1127,6 +1131,8 @@ workflow Review(input: ReviewInput) -> (Review):
 						review = decode(call)
 					if (call.name == "quit"):
 						review = Review{[Finding{text: "could not review: {decode(call).reason}"}]}
+				# pseudo-twf: where input.counted, spent adds the tokens of called.usage, summed unweighted, and the review completes
+				# with it; a CallModel that fails as SpendLimit completes it as Review{limited: true, spent}.
 				turns = turns + 1
 				if (review == null and turns >= 50):
 					review = Review{[Finding{text: "could not review: no verdict in 50 turns"}]}
