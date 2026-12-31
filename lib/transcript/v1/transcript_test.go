@@ -241,10 +241,19 @@ func TestReadStopsFetchingOnceCancelled(t *testing.T) {
 	require.LessOrEqual(t, c.gets.Load(), int32(8), "no fetch starts after the cancel")
 }
 
+// readOnly shows only a store's Get and List, which is all ReadAll takes.
+type readOnly struct{ s transcript.ReadStore }
+
+func (r readOnly) Get(ctx context.Context, k string) ([]byte, error) { return r.s.Get(ctx, k) }
+func (r readOnly) List(ctx context.Context, p string) ([]string, error) {
+	return r.s.List(ctx, p)
+}
+
 func TestReadAll(t *testing.T) {
 	ctx := context.Background()
-	store := transcript.NewMemory()
-	writer := transcript.New(store)
+	memory := transcript.NewMemory()
+	writer := transcript.New(memory)
+	store := readOnly{memory}
 	ref := transcript.FirstRef("run-1", "first")
 	first := []*pb.Message{{Role: "user", Content: "one"}}
 	second := []*pb.Message{{Role: "assistant", Content: "two"}, {Role: "user", Content: "three"}}
@@ -281,7 +290,7 @@ func TestReadAll(t *testing.T) {
 	}
 
 	t.Run("error - a page the store lacks", func(t *testing.T) {
-		_, err := transcript.ReadAll(ctx, transcript.NewMemory(), ref)
+		_, err := transcript.ReadAll(ctx, readOnly{transcript.NewMemory()}, ref)
 		if !errors.Is(err, transcript.ErrMissing) {
 			t.Errorf("got %v, want ErrMissing", err)
 		}

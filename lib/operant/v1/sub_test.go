@@ -438,10 +438,12 @@ type subsCase struct {
 	// refuseAt is the model call, 1 the first, the provider refuses at its spend limit.
 	refuseAt int
 	// choices answer each ChooseModel in turn, and chooseErr, where set, fails
-	// the one after them. beforeModelChoice is a run before model-choice-v1.
+	// the one after them. beforeModelChoice is a run before model-choice-v1,
+	// and beforeTranscript one before transcript-v1.
 	choices           []*agentv1.ModelChoice
 	chooseErr         error
 	beforeModelChoice bool
+	beforeTranscript  bool
 }
 
 type subsRun struct {
@@ -517,6 +519,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	if c.beforeModelChoice {
 		env.OnGetVersion(modelChoiceChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if c.beforeTranscript {
+		env.OnGetVersion("transcript-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
 	answers := append(slices.Clone(c.choices), nil)
 	if c.chooseErr == nil {
@@ -726,9 +731,19 @@ func TestOperant_Subs(t *testing.T) {
 		if s := got.status; s.GetDelegator() != delegatorID || !proto.Equal(s.GetResult(), finished("done")) || len(s.GetSubs().GetSubs()) != 3 || s.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
 			t.Errorf("GetStatus %v", s)
 		}
-		held, err := transcripts.Read(t.Context(), got.status.GetTranscript())
-		if err != nil || len(held) == 0 || held[len(held)-1].GetRole() != "assistant" {
-			t.Errorf("GetStatus holds a transcript of %v (%v), want one ending in the Agent's reply", held, err)
+		final := got.resume.GetAgent().GetTranscript()
+		if final.GetLength() == 0 || !proto.Equal(got.status.GetTranscript(), final) {
+			t.Errorf("GetStatus holds the transcript %v, want the final ref %v", got.status.GetTranscript(), final)
+		}
+	})
+
+	t.Run("success - a run before transcript-v1 holds no transcript in Status", func(t *testing.T) {
+		got := subsCase{
+			beforeTranscript: true,
+			replies:          []*agentv1.CallModelOutput{quitReply("done")},
+		}.run(t)
+		if got.status.GetTranscript() != nil {
+			t.Errorf("GetStatus holds the transcript %v, want none", got.status.GetTranscript())
 		}
 	})
 
