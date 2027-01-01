@@ -140,6 +140,26 @@ func TestRun(t *testing.T) {
 		{name: "error - result without an ID", args: []string{"result"}, wantErr: "usage"},
 		{name: "error - verdicts without an ID", args: []string{"verdicts"}, wantErr: "usage"},
 		{name: "error - ledger without an ID", args: []string{"ledger"}, wantErr: "usage"},
+		{
+			name: "success - grant signals a BudgetGrant of the tokens, from the person",
+			args: []string{"grant", "lead-1", "5000"},
+			setup: func(c *mocks.Client) {
+				c.On("SignalWorkflow", mock.Anything, "lead-1", "", operant.BudgetGrantSignalName, mock.MatchedBy(func(g *operantv1.BudgetGrant) bool {
+					return g.GetFrom() == "alice" && g.GetTokens() == 5000
+				})).Return(nil).Once()
+			},
+			want: regexp.MustCompile(`^$`),
+		},
+		{
+			name: "error - grant to an ID with no Operant",
+			args: []string{"grant", "lead-1", "5000"},
+			setup: func(c *mocks.Client) {
+				c.On("SignalWorkflow", mock.Anything, "lead-1", "", operant.BudgetGrantSignalName, mock.Anything).Return(serviceerror.NewNotFound("workflow not found")).Once()
+			},
+			wantErr: "lead-1: no running Operant",
+		},
+		{name: "error - grant of tokens that are not a count", args: []string{"grant", "lead-1", "lots"}, wantErr: "TOKENS must be a count"},
+		{name: "error - grant of negative tokens", args: []string{"grant", "lead-1", "-5"}, wantErr: "TOKENS must be a count"},
 		{name: "error - grant without an ID", args: []string{"grant"}, wantErr: "usage"},
 	}
 	for _, tt := range tests {
@@ -422,6 +442,44 @@ func TestTree(t *testing.T) {
 			args: []string{"tree", "lead"},
 			runs: map[string]fakeRun{"lead": {closed: enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED, status: &operantv1.Status{Result: output}}},
 			want: "lead  canceled  -  output\n",
+		},
+		{
+			name: "success - an Operant waiting on a grant shows what it asked for",
+			args: []string{"tree", "lead"},
+			runs: map[string]fakeRun{
+				"lead": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Waiting: true, Subs: subsOf(map[string]string{"lead/Worker-1": ""}),
+					Spend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 0}, Requested: true}}},
+				"lead/Worker-1": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Waiting: true,
+					Spend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 900}, Spent: 800, Reserved: 100, Requested: true}}},
+			},
+			want: "lead             working  waiting  none  requesting: 0 tokens spent of 0\n" +
+				"  lead/Worker-1  working  waiting  none  requesting: 900 tokens spent of 900\n",
+		},
+		{
+			name: "success - an Operant with no budget held says so, and a spend not requested shows nothing",
+			args: []string{"tree", "lead", "-json"},
+			runs: map[string]fakeRun{
+				"lead":          {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Spend: &operantv1.Spend{Spent: 40, Requested: true}, Subs: subsOf(map[string]string{"lead/Worker-1": ""})}},
+				"lead/Worker-1": {status: &operantv1.Status{Phase: operantv1.Phase_PHASE_WORKING, Spend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 9}, Spent: 3}}},
+			},
+			want: `{
+  "id": "lead",
+  "phase": "working",
+  "waiting": false,
+  "result": "none",
+  "requesting": {
+    "spent": 40
+  },
+  "subs": [
+    {
+      "id": "lead/Worker-1",
+      "phase": "working",
+      "waiting": false,
+      "result": "none"
+    }
+  ]
+}
+`,
 		},
 		{name: "success - -json prints the same tree, nested", args: []string{"tree", "lead", "-json"}, runs: nested, want: nestedJSON},
 		{name: "success - -json before the ID prints the same", args: []string{"tree", "-json", "lead"}, runs: nested, want: nestedJSON},

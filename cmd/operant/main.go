@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/user"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -50,7 +51,7 @@ import (
 // taskQueue is the operant worker's (twf/deploy).
 const taskQueue = "operant"
 
-var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
+var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> (the recorded grant) | operant grant <ID> <TOKENS> (raises its budget) | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
 
 // errZeroBudget refuses -budget 0, which would start the root unlimited.
 var errZeroBudget = errors.New("-budget must be at least 1; leave the flag off for unlimited")
@@ -129,6 +130,12 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 		return query(ctx, c, args[1], operant.GetVerdictsQueryName, out)
 	case len(args) == 2 && args[0] == "ledger":
 		return ledger(ctx, c, open, args[1], out)
+	case len(args) == 3 && args[0] == "grant":
+		tokens, err := strconv.ParseUint(args[2], 10, 64)
+		if err != nil {
+			return fmt.Errorf("grant: TOKENS must be a count: %w", err)
+		}
+		return noRunning(args[1], c.SignalWorkflow(ctx, args[1], "", operant.BudgetGrantSignalName, &operantv1.BudgetGrant{From: from, Tokens: tokens}))
 	case len(args) == 2 && args[0] == "grant":
 		return query(ctx, c, args[1], operant.GetGrantQueryName, out)
 	case len(args) == 2 && args[0] == "transcript":
@@ -220,12 +227,28 @@ func revive(ctx context.Context, c client.Client, open func() (transcript.Store,
 // node is one Operant of a tree. Phase is the close status for an ended run,
 // and ? where the run did not answer GetStatus.
 type node struct {
-	ID         string  `json:"id"`
-	Phase      string  `json:"phase"`
-	Waiting    bool    `json:"waiting"`
-	Result     string  `json:"result"` // output, quit, failed or none; ? where unread
-	Escalation string  `json:"escalation,omitempty"`
-	Subs       []*node `json:"subs,omitempty"`
+	ID         string `json:"id"`
+	Phase      string `json:"phase"`
+	Waiting    bool   `json:"waiting"`
+	Result     string `json:"result"` // output, quit, failed or none; ? where unread
+	Escalation string `json:"escalation,omitempty"`
+	// Requesting is set while the Operant waits on a grant, with what it asked for.
+	Requesting *requesting `json:"requesting,omitempty"`
+	Subs       []*node     `json:"subs,omitempty"`
+}
+
+// requesting is the BudgetRequest an Operant waiting on a grant sends: what
+// it has drawn and the budget it holds, unset where it holds none.
+type requesting struct {
+	Spent  uint64  `json:"spent"`
+	Budget *uint64 `json:"budget,omitempty"`
+}
+
+func (r *requesting) String() string {
+	if r.Budget == nil {
+		return fmt.Sprintf("requesting: %d tokens spent, no budget held", r.Spent)
+	}
+	return fmt.Sprintf("requesting: %d tokens spent of %d", r.Spent, *r.Budget)
 }
 
 // tree prints the Operant and, by recursion over GetStatus, every sub-Operant
@@ -250,6 +273,9 @@ func tree(ctx context.Context, c client.Client, id string, asJSON bool, out io.W
 		line := strings.Repeat("  ", depth) + n.ID + "\t" + n.Phase + "\t" + waiting + "\t" + n.Result
 		if n.Escalation != "" {
 			line += fmt.Sprintf("\tescalation: %q", n.Escalation)
+		}
+		if n.Requesting != nil {
+			line += "\t" + n.Requesting.String()
 		}
 		_, _ = fmt.Fprintln(w, line) //nolint:errcheck // a tabwriter reports its sink's error on Flush
 		for _, s := range n.Subs {
@@ -284,6 +310,13 @@ func read(ctx context.Context, c client.Client, id, failed string) *node {
 	n.Waiting = status.GetWaiting()
 	n.Result = resultKind(status.GetResult(), failed)
 	n.Escalation = status.GetEscalation().GetText()
+	if sp := status.GetSpend(); sp.GetRequested() {
+		n.Requesting = &requesting{Spent: sp.GetSpent() + sp.GetReserved()}
+		if sp.GetBudget() != nil {
+			b := sp.GetBudget().GetTokens()
+			n.Requesting.Budget = &b
+		}
+	}
 	subs := status.GetSubs().GetSubs()
 	for _, sid := range slices.Sorted(maps.Keys(subs)) {
 		n.Subs = append(n.Subs, read(ctx, c, sid, subs[sid].GetFailed()))
