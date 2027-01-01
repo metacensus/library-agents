@@ -578,7 +578,9 @@ func TestOperant_FundsSubs(t *testing.T) {
 		origin  *operantv1.Origin
 		slice   func(uint64, int) uint64
 		version workflow.Version
-		replies []*agentv1.CallModelOutput
+		// uncrossed reads the budget-crossing version as its default, before the change.
+		uncrossed bool
+		replies   []*agentv1.CallModelOutput
 		// check, where set, is the definition's one gate, which starts subs by hand.
 		check func(ctx workflow.Context) error
 		// oneShotWorker registers Worker one-shot, and resume, where set, resumes the run.
@@ -734,6 +736,20 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
 			wantGranted: map[string][]uint64{w1: {880}},
 			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third)},
+		},
+		{
+			name:      "success - a delegator before budget-crossing reads a crossing request by its figure, held as limited",
+			origin:    root,
+			uncrossed: true,
+			replies:   []*agentv1.CallModelOutput{starts, reply("")},
+			signals: []timed{
+				asking(w1),
+				{time.Hour, BudgetRequestSignalName, &operantv1.BudgetRequest{From: w1, Spent: half, Budget: &operantv1.Budget{Tokens: half}}},
+			},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}, {Tokens: third}},
+			wantGranted: map[string][]uint64{w1: {880}},
+			wantAt:      &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third), Requested: true},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Reserved: half + third + 880, Slices: held(half+880, third), Requested: true},
 		},
 		{
 			name:        "success - a request the remainder cannot fund waits for a person at a root, whose grant funds it",
@@ -893,6 +909,9 @@ func TestOperant_FundsSubs(t *testing.T) {
 			fakeWorker(env)
 			if tt.version != 0 {
 				env.OnGetVersion(budgetChange, workflow.DefaultVersion, limitsVersion).Return(tt.version)
+			}
+			if tt.uncrossed {
+				env.OnGetVersion(crossingChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			var heard []*agentv1.CallModelInput
 			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {

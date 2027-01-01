@@ -305,8 +305,9 @@ type request struct {
 
 // readRequests holds each pending BudgetRequest from a sub this run funds and
 // has not closed, the latest of a sub's replacing its earlier; any other is
-// dropped. A request from a sub holding a smaller budget than the slice this
-// run holds for it crossed a grant, which answers it. From limitsVersion, a request from a sub of this run's that drew
+// dropped. From crossingChange, a request from a sub holding a smaller budget
+// than the slice this run holds for it crossed a grant, which answers it, and
+// is dropped. From limitsVersion, a request from a sub of this run's that drew
 // less than the slice it holds, or holds none, is not short of tokens: the
 // sub waits at the provider's limit, and its request is held in lifts, never
 // funded from the remainder.
