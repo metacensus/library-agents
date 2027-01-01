@@ -15,6 +15,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // held is a model whose call finishes the Operant once release closes. It
@@ -39,8 +40,8 @@ func (h held) CallModel(context.Context, string, *agentv1.CallModelInput) (*agen
 	}}, nil
 }
 
-func registerHeld(w worker.WorkflowRegistry) {
-	operant.Register(w, operant.Operant[*agentv1.Task, *agentv1.Instructions]{
+func registerHeld(w worker.WorkflowRegistry, cfg *config.Config) {
+	operant.Register(w, cfg, operant.Operant[*agentv1.Task, *agentv1.Instructions]{
 		Name: "held",
 		Agent: agent.Def{
 			Provider: held{}.Name(),

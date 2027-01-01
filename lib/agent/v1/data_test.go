@@ -1,13 +1,12 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
-	"go.temporal.io/sdk/activity"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -29,14 +28,9 @@ type dataMocks struct {
 	transfers *sandboxmocks.MockFileTransfersActivities
 }
 
-// ranOn fails t unless the activity runs on queue.
-func ranOn[In any](t *testing.T, queue string) func(context.Context, In) {
-	return func(ctx context.Context, _ In) {
-		if got := activity.GetInfo(ctx).TaskQueue; got != queue {
-			t.Errorf("ran on %q, want %q", got, queue)
-		}
-	}
-}
+const expiredMessage = "the store answered 403 Forbidden to fetch in.csv"
+
+var expiredRefusal = temporal.NewNonRetryableApplicationError(expiredMessage, "CODE_FAILED_PRECONDITION", nil)
 
 func TestData_Call(t *testing.T) {
 	refused := temporal.NewNonRetryableApplicationError("no input named rows/2027", "CODE_NOT_FOUND", nil)
@@ -57,7 +51,7 @@ func TestData_Call(t *testing.T) {
 					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
 				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "rows/2026.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})).Run(ranOn[*sandboxv1.GrantInput](t, appQueue)).
 					Return(&sandboxv1.GrantResult{Url: "https://store/rows/2026.csv?sig"}, nil).Once()
-				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/rows/2026.csv?sig", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).Run(onQueue[*sandboxv1.FetchInput](t)).
+				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/rows/2026.csv?sig", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).Run(ranOn[*sandboxv1.FetchInput](t, "sandbox-sb-1")).
 					Return(&sandboxv1.FetchResult{Path: "/workspace/r/in.csv"}, nil).Once()
 			},
 			want: "[fetched rows/2026 to /workspace/r/in.csv, 4 bytes]",
@@ -71,10 +65,71 @@ func TestData_Call(t *testing.T) {
 					Return(&sandboxv1.PlaceResult{Key: "runs/op-1/out.csv"}, nil).Once()
 				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-1/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})).Run(ranOn[*sandboxv1.GrantInput](t, appQueue)).
 					Return(&sandboxv1.GrantResult{Url: "https://store/runs/op-1/out.csv?sig"}, nil).Once()
-				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/runs/op-1/out.csv?sig", Key: "runs/op-1/out.csv"})).Run(onQueue[*sandboxv1.DepositInput](t)).
+				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/runs/op-1/out.csv?sig", Key: "runs/op-1/out.csv"})).Run(ranOn[*sandboxv1.DepositInput](t, "sandbox-sb-1")).
 					Return(&sandboxv1.DepositResult{Key: "runs/op-1/out.csv", Sha256: digest, Size: 4}, nil).Once()
 			},
 			want: "[deposited /workspace/r/out.csv as runs/op-1/out.csv, 4 bytes, sha256 " + digest + "]",
+		},
+		{
+			name:  "success - a fetch refused for an expired URL is granted a new one and lands",
+			tool:  "fetch",
+			input: `{"ref": "rows/2026", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2026"})).
+					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "rows/2026.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})).
+					Return(&sandboxv1.GrantResult{Url: "https://store/old"}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "rows/2026.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})).
+					Return(&sandboxv1.GrantResult{Url: "https://store/new"}, nil).Once()
+				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/old", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).
+					Return(nil, expiredRefusal).Once()
+				m.transfers.EXPECT().Fetch(mock.Anything, equals(&sandboxv1.FetchInput{Url: "https://store/new", Path: "/workspace/r/in.csv", Sha256: digest, Size: 4})).
+					Return(&sandboxv1.FetchResult{Path: "/workspace/r/in.csv"}, nil).Once()
+			},
+			want: "[fetched rows/2026 to /workspace/r/in.csv, 4 bytes]",
+		},
+		{
+			name:  "success - a deposit refused for an expired URL is granted a new one and lands",
+			tool:  "deposit",
+			input: `{"path": "out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/workspace/r/out.csv"})).
+					Return(&sandboxv1.PlaceResult{Key: "runs/op-1/out.csv"}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-1/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})).
+					Return(&sandboxv1.GrantResult{Url: "https://store/old"}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "runs/op-1/out.csv", Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})).
+					Return(&sandboxv1.GrantResult{Url: "https://store/new"}, nil).Once()
+				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/old", Key: "runs/op-1/out.csv"})).
+					Return(nil, expiredRefusal).Once()
+				m.transfers.EXPECT().Deposit(mock.Anything, equals(&sandboxv1.DepositInput{Path: "/workspace/r/out.csv", Url: "https://store/new", Key: "runs/op-1/out.csv"})).
+					Return(&sandboxv1.DepositResult{Key: "runs/op-1/out.csv", Sha256: digest, Size: 4}, nil).Once()
+			},
+			want: "[deposited /workspace/r/out.csv as runs/op-1/out.csv, 4 bytes, sha256 " + digest + "]",
+		},
+		{
+			name:  "error - a fetch refused for expiry again after its retry is the call's error, granting no third URL",
+			tool:  "fetch",
+			input: `{"ref": "rows/2026", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2026"})).
+					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, mock.Anything).Return(&sandboxv1.GrantResult{Url: "https://store/u"}, nil).Twice()
+				m.transfers.EXPECT().Fetch(mock.Anything, mock.Anything).Return(nil, expiredRefusal).Twice()
+			},
+			wantErr: expiredMessage,
+		},
+		{
+			name:  "error - a fetch refused for another precondition is not retried",
+			tool:  "fetch",
+			input: `{"ref": "rows/2026", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2026"})).
+					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, mock.Anything).Return(&sandboxv1.GrantResult{Url: "https://store/u"}, nil).Once()
+				m.transfers.EXPECT().Fetch(mock.Anything, mock.Anything).
+					Return(nil, temporal.NewNonRetryableApplicationError("in.csv arrived at another size or sha256 than named, so it was not written", "CODE_FAILED_PRECONDITION", nil)).Once()
+			},
+			wantErr: "in.csv arrived at another size or sha256 than named, so it was not written",
 		},
 		{
 			name:  "error - a reference the resolver refuses is the call's error, granting nothing",
@@ -94,6 +149,37 @@ func TestData_Call(t *testing.T) {
 					Return(nil, temporal.NewNonRetryableApplicationError("deposits stay under /workspace", "CODE_INVALID_ARGUMENT", nil)).Once()
 			},
 			wantErr: "deposits stay under /workspace",
+		},
+		{
+			name:  "error - a resolver that fails every attempt is the call's error",
+			tool:  "fetch",
+			input: `{"ref": "rows/2027", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2027"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "the fetch call was refused",
+		},
+		{
+			name:  "error - a fetch that fails with an internal refusal is a bare refusal, its message withheld",
+			tool:  "fetch",
+			input: `{"ref": "rows/2026", "path": "in.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "rows/2026"})).
+					Return(&sandboxv1.ResolveResult{Key: "rows/2026.csv", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, mock.Anything).Return(&sandboxv1.GrantResult{Url: "https://store/u"}, nil).Once()
+				m.transfers.EXPECT().Fetch(mock.Anything, mock.Anything).
+					Return(nil, temporal.NewNonRetryableApplicationError("fetch/1 exited 99; call again", "CODE_INTERNAL", nil)).Once()
+			},
+			wantErr: "the fetch call was refused",
+		},
+		{
+			name:  "error - a deposit whose resolver fails every attempt is the call's error",
+			tool:  "deposit",
+			input: `{"path": "/tmp/out.csv"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Place(mock.Anything, equals(&sandboxv1.PlaceInput{Path: "/tmp/out.csv"})).Return(nil, errors.New("store unreachable")).Times(3)
+			},
+			wantErr: "the deposit call was refused",
 		},
 	}
 	set := Data(appQueue)
@@ -121,6 +207,47 @@ func TestData_Call(t *testing.T) {
 	}
 }
 
+func TestProviderRefusal(t *testing.T) {
+	scopes := []string{"papers/*", ""}
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "success - a non-retryable refusal of an allowlisted type", err: temporal.NewNonRetryableApplicationError("no input named rows/2027", "CODE_NOT_FOUND", nil), want: "no input named rows/2027"},
+		{name: "success - the first ApplicationError in the chain, wrapped", err: temporal.NewNonRetryableApplicationError("no input", "CODE_NOT_FOUND", temporal.NewApplicationError("deeper", "")), want: "no input"},
+		{name: "error - a retryable error of an allowlisted type", err: temporal.NewApplicationError("no input", "CODE_NOT_FOUND")},
+		{name: "error - a non-retryable error of another type", err: temporal.NewNonRetryableApplicationError("fetch/1 exited 99; call again", "CODE_INTERNAL", nil)},
+		{name: "error - a refusal holding a URL", err: temporal.NewNonRetryableApplicationError("no object at https://store.test/k", "CODE_NOT_FOUND", nil)},
+		{name: "error - a refusal naming a scope", err: temporal.NewNonRetryableApplicationError("nothing under papers/*", "CODE_NOT_FOUND", nil)},
+		{name: "error - an empty refusal", err: temporal.NewNonRetryableApplicationError("", "CODE_NOT_FOUND", nil)},
+		{name: "error - a timeout", err: temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START, nil)},
+		{name: "error - a plain error", err: errors.New("store unreachable")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ProviderRefusal(tt.err, scopes)
+			if got != tt.want || ok != (tt.want != "") {
+				t.Errorf("ProviderRefusal answered %q, %v; want %q", got, ok, tt.want)
+			}
+		})
+	}
+}
+
+func TestData_Call_cancellation(t *testing.T) {
+	d := data{}
+	canceled := temporal.NewCanceledError()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	var got error
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		got = d.refusal(ctx, "fetch", canceled)
+		return nil
+	})
+	if got != error(canceled) {
+		t.Errorf("a cancellation answered %v, want it unchanged", got)
+	}
+}
+
 // callData calls tool with input in a workflow on env, its Session's cwd
 // /workspace/r in sandbox sb-1.
 func callData(t *testing.T, env *testsuite.TestWorkflowEnvironment, tool Tool, input string) (*agentv1.ToolOutput, error) {
@@ -145,23 +272,6 @@ func callData(t *testing.T, env *testsuite.TestWorkflowEnvironment, tool Tool, i
 	return got, callErr
 }
 
-func TestData_Decode(t *testing.T) {
-	tests := []struct {
-		name, tool, input, wantErr string
-	}{
-		{name: "error - a fetch without its path", tool: "fetch", input: `{"ref": "rows/2026"}`, wantErr: "fetch needs path"},
-		{name: "error - a fetch without its reference", tool: "fetch", input: `{"path": "in.csv"}`, wantErr: "fetch needs ref"},
-		{name: "error - a deposit without its path", tool: "deposit", input: `{}`, wantErr: "deposit needs path"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := pick(Data(appQueue), tt.tool)[0].Decode(tt.input); err == nil || err.Error() != tt.wantErr {
-				t.Errorf("Decode answered %v, want %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestDataWithin_Tools(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -179,8 +289,8 @@ func TestDataWithin_Tools(t *testing.T) {
 			for _, tool := range set.Tools {
 				got = append(got, tool.Name)
 			}
-			if set.Name != dataName || !slices.Equal(got, tt.want) {
-				t.Errorf("DataWithin offers %s %v, want %s %v", set.Name, got, dataName, tt.want)
+			if set.Name != "data" || !slices.Equal(got, tt.want) {
+				t.Errorf("DataWithin offers %s %v, want %s %v", set.Name, got, "data", tt.want)
 			}
 		})
 	}
@@ -264,9 +374,21 @@ func TestDataWithin_Call(t *testing.T) {
 				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "secret"})).
 					Return(&sandboxv1.ResolveResult{Key: "x/y", Sha256: digest, Size: 4}, nil).Once()
 				m.grants.EXPECT().Grant(mock.Anything, equals(&sandboxv1.GrantInput{Key: "x/y", Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ, Scopes: read})).
-					Return(nil, temporal.NewNonRetryableApplicationError(`read of key "x/y" is outside the run's grant`, "CODE_PERMISSION_DENIED", nil)).Once()
+					Return(nil, temporal.NewNonRetryableApplicationError("read is not permitted", "CODE_PERMISSION_DENIED", nil)).Once()
 			},
-			wantErr: `read of key "x/y" is outside the run's grant`,
+			wantErr: "read is not permitted",
+		},
+		{
+			name:  "error - a refusal naming a scope is a bare refusal, its message withheld",
+			tool:  "fetch",
+			input: `{"ref": "secret", "path": "in.pdf"}`,
+			setupMock: func(t *testing.T, m dataMocks) {
+				m.resolvers.EXPECT().Resolve(mock.Anything, equals(&sandboxv1.ResolveInput{Ref: "secret"})).
+					Return(&sandboxv1.ResolveResult{Key: "x/y", Sha256: digest, Size: 4}, nil).Once()
+				m.grants.EXPECT().Grant(mock.Anything, mock.Anything).
+					Return(nil, temporal.NewNonRetryableApplicationError("x/y lies outside papers/*", "CODE_PERMISSION_DENIED", nil)).Once()
+			},
+			wantErr: "the fetch call was refused",
 		},
 		{
 			name:  "error - a URL the key-holder did not check is the call's error, depositing nothing",

@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
-	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 func TestNewWorkflows(t *testing.T) {
-	worker := &config.Config{TemporalAddress: "temporal:7233", TemporalNamespace: "tns"}
 	tests := []struct {
 		name      string
 		env       map[string]string
@@ -89,15 +88,66 @@ func TestNewWorkflows(t *testing.T) {
 			wantErr: `SANDBOX_STORE_ADDRESS: "minio" is neither an IP nor a CIDR`,
 		},
 		{
+			name:    "error - a store's empty entry",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,,10.0.1.0/24:9000"},
+			wantErr: `SANDBOX_STORE_ADDRESS: "" is neither an IP nor a CIDR`,
+		},
+		{
+			name:    "error - a Temporal peer neither an address nor a namespace's labels",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal"},
+			wantErr: `SANDBOX_TEMPORAL_PEER: "temporal" is not an IP, a CIDR or <namespace>/<label>=<value>,…`,
+		},
+		{
+			name:    "error - a Temporal peer's namespace with no labels",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal/"},
+			wantErr: `SANDBOX_TEMPORAL_PEER: "temporal/" is not`,
+		},
+		{
+			name:    "error - a Temporal peer's label with no value",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal/app"},
+			wantErr: `SANDBOX_TEMPORAL_PEER: "temporal/app" is not`,
+		},
+		{
+			name:    "error - a Temporal peer's label key whose prefix is not a DNS subdomain",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal/-app.io/name=frontend"},
+			wantErr: `SANDBOX_TEMPORAL_PEER: "temporal/-app.io/name=frontend" is not`,
+		},
+		{
+			name:    "error - a Temporal peer's namespace that is not a namespace name",
+			env:     map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "Temporal/app=frontend"},
+			wantErr: `SANDBOX_TEMPORAL_PEER: "Temporal/app=frontend" is not`,
+		},
+		{
+			name:      "success - a Temporal peer's IP is its one address",
+			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "10.0.0.7"},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", TemporalPeers: []map[string]any{{"ipBlock": map[string]any{"cidr": "10.0.0.7/32"}}}},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
+			name: "success - a Temporal peer's labels select its pods in its namespace",
+			env:  map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_TEMPORAL_PEER": "temporal/app.kubernetes.io/name=temporal,app.kubernetes.io/component=frontend"},
+			wantPods: Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", TemporalPeers: []map[string]any{{
+				"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": "temporal"}},
+				"podSelector":       map[string]any{"matchLabels": map[string]string{"app.kubernetes.io/name": "temporal", "app.kubernetes.io/component": "frontend"}},
+			}}},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
 			name:      "success - a store's IP is its one address",
 			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5:9000"},
-			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "10.0.0.5/32", StorePort: 9000},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"10.0.0.5/32"}, StorePort: 9000},
 			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
 		},
 		{
 			name:      "success - a store's CIDR is masked, and an IPv6 one bracketed",
 			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "[fd00::5/64]:443"},
-			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDR: "fd00::/64", StorePort: 443},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"fd00::/64"}, StorePort: 443},
+			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
+		},
+		{
+			name:      "success - a store's several addresses are each its own CIDR at its one port",
+			env:       map[string]string{"SANDBOX_SIDECAR_IMAGE": "sidecar:1", "SANDBOX_STORE_ADDRESS": "10.0.0.5,10.0.1.0/24:9000"},
+			wantPods:  Pods{Namespace: "default", SidecarImage: "sidecar:1", TemporalAddress: "temporal:7233", TemporalNamespace: "tns", StoreCIDRs: []string{"10.0.0.5/32", "10.0.1.0/24"}, StorePort: 9000},
 			wantTypes: map[string]sandboxType{"container": builtinTypes["container"]},
 		},
 		{
@@ -155,13 +205,7 @@ func TestNewWorkflows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"SANDBOX_SIDECAR_IMAGE", "SANDBOX_NAMESPACE", "SANDBOX_TEMPORAL_ADDRESS", "SANDBOX_TYPES", "SANDBOX_STORE_ADDRESS"} {
-				t.Setenv(key, "")
-			}
-			for key, value := range tt.env {
-				t.Setenv(key, value)
-			}
-			got, err := NewWorkflows(worker)
+			got, err := NewWorkflows(configtest.New(t, tt.env))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
@@ -171,7 +215,7 @@ func TestNewWorkflows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.pods != tt.wantPods || !reflect.DeepEqual(got.types, tt.wantTypes) {
+			if !reflect.DeepEqual(got.pods, tt.wantPods) || !reflect.DeepEqual(got.types, tt.wantTypes) {
 				t.Errorf("got %+v serving %v, want %+v serving %v", got.pods, got.types, tt.wantPods, tt.wantTypes)
 			}
 		})

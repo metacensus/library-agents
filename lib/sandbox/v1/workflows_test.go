@@ -25,6 +25,7 @@ import (
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 )
 
@@ -127,7 +128,7 @@ func TestSandboxOrchestratorWorkflow_Execute(t *testing.T) {
 				assign, denial = "agent.v1.Agents.SandboxAssign", "agent.v1.Agents.SandboxLeaseDeny"
 			}
 
-			wantType := cmp.Or(tt.typ, defaultType)
+			wantType := cmp.Or(tt.typ, config.DefaultSandboxType)
 			var wantSpec *pb.TypeSpec
 			if !tt.ungated && !tt.specless {
 				wantSpec = tt.types[wantType].spec()
@@ -860,7 +861,7 @@ func TestSandboxWorkflow_Execute(t *testing.T) {
 				readPods(t, env, kube, created[1:], tt.reads, &reads)
 			}
 
-			input, name, typ := &pb.SandboxInput{SandboxId: "sb-1"}, defaultType, builtinTypes["container"]
+			input, name, typ := &pb.SandboxInput{SandboxId: "sb-1"}, config.DefaultSandboxType, builtinTypes["container"]
 			if tt.spec != nil {
 				input.TypeName, input.Spec, typ, name = "app", tt.spec, typeOf(tt.spec), "app"
 			}

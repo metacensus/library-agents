@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,8 +27,13 @@ import (
 )
 
 // transferClient is Fetch's and Deposit's client, bounded by their
-// start_to_close (proto/sandbox/v1/filesystem.proto).
-var transferClient = kit.NewClient(10 * time.Minute)
+// start_to_close (proto/sandbox/v1/filesystem.proto). It follows no redirect,
+// so a URL reaches only the store that granted it.
+var transferClient = func() *http.Client {
+	c := kit.NewClient(10 * time.Minute)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}()
 
 // getChunk is half execd's 1 MiB output buffer, so no read of a chunk drops.
 const getChunk = 512 << 10
@@ -39,11 +45,17 @@ const sizeFile = `[ -e "$p" ] || exit 10
 [ -f "$p" ] || exit 17
 printf '%s' "$(($(wc -c < "$p")))"`
 
-// chunk prints $3 bytes of file $1 from byte $2, counted from 1.
-const chunk = `exec 2>/dev/null; tail -c "+$2" -- "$1" | head -c "$3"`
+// window prints the next $3 bytes of file $1 for each line stdin sends, and
+// exits once it has printed all $2; it exits 19 once the file is not $2 bytes,
+// and ends when a minute passes with no line, as one whose reader died does.
+const window = `exec 2>/dev/null
+for ((from = 1; ; from += $3)); do
+	[ "$(($(wc -c < "$1")))" = "$2" ] || exit 19
+	((from <= $2)) || exit 0
+	read -r -t 60 || exit
+	tail -c "+$from" -- "$1" | head -c "$3"
+done`
 
-// RegisterFileActivities registers PutFile, GetFile, Fetch and Deposit, which
-// a Handle reaches.
 func RegisterFileActivities(w worker.Worker, activities *Activities) {
 	pb.RegisterFileTransfersActivities(w, activities)
 }
@@ -89,7 +101,6 @@ d=$(sha256sum < "$t")
 [ "$(($(wc -c < "$t")))" = "$2" ] && [ "${d%% *}" = "$3" ] || exit 18
 mv -fT -- "$t" "$p" || exit 15`
 
-// digest is a sha256 as Fetch takes it.
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.FetchResult, error) {
@@ -97,8 +108,16 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 		return nil, err
 	}
 	info := activity.GetInfo(ctx)
-	if info.Attempt > 1 {
-		a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), info.Attempt-1))
+	// Each earlier attempt is closed, as one may have failed before it closed
+	// those before it.
+	var open error
+	for earlier := int32(1); earlier < info.Attempt; earlier++ {
+		if err := a.abandon(ctx, fmt.Sprintf("%s/fetch/%d", key(info), earlier)); err != nil {
+			open = errors.Join(open, fmt.Errorf("cannot close attempt %d: %w", earlier, err))
+		}
+	}
+	if open != nil {
+		return nil, fmt.Errorf("fetch %s: %w", input.GetPath(), open)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, input.GetUrl(), nil)
 	if err != nil {
@@ -128,31 +147,37 @@ func (a *Activities) Fetch(ctx context.Context, input *pb.FetchInput) (*pb.Fetch
 
 // abandon closes the stdin of the process spawned at key, an earlier attempt's
 // fetch, so it ends and removes its partial file. Where none was spawned, it
-// spawns true there, which ends at once.
-func (a *Activities) abandon(ctx context.Context, key string) {
+// spawns true there, which ends at once. execd refuses the close of a process
+// that has ended, or has no stdin, as a failed precondition: it needs none.
+func (a *Activities) abandon(ctx context.Context, key string) error {
 	client := execd.Client(a.address)
 	spawned, err := client.Spawn(ctx, &execdv1.SpawnRequest{Key: key, Argv: []string{"true"}})
 	if err != nil {
-		return
+		return err
 	}
-	_, _ = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true}) //nolint:errcheck // a process that has ended already needs no close
+	_, err = client.Write(ctx, &execdv1.WriteRequest{Process: spawned.GetProcess(), Eof: true})
+	var refused *execd.Error
+	if errors.As(err, &refused) && refused.Code == execdv1.Code_CODE_FAILED_PRECONDITION {
+		return nil
+	}
+	return err
 }
 
 func checkFetch(input *pb.FetchInput) error {
 	if !digest.MatchString(input.GetSha256()) {
 		return refuse("CODE_INVALID_ARGUMENT", "sha256 %q is not 64 lowercase hex digits", input.GetSha256())
 	}
-	return checkURL(input.GetUrl())
+	_, err := checkURL(input.GetUrl())
+	return err
 }
 
-// Deposit reads in chunks, as GetFile does, each attempt in processes of its
-// own, and streams them to the store as they come.
+// Deposit sizes the file afresh on each attempt, reads it as GetFile does, and
+// streams it to the store as it comes.
 func (a *Activities) Deposit(ctx context.Context, input *pb.DepositInput) (*pb.DepositResult, error) {
 	if err := checkDeposit(input); err != nil {
 		return nil, err
 	}
-	step := fmt.Sprintf("deposit/%d", activity.GetInfo(ctx).Attempt)
-	abs, out, err := a.script(ctx, step, "", input.GetPath(), nil, sizeFile)
+	abs, out, err := a.script(ctx, fmt.Sprintf("deposit/%d", activity.GetInfo(ctx).Attempt), "", input.GetPath(), nil, sizeFile)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +189,7 @@ func (a *Activities) Deposit(ctx context.Context, input *pb.DepositInput) (*pb.D
 	body, write := io.Pipe()
 	read := make(chan error, 1)
 	go func() {
-		err := a.chunks(ctx, step, abs, size, io.MultiWriter(write, sum))
+		err := a.chunks(ctx, "deposit", abs, size, io.MultiWriter(write, sum))
 		_ = write.CloseWithError(err)
 		read <- err
 	}()
@@ -197,49 +222,57 @@ func checkDeposit(input *pb.DepositInput) error {
 	if input.GetKey() == "" {
 		return refuse("CODE_INVALID_ARGUMENT", "a deposit names the key its url writes")
 	}
-	if err := checkURL(input.GetUrl()); err != nil {
+	u, err := checkURL(input.GetUrl())
+	if err != nil {
 		return err
 	}
-	if u, _ := url.Parse(input.GetUrl()); !strings.HasSuffix(u.Path, "/"+input.GetKey()) { //nolint:errcheck // checkURL parsed it
+	if !strings.HasSuffix(u.Path, "/"+input.GetKey()) {
 		return refuse("CODE_INVALID_ARGUMENT", "the url writes %s, not key %q", u.Path, input.GetKey())
 	}
 	return nil
 }
 
-// chunks writes the size bytes of abs to w in chunks, each its own process
-// at step/<offset>, as execd's buffer holds less than a whole file,
-// heartbeating each. A file of another size changed while the activity named
-// by step's head read it.
-func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w io.Writer) error {
-	var moved int64
-	for from := int64(0); from < size; from += getChunk {
-		name := step + "/" + strconv.FormatInt(from, 10)
-		part, exit, err := a.Exec(ctx, name, "", nil, "bash", "-c", chunk, "bash", abs, strconv.FormatInt(from+1, 10), strconv.Itoa(getChunk))
+// chunks writes the size bytes of abs to w, heartbeating each chunk.
+func (a *Activities) chunks(ctx context.Context, step, abs string, size int64, w io.Writer) (err error) {
+	defer func() { err = refusal(err) }()
+	client := execd.Client(a.address)
+	step = fmt.Sprintf("%s/read/%d", step, activity.GetInfo(ctx).Attempt)
+	process, err := launch(ctx, client, step, "", true, "bash", "-c", window, "bash", abs, strconv.FormatInt(size, 10), strconv.Itoa(getChunk))
+	if err != nil {
+		return err
+	}
+	defer func() {
 		if err != nil {
+			closeStdin(ctx, client, process)
+		}
+	}()
+	for from, cursor := int64(0), int64(0); ; from += getChunk {
+		// A process that has ended refuses the ask; the read finds its exit.
+		if _, err := client.Write(ctx, &execdv1.WriteRequest{Process: process, Bytes: []byte("\n")}); err != nil && !errors.As(err, new(*execd.Error)) {
 			return err
 		}
-		if err := exitError(name, exit, abs); err != nil {
+		until := from + getChunk
+		if until >= size {
+			until = math.MaxInt64 // the last chunk, read to the process's end
+		}
+		var exit int32
+		var ended bool
+		if cursor, exit, ended, err = copyOutput(ctx, client, step, process, cursor, until, w); err != nil {
 			return err
 		}
-		if _, err := w.Write(part); err != nil {
-			return err
+		if ended {
+			return exitError(step, exit, abs)
 		}
-		moved += int64(len(part))
-		activity.RecordHeartbeat(ctx, moved)
+		activity.RecordHeartbeat(ctx, cursor)
 	}
-	if moved != size {
-		who, _, _ := strings.Cut(step, "/")
-		return internal("%s changed while %s read it", abs, who)
-	}
-	return nil
 }
 
-func checkURL(raw string) error {
+func checkURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return refuse("CODE_INVALID_ARGUMENT", "the url is not an http or https URL a Grant mints")
+		return nil, refuse("CODE_INVALID_ARGUMENT", "the url is not an http or https URL a Grant mints")
 	}
-	return nil
+	return u, nil
 }
 
 // unURL drops the URL, and the signature in its query, from a request's error.
@@ -251,16 +284,17 @@ func unURL(err error) error {
 	return err
 }
 
-// answered refuses a store's 4xx unretried, as it answers a URL past its
-// 5 minutes, and fails on a 5xx for a retry.
+// answered fails a 429 or 5xx for a retry and refuses any other non-2xx unretried.
 func answered(resp *http.Response, what string) error {
 	switch {
 	case resp.StatusCode < 300:
 		return nil
-	case resp.StatusCode < 500:
-		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s; grant a new URL", resp.Status, what)
-	default:
+	case resp.StatusCode < 400:
+		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s, a redirect, which a transfer never follows", resp.Status, what)
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return fmt.Errorf("the store answered %s to %s", resp.Status, what)
+	default:
+		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s", resp.Status, what)
 	}
 }
 

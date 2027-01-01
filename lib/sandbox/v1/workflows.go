@@ -24,6 +24,7 @@ import (
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const (
@@ -59,14 +60,16 @@ func TaskQueue(sandboxID string) string {
 }
 
 // Pods is where sandbox pods run, the sidecar image a type runs unless it
-// names one, how pods reach Temporal, and the addresses and port a sealed
-// sidecar reaches the store at, none where StoreCIDR is empty.
+// names one, how pods reach Temporal and where a sealed sidecar's policy
+// admits it, any address where TemporalPeers is empty, and the addresses and
+// port a sealed sidecar reaches the store at, none where StoreCIDRs is empty.
 type Pods struct {
 	Namespace         string
 	SidecarImage      string
 	TemporalAddress   string
 	TemporalNamespace string
-	StoreCIDR         string
+	TemporalPeers     []map[string]any
+	StoreCIDRs        []string
 	StorePort         int
 }
 
@@ -122,9 +125,9 @@ func (o *orchestrator) Execute(ctx workflow.Context) error {
 }
 
 func (o *orchestrator) start(ctx workflow.Context, req *pb.RequestInput) error {
-	typ := cmp.Or(req.GetTypeName(), defaultType)
+	typ := cmp.Or(req.GetTypeName(), config.DefaultSandboxType)
 	// A run that served before the gate serves containers alone until it continues as new.
-	served := typ == defaultType
+	served := typ == config.DefaultSandboxType
 	var spec *pb.TypeSpec
 	if workflow.GetVersion(ctx, typesChange, workflow.DefaultVersion, 1) > workflow.DefaultVersion {
 		var err error
@@ -211,7 +214,7 @@ func (w Workflows) newPod(input *pb.SandboxInput, requests *pb.LeaseRequestSigna
 		return pod{}, errors.New("sandbox_id is required")
 	}
 	typ, ok := typeOf(input.GetSpec()), input.GetSpec() != nil
-	name := cmp.Or(input.GetTypeName(), defaultType)
+	name := cmp.Or(input.GetTypeName(), config.DefaultSandboxType)
 	if !ok {
 		typ, ok = w.types[name]
 	}

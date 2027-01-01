@@ -1609,7 +1609,7 @@ budget there.
 <td><pre>
 budget is what the run starts with: a sub-Operant's its slice of its
 delegator's remainder, or under a plain workflow what that workflow
-gives it; unset, its spend is unlimited.<br>
+gives it.<br>
 
 json_name: budget
 go_name: Budget</pre></td>
@@ -1882,7 +1882,7 @@ reads any of it.
 <td>budget</td>
 <td><a href="#operant-v1-budget">operant.v1.Budget</a></td>
 <td><pre>
-budget is as started, plus every grant; unset, spend is unlimited.<br>
+budget is the Origin's plus every grant; unset, spend is unlimited.<br>
 
 json_name: budget
 go_name: Budget</pre></td>
@@ -3130,7 +3130,7 @@ holds no secret.
 ### sandbox.v1.Grant
 
 <pre>
-Grant returns a URL for key alone, at access alone, valid 5 minutes.
+Grant returns a URL for key alone, at access alone, valid for grant.Expiry.
 </pre>
 
 **Input:** [sandbox.v1.GrantInput](#sandbox-v1-grantinput)

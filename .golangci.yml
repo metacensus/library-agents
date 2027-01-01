@@ -48,6 +48,8 @@ linters:
           msg: write an error response through kit.WriteError
         - pattern: ^io\.ReadAll$
           msg: read through kit.ReadAll or kit.Decode, under a limit
+        - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          msg: read the environment once, in lib/workers/config, and pass the Config
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -56,6 +58,12 @@ linters:
       context: scope
   exclusions:
     rules:
+      # The one place the environment is read, the binaries' mains, and the
+      # tests and harness, which set it for the processes they start.
+      - path: ^(lib/workers/config/|cmd/|e2e/)|_test\.go$
+        linters:
+          - forbidigo
+        text: os\.(Getenv|LookupEnv|Environ)
       # A test's request and its helpers have no caller's context to carry.
       - path: _test\.go
         linters:

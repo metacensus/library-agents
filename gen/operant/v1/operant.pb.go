@@ -588,7 +588,7 @@ func (x *Budget) GetTokens() uint64 {
 // reads any of it.
 type Spend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// budget is as started, plus every grant; unset, spend is unlimited.
+	// budget is the Origin's plus every grant; unset, spend is unlimited.
 	Budget *Budget `protobuf:"bytes,1,opt,name=budget,proto3" json:"budget,omitempty"`
 	// spent is the tokens the run's own model calls spent, plus what each
 	// closed sub-Operant reported spent.
@@ -680,7 +680,11 @@ type BudgetRequest struct {
 	// budget, plus what each sub it holds drew past its slice, so the
 	// delegator reads a request under the slice it holds as not short of
 	// tokens.
-	Spent         uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	Spent uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	// budget is the budget the sub holds when it asks, unset where it has none.
+	// A delegator holding a larger slice for the sub has a grant in flight to
+	// it, which answers the request.
+	Budget        *Budget `protobuf:"bytes,3,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -727,6 +731,13 @@ func (x *BudgetRequest) GetSpent() uint64 {
 		return x.Spent
 	}
 	return 0
+}
+
+func (x *BudgetRequest) GetBudget() *Budget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
 }
 
 // BudgetGrant is the signal that raises an Operant's budget, on its
@@ -797,7 +808,7 @@ type Origin struct {
 	Start int32 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
 	// budget is what the run starts with: a sub-Operant's its slice of its
 	// delegator's remainder, or under a plain workflow what that workflow
-	// gives it; unset, its spend is unlimited.
+	// gives it.
 	Budget        *Budget `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1942,8 +1953,12 @@ func (x *Finding) GetText() string {
 
 // Review is a reviewer's finish, and its workflow's result.
 type Review struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Findings      []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Findings []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	// spent is the tokens the reviewer's model calls used, set where its input is counted.
+	Spent uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	// limited is set where the provider refused a call at its spend limit: the Operant waits on a grant and reviews again, and findings is empty.
+	Limited       bool `protobuf:"varint,3,opt,name=limited,proto3" json:"limited,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1983,6 +1998,20 @@ func (x *Review) GetFindings() []*Finding {
 		return x.Findings
 	}
 	return nil
+}
+
+func (x *Review) GetSpent() uint64 {
+	if x != nil {
+		return x.Spent
+	}
+	return 0
+}
+
+func (x *Review) GetLimited() bool {
+	if x != nil {
+		return x.Limited
+	}
+	return false
 }
 
 // Decline is the Agent's answer to a finding it will not apply.
@@ -2131,7 +2160,9 @@ type ReviewInput struct {
 	// standing is this reviewer's findings from the last attempt.
 	Standing []*Standing `protobuf:"bytes,6,rep,name=standing,proto3" json:"standing,omitempty"`
 	// settled is this reviewer's findings that left the gate: not raised again.
-	Settled       []*Standing `protobuf:"bytes,7,rep,name=settled,proto3" json:"settled,omitempty"`
+	Settled []*Standing `protobuf:"bytes,7,rep,name=settled,proto3" json:"settled,omitempty"`
+	// counted is set where the Operant counts the reviewer's calls against its budget and reviews again after a spend limit.
+	Counted       bool `protobuf:"varint,8,opt,name=counted,proto3" json:"counted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2213,6 +2244,13 @@ func (x *ReviewInput) GetSettled() []*Standing {
 		return x.Settled
 	}
 	return nil
+}
+
+func (x *ReviewInput) GetCounted() bool {
+	if x != nil {
+		return x.Counted
+	}
+	return false
 }
 
 // Concluding is what a conclusion keeps between attempts.
@@ -2679,10 +2717,11 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\trequested\x18\x05 \x01(\bR\trequested\x1a9\n" +
 	"\vSlicesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"9\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"e\n" +
 	"\rBudgetRequest\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x14\n" +
-	"\x05spent\x18\x02 \x01(\x04R\x05spent\"9\n" +
+	"\x05spent\x18\x02 \x01(\x04R\x05spent\x12*\n" +
+	"\x06budget\x18\x03 \x01(\v2\x12.operant.v1.BudgetR\x06budget\"9\n" +
 	"\vBudgetGrant\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x16\n" +
 	"\x06tokens\x18\x02 \x01(\x04R\x06tokens\"~\n" +
@@ -2772,9 +2811,11 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05where\x18\x02 \x01(\tR\x05where\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"9\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"i\n" +
 	"\x06Review\x12/\n" +
-	"\bfindings\x18\x01 \x03(\v2\x13.operant.v1.FindingR\bfindings\"@\n" +
+	"\bfindings\x18\x01 \x03(\v2\x13.operant.v1.FindingR\bfindings\x12\x14\n" +
+	"\x05spent\x18\x02 \x01(\x04R\x05spent\x12\x18\n" +
+	"\alimited\x18\x03 \x01(\bR\alimited\"@\n" +
 	"\aDecline\x12\x1d\n" +
 	"\n" +
 	"finding_id\x18\x01 \x01(\tR\tfindingId\x12\x16\n" +
@@ -2784,7 +2825,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\breviewer\x18\x02 \x01(\tR\breviewer\x12\x1a\n" +
 	"\bdeclined\x18\x03 \x01(\bR\bdeclined\x12\x18\n" +
 	"\areasons\x18\x04 \x03(\tR\areasons\x12\x12\n" +
-	"\x04held\x18\x05 \x01(\rR\x04held\"\xff\x01\n" +
+	"\x04held\x18\x05 \x01(\rR\x04held\"\x99\x02\n" +
 	"\vReviewInput\x12\x1d\n" +
 	"\n" +
 	"operant_id\x18\x01 \x01(\tR\toperantId\x12\x1a\n" +
@@ -2796,7 +2837,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"sandbox_id\x18\x04 \x01(\tR\tsandboxId\x12\x14\n" +
 	"\x05brief\x18\x05 \x01(\tR\x05brief\x120\n" +
 	"\bstanding\x18\x06 \x03(\v2\x14.operant.v1.StandingR\bstanding\x12.\n" +
-	"\asettled\x18\a \x03(\v2\x14.operant.v1.StandingR\asettled\"\xb4\x02\n" +
+	"\asettled\x18\a \x03(\v2\x14.operant.v1.StandingR\asettled\x12\x18\n" +
+	"\acounted\x18\b \x01(\bR\acounted\"\xb4\x02\n" +
 	"\n" +
 	"Concluding\x12\x18\n" +
 	"\aattempt\x18\x01 \x01(\rR\aattempt\x12 \n" +
@@ -2953,59 +2995,60 @@ var file_operant_v1_operant_proto_depIdxs = []int32{
 	27, // 4: operant.v1.OperantResult.result:type_name -> operant.v1.Result
 	8,  // 5: operant.v1.Spend.budget:type_name -> operant.v1.Budget
 	37, // 6: operant.v1.Spend.slices:type_name -> operant.v1.Spend.SlicesEntry
-	8,  // 7: operant.v1.Origin.budget:type_name -> operant.v1.Budget
-	38, // 8: operant.v1.Subs.subs:type_name -> operant.v1.Subs.SubsEntry
-	40, // 9: operant.v1.Sub.charter:type_name -> google.protobuf.Any
-	27, // 10: operant.v1.Sub.result:type_name -> operant.v1.Result
-	1,  // 11: operant.v1.Status.phase:type_name -> operant.v1.Phase
-	27, // 12: operant.v1.Status.result:type_name -> operant.v1.Result
-	13, // 13: operant.v1.Status.subs:type_name -> operant.v1.Subs
-	6,  // 14: operant.v1.Status.escalation:type_name -> operant.v1.Entry
-	41, // 15: operant.v1.Status.transcript:type_name -> agent.v1.TranscriptRef
-	9,  // 16: operant.v1.Status.spend:type_name -> operant.v1.Spend
-	17, // 17: operant.v1.Ledger.canaries:type_name -> operant.v1.Canary
-	18, // 18: operant.v1.Ledger.entries:type_name -> operant.v1.LedgerEntry
-	2,  // 19: operant.v1.Canary.tag:type_name -> operant.v1.Tag
-	40, // 20: operant.v1.LedgerEntry.args:type_name -> google.protobuf.Any
-	19, // 21: operant.v1.LedgerEntry.detections:type_name -> operant.v1.Detection
-	2,  // 22: operant.v1.Detection.tag:type_name -> operant.v1.Tag
-	21, // 23: operant.v1.Grant.sets:type_name -> operant.v1.Set
-	23, // 24: operant.v1.Grant.assets:type_name -> operant.v1.Asset
-	22, // 25: operant.v1.Set.access:type_name -> operant.v1.Access
-	3,  // 26: operant.v1.Access.level:type_name -> operant.v1.Level
-	4,  // 27: operant.v1.Access.deliver:type_name -> operant.v1.Deliver
-	40, // 28: operant.v1.Result.output:type_name -> google.protobuf.Any
-	28, // 29: operant.v1.Review.findings:type_name -> operant.v1.Finding
-	28, // 30: operant.v1.Standing.finding:type_name -> operant.v1.Finding
-	31, // 31: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
-	31, // 32: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
-	31, // 33: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
-	31, // 34: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
-	39, // 35: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
-	42, // 36: operant.v1.Resume.agent:type_name -> agent.v1.State
-	43, // 37: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
-	27, // 38: operant.v1.Resume.result:type_name -> operant.v1.Result
-	6,  // 39: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
-	33, // 40: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
-	6,  // 41: operant.v1.Resume.entries:type_name -> operant.v1.Entry
-	1,  // 42: operant.v1.Resume.phase:type_name -> operant.v1.Phase
-	9,  // 43: operant.v1.Resume.spend:type_name -> operant.v1.Spend
-	44, // 44: operant.v1.Resume.asleep_since:type_name -> google.protobuf.Timestamp
-	45, // 45: operant.v1.Resume.idle:type_name -> google.protobuf.Duration
-	44, // 46: operant.v1.Resume.revived_from:type_name -> google.protobuf.Timestamp
-	40, // 47: operant.v1.Archive.charter:type_name -> google.protobuf.Any
-	12, // 48: operant.v1.Archive.origin:type_name -> operant.v1.Origin
-	34, // 49: operant.v1.Archive.resume:type_name -> operant.v1.Resume
-	27, // 50: operant.v1.Archive.result:type_name -> operant.v1.Result
-	44, // 51: operant.v1.Archive.archived_at:type_name -> google.protobuf.Timestamp
-	14, // 52: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
-	35, // 53: operant.v1.Archives.WriteArchive:input_type -> operant.v1.Archive
-	36, // 54: operant.v1.Archives.WriteArchive:output_type -> operant.v1.WriteArchiveOutput
-	54, // [54:55] is the sub-list for method output_type
-	53, // [53:54] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	8,  // 7: operant.v1.BudgetRequest.budget:type_name -> operant.v1.Budget
+	8,  // 8: operant.v1.Origin.budget:type_name -> operant.v1.Budget
+	38, // 9: operant.v1.Subs.subs:type_name -> operant.v1.Subs.SubsEntry
+	40, // 10: operant.v1.Sub.charter:type_name -> google.protobuf.Any
+	27, // 11: operant.v1.Sub.result:type_name -> operant.v1.Result
+	1,  // 12: operant.v1.Status.phase:type_name -> operant.v1.Phase
+	27, // 13: operant.v1.Status.result:type_name -> operant.v1.Result
+	13, // 14: operant.v1.Status.subs:type_name -> operant.v1.Subs
+	6,  // 15: operant.v1.Status.escalation:type_name -> operant.v1.Entry
+	41, // 16: operant.v1.Status.transcript:type_name -> agent.v1.TranscriptRef
+	9,  // 17: operant.v1.Status.spend:type_name -> operant.v1.Spend
+	17, // 18: operant.v1.Ledger.canaries:type_name -> operant.v1.Canary
+	18, // 19: operant.v1.Ledger.entries:type_name -> operant.v1.LedgerEntry
+	2,  // 20: operant.v1.Canary.tag:type_name -> operant.v1.Tag
+	40, // 21: operant.v1.LedgerEntry.args:type_name -> google.protobuf.Any
+	19, // 22: operant.v1.LedgerEntry.detections:type_name -> operant.v1.Detection
+	2,  // 23: operant.v1.Detection.tag:type_name -> operant.v1.Tag
+	21, // 24: operant.v1.Grant.sets:type_name -> operant.v1.Set
+	23, // 25: operant.v1.Grant.assets:type_name -> operant.v1.Asset
+	22, // 26: operant.v1.Set.access:type_name -> operant.v1.Access
+	3,  // 27: operant.v1.Access.level:type_name -> operant.v1.Level
+	4,  // 28: operant.v1.Access.deliver:type_name -> operant.v1.Deliver
+	40, // 29: operant.v1.Result.output:type_name -> google.protobuf.Any
+	28, // 30: operant.v1.Review.findings:type_name -> operant.v1.Finding
+	28, // 31: operant.v1.Standing.finding:type_name -> operant.v1.Finding
+	31, // 32: operant.v1.ReviewInput.standing:type_name -> operant.v1.Standing
+	31, // 33: operant.v1.ReviewInput.settled:type_name -> operant.v1.Standing
+	31, // 34: operant.v1.Concluding.standing:type_name -> operant.v1.Standing
+	31, // 35: operant.v1.Concluding.settled:type_name -> operant.v1.Standing
+	39, // 36: operant.v1.Concluding.next:type_name -> operant.v1.Concluding.NextEntry
+	42, // 37: operant.v1.Resume.agent:type_name -> agent.v1.State
+	43, // 38: operant.v1.Resume.lease:type_name -> sandbox.v1.Lease
+	27, // 39: operant.v1.Resume.result:type_name -> operant.v1.Result
+	6,  // 40: operant.v1.Resume.escalation:type_name -> operant.v1.Entry
+	33, // 41: operant.v1.Resume.concluding:type_name -> operant.v1.Concluding
+	6,  // 42: operant.v1.Resume.entries:type_name -> operant.v1.Entry
+	1,  // 43: operant.v1.Resume.phase:type_name -> operant.v1.Phase
+	9,  // 44: operant.v1.Resume.spend:type_name -> operant.v1.Spend
+	44, // 45: operant.v1.Resume.asleep_since:type_name -> google.protobuf.Timestamp
+	45, // 46: operant.v1.Resume.idle:type_name -> google.protobuf.Duration
+	44, // 47: operant.v1.Resume.revived_from:type_name -> google.protobuf.Timestamp
+	40, // 48: operant.v1.Archive.charter:type_name -> google.protobuf.Any
+	12, // 49: operant.v1.Archive.origin:type_name -> operant.v1.Origin
+	34, // 50: operant.v1.Archive.resume:type_name -> operant.v1.Resume
+	27, // 51: operant.v1.Archive.result:type_name -> operant.v1.Result
+	44, // 52: operant.v1.Archive.archived_at:type_name -> google.protobuf.Timestamp
+	14, // 53: operant.v1.Subs.SubsEntry.value:type_name -> operant.v1.Sub
+	35, // 54: operant.v1.Archives.WriteArchive:input_type -> operant.v1.Archive
+	36, // 55: operant.v1.Archives.WriteArchive:output_type -> operant.v1.WriteArchiveOutput
+	55, // [55:56] is the sub-list for method output_type
+	54, // [54:55] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_operant_v1_operant_proto_init() }

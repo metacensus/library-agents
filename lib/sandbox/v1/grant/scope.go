@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// segmentChars is one segment of a key.
 const segmentChars = `[A-Za-z0-9_~-][A-Za-z0-9._~-]*`
 
 var segment = regexp.MustCompile(`^` + segmentChars + `$`)

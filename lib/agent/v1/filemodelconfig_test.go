@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -23,9 +24,7 @@ func writeConfig(t *testing.T, body string) string {
 
 func fileConfig(t *testing.T, path string) (*FileModelConfig, error) {
 	t.Helper()
-	t.Setenv("MODEL_CONFIG", "file")
-	t.Setenv("MODEL_CONFIG_FILE", path)
-	return NewFileModelConfig()
+	return NewFileModelConfig(configtest.New(t, map[string]string{"MODEL_CONFIG": "file", "MODEL_CONFIG_FILE": path}))
 }
 
 func TestFileModelConfig_Routes(t *testing.T) {
@@ -101,16 +100,12 @@ func TestFileModelConfig_RefusesAtStartAndOnRead(t *testing.T) {
 
 func TestFileModelConfig_Start(t *testing.T) {
 	t.Run("success - not selected reads nothing", func(t *testing.T) {
-		t.Setenv("MODEL_CONFIG", "")
-		t.Setenv("MODEL_CONFIG_FILE", "/does/not/exist")
-		if _, err := NewFileModelConfig(); err != nil {
+		if _, err := NewFileModelConfig(configtest.New(t, map[string]string{"MODEL_CONFIG_FILE": "/does/not/exist"})); err != nil {
 			t.Error(err)
 		}
 	})
 	t.Run("error - file selected without a file", func(t *testing.T) {
-		t.Setenv("MODEL_CONFIG", "file")
-		t.Setenv("MODEL_CONFIG_FILE", "")
-		if _, err := NewFileModelConfig(); err == nil || !strings.Contains(err.Error(), "MODEL_CONFIG_FILE is required") {
+		if _, err := NewFileModelConfig(configtest.New(t, map[string]string{"MODEL_CONFIG": "file"})); err == nil || !strings.Contains(err.Error(), "MODEL_CONFIG_FILE is required") {
 			t.Errorf("got %v", err)
 		}
 	})

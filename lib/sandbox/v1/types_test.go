@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"reflect"
 	"slices"
@@ -20,14 +21,16 @@ import (
 	helm "github.com/metacensus/library-temporal-kube/lib/helm/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	charts "github.com/metacensus/library-agents/helm"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 func renderChart(t *testing.T, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
 	t.Helper()
-	return renderType(t, defaultType, typ, id, pods)
+	return renderType(t, config.DefaultSandboxType, typ, id, pods)
 }
 
 func renderType(t *testing.T, name string, typ sandboxType, id string, pods Pods) []*kubev1.Resource {
@@ -119,6 +122,46 @@ func TestCharts_SandboxRunsInWorkspace(t *testing.T) {
 			}
 			if !slices.Equal(dirs, []string{"/workspace"}) {
 				t.Errorf("sandbox workingDirs are %q, want [/workspace]", dirs)
+			}
+		})
+	}
+}
+
+// The sidecar's health address and its readiness probe are one port, or Ready
+// never means polling.
+func TestCharts_SidecarHealthAddressIsItsReadinessPort(t *testing.T) {
+	for chart := range chartSpecs {
+		t.Run(chart, func(t *testing.T) {
+			var sidecar *corev1.Container
+			for _, r := range renderChart(t, sandboxType{chart: chart, image: BaseImage}, "sb-1", Pods{}) {
+				var pod corev1.Pod
+				if err := yaml.Unmarshal(r.GetManifestYaml(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+					if c.Name == "sidecar" {
+						sidecar = &c
+					}
+				}
+			}
+			if sidecar == nil || sidecar.ReadinessProbe == nil || sidecar.ReadinessProbe.HTTPGet == nil {
+				t.Fatalf("no sidecar with an HTTP readiness probe in the %s chart", chart)
+			}
+			var address string
+			for _, e := range sidecar.Env {
+				if e.Name == "HEALTH_CHECK_ADDRESS" {
+					address = e.Value
+				}
+			}
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				t.Fatalf("HEALTH_CHECK_ADDRESS is %q: %v", address, err)
+			}
+			if p, err := strconv.Atoi(port); err != nil || p <= 0 {
+				t.Errorf("HEALTH_CHECK_ADDRESS port is %q, want one above 0", port)
+			}
+			if probe := sidecar.ReadinessProbe.HTTPGet.Port.String(); probe != port {
+				t.Errorf("HEALTH_CHECK_ADDRESS port is %s, the readiness probe's is %s", port, probe)
 			}
 		})
 	}
@@ -265,7 +308,7 @@ func TestChartValues_Defaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			set, err := chartValues("sb-1", defaultType, Pods{}, typ)
+			set, err := chartValues("sb-1", config.DefaultSandboxType, Pods{}, typ)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -346,7 +389,7 @@ type podPair struct {
 }
 
 // pairPods reach Temporal by a name, and a sealed sidecar the store at one address.
-var pairPods = Pods{TemporalAddress: "temporal-1:7233", StoreCIDR: "10.0.0.5/32", StorePort: 9000}
+var pairPods = Pods{TemporalAddress: "temporal-1:7233", StoreCIDRs: []string{"10.0.0.5/32"}, StorePort: 9000}
 
 func renderPodPair(t *testing.T, chart, id string) podPair {
 	t.Helper()
@@ -422,27 +465,30 @@ func admits(policy networkingv1.NetworkPolicySpec, pod corev1.Pod) bool {
 
 // egressTo writes each of policy's egress rules as its peers, then its ports:
 // "pod k=v,…" for a pod in the policy's namespace, "any-namespace pod k=v,…",
-// a CIDR, or "anywhere" for a rule with none.
+// "namespace k=v,… pod k=v,…", a CIDR, or "anywhere" for a rule with none.
 func egressTo(policy networkingv1.NetworkPolicySpec) []string {
+	labeled := func(s *metav1.LabelSelector) string {
+		labels := slices.Sorted(maps.Keys(s.MatchLabels))
+		for i, k := range labels {
+			labels[i] = k + "=" + s.MatchLabels[k]
+		}
+		return strings.Join(labels, ",")
+	}
 	var rules []string
 	for _, rule := range policy.Egress {
 		var peers, ports []string
 		for _, peer := range rule.To {
-			switch {
+			switch ns := peer.NamespaceSelector; {
 			case peer.IPBlock != nil:
 				peers = append(peers, peer.IPBlock.CIDR)
-			case peer.PodSelector != nil && len(peer.PodSelector.MatchExpressions) == 0:
-				labels := slices.Sorted(maps.Keys(peer.PodSelector.MatchLabels))
-				for i, k := range labels {
-					labels[i] = k + "=" + peer.PodSelector.MatchLabels[k]
-				}
-				where := "pod "
-				if peer.NamespaceSelector != nil {
-					where = "any-namespace pod "
-				}
-				peers = append(peers, where+strings.Join(labels, ","))
-			default:
+			case peer.PodSelector == nil || len(peer.PodSelector.MatchExpressions) > 0 || ns != nil && len(ns.MatchExpressions) > 0:
 				peers = append(peers, "unread peer")
+			case ns == nil:
+				peers = append(peers, "pod "+labeled(peer.PodSelector))
+			case len(ns.MatchLabels) == 0:
+				peers = append(peers, "any-namespace pod "+labeled(peer.PodSelector))
+			default:
+				peers = append(peers, "namespace "+labeled(ns)+" pod "+labeled(peer.PodSelector))
 			}
 		}
 		if len(peers) == 0 {
@@ -553,10 +599,31 @@ func TestSealedChart_Policies(t *testing.T) {
 	own, other := renderPodPair(t, "sealed", "sb-1"), renderPodPair(t, "sealed", "sb-2")
 	storeless := renderPodPairOn(t, "sealed", "sb-1", Pods{TemporalAddress: pairPods.TemporalAddress})
 	sandbox, sidecar := own.policies["sandbox-sb-1"], own.policies["sandbox-sb-1-sidecar"]
-	sidecarNeeds := []string{
-		"any-namespace pod k8s-app=kube-dns at UDP/53 TCP/53",
-		"pod agents.metacensus.org/sandbox-id=sb-1,app.kubernetes.io/component=sandbox at TCP/" + execdPort(own.sandbox),
-		"anywhere at TCP/7233",
+	// sidecarNeeds is what the sidecar's policy lets out, Temporal's port at temporal.
+	sidecarNeeds := func(temporal string) []string {
+		return []string{
+			"any-namespace pod k8s-app=kube-dns at UDP/53 TCP/53",
+			"pod agents.metacensus.org/sandbox-id=sb-1,app.kubernetes.io/component=sandbox at TCP/" + execdPort(own.sandbox),
+			temporal + " at TCP/7233",
+		}
+	}
+	const store = "10.0.0.5/32 at TCP/9000"
+	// peered is the sidecar's egress where SANDBOX_TEMPORAL_PEER is peer.
+	peered := func(peer string) []string {
+		pods := pairPods
+		var err error
+		if pods.TemporalPeers, err = parseTemporalPeer(peer); err != nil {
+			t.Fatal(err)
+		}
+		return egressTo(renderPodPairOn(t, "sealed", "sb-1", pods).policies["sandbox-sb-1-sidecar"])
+	}
+	stored := func(address string) []string {
+		pods := pairPods
+		var err error
+		if pods.StoreCIDRs, pods.StorePort, err = parseStore(address); err != nil {
+			t.Fatal(err)
+		}
+		return egressTo(renderPodPairOn(t, "sealed", "sb-1", pods).policies["sandbox-sb-1-sidecar"])
 	}
 	everyPod := []corev1.Pod{own.sandbox, own.sidecar, other.sandbox, other.sidecar}
 	admitsAny := func(policy networkingv1.NetworkPolicySpec, pods ...corev1.Pod) bool {
@@ -575,8 +642,12 @@ func TestSealedChart_Policies(t *testing.T) {
 		{"success - sandbox-<id> lets nothing out, DNS included", len(sandbox.Egress) == 0},
 		{"success - sandbox-<id>-sidecar guards its sidecar pod alone", guards(sidecar, own.sidecar) && !guards(sidecar, own.sandbox) && !guards(sidecar, other.sidecar)},
 		{"success - sandbox-<id>-sidecar governs Ingress and Egress", slices.Equal(sidecar.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress})},
-		{"success - sandbox-<id>-sidecar lets out cluster DNS, its own sandbox at execd's port, Temporal's port and the store alone", slices.Equal(egressTo(sidecar), append(sidecarNeeds, "10.0.0.5/32 at TCP/9000"))},
-		{"success - sandbox-<id>-sidecar lets out no store where none is configured", slices.Equal(egressTo(storeless.policies["sandbox-sb-1-sidecar"]), sidecarNeeds)},
+		{"success - sandbox-<id>-sidecar lets out cluster DNS, its own sandbox at execd's port, Temporal's port to any address where no peer is configured, and the store alone", slices.Equal(egressTo(sidecar), append(sidecarNeeds("anywhere"), store))},
+		{"success - sandbox-<id>-sidecar lets out Temporal at its IP or CIDR alone where one is configured", slices.Equal(peered("10.0.1.0/24"), append(sidecarNeeds("10.0.1.0/24"), store))},
+		{"success - sandbox-<id>-sidecar lets out Temporal at the pods its labels select in its namespace alone where they are configured", slices.Equal(peered("temporal/app.kubernetes.io/component=frontend"), append(sidecarNeeds("namespace kubernetes.io/metadata.name=temporal pod app.kubernetes.io/component=frontend"), store))},
+		{"success - sandbox-<id>-sidecar lets out the store at each of its addresses, an ipBlock apiece, at its one port", slices.Equal(stored("10.0.0.5,10.0.1.0/24:9000"), append(sidecarNeeds("anywhere"), "10.0.0.5/32 10.0.1.0/24 at TCP/9000"))},
+		{"success - sandbox-<id>-sidecar lets out a store's IPv6 addresses, bracketed together, each masked", slices.Equal(stored("[fd00::1,fd00::2/64]:443"), append(sidecarNeeds("anywhere"), "fd00::1/128 fd00::/64 at TCP/443"))},
+		{"success - sandbox-<id>-sidecar lets out no store where none is configured", slices.Equal(egressTo(storeless.policies["sandbox-sb-1-sidecar"]), sidecarNeeds("anywhere"))},
 		{"success - sandbox-<id>-sidecar admits nothing", len(sidecar.Ingress) == 0 && !admitsAny(sidecar, everyPod...)},
 		{"success - both policies are created before either pod", strings.HasPrefix(own.order[0], "networkpolicy-") && strings.HasPrefix(own.order[1], "networkpolicy-")},
 	}

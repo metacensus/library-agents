@@ -26,6 +26,7 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/grant"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // The handlers every Operant's workflow holds, named plainly, as a person
@@ -114,11 +115,11 @@ type LeaseDenied struct {
 // mark, Grants grant.Validate refuses, a Place without a set that delivers
 // placed, a Narrow without Grants, Data validateData refuses (spec Type), a
 // negative Idle, Close or Idle on a one-shot Operant, or, where
-// MODEL_PROVIDERS lists the providers this worker serves, a pinned provider
-// it leaves out. Each reviewer's workflow is registered beside the Operant's,
+// cfg's Model lists the providers this worker serves, a pinned provider it
+// leaves out. Each reviewer's workflow is registered beside the Operant's,
 // as <Name>/review/<Reviewer.Name>. It records the name over C and O, which
 // Start checks.
-func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
+func Register[C, O proto.Message](w worker.WorkflowRegistry, cfg *config.Config, op Operant[C, O]) {
 	if err := op.validate(); err != nil {
 		panic(fmt.Sprintf("operant %q: %v", op.Name, err))
 	}
@@ -128,8 +129,12 @@ func Register[C, O proto.Message](w worker.WorkflowRegistry, op Operant[C, O]) {
 			providers = append(providers, rv.Agent.Provider)
 		}
 		// A definition that names a job and pins no model is checked by ChooseModel, at its run's start.
+		var served []string
+		for _, p := range cfg.Model.Providers {
+			served = append(served, p.Name)
+		}
 		for _, provider := range providers {
-			if served := agent.ModelProviders(); provider != "" && len(served) > 0 && !slices.Contains(served, provider) {
+			if provider != "" && len(served) > 0 && !slices.Contains(served, provider) {
 				panic(fmt.Sprintf("operant %q: provider %q is not in MODEL_PROVIDERS (%s)", op.Name, provider, strings.Join(served, ",")))
 			}
 		}

@@ -13,22 +13,23 @@ import (
 	"github.com/metacensus/library-agents/e2e/harness"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 var env harness.Env
 
 func TestMain(m *testing.M) {
 	harness.Main(m, harness.App{
-		Operants: func(w worker.WorkflowRegistry) {
-			operant.Register(w, afterOperant())
-			operant.Register(w, canariedOperant())
-			operant.Register(w, reviewOperant("review", false))
-			operant.Register(w, reviewOperant("review-judge", true))
-			operant.Register(w, subsLead())
-			operant.Register(w, subsWorker())
-			operant.Register(w, grantedOperant("granted", "papers-read"))
-			operant.Register(w, grantedOperant("granted-outside", "unlisted"))
-			operant.Register(w, closingOperant())
+		Operants: func(w worker.WorkflowRegistry, cfg *config.Config) {
+			operant.Register(w, cfg, afterOperant())
+			operant.Register(w, cfg, canariedOperant())
+			operant.Register(w, cfg, reviewOperant("review", false))
+			operant.Register(w, cfg, reviewOperant("review-judge", true))
+			operant.Register(w, cfg, subsLead())
+			operant.Register(w, cfg, subsWorker())
+			operant.Register(w, cfg, grantedOperant("granted", "papers-read"))
+			operant.Register(w, cfg, grantedOperant("granted-outside", "unlisted"))
+			operant.Register(w, cfg, closingOperant())
 		},
 		Types: func(_ context.Context, started harness.Env) ([]harness.Type, error) {
 			env = started

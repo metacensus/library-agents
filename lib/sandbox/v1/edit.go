@@ -107,7 +107,7 @@ func (a *Activities) commit(ctx context.Context, beats *heartbeats, result *pb.E
 	if err := beats.record(ctx, written{Result: result, Hash: hash(after)}); err != nil {
 		return err
 	}
-	_, exit, err := a.Exec(ctx, "write", "", after, "bash", "-c", writeUnchanged, "bash", result.GetPath(), hash(before))
+	_, exit, err := a.Exec(ctx, "write", "", bytes.NewReader(after), "bash", "-c", writeUnchanged, "bash", result.GetPath(), hash(before))
 	if err != nil {
 		return err
 	}

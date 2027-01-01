@@ -21,7 +21,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
-	sandbox "github.com/metacensus/library-agents/lib/sandbox/v1"
 )
 
 const (
@@ -49,8 +48,8 @@ type describer interface {
 	DescribeWorkflowExecution(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
 }
 
-func newReaper(kube kubernetes.Interface, workflows describer, shutdown fx.Shutdowner, log *slog.Logger) *reaper {
-	return &reaper{kube: kube, workflows: workflows, namespace: sandbox.PodNamespace(), now: time.Now, shutdown: shutdown, log: log}
+func newReaper(kube kubernetes.Interface, workflows describer, namespace string, shutdown fx.Shutdowner, log *slog.Logger) *reaper {
+	return &reaper{kube: kube, workflows: workflows, namespace: namespace, now: time.Now, shutdown: shutdown, log: log}
 }
 
 func (r *reaper) run(ctx context.Context) {

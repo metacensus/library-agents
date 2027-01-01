@@ -9,6 +9,7 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -37,28 +38,31 @@ func TestOperant_Replay(t *testing.T) {
 			if strings.Contains(file, "/Staged/") {
 				checkStaged(t, h)
 			}
+			if strings.HasSuffix(file, "/large-payload.json") {
+				checkCompressed(t, h)
+			}
 			if strings.Contains(file, "/transcribed-") {
 				checkTranscribed(t, h)
 			}
 			replayer := histories.Replayer(t)
-			Register(replayer, recorded(false))
-			Register(replayer, recorded(true))
-			Register(replayer, staged())
-			Register(replayer, reviewedRecorded())
-			Register(replayer, lead())
-			Register(replayer, offering("replayed"))
-			Register(replayer, messaging())
-			Register(replayer, waiting())
-			Register(replayer, guarded("rm -rf /"))
-			Register(replayer, canariedRecorded(netrc, metadata))
+			Register(replayer, unconfigured, recorded(false))
+			Register(replayer, unconfigured, recorded(true))
+			Register(replayer, unconfigured, staged())
+			Register(replayer, unconfigured, reviewedRecorded())
+			Register(replayer, unconfigured, lead())
+			Register(replayer, unconfigured, offering("replayed"))
+			Register(replayer, unconfigured, messaging())
+			Register(replayer, unconfigured, waiting())
+			Register(replayer, unconfigured, guarded("rm -rf /"))
+			Register(replayer, unconfigured, canariedRecorded(netrc, metadata))
 			granted := placing
 			if strings.HasSuffix(file, "/"+continued) || strings.HasSuffix(file, "/revived.json") {
 				granted = admitting
 			}
 			// A recorded grant is never narrowed again.
-			Register(replayer, grantedRecorded(verbatim(granted)))
-			Register(replayer, closableRecorded())
-			Register(replayer, chosenRecorded())
+			Register(replayer, unconfigured, grantedRecorded(verbatim(granted)))
+			Register(replayer, unconfigured, closableRecorded())
+			Register(replayer, unconfigured, chosenRecorded())
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -80,7 +84,7 @@ func TestOperant_ReplayClosable(t *testing.T) {
 				op := closableRecorded()
 				edit(&op)
 				replayer := histories.Replayer(t)
-				Register(replayer, op)
+				Register(replayer, unconfigured, op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -115,7 +119,7 @@ func TestOperant_ReplayChosen(t *testing.T) {
 			t.Run(tt.name+"/"+file, func(t *testing.T) {
 				histories.Read(t, file)
 				replayer := histories.Replayer(t)
-				Register(replayer, tt.op)
+				Register(replayer, unconfigured, tt.op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -145,7 +149,7 @@ func TestOperant_ReplayGuarded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			histories.Read(t, file)
 			replayer := histories.Replayer(t)
-			Register(replayer, tt.op)
+			Register(replayer, unconfigured, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +178,7 @@ func TestOperant_ReplayCanaried(t *testing.T) {
 			t.Run(tt.name+"/"+file, func(t *testing.T) {
 				histories.Read(t, file)
 				replayer := histories.Replayer(t)
-				Register(replayer, tt.op)
+				Register(replayer, unconfigured, tt.op)
 				if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 					t.Fatal(err)
 				}
@@ -264,7 +268,7 @@ func TestOperant_ReplayGranted(t *testing.T) {
 				t.Fatalf("the history records %s: %t, want %t", deliverChange, got, want)
 			}
 			replayer := histories.Replayer(t)
-			Register(replayer, tt.op)
+			Register(replayer, unconfigured, tt.op)
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, tt.file); err != nil {
 				t.Fatal(err)
 			}
@@ -572,4 +576,17 @@ func checkAsleep(t *testing.T, h *historypb.History) {
 	if !slices.Equal(types[max(len(types)-2, 0):], []enumspb.EventType{enumspb.EVENT_TYPE_TIMER_FIRED, enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW}) {
 		t.Fatalf("the history ends in %v, not a fired timer and continue-as-new", types[max(len(types)-2, 0):])
 	}
+}
+
+// checkCompressed fails unless h holds a payload the codec compressed, which the replayer then decodes.
+func checkCompressed(t *testing.T, h *historypb.History) {
+	t.Helper()
+	for _, e := range h.GetEvents() {
+		for _, p := range e.GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads() {
+			if string(p.GetMetadata()[converter.MetadataEncoding]) == codec.Encoding {
+				return
+			}
+		}
+	}
+	t.Fatalf("the history holds no %s payload", codec.Encoding)
 }

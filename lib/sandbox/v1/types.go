@@ -7,6 +7,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const (
@@ -41,10 +42,11 @@ const (
 
 	// microVMRuntimeClass runs a microVM's sandbox pod, not its sidecar's.
 	microVMRuntimeClass = "kata-fc"
+	// healthPort is the sidecar's /ready port.
+	healthPort = 8080
 	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
 	podExecdPort = 7070
 
-	defaultType  = "container"
 	defaultChart = "sandbox"
 	sealedChart  = "sealed"
 	// sealedExecd is where chart sealed's init container copies execd.
@@ -76,22 +78,24 @@ var chartSpecs = map[string]map[string]any{
 var defaultToolsets = []string{"command", "filesystem"}
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
-	"microvm":   {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
+	config.DefaultSandboxType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
+	"microvm":                 {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
+	temporal := map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace}
 	values := map[string]any{
 		"sandboxId":                     id,
 		"typeName":                      typeName,
 		"taskQueue":                     TaskQueue(id),
 		"namespace":                     pods.Namespace,
 		"images":                        map[string]any{"sandbox": typ.image, "sidecar": cmp.Or(typ.sidecarImage, pods.SidecarImage), "pullPolicy": pullPolicy},
-		"temporal":                      map[string]any{"address": pods.TemporalAddress, "namespace": pods.TemporalNamespace},
+		"temporal":                      temporal,
 		"uids":                          map[string]any{"sandbox": sandboxUID, "sidecar": sidecarUID},
 		"workspaceSizeLimit":            workspaceSizeLimit,
 		"dataSizeLimit":                 dataSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
+		"healthPort":                    healthPort,
 		"resources": map[string]any{"sandbox": map[string]any{
 			"requests": map[string]any{"cpu": sandboxCPURequest, "memory": sandboxMemoryRequest, "ephemeral-storage": sandboxStorageRequest},
 			"limits":   map[string]any{"cpu": sandboxCPULimit, "memory": sandboxMemoryLimit, "ephemeral-storage": sandboxStorageLimit},
@@ -99,7 +103,8 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 	}
 	maps.Copy(values, chartSpecs[typ.chart])
 	if typ.chart == sealedChart {
-		values["store"] = map[string]any{"cidr": pods.StoreCIDR, "port": pods.StorePort}
+		temporal["peers"] = pods.TemporalPeers
+		values["store"] = map[string]any{"cidrs": pods.StoreCIDRs, "port": pods.StorePort}
 	}
 	out, err := yaml.Marshal(values)
 	return string(out), err

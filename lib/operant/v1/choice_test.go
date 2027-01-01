@@ -205,12 +205,11 @@ func reviewerRun(t *testing.T, edit func(*testReviewer), choice *agentv1.ModelCh
 	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
 	agents := agentmocks.NewMockAgentsActivities(t)
 	registerModel(env, agents)
-	t.Setenv("MODEL_PROVIDERS", "")
 	op := reviewed()
 	if edit != nil {
 		reviewedBy(edit)(&op)
 	}
-	Register(env, op)
+	Register(env, unconfigured, op)
 	if before {
 		env.OnGetVersion(modelChoiceChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
