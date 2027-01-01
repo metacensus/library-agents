@@ -14,6 +14,7 @@ import (
 	"go.temporal.io/sdk/mocks"
 	"go.temporal.io/sdk/worker"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"github.com/metacensus/library-agents/lib/workers/config"
 )
@@ -72,7 +73,7 @@ func TestRun(t *testing.T) {
 
 			app := fx.New(fx.NopLogger,
 				fx.Supply(&config.Config{TaskQueue: "q", HealthAddress: cmp.Or(tt.healthAddr, "127.0.0.1:0")}, slog.New(slog.DiscardHandler)),
-				fx.Provide(newClient, func(s fx.Shutdowner, log *slog.Logger) worker.Worker {
+				fx.Provide(newMetrics, newClient, func(s fx.Shutdowner, log *slog.Logger) worker.Worker {
 					return fakeWorker{start: tt.start, fatal: tt.fatal, onFatal: fatal(s, log), calls: &calls}
 				}),
 				fx.Invoke(startHealthcheck, run),
@@ -104,7 +105,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestNewHealthServer(t *testing.T) {
-	server := newHealthServer(&mocks.Client{})
+	server := newHealthServer(&mocks.Client{}, newMetrics(fxtest.NewLifecycle(t)))
 	if server.ReadHeaderTimeout <= 0 || server.IdleTimeout <= 0 {
 		t.Errorf("ReadHeaderTimeout %v and IdleTimeout %v, want each set", server.ReadHeaderTimeout, server.IdleTimeout)
 	}

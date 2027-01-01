@@ -126,7 +126,7 @@ func (r *run[C, O]) wrapUp(ctx workflow.Context, cancel workflow.CancelFunc) err
 	} else if err != nil {
 		workflow.GetLogger(ctx).Warn("the Operant took no wrap-up turn", "error", err)
 	}
-	r.phase = operantv1.Phase_PHASE_ASLEEP
+	r.setPhase(ctx, operantv1.Phase_PHASE_ASLEEP)
 	return errClose
 }
 
@@ -142,7 +142,7 @@ func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc
 			return err
 		}
 	}
-	r.phase = operantv1.Phase_PHASE_WORKING
+	r.setPhase(ctx, operantv1.Phase_PHASE_WORKING)
 	r.inbox.add(&operantv1.Entry{Kind: operantv1.Kind_KIND_CLOSING, From: r.me.GetWorkflowId(), Text: r.closeNotice})
 	var input []string
 	for _, e := range r.inbox.entries {
@@ -192,7 +192,8 @@ func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc
 // the closed report alone, and where it sets none the conclusion's state stands as it was.
 func (r *run[C, O]) concludeClosing(ctx, working workflow.Context, stop *stop[O]) error {
 	held, result, read := r.concluding(), r.result, len(r.inbox.entries)
-	r.phase, r.wrapping = operantv1.Phase_PHASE_CONCLUDING, true
+	r.setPhase(ctx, operantv1.Phase_PHASE_CONCLUDING)
+	r.wrapping = true
 	_, err := r.conclude(working, stop)
 	r.wrapping = false
 	r.inbox.entries = r.inbox.entries[:read]

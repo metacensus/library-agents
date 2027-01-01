@@ -66,11 +66,20 @@ func TestHandler(t *testing.T) {
 				defer cancel()
 			}
 			rec := httptest.NewRecorder()
-			Handler(c).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
+			Handler(c, http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/ready", nil))
 			if rec.Code != tt.want {
 				t.Errorf("the probe answers %d, want %d", rec.Code, tt.want)
 			}
 			c.AssertExpectations(t)
 		})
+	}
+}
+
+func TestHandler_ServesMetrics(t *testing.T) {
+	metrics := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	rec := httptest.NewRecorder()
+	Handler(&mocks.Client{}, metrics).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusTeapot {
+		t.Errorf("/metrics answers %d, want the metrics handler's %d", rec.Code, http.StatusTeapot)
 	}
 }

@@ -40,7 +40,7 @@ Every worker reads its environment once at start, through `lib/workers/config`. 
 | `TEMPORAL_ADDRESS` | every worker | required, `host:port` to dial |
 | `TEMPORAL_NAMESPACE` | every worker | required |
 | `TEMPORAL_TASK_QUEUE` | every worker | required |
-| `HEALTH_CHECK_ADDRESS` | every worker | required, `host:port` the health endpoint listens on |
+| `HEALTH_CHECK_ADDRESS` | every worker | required, `host:port` the health endpoint listens on, which also serves Prometheus metrics at `/metrics` |
 | `TEMPORAL_TLS_CA_PATH`, `TEMPORAL_TLS_CERT_PATH`, `TEMPORAL_TLS_KEY_PATH`, `TEMPORAL_TLS_SERVER_NAME` | every worker | the three paths are set together or not at all |
 | `EXECD_ADDRESS` | sidecar | required |
 | `KUBECONFIG` | infra | in-cluster credentials where unset |

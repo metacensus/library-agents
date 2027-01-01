@@ -1,5 +1,13 @@
 // Package agent is an Operant's Agent: its definition and the model it calls.
 // Def, Tool, Toolset, Session and Skill are pinned by spec/operant/v1/operant.md.
+//
+// Each CallModel the operant worker serves adds to two counters, beside the
+// activity's own tags, workflow_type among them, which names the calling
+// Operant's role. ModelCallsMetric counts calls, tagged model, provider and
+// outcome, success or failure. ModelTokensMetric counts the tokens of the calls
+// that answered, tagged model, provider and kind: input, cache_creation,
+// cache_read or output. The worker serves them at /metrics as
+// temporal_agent_model_calls_total and temporal_agent_model_tokens_total.
 package agent
 
 import (
