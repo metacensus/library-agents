@@ -779,7 +779,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 												close fail(LeaseTimeout{"no answer to the lease request"})
 
 							# Stages run in order, the gates of one together; the first stage with a finding ends the attempt.
-							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, attempt, Notes{}}
+							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, provider, model, attempt, Notes{}}
 							findings = []
 							for (stage in definition.conclude):
 								await all:

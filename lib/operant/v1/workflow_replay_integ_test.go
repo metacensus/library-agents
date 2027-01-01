@@ -136,6 +136,8 @@ func TestOperant_Record(t *testing.T) {
 		// chosen makes the definition chosenRecorded(); resumed, the run holds
 		// a choice of claude-test, which ChooseModel answers with claude-chosen.
 		chosen bool
+		// routeRead makes the definition routeRead(nil).
+		routeRead bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -515,6 +517,13 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "rechosen" },
 		},
 		{
+			// A gate and After read the chosen route's provider and model.
+			name:      "route-read",
+			routeRead: true,
+			turns:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			want:      func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -657,6 +666,9 @@ func TestOperant_Record(t *testing.T) {
 			}
 			if tt.chosen {
 				op = chosenRecorded()
+			}
+			if tt.routeRead {
+				op = routeRead(nil)
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time

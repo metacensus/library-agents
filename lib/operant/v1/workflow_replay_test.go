@@ -10,6 +10,7 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -63,6 +64,7 @@ func TestOperant_Replay(t *testing.T) {
 			Register(replayer, unconfigured, grantedRecorded(verbatim(granted)))
 			Register(replayer, unconfigured, closableRecorded())
 			Register(replayer, unconfigured, chosenRecorded())
+			Register(replayer, unconfigured, routeRead(nil))
 			replayer.RegisterWorkflowWithOptions(fan, workflow.RegisterOptions{Name: "Fan"})
 			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
 				t.Fatal(err)
@@ -130,6 +132,36 @@ func TestOperant_ReplayChosen(t *testing.T) {
 
 // chosenFiles are the histories of a first run and a continued one that chose.
 var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json"}
+
+// A gate and After read the provider and model of the run's chosen route from
+// the recorded choice, so the history replays as recorded, and replay fails
+// where the read starts to use a SideEffect or an activity.
+func TestOperant_ReplayRouteRead(t *testing.T) {
+	const file = "testdata/replay-1.53/RouteRead/route-read.json"
+	histories.Read(t, file)
+	tests := []struct {
+		name    string
+		reading func(workflow.Context)
+		wantErr bool
+	}{
+		{name: "success - a plain read"},
+		{name: "failure - a read in a SideEffect", wantErr: true, reading: func(ctx workflow.Context) {
+			workflow.SideEffect(ctx, func(workflow.Context) any { return "test" })
+		}},
+		{name: "failure - a read by an activity", wantErr: true, reading: func(ctx workflow.Context) {
+			workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute}), "Route")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			replayer := histories.Replayer(t)
+			Register(replayer, unconfigured, routeRead(tt.reading))
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); (err != nil) != tt.wantErr {
+				t.Errorf("replay error %v, want error %v", err, tt.wantErr)
+			}
+		})
+	}
+}
 
 // A recorded verdict is never derived again: guarded's history replays under
 // any change to the definition's Policy.
@@ -364,6 +396,30 @@ func chosenRecorded() testOperant {
 	op := recorded(false)
 	op.Name = "Chosen"
 	naming("author")(&op)
+	return op
+}
+
+// routeRead is chosenRecorded's, with a gate and After that each finish or
+// fail by the provider and model of the route the run chose; it is named
+// RouteRead. reading, when set, runs inside each in place of a plain read.
+func routeRead(reading func(workflow.Context)) testOperant {
+	op := chosenRecorded()
+	op.Name = "RouteRead"
+	want := func(ctx workflow.Context, provider, model string) error {
+		if reading != nil {
+			reading(ctx)
+		}
+		if provider != "test" || model != "claude-chosen" {
+			return temporal.NewNonRetryableApplicationError("the route read is "+provider+" "+model, "Route", nil)
+		}
+		return nil
+	}
+	gated(Check("route", func(ctx workflow.Context, round *testRound) error {
+		return want(ctx, round.Provider, round.Model)
+	}))(&op)
+	op.After = func(ctx workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
+		return want(ctx, result.Provider, result.Model)
+	}
 	return op
 }
 

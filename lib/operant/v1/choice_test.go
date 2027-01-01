@@ -257,3 +257,35 @@ func TestReviewer_ModelChoice(t *testing.T) {
 		}
 	})
 }
+
+// A gate and After read the route the recorded choice picked, with no activity
+// or SideEffect of their own.
+func TestOperant_RouteRead(t *testing.T) {
+	author := chosen("author", routeOf("test", "claude-small"), routeOf("other", "open-large"))
+	var read []string
+	edit := func(op *testOperant) {
+		naming("author")(op)
+		op.Conclude = nil
+		gated(Check("route", func(_ workflow.Context, round *testRound) error {
+			read = append(read, "round "+round.Provider+" "+round.Model)
+			return nil
+		}))(op)
+		op.After = func(_ workflow.Context, _ *agentv1.Task, result *Result[*agentv1.Instructions], _ *sandboxv1.Handle) error {
+			read = append(read, "after "+result.Provider+" "+result.Model)
+			return nil
+		}
+	}
+	want := []string{"round test claude-small", "after test claude-small"}
+	var commands [][]string
+	for range 2 {
+		read = nil
+		got := subsCase{edit: edit, choices: []*agentv1.ModelChoice{author}, replies: []*agentv1.CallModelOutput{reply("", finish("done"))}}.run(t)
+		if !slices.Equal(read, want) {
+			t.Errorf("read %v, want %v", read, want)
+		}
+		commands = append(commands, got.commands)
+	}
+	if !slices.Equal(commands[0], commands[1]) {
+		t.Errorf("commands %v then %v, want the same", commands[0], commands[1])
+	}
+}

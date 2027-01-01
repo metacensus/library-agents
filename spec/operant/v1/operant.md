@@ -80,6 +80,10 @@ type Result[O proto.Message] struct {
 	LeftOut   []string // from the conclusion that set it: a judge's held findings and each disagreement, in the order they arose
 	Quit      string
 	Artifacts []string // absolute sandbox paths, readable in After
+	// Provider and Model are the route the run held where After read the
+	// Result, as its recorded model choice picked it; empty on a Result read
+	// from a Sub.
+	Provider, Model string
 }
 
 // Stage is gates that run together. A stage with a finding ends the attempt:
@@ -119,6 +123,9 @@ type Round[C, O proto.Message] struct {
 	Output    O
 	Artifacts []string // as the Result would carry them
 	Sandbox   *sandboxv1.Handle
+	// Provider and Model are the route the run holds at this attempt, as its
+	// recorded model choice picked it; replay reads the same.
+	Provider, Model string
 	// N counts attempts since the Result was last set, from 1.
 	N int
 	// Notes carries one attempt's facts from a stage to the stages after it.
