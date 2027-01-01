@@ -556,6 +556,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantErrText, wantErrCause string
 		// wantBrief, when set, is the brief's SideEffect as recorded.
 		wantBrief string
+		// wantPhases, when set, is each phase the gauge reports 1 for, in order.
+		wantPhases []string
 	}
 	// long is a command past headBytes, a two-byte character straddling the cut.
 	long := "echo " + strings.Repeat("é", 600)
@@ -580,8 +582,9 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 	tests := []testCase{
 		{
-			name: "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
-			edit: func(op *testOperant) { op.Agent.Policy = guarded("rm -rf /").Agent.Policy },
+			name:       "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
+			wantPhases: []string{"asleep", "working", "asleep"},
+			edit:       func(op *testOperant) { op.Agent.Policy = guarded("rm -rf /").Agent.Policy },
 			replies: []*agentv1.CallModelOutput{
 				reply("",
 					call("c1", "run", `{"command": "rm -rf /"}`),
@@ -2988,6 +2991,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wakes := &wakeLog{}
 			suite := &testsuite.WorkflowTestSuite{}
 			suite.SetLogger(wakes)
+			gauge := newPhaseGauge()
+			suite.SetMetricsHandler(gauge)
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetDataConverter(codec.Converter())
 			env.SetStartTime(start)
@@ -3206,6 +3211,12 @@ func TestOperant_Workflow(t *testing.T) {
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
 			err := env.GetWorkflowError()
+			if tt.wantPhases != nil && !slices.Equal(gauge.rec.in, tt.wantPhases) {
+				t.Errorf("the gauge reports phases %q, want %q", gauge.rec.in, tt.wantPhases)
+			}
+			if !gauge.ended() {
+				t.Errorf("the gauge holds %v after the run, want every phase 0", gauge.rec.last)
+			}
 			if ofRead != 0 {
 				t.Errorf("a provider's Stage or Admit read a grant through grant.Of %d times, want none", ofRead)
 			}

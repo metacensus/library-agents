@@ -3,6 +3,11 @@
 // Its Ledger, under LedgerKey, is the surface for protection and control flow:
 // what the workflow acts on. The transcript is the surface for visibility and
 // history, and no decision is derived from it.
+//
+// Each run sets the gauge PhaseMetric, tagged workflow_id and phase, to 1 for
+// the phase it is in, working, concluding or asleep, and to 0 for the others,
+// and to 0 for all once it ends. The worker serves it at /metrics as
+// temporal_operant_phase.
 package operant
 
 import (

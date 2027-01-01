@@ -3,8 +3,11 @@ package workers
 import (
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/sdk/client"
@@ -26,7 +29,7 @@ func TestNewClient_InstallsTheCodec(t *testing.T) {
 	}
 	t.Cleanup(func() { dial = client.Dial })
 
-	if _, err := newClient(fxtest.NewLifecycle(t), &config.Config{}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := newClient(fxtest.NewLifecycle(t), &config.Config{}, slog.New(slog.DiscardHandler), newMetrics(fxtest.NewLifecycle(t))); err != nil {
 		t.Fatal(err)
 	}
 	if got.DataConverter == nil {
@@ -69,7 +72,7 @@ func TestNewClient_PropagatesTheRequestID(t *testing.T) {
 	}
 	t.Cleanup(func() { dial = client.Dial })
 
-	if _, err := newClient(fxtest.NewLifecycle(t), &config.Config{}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := newClient(fxtest.NewLifecycle(t), &config.Config{}, slog.New(slog.DiscardHandler), newMetrics(fxtest.NewLifecycle(t))); err != nil {
 		t.Fatal(err)
 	}
 	h := header{}
@@ -87,5 +90,35 @@ func TestNewClient_PropagatesTheRequestID(t *testing.T) {
 	}
 	if id := kit.RequestID(ctx); id != "req-1" {
 		t.Errorf("the request id arrives as %q, want %q", id, "req-1")
+	}
+}
+
+func TestNewClient_ReportsToMetrics(t *testing.T) {
+	var got client.Options
+	dial = func(opts client.Options) (client.Client, error) {
+		got = opts
+		return &mocks.Client{}, nil
+	}
+	t.Cleanup(func() { dial = client.Dial })
+
+	m := newMetrics(fxtest.NewLifecycle(t))
+	if _, err := newClient(fxtest.NewLifecycle(t), &config.Config{}, slog.New(slog.DiscardHandler), m); err != nil {
+		t.Fatal(err)
+	}
+	got.MetricsHandler.WithTags(map[string]string{"role": "author"}).Counter("agent_model_calls").Inc(2)
+	got.MetricsHandler.Gauge("operant_phase").Update(1)
+	var body string
+	for range 50 {
+		rec := httptest.NewRecorder()
+		m.HTTP.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+		if body = rec.Body.String(); strings.Contains(body, "temporal_operant_phase 1") {
+			break
+		}
+		time.Sleep(metricsEvery / 4)
+	}
+	for _, want := range []string{`temporal_agent_model_calls_total{role="author"} 2`, "temporal_operant_phase 1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/metrics lacks %q in:\n%s", want, body)
+		}
 	}
 }

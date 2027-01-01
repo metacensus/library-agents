@@ -258,6 +258,7 @@ func (op Operant[C, O]) workflow(ctx workflow.Context, charter converter.RawValu
 	}
 
 	err := r.run(ctx, charter, resume)
+	r.reportPhase(ctx, operantv1.Phase_PHASE_UNSPECIFIED)
 	if err != nil && r.lost != nil {
 		err = r.lost
 	}
@@ -364,6 +365,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			return err
 		}
 	}
+	r.reportPhase(ctx, r.phase)
 	ctx = r.withGrant(ctx)
 	if r.funds {
 		r.ends = map[string]bool{}
@@ -449,7 +451,8 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 			if !woke && !retry {
 				return r.continueAsNew(ctx, raw)
 			}
-			slept, r.phase, r.owes, r.asleepSince = true, operantv1.Phase_PHASE_WORKING, true, time.Time{}
+			slept, r.owes, r.asleepSince = true, true, time.Time{}
+			r.setPhase(ctx, operantv1.Phase_PHASE_WORKING)
 
 		case operantv1.Phase_PHASE_WORKING:
 			if r.closeAsked() {
@@ -479,7 +482,7 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 					// A run resumed Working relets again at once until it first sleeps.
 					r.sleepOn(ctx, err)
 					if slept {
-						r.phase = operantv1.Phase_PHASE_ASLEEP
+						r.setPhase(ctx, operantv1.Phase_PHASE_ASLEEP)
 					}
 					continue
 				}
@@ -501,7 +504,8 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 				r.rest(ctx)
 				continue
 			}
-			stopped, r.phase = stop, operantv1.Phase_PHASE_CONCLUDING
+			stopped = stop
+			r.setPhase(ctx, operantv1.Phase_PHASE_CONCLUDING)
 
 		case operantv1.Phase_PHASE_CONCLUDING:
 			concluded, err := r.conclude(r.working(ctx), stopped)
@@ -520,7 +524,7 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 			}
 			if !concluded {
 				// Its feedback wakes the Agent at once, through the timer its history records.
-				r.phase = operantv1.Phase_PHASE_ASLEEP
+				r.setPhase(ctx, operantv1.Phase_PHASE_ASLEEP)
 				continue
 			}
 			r.rest(ctx)
@@ -531,12 +535,44 @@ func (r *run[C, O]) loop(ctx workflow.Context, cancel workflow.CancelFunc, raw c
 	}
 }
 
+// PhaseMetric is the gauge each Operant sets for its phase, tagged by
+// PhaseWorkflowTag and PhaseTag: 1 for the phase it is in, 0 for the others,
+// and 0 for all once the run ends.
+const (
+	PhaseMetric      = "operant_phase"
+	PhaseWorkflowTag = "workflow_id"
+	PhaseTag         = "phase"
+)
+
+// phases are the phases the gauge reports, in the order the enum holds them.
+var phases = []operantv1.Phase{operantv1.Phase_PHASE_WORKING, operantv1.Phase_PHASE_CONCLUDING, operantv1.Phase_PHASE_ASLEEP}
+
+// setPhase is the only assignment of the phase, and reports it. The workflow's
+// metrics handler records nothing during replay, so it adds no command.
+func (r *run[C, O]) setPhase(ctx workflow.Context, p operantv1.Phase) {
+	r.phase = p
+	r.reportPhase(ctx, p)
+}
+
+// reportPhase sets the phase gauge to 1 for in and 0 for every other phase, so
+// a phase outside phases, Unspecified at a run's end, leaves all at 0.
+func (r *run[C, O]) reportPhase(ctx workflow.Context, in operantv1.Phase) {
+	h := workflow.GetMetricsHandler(ctx).WithTags(map[string]string{PhaseWorkflowTag: r.me.GetWorkflowId()})
+	for _, p := range phases {
+		v := 0.0
+		if p == in {
+			v = 1
+		}
+		h.WithTags(map[string]string{PhaseTag: strings.ToLower(strings.TrimPrefix(p.String(), "PHASE_"))}).Gauge(PhaseMetric).Update(v)
+	}
+}
+
 // rest ends the work a Result was set for: the lease is released, and the run sleeps.
 func (r *run[C, O]) rest(ctx workflow.Context) {
 	if r.releases {
 		r.release(ctx)
 	}
-	r.phase = operantv1.Phase_PHASE_ASLEEP
+	r.setPhase(ctx, operantv1.Phase_PHASE_ASLEEP)
 }
 
 // sleep is workflow.AwaitWithTimeout without its leading yield, so command order, and with it replay of recorded histories, does not depend on the SDK.
@@ -597,7 +633,8 @@ func (r *run[C, O]) lostDuring(ctx workflow.Context, note string) bool {
 	if lost == nil || ctx.Err() != nil {
 		return false
 	}
-	r.lostWork, r.phase, r.waiting = nil, operantv1.Phase_PHASE_ASLEEP, false
+	r.lostWork, r.waiting = nil, false
+	r.setPhase(ctx, operantv1.Phase_PHASE_ASLEEP)
 	if err := r.agent.Interrupt(ctx, "not run: the sandbox closed"); err != nil {
 		r.broke = err
 	}
