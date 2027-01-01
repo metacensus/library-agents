@@ -26,6 +26,12 @@ const (
 	// transcriptChange sends CallModel the transcript and the turn's increment
 	// in place of the whole context.
 	transcriptChange = "transcript-v1"
+	// routeTimeoutChange sends CallModel the first route's timeout and sets
+	// the call's window from it.
+	routeTimeoutChange = "route-timeout-v1"
+	// windowMargin is what the window holds beyond a route's timeout, so the
+	// adapter's own cut, which fails as Unavailable, comes first.
+	windowMargin = time.Minute
 	// imagesKey is the Session key of the base64 bytes of the images the
 	// transcript holds. Under operant/, it survives a new sandbox, as the
 	// context does.
@@ -49,7 +55,9 @@ type Agent struct {
 	// transcribes holds from transcript-v1: CallModel takes the transcript
 	// and the messages since its last call.
 	transcribes bool
-	answered    Answered
+	// routeTimeouts holds from route-timeout-v1.
+	routeTimeouts bool
+	answered      Answered
 }
 
 // Called is one model call that answered.
@@ -93,7 +101,8 @@ func NewAgent(ctx workflow.Context, def agent.Def, state *pb.State, sandbox *san
 	}
 	session.Transcribed = int(images.GetValue())
 	transcribes := workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == 1
-	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes}, nil
+	routeTimeouts := workflow.GetVersion(ctx, routeTimeoutChange, workflow.DefaultVersion, 1) == 1
+	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes, routeTimeouts: routeTimeouts}, nil
 }
 
 // OnAnswer tells answered of each call answered from now on.
@@ -158,6 +167,11 @@ func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	// The recorded choice's first route is the run's.
 	if first := a.state.GetModelChoice().GetOrder(); len(first) > 0 {
 		in.Effort, in.MaxOutput, in.Endpoint, in.Zdr = first[0].GetEffort(), first[0].GetMaxOutput(), first[0].GetEndpoint(), first[0].GetZdr()
+		// From route-timeout-v1 the route's timeout bounds the call, and its window holds it with a margin.
+		if timeout := first[0].GetTimeout(); a.routeTimeouts && timeout.IsValid() && timeout.AsDuration() > 0 {
+			in.Timeout = timeout
+			options = options.WithScheduleToCloseTimeout(timeout.AsDuration() + windowMargin)
+		}
 	}
 	if !a.transcribes {
 		in.Context = a.state.GetContext()

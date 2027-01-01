@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -27,6 +28,10 @@ import (
 type Anthropic struct {
 	client anthropic.Client
 	via    route
+	// timeout bounds a call whose route sets none.
+	timeout time.Duration
+	// beat is told each event of a streaming reply as it arrives.
+	beat func(context.Context)
 }
 
 // route is what a provider serving Anthropic's Messages API differs in: its
@@ -58,8 +63,8 @@ func anthropicRoute() route {
 // callTimeout fails a call the API never answers before CallModel's
 // schedule-to-close (proto/agent/v1/agent.proto), above the SDK's
 // non-streaming estimate for MaxTokens. A non-streaming reply arrives whole,
-// so the bound on the call is the bound on its answer. It bounds the whole
-// response, so a streaming caller needs a client of its own.
+// so the bound on the call is the bound on its answer. A route that sets a
+// timeout replaces it, and one past it is served by a streaming request.
 const callTimeout = 9 * time.Minute
 
 func NewAnthropic() *Anthropic {
@@ -71,9 +76,10 @@ func newAnthropic(timeout time.Duration, opts ...option.RequestOption) *Anthropi
 }
 
 func newRouted(via route, timeout time.Duration, opts ...option.RequestOption) *Anthropic {
-	return &Anthropic{via: via, client: anthropic.NewClient(append([]option.RequestOption{
+	return &Anthropic{via: via, timeout: timeout, beat: beatInActivity, client: anthropic.NewClient(append([]option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
-		option.WithHTTPClient(kit.NewClient(timeout)),
+		// Each call is bounded by its own context, so the client's bound is the longest a route may set.
+		option.WithHTTPClient(kit.NewClient(maxCallTimeout)),
 	}, opts...)...)}
 }
 
@@ -118,12 +124,21 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	if strict {
 		opts = append(opts, a.via.strict(req.GetEndpoint()))
 	}
-	if req.GetMaxOutput() > 0 {
-		// A route's own bound may pass what the SDK sends non-streaming; callTimeout is the bound on the call.
-		opts = append(opts, option.WithRequestTimeout(callTimeout))
+	limit := attemptBound(req, a.timeout)
+	bounded, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var resp *anthropic.Message
+	if limit > callTimeout {
+		resp, err = a.stream(bounded, params, opts)
+	} else {
+		if req.GetMaxOutput() > 0 {
+			// A route's own bound may pass what the SDK sends non-streaming; the call's bound is the bound on the call.
+			opts = append(opts, option.WithRequestTimeout(limit))
+		}
+		resp, err = a.client.Messages.New(bounded, params, opts...)
 	}
-	resp, err := a.client.Messages.New(ctx, params, opts...)
 	if err != nil {
+		// The call's own bound is no cancellation: another attempt may answer.
 		return nil, a.requestError(ctx, err)
 	}
 	served := &pb.Served{Model: resp.Model}
@@ -170,6 +185,31 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model stopped: %s", resp.StopReason), "Truncated", nil)
 	}
+}
+
+// stream is one streaming request, read to its message_stop, heartbeating for
+// each event as the reply arrives. A stream that ends without one is a dropped
+// connection.
+func (a *Anthropic) stream(ctx context.Context, params anthropic.MessageNewParams, opts []option.RequestOption) (*anthropic.Message, error) {
+	events := a.client.Messages.NewStreaming(ctx, params, opts...)
+	defer events.Close() //nolint:errcheck // the reply is read
+	var msg anthropic.Message
+	stopped := false
+	for events.Next() {
+		event := events.Current()
+		if err := msg.Accumulate(event); err != nil {
+			return nil, err
+		}
+		a.beat(ctx)
+		stopped = stopped || event.Type == "message_stop"
+	}
+	if err := events.Err(); err != nil {
+		return nil, err
+	}
+	if !stopped {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return &msg, nil
 }
 
 // spendLimitCode is error.details.error_code of the 429 the API answers when

@@ -7,13 +7,13 @@ package agent
 # A failure is classified where the provider's reply is known, so a caller reads only its type: Unavailable, retryable, for a transport error, the adapter's own timeout, a 429 or a 5xx; RouteRejected, non-retryable, for a 401, 403 or 404, a failure the route caused; SpendLimit for a spent budget; any other 4xx, a refusal, a truncation, a bad context and a mismatch fail as they do, none of them a failure another model would answer past.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
 # Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
+# A call's timeout bounds its one attempt: a timeout unset is the adapter's own bound, nine minutes, and one past nine minutes is served by a streaming request, which heartbeats as the reply arrives, so a long read holds while a stalled one is cut at the timeout as Unavailable.
 # A zdr call holds the request to strict zero data retention on its endpoint, or the provider's own where endpoint is empty, with no fallback, and fails non-retryable as ModelMismatch where another endpoint served it; a call without zdr sends what it sends.
-activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message], effort: string, maxOutput: uint32, endpoint: string, zdr: bool) -> (CallModelOutput):
-	# stream? later.
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message], effort: string, maxOutput: uint32, endpoint: string, zdr: bool, timeout: duration) -> (CallModelOutput):
 	if (transcript == null):
-		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools, effort, maxOutput, endpoint, zdr)}
+		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools, effort, maxOutput, endpoint, zdr, timeout)}
 	prompt = transcript.read() + append
-	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools, effort, maxOutput, endpoint, zdr)
+	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools, effort, maxOutput, endpoint, zdr, timeout)
 	return CallModelOutput{reply, transcript: transcript.write(Page{prev: transcript.head, start: transcript.length, messages: append + [reply]})}
 
 # The routes the worker's model config gives the job, kept to the providers the run's data may go to (allow, all when empty) and the worker serves, in the config's order, as a ModelChoice.

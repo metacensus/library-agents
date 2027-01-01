@@ -72,7 +72,7 @@ A Def names its provider and model, or names its job and leaves both empty, for 
 
   Where a run's data goes is decided once, at the choice, and clearance lives in the worker's config beside the routes: in the file today, a committed and reviewed file in the application's repository, and in any other `ModelConfig` an application provides, which supplies `Cleared` on each `Route` it answers. A Def's `Job.Data` is the class of its data, such as `confidential`; empty is none, and every route is kept. Under a class, a route not cleared for it is never recorded, the choice records the class as `data`, and a job left with no route fails, unretried, as `NoRoute`, before any call. `Job.Allow` stays the outer bound: no config edit widens it, and a later move, which reaches only a recorded route, never widens where the data goes. The worker selects it with `MODEL_CONFIG=<its Name>`.
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
-- The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
+- The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes, or a route's own timeout and one minute where it sets one.
 
 ### The file model config
 

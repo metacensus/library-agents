@@ -150,6 +150,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# the call returned them; microUsd from usage and that route's price, each token count times its price per million, summed and rounded, zero where the route has no price;
 	# took the workflow time from the call's start to its answer (spec Ledger).
 	modelCallsV1 = workflow.getVersion("model-calls-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, and adding no command beyond its marker. From it, each CallModel
+	# carries the recorded choice's first route's timeout, and its window is that timeout and one minute where the route sets one, ten minutes where not (spec Conventions).
+	routeTimeoutV1 = workflow.getVersion("route-timeout-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run's brief
 	# SideEffect also resolves Grants and Place.
 	grantV1 = workflow.getVersion("grant-v1") == 1
@@ -552,9 +555,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+								window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 									options:
-										schedule_to_close_timeout: 10m
+										schedule_to_close_timeout: window
 										heartbeat_timeout: 30s
 								reply = called.reply
 								transcript = called.transcript
@@ -982,9 +986,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
 		context = context + inbox
 		inbox = []
-		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+		window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 			options:
-				schedule_to_close_timeout: 10m
+				schedule_to_close_timeout: window
 				heartbeat_timeout: 30s
 		reply = called.reply
 		transcript = called.transcript
@@ -1122,9 +1127,10 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+					window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 						options:
-							schedule_to_close_timeout: 10m
+							schedule_to_close_timeout: window
 							heartbeat_timeout: 30s
 					reply = called.reply
 					transcript = called.transcript

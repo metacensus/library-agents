@@ -129,7 +129,7 @@ func TestOperant_ReplayChosen(t *testing.T) {
 }
 
 // chosenFiles are the histories of a first run and a continued one that chose.
-var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json"}
+var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json", "testdata/replay-1.53/Chosen/route-timeout.json"}
 
 // A recorded verdict is never derived again: guarded's history replays under
 // any change to the definition's Policy.

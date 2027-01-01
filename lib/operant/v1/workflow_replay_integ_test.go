@@ -520,6 +520,13 @@ func TestOperant_Record(t *testing.T) {
 			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "chosen" },
 		},
 		{
+			// From route-timeout-v1: the chosen first route sets a timeout of 30 minutes, which rides the call and sets its window.
+			name:   "route-timeout",
+			chosen: true,
+			turns:  []*agentv1.CallModelOutput{quit("timed")},
+			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "timed" },
+		},
+		{
 			// From model-choice-v1: a run continued as new holding a choice chooses again, and takes the new first route on its provider.
 			name:    "model-rechosen",
 			chosen:  true,
@@ -1199,6 +1206,11 @@ func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.H
 }
 
 // ChooseModel answers every job with claude-chosen, then another provider's model, as a model config would.
-func (callModel) ChooseModel(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
-	return chosen(in.GetJob(), routeOf("test", "claude-chosen"), routeOf("other", "open-large")), nil
+// The run recorded as route-timeout gets a first route that sets a timeout of 30 minutes.
+func (callModel) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	first := routeOf("test", "claude-chosen")
+	if activity.GetInfo(ctx).WorkflowExecution.ID == "route-timeout" {
+		first.Timeout = durationpb.New(30 * time.Minute)
+	}
+	return chosen(in.GetJob(), first, routeOf("other", "open-large")), nil
 }
