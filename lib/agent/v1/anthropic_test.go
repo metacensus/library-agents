@@ -243,29 +243,33 @@ func TestAnthropic_CallModel(t *testing.T) {
 			want: &pb.CallModelOutput{Reply: &pb.Message{
 				Role: "assistant", Content: "listing again",
 				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
-			}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
+			}, Served: &pb.Served{Model: "claude-sonnet-5-5"}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
 		},
 		{
 			name:  "success - an end_turn reply carries its text",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "claude-sonnet-5-5"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "success - a snapshot of the requested model is a match",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "claude-sonnet-5-5-20261015"}, Usage: &pb.Usage{}},
 		},
 		{
-			name:  "error - a dropped connection retries as it is",
-			req:   everyRole(),
-			fault: dropped,
+			name:      "error - a dropped connection is unavailable",
+			req:       everyRole(),
+			fault:     dropped,
+			wantErr:   "Unavailable",
+			wantRetry: true,
 		},
 		{
-			name:  "error - a call without response headers times out and retries as it is",
-			req:   everyRole(),
-			fault: hung,
+			name:      "error - a call without response headers times out as unavailable",
+			req:       everyRole(),
+			fault:     hung,
+			wantErr:   "Unavailable",
+			wantRetry: true,
 		},
 		{
 			name:       "error - a rate limit retries after the API's retry-after",
@@ -323,6 +327,27 @@ func TestAnthropic_CallModel(t *testing.T) {
 			status:  http.StatusBadRequest,
 			reply:   `{"type": "error", "error": {"type": "invalid_request_error", "message": "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`,
 			wantErr: "SpendLimit",
+		},
+		{
+			name:    "error - a refused key is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusUnauthorized,
+			reply:   `{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:    "error - a key without access is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusForbidden,
+			reply:   `{"type": "error", "error": {"type": "permission_error", "message": "not allowed"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:    "error - an unknown model is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusNotFound,
+			reply:   `{"type": "error", "error": {"type": "not_found_error", "message": "model: nope"}}`,
+			wantErr: RouteRejectedType,
 		},
 		{
 			name:    "error - a bad request fails at once",
@@ -414,16 +439,11 @@ func TestAnthropic_CallModel(t *testing.T) {
 			if !reflect.DeepEqual(sent, wantSent) {
 				t.Errorf("the API was sent %v, want %v", sent, wantSent)
 			}
-			if tt.fault != none {
-				var appErr *temporal.ApplicationError
-				if err == nil || errors.As(err, &appErr) {
-					t.Fatalf("got error %v, want one Temporal retries as it is", err)
-				}
+			if tt.fault == hung {
 				var netErr net.Error
-				if tt.fault == hung && (!errors.As(err, &netErr) || !netErr.Timeout()) {
-					t.Fatalf("got error %v, want the call's timeout", err)
+				if !errors.As(err, &netErr) || !netErr.Timeout() {
+					t.Fatalf("got error %v, want the call's timeout as its cause", err)
 				}
-				return
 			}
 			if tt.wantErr != "" {
 				var appErr *temporal.ApplicationError

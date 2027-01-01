@@ -280,4 +280,14 @@ message CallModelOutput {
   TranscriptRef transcript = 3;
   // usage is what the call spent.
   Usage usage = 4;
+  // served is what the provider's reply names as having served the call.
+  Served served = 5;
+}
+
+// Served is the model and endpoint a provider says answered a call.
+message Served {
+  // model is the model the reply names, in the provider's spelling.
+  string model = 1;
+  // endpoint is the endpoint the reply names; empty where the provider names none.
+  string endpoint = 2;
 }

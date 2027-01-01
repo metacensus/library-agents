@@ -1630,7 +1630,9 @@ type CallModelOutput struct {
 	// transcript is the ref through reply.
 	Transcript *TranscriptRef `protobuf:"bytes,3,opt,name=transcript,proto3" json:"transcript,omitempty"`
 	// usage is what the call spent.
-	Usage         *Usage `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
+	Usage *Usage `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
+	// served is what the provider's reply names as having served the call.
+	Served        *Served `protobuf:"bytes,5,opt,name=served,proto3" json:"served,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1684,6 +1686,68 @@ func (x *CallModelOutput) GetUsage() *Usage {
 		return x.Usage
 	}
 	return nil
+}
+
+func (x *CallModelOutput) GetServed() *Served {
+	if x != nil {
+		return x.Served
+	}
+	return nil
+}
+
+// Served is the model and endpoint a provider says answered a call.
+type Served struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// model is the model the reply names, in the provider's spelling.
+	Model string `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
+	// endpoint is the endpoint the reply names; empty where the provider names none.
+	Endpoint      string `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Served) Reset() {
+	*x = Served{}
+	mi := &file_agent_v1_agent_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Served) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Served) ProtoMessage() {}
+
+func (x *Served) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Served.ProtoReflect.Descriptor instead.
+func (*Served) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *Served) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *Served) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
 }
 
 var File_agent_v1_agent_proto protoreflect.FileDescriptor
@@ -1816,13 +1880,17 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12=\n" +
 	"\x1bcache_creation_input_tokens\x18\x02 \x01(\x04R\x18cacheCreationInputTokens\x125\n" +
 	"\x17cache_read_input_tokens\x18\x03 \x01(\x04R\x14cacheReadInputTokens\x12#\n" +
-	"\routput_tokens\x18\x04 \x01(\x04R\foutputTokens\"\xa6\x01\n" +
+	"\routput_tokens\x18\x04 \x01(\x04R\foutputTokens\"\xd0\x01\n" +
 	"\x0fCallModelOutput\x12'\n" +
 	"\x05reply\x18\x01 \x01(\v2\x11.agent.v1.MessageR\x05reply\x127\n" +
 	"\n" +
 	"transcript\x18\x03 \x01(\v2\x17.agent.v1.TranscriptRefR\n" +
 	"transcript\x12%\n" +
-	"\x05usage\x18\x04 \x01(\v2\x0f.agent.v1.UsageR\x05usageJ\x04\b\x02\x10\x03R\x04done*l\n" +
+	"\x05usage\x18\x04 \x01(\v2\x0f.agent.v1.UsageR\x05usage\x12(\n" +
+	"\x06served\x18\x05 \x01(\v2\x10.agent.v1.ServedR\x06servedJ\x04\b\x02\x10\x03R\x04done\":\n" +
+	"\x06Served\x12\x14\n" +
+	"\x05model\x18\x01 \x01(\tR\x05model\x12\x1a\n" +
+	"\bendpoint\x18\x02 \x01(\tR\bendpoint*l\n" +
 	"\x04Flex\x12\x14\n" +
 	"\x10FLEX_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vFLEX_PINNED\x10\x01\x12\x12\n" +
@@ -1849,7 +1917,7 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(Flex)(0),                   // 0: agent.v1.Flex
 	(*Instructions)(nil),        // 1: agent.v1.Instructions
@@ -1875,27 +1943,28 @@ var file_agent_v1_agent_proto_goTypes = []any{
 	(*CallModelInput)(nil),      // 21: agent.v1.CallModelInput
 	(*Usage)(nil),               // 22: agent.v1.Usage
 	(*CallModelOutput)(nil),     // 23: agent.v1.CallModelOutput
-	nil,                         // 24: agent.v1.State.SessionEntry
-	nil,                         // 25: agent.v1.Cursors.CursorsEntry
-	(*durationpb.Duration)(nil), // 26: google.protobuf.Duration
-	(*anypb.Any)(nil),           // 27: google.protobuf.Any
+	(*Served)(nil),              // 24: agent.v1.Served
+	nil,                         // 25: agent.v1.State.SessionEntry
+	nil,                         // 26: agent.v1.Cursors.CursorsEntry
+	(*durationpb.Duration)(nil), // 27: google.protobuf.Duration
+	(*anypb.Any)(nil),           // 28: google.protobuf.Any
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	4,  // 0: agent.v1.Tools.tools:type_name -> agent.v1.Tool
 	5,  // 1: agent.v1.Verdicts.verdicts:type_name -> agent.v1.Verdict
 	3,  // 2: agent.v1.State.tools:type_name -> agent.v1.Tools
 	16, // 3: agent.v1.State.context:type_name -> agent.v1.Context
-	24, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
+	25, // 4: agent.v1.State.session:type_name -> agent.v1.State.SessionEntry
 	5,  // 5: agent.v1.State.verdicts:type_name -> agent.v1.Verdict
 	12, // 6: agent.v1.State.transcript:type_name -> agent.v1.TranscriptRef
 	17, // 7: agent.v1.State.reply:type_name -> agent.v1.Message
 	10, // 8: agent.v1.State.model_choice:type_name -> agent.v1.ModelChoice
-	26, // 9: agent.v1.Route.timeout:type_name -> google.protobuf.Duration
+	27, // 9: agent.v1.Route.timeout:type_name -> google.protobuf.Duration
 	9,  // 10: agent.v1.Route.price:type_name -> agent.v1.Price
 	0,  // 11: agent.v1.ModelChoice.flex:type_name -> agent.v1.Flex
 	8,  // 12: agent.v1.ModelChoice.order:type_name -> agent.v1.Route
 	17, // 13: agent.v1.Page.messages:type_name -> agent.v1.Message
-	25, // 14: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
+	26, // 14: agent.v1.Cursors.cursors:type_name -> agent.v1.Cursors.CursorsEntry
 	17, // 15: agent.v1.Context.messages:type_name -> agent.v1.Message
 	18, // 16: agent.v1.Message.tool_calls:type_name -> agent.v1.ToolCall
 	19, // 17: agent.v1.Message.tool_outputs:type_name -> agent.v1.ToolOutput
@@ -1907,16 +1976,17 @@ var file_agent_v1_agent_proto_depIdxs = []int32{
 	17, // 23: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
 	12, // 24: agent.v1.CallModelOutput.transcript:type_name -> agent.v1.TranscriptRef
 	22, // 25: agent.v1.CallModelOutput.usage:type_name -> agent.v1.Usage
-	27, // 26: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
-	21, // 27: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
-	11, // 28: agent.v1.Agents.ChooseModel:input_type -> agent.v1.ChooseModelInput
-	23, // 29: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
-	10, // 30: agent.v1.Agents.ChooseModel:output_type -> agent.v1.ModelChoice
-	29, // [29:31] is the sub-list for method output_type
-	27, // [27:29] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	24, // 26: agent.v1.CallModelOutput.served:type_name -> agent.v1.Served
+	28, // 27: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
+	21, // 28: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
+	11, // 29: agent.v1.Agents.ChooseModel:input_type -> agent.v1.ChooseModelInput
+	23, // 30: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
+	10, // 31: agent.v1.Agents.ChooseModel:output_type -> agent.v1.ModelChoice
+	30, // [30:32] is the sub-list for method output_type
+	28, // [28:30] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -1930,7 +2000,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

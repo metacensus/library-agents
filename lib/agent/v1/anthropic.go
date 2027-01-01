@@ -124,7 +124,11 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	}
 	resp, err := a.client.Messages.New(ctx, params, opts...)
 	if err != nil {
-		return nil, a.requestError(err)
+		return nil, a.requestError(ctx, err)
+	}
+	served := &pb.Served{Model: resp.Model}
+	if a.via.servedBy != nil {
+		served.Endpoint = a.via.servedBy(resp)
 	}
 	if suffix, ok := strings.CutPrefix(a.via.modelNamed(resp.Model), a.via.modelNamed(req.GetModel())); !ok || !snapshotSuffix.MatchString(suffix) {
 		return nil, temporal.NewNonRetryableApplicationError(
@@ -132,7 +136,7 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	}
 
 	if strict {
-		if got, want := endpointTag(a.via.servedBy(resp)), endpointTag(cmp.Or(req.GetEndpoint(), upstream)); got != want {
+		if got, want := endpointTag(served.GetEndpoint()), endpointTag(cmp.Or(req.GetEndpoint(), upstream)); got != want {
 			return nil, temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("endpoint served: %q, not %s", got, want), "ModelMismatch", nil)
 		}
@@ -152,7 +156,7 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 
 	switch resp.StopReason {
 	case anthropic.StopReasonToolUse, anthropic.StopReasonEndTurn:
-		return &pb.CallModelOutput{Reply: reply, Usage: &pb.Usage{
+		return &pb.CallModelOutput{Reply: reply, Served: served, Usage: &pb.Usage{
 			InputTokens:              uint64(max(resp.Usage.InputTokens, 0)),
 			CacheCreationInputTokens: uint64(max(resp.Usage.CacheCreationInputTokens, 0)),
 			CacheReadInputTokens:     uint64(max(resp.Usage.CacheReadInputTokens, 0)),
@@ -176,12 +180,16 @@ const spendLimitCode = "enforced_spend_limit_reached"
 // limit set on the organization or a workspace, which carries no error code.
 const setLimitPrefix = "You have reached your specified"
 
-// requestError decides by status, as a proxy's 5xx may carry no Anthropic error type.
+// requestError decides by status, and a call ended by its context stays the context's error, as a proxy's 5xx may carry no Anthropic error type.
 // A spent budget does not recover by retrying, so it fails at once under a type of its own.
-func (a *Anthropic) requestError(err error) error {
+func (a *Anthropic) requestError(ctx context.Context, err error) error {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) {
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		// A dropped connection or the call's own timeout: another attempt may answer.
+		return temporal.NewApplicationErrorWithOptions("model unreachable", "Unavailable", temporal.ApplicationErrorOptions{Cause: err})
 	}
 	body := errorBody(apiErr)
 	switch {
@@ -192,6 +200,8 @@ func (a *Anthropic) requestError(err error) error {
 		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
 			Cause: err, NextRetryDelay: time.Duration(seconds) * time.Second,
 		})
+	case apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden || apiErr.StatusCode == http.StatusNotFound:
+		return temporal.NewNonRetryableApplicationError("route rejected", RouteRejectedType, err)
 	default:
 		return temporal.NewNonRetryableApplicationError("request rejected", "Rejected", err)
 	}

@@ -3,6 +3,8 @@ package agent
 # One request to the run's recorded provider, with the key its key file holds at the call.
 # The adapter sends the model in its provider's spelling of the maker's id, the effort where set, and maxOutput as the reply's bound, its own default where zero.
 # The output's usage is the provider's count of the call's tokens; it goes to the workflow and never into the context.
+# The output's served is the model and endpoint the provider's reply names as having served the call, each empty where the reply names none.
+# A failure is classified where the provider's reply is known, so a caller reads only its type: Unavailable, retryable, for a transport error, the adapter's own timeout, a 429 or a 5xx; RouteRejected, non-retryable, for a 401, 403 or 404, a failure the route caused; SpendLimit for a spent budget; any other 4xx, a refusal, a truncation, a bad context and a mismatch fail as they do, none of them a failure another model would answer past.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
 # Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
 # A zdr call holds the request to strict zero data retention on its endpoint, or the provider's own where endpoint is empty, with no fallback, and fails non-retryable as ModelMismatch where another endpoint served it; a call without zdr sends what it sends.
