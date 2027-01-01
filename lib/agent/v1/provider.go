@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
@@ -81,6 +82,7 @@ type providers struct {
 type served struct {
 	provider Provider
 	keyFile  string
+	slots    chan struct{} // nil where the provider is uncapped
 }
 
 // providerName is what a provider's Name may hold, so its key file variable
@@ -97,7 +99,9 @@ type ProvidersIn struct {
 
 // NewProviders is the operant worker's CallModel and ChooseModel. It serves the providers
 // MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
-// names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
+// names, <NAME> upper-cased with - as _, and caps the calls in flight on each
+// key at the positive integer MODEL_PROVIDER_<NAME>_CONCURRENCY names, none
+// where it is unset. It refuses at startup what it cannot
 // serve as listed, and any group member, listed or not, that is given twice
 // or whose name cannot be such a <NAME>. It reads the model config MODEL_CONFIG
 // names from the group model-configs, none when unset, and refuses a name the
@@ -136,7 +140,15 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 		if _, err := readKey(file); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-		serving[name] = served{provider: p, keyFile: file}
+		var slots chan struct{}
+		if mp.Concurrency != "" {
+			n, err := strconv.Atoi(mp.Concurrency)
+			if err != nil || n < 1 {
+				return nil, fmt.Errorf("%s: %q is not a positive integer", mp.ConcurrencyVar, mp.Concurrency)
+			}
+			slots = make(chan struct{}, n)
+		}
+		serving[name] = served{provider: p, keyFile: file, slots: slots}
 	}
 	if len(serving) == 0 {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
@@ -150,13 +162,23 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 
 // CallModel reads the key at each call, so a rotated file takes effect
 // without a restart. A key it cannot read retries, as a rotation does not
-// last.
+// last. A capped provider's call waits for a slot inside its context, and a
+// wait the context ends fails as the context's error, as an adapter's call
+// it ends does.
 func (p *providers) CallModel(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 	name := cmp.Or(in.GetProvider(), builtinProvider)
 	s, ok := p.served[name]
 	if !ok {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("provider not served: %s", name), "ProviderNotServed", nil)
+	}
+	if s.slots != nil {
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	key, err := readKey(s.keyFile)
 	if err != nil {
