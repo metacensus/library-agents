@@ -76,6 +76,38 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
+	t.Run("success - a definition that pins only a model asks for it, on its job, and the first route's effort and max_output ride each call", func(t *testing.T) {
+		route := routeOf("test", "claude-small")
+		route.Effort, route.MaxOutput = "high", 32000
+		answer := chosen("author", route)
+		answer.Flex = agentv1.Flex_FLEX_SAME_MODEL
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Model = "claude-small"
+		}
+		got := subsCase{edit: edit, choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		want := &agentv1.ChooseModelInput{Operant: "Test", Job: "author", Model: "claude-small"}
+		if len(got.chose) != 1 || !proto.Equal(got.chose[0], want) {
+			t.Fatalf("ChooseModel took %v, want %v once", got.chose, want)
+		}
+		if h := got.heard[0]; h.GetModel() != "claude-small" || h.GetEffort() != "high" || h.GetMaxOutput() != 32000 {
+			t.Errorf("the model call held %s, effort %q and max_output %d, want claude-small, high and 32000", h.GetModel(), h.GetEffort(), h.GetMaxOutput())
+		}
+	})
+
+	t.Run("success - a same-model run continued as new chooses again under the running definition's model", func(t *testing.T) {
+		recorded := chosen("author", routeOf("test", "claude-old"))
+		recorded.Flex = agentv1.Flex_FLEX_SAME_MODEL
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Model = "claude-old"
+		}
+		got := subsCase{edit: edit, resume: resumedWith(t, recorded), choices: []*agentv1.ModelChoice{recorded}, replies: quit}.run(t)
+		if len(got.chose) != 1 || got.chose[0].GetModel() != "claude-old" {
+			t.Errorf("ChooseModel took %v, want one asking for claude-old", got.chose)
+		}
+	})
+
 	t.Run("error - a first run whose choice fails fails with its error, before any sandbox", func(t *testing.T) {
 		noRoute := temporal.NewNonRetryableApplicationError("no route", agent.NoRouteType, nil)
 		got := subsCase{edit: naming("author"), chooseErr: noRoute}.run(t)

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,8 +24,9 @@ const keyLimitSource = "openrouter_key_limit"
 var openRouterPin = map[string]any{"order": []string{"anthropic"}, "allow_fallbacks": false}
 
 // NewOpenRouter is the provider for Anthropic's models served by OpenRouter,
-// named openrouter. Its models are named as OpenRouter names them, as in
-// anthropic/claude-opus-5.5. Its key is OpenRouter's, sent as a bearer token.
+// named openrouter. Its models are named by their maker's id, as in
+// claude-opus-5-5, or as OpenRouter names them, as in anthropic/claude-opus-5.5,
+// which is sent as it is. Its key is OpenRouter's, sent as a bearer token.
 func NewOpenRouter() *Anthropic {
 	return newOpenRouter(callTimeout)
 }
@@ -36,6 +38,7 @@ func newOpenRouter(timeout time.Duration, opts ...option.RequestOption) *Anthrop
 		request:    []option.RequestOption{option.WithJSONSet("provider", openRouterPin)},
 		spent:      openRouterSpent,
 		modelNamed: anthropicModel,
+		wireModel:  openRouterModel,
 	}, timeout, append([]option.RequestOption{option.WithBaseURL(openRouterBaseURL)}, opts...)...)
 }
 
@@ -45,6 +48,23 @@ func newOpenRouter(timeout time.Duration, opts ...option.RequestOption) *Anthrop
 func openRouterSpent(status int, body apiErrorBody) bool {
 	return status == http.StatusPaymentRequired ||
 		status == http.StatusForbidden && body.Metadata.LimitSource == keyLimitSource
+}
+
+var makerID = regexp.MustCompile(`^(claude-[a-z]+)-(\d+)(?:-(\d{1,2}))?(-\d{8})?$`)
+
+// openRouterModel is OpenRouter's spelling of a model: the maker's id
+// claude-opus-5-5 as anthropic/claude-opus-5.5 and claude-opus-4 as
+// anthropic/claude-opus-4, and any other id as it is.
+func openRouterModel(model string) string {
+	m := makerID.FindStringSubmatch(model)
+	if m == nil {
+		return model
+	}
+	version := m[2]
+	if m[3] != "" {
+		version += "." + m[3]
+	}
+	return "anthropic/" + m[1] + "-" + version + m[4]
 }
 
 // anthropicModel is a model's Anthropic id, whether OpenRouter's

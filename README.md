@@ -50,11 +50,11 @@ Every worker reads its environment once at start, through `lib/workers/config`. 
 
 ## Model providers
 
-A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record; the operant worker calls them.
+A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record, or names its job and a model alone, to run that model on whichever provider the config lists for it; the operant worker calls them.
 
 - `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
 - `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
-- `anthropic` and `openrouter` are built in. `openrouter` serves Anthropic's models through OpenRouter's Messages endpoint, with its key sent as a bearer token and each request held on Anthropic as the upstream, and a model is named as OpenRouter names it, as `anthropic/claude-opus-5.5`. A key at its OpenRouter limit fails, unretried, as `SpendLimit`. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
+- `anthropic` and `openrouter` are built in. `openrouter` serves Anthropic's models through OpenRouter's Messages endpoint, with its key sent as a bearer token and each request held on Anthropic as the upstream, and a model is named by its maker's id, as `claude-opus-5-5`, which is sent as `anthropic/claude-opus-5.5`, or as OpenRouter names it, which is sent as it is. A key at its OpenRouter limit fails, unretried, as `SpendLimit`. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
 
   ```go
   fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
@@ -66,7 +66,9 @@ A Def names its provider and model, or names its job and leaves both empty, for 
   fx.Provide(fx.Annotate(newConfig, fx.As(new(agent.ModelConfig)), fx.ResultTags(`group:"model-configs"`)))
   ```
 
-  `ChooseModel` records the config's routes for the job, kept to the providers the run allows and the worker serves; a job left with none fails, unretried, as `NoRoute`.
+  `ChooseModel` records the config's routes for the job, kept to the providers the run allows and the worker serves; a job left with none fails, unretried, as `NoRoute`. Where the Def pins a model, only that model's routes are kept, by exact id, and the choice's flex is `same-model`.
+
+  A config answers `Routes(ctx, RouteQuery)` with `Routes`, each `Route` holding `Provider`, `Model` (the maker's id, as in `claude-opus-5-5`; each adapter sends its provider's spelling), `Tier`, `Effort`, `MaxOutput`, `Timeout`, `Endpoint`, `ZDR` and `Price`. `ChooseModel` records every field, so a config backed by a database or a service drives choice exactly as the file does. The worker selects it with `MODEL_CONFIG=<its Name>`.
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 - The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
 
@@ -74,15 +76,15 @@ A Def names its provider and model, or names its job and leaves both empty, for 
 
 `MODEL_CONFIG=file` selects the built-in config, which reads the YAML file `MODEL_CONFIG_FILE` names. The variable is required there, and a file that does not parse refuses startup. The file is read again on each `ChooseModel`, so an edit reaches the next run without a restart, and the choice records `sha256:` and the hex digest of the bytes read as its revision. A file edited into a refused shape fails the call, retried, until it is fixed.
 
-`jobs` is keyed by the job type a Def names. Each job has a `flex`, one of `pinned`, `same-tier` or `any-capable`, and an `order` of routes, each with a `provider` and a `model`. Any other flex, a route missing a field, an empty order or an unknown key is refused. A job the file does not hold has no routes, so its run fails, unretried, as `NoRoute`.
+`jobs` is keyed by the job type a Def names. Each job has a `flex`, one of `pinned`, `same-tier`, `same-model` or `any-capable`, and an `order` of routes, each with a `provider` and a `model`, and optionally a `tier`, `effort` (`low`, `medium`, `high`, `xhigh` or `max`), `max_output`, `timeout` (a Go duration), `endpoint`, `zdr` and a `price` of `in`, `write`, `read` and `out`, USD per million tokens. YAML anchors let two jobs share a route. A job of flex `same-tier` needs a tier on every route, which a file written before tiers lacks. A route's effort is checked at `ChooseModel` for every config, and a bad one fails the choice, unretried, as `BadRoute`. A Def's model pin overrides the config's flex with `same-model`. Any other flex, a route missing a field, an empty order or an unknown key is refused. A job the file does not hold has no routes, so its run fails, unretried, as `NoRoute`.
 
 ```yaml
 jobs:
   author:
     flex: same-tier
     order:
-      - {provider: anthropic, model: claude-opus-5-5}
-      - {provider: anthropic, model: claude-sonnet-5-5}
+      - {provider: anthropic, model: claude-opus-5-5, tier: frontier, effort: high}
+      - {provider: anthropic, model: claude-sonnet-5-5, tier: frontier}
   check:
     flex: pinned
     order:
