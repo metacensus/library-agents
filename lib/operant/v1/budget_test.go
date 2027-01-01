@@ -850,6 +850,28 @@ func TestOperant_FundsSubs(t *testing.T) {
 			wantSpend: &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: half, Reserved: 1980, Slices: map[string]uint64{workflowID + "/Worker-k": 1980}},
 		},
 		{
+			name:   "success - a sub an operator terminates returns its slice, and none of it is charged",
+			origin: root,
+			check: func(ctx workflow.Context) error {
+				_, err := startWorker(ctx, "terminated")
+				return err
+			},
+			replies:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}},
+		},
+		{
+			name:   "success - a sub that reported and was then terminated charges what it reported",
+			origin: root,
+			check: func(ctx workflow.Context) error {
+				_, err := startWorker(ctx, "reported-terminated")
+				return err
+			},
+			replies:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			wantBudgets: []*operantv1.Budget{{Tokens: half}},
+			wantSpend:   &operantv1.Spend{Budget: &operantv1.Budget{Tokens: budget}, Spent: charged},
+		},
+		{
 			name:         "success - a delegator reports its subs' slices as spent",
 			origin:       sub,
 			replies:      []*agentv1.CallModelOutput{starts, quitReply("enough")},

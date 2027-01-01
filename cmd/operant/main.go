@@ -52,6 +52,9 @@ const taskQueue = "operant"
 
 var errUsage = errors.New("usage: operant start <Name> <charter.json> [-id ID] [-budget TOKENS] | operant send <ID> <text> (answers an escalation) | operant result <ID> | operant verdicts <ID> | operant ledger <ID> | operant grant <ID> | operant transcript <ID> | operant tree <ID> [-json] | operant close <ID> | operant revive <ID> <text>")
 
+// errZeroBudget refuses -budget 0, which would start the root unlimited.
+var errZeroBudget = errors.New("-budget must be at least 1; leave the flag off for unlimited")
+
 func main() {
 	c, err := client.NewLazyClient(clientOptions(os.Stderr))
 	if err != nil {
@@ -102,11 +105,20 @@ func run(ctx context.Context, c client.Client, from string, open func() (transcr
 		flags := flag.NewFlagSet("start", flag.ContinueOnError)
 		id := flags.String("id", "", "workflow ID; <Name>-<YYYYMMDD-HHMMSS> when unset")
 		budget := flags.Uint64("budget", 0, "the root's budget in tokens; unlimited when unset")
-		if err := flags.Parse(args[3:]); err != nil {
+		err := flags.Parse(args[3:])
+		if err != nil {
 			return err
 		}
 		if flags.NArg() > 0 {
 			return errUsage
+		}
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "budget" && *budget == 0 {
+				err = errZeroBudget
+			}
+		})
+		if err != nil {
+			return err
 		}
 		return start(ctx, c, args[1], args[2], *id, *budget, out)
 	case len(args) == 3 && args[0] == "send" && args[2] != "":
@@ -384,7 +396,7 @@ func resultKind(res *operantv1.Result, failed string) string {
 
 // printTranscript prints the conversation of the Operant's Agent, as of its
 // latest model call: one block per message, by role, with its tool calls and
-// their outputs.
+// their outputs, whose lines after the first are indented by two spaces.
 func printTranscript(ctx context.Context, c client.Client, open func() (transcript.Store, error), id string, out io.Writer) error {
 	var ref *agentv1.TranscriptRef
 	var store transcript.Store
@@ -406,7 +418,7 @@ func printTranscript(ctx context.Context, c client.Client, open func() (transcri
 		return err
 	default:
 		if ref = status.GetTranscript(); ref == nil {
-			_, err = fmt.Fprintf(out, "%s: no transcript; the run predates transcripts\n", id)
+			_, err = fmt.Fprintf(out, "%s: no transcript yet: the run predates transcript-v1 or has made no model call\n", id)
 			return err
 		}
 		if store, err = open(); err != nil {
@@ -441,7 +453,7 @@ func printTranscript(ctx context.Context, c client.Client, open func() (transcri
 			if o.GetError() {
 				kind = "error"
 			}
-			if _, err := fmt.Fprintf(out, "%s %s: %s\n", kind, o.GetToolCallId(), o.GetOutput()); err != nil {
+			if _, err := fmt.Fprintf(out, "%s %s: %s\n", kind, o.GetToolCallId(), strings.ReplaceAll(o.GetOutput(), "\n", "\n  ")); err != nil {
 				return err
 			}
 			if img := o.GetImage(); img != nil {

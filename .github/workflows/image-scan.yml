@@ -18,7 +18,6 @@ jobs:
           - worker-agents-infra
           - worker-agents-sidecar
           - service-agents-codec
-          - sandbox-base
     permissions:
       contents: read
       issues: write
