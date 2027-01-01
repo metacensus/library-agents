@@ -588,7 +588,7 @@ func (x *Budget) GetTokens() uint64 {
 // reads any of it.
 type Spend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// budget is as started, plus every grant; unset, spend is unlimited.
+	// budget is the Origin's plus every grant; unset, spend is unlimited.
 	Budget *Budget `protobuf:"bytes,1,opt,name=budget,proto3" json:"budget,omitempty"`
 	// spent is the tokens the run's own model calls spent, plus what each
 	// closed sub-Operant reported spent.
@@ -808,7 +808,7 @@ type Origin struct {
 	Start int32 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
 	// budget is what the run starts with: a sub-Operant's its slice of its
 	// delegator's remainder, or under a plain workflow what that workflow
-	// gives it; unset, its spend is unlimited.
+	// gives it.
 	Budget        *Budget `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -146,8 +146,7 @@ type run[C, O proto.Message] struct {
 	waiting bool
 	// broke is why a Message could not be read or a call not recorded, which ends the run at its next step.
 	broke error
-	// budgets gates the spend counted and the wait at zero; spend is what the
-	// run holds of its budget, and grants its BudgetGrant signals.
+	// budgets gates the spend counted and the wait at zero.
 	budgets bool
 	spend   *operantv1.Spend
 	grants  workflow.ReceiveChannel
