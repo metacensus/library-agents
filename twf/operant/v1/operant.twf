@@ -53,18 +53,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
 	# From budget-v1's version 3, a request under the slice held for the sub, or from a sub given none, is not short of tokens:
 	# the sub waits at the provider's limit, and its request is held in atLimit, never funded from the remainder.
+	# A request carrying a budget under the slice held for the sub crossed a grant in flight, which answers it: from the budget-crossing version, it is dropped.
 	signal BudgetRequest(request: BudgetRequest):
 		if (funds and request.from in subs and not subs[request.from].closed):
 			pending = pending.without(request.from)
 			atLimit = atLimit.without(request.from)
-			if (limits and (request.from not in spend.slices or request.spent < spend.slices[request.from])):
-				atLimit = atLimit + [request.from]
-				set funding
-			else:
-				if (request.from in spend.slices):
-					pending = pending + [request.from]
-					drawn[request.from] = request.spent
+			if (not (crosses and limits and request.from in spend.slices and request.budget != null and request.budget.tokens < spend.slices[request.from])):
+				if (limits and (request.from not in spend.slices or request.spent < spend.slices[request.from])):
+					atLimit = atLimit + [request.from]
 					set funding
+				else:
+					if (request.from in spend.slices):
+						pending = pending + [request.from]
+						drawn[request.from] = request.spent
+						set funding
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one, or with closed set when it
 	# archives (spec Closing).
@@ -176,6 +178,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	budgets = budgetVersion >= 1
 	funds = budgetVersion >= 2 and subsV1
 	limits = budgetVersion >= 3
+	crosses = workflow.getVersion("budget-crossing") == 1
 	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
@@ -911,7 +914,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 					asking = spend.spent + spend.reserved
 					if (limits and spend.budget != null and (asking >= spend.budget.tokens or pending != [])):
 						asking = max(asking, spend.budget.tokens) + deficits(pending, drawn, spend.slices)
-					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking})
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking, budget: spend.budget if limits else null})
 						id: delegator
 				asked = spend.requested
 		await all:
