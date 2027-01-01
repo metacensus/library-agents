@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -189,6 +190,56 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			}
 			if !proto.Equal(got, tt.want) {
 				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestOpenRouter_CallModel_transport holds that a connection dropped mid-call
+// and a call outliving its own timeout are each Unavailable, and retryable.
+func TestOpenRouter_CallModel_transport(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		timeout bool
+	}{
+		{
+			name: "a dropped connection",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Errorf("hijack the connection: %v", err)
+					return
+				}
+				_ = conn.Close()
+			},
+		},
+		{
+			name: "the call's own timeout",
+			handler: func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body) //nolint:errcheck // reading the body lets the server see the client hang up
+				<-r.Context().Done()
+			},
+			timeout: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := httptest.NewServer(tt.handler)
+			defer api.Close()
+			p := newOpenRouter(100*time.Millisecond, option.WithBaseURL(api.URL+"/api"))
+
+			_, err := p.CallModel(t.Context(), "or-key", everyRoleOn("anthropic/claude-opus-5.5"))
+
+			if tt.timeout {
+				var netErr net.Error
+				if !errors.As(err, &netErr) || !netErr.Timeout() {
+					t.Fatalf("got error %v, want the call's timeout as its cause", err)
+				}
+			}
+			var appErr *temporal.ApplicationError
+			if !errors.As(err, &appErr) || appErr.Type() != "Unavailable" || appErr.NonRetryable() {
+				t.Fatalf("got error %v, want one of type Unavailable, retryable", err)
 			}
 		})
 	}
