@@ -193,6 +193,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# From budget-v1's version 4, pending, atLimit and ends ride continue-as-new in Spend.pending, Spend.lifts and Spend.oneShots,
 	# and a resumed run takes them back, answering each request held as it would one just heard. A resumed run records the one-shot flag
 	# again only for a slice whose flag the resume does not carry, and before version 4 for each slice it holds.
+	# A run that continues as new answers the lifts a grant has reached first, then carries the rest.
 	if (funds and resume != null):
 		# pseudo-twf: pending is each SubRequest's id, in order, and drawn each one's drawn.
 		pending = resume.spend.pending.ids()

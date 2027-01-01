@@ -1026,16 +1026,20 @@ func (r *run[C, O]) received(in *operantv1.MessageInput) (*operantv1.Entry, erro
 // in flight is dropped: the next run's renewal is due at once. A run asked to
 // close returns errClose instead.
 func (r *run[C, O]) continueAsNew(ctx workflow.Context, raw converter.RawValue) error {
-	if r.read(); r.broke != nil {
-		return r.broke
-	}
-	// A Close pending is never dropped: the run closes in place of continuing as new.
-	if r.closeAsked() {
-		return errClose
-	}
-	r.readGrants(ctx)
-	// A grant just read lifts the subs held at the provider's limit before the next run carries the rest.
-	if r.carries && r.lifted {
+	// A lift yields, so what arrives during it is read again before the run continues as new.
+	for {
+		if r.read(); r.broke != nil {
+			return r.broke
+		}
+		// A Close pending is never dropped: the run closes in place of continuing as new.
+		if r.closeAsked() {
+			return errClose
+		}
+		r.readGrants(ctx)
+		// A grant just read lifts the subs held at the provider's limit before the next run carries the rest.
+		if !r.carries || !r.lifted {
+			break
+		}
 		r.lifted = false
 		r.lift(ctx)
 	}
