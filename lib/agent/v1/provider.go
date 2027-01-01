@@ -19,7 +19,10 @@ import (
 )
 
 // A Provider sends one request to its models, with the key read from its
-// key file for that call.
+// key file for that call. A failure past which another model would answer
+// carries one of two types: Unavailable, retryable, for a transport error, the
+// call's own timeout, a 429 or a 5xx; RouteRejected, non-retryable, for a 401,
+// 403 or 404. A spent limit is SpendLimit, and any other failure is neither.
 type Provider interface {
 	Name() string
 	CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
@@ -29,6 +32,11 @@ type Provider interface {
 // CallModel returns when the provider refuses a call at a spend limit, which
 // no retry lifts.
 const SpendLimitType = "SpendLimit"
+
+// RouteRejectedType is the type of the non-retryable error a Provider's
+// CallModel returns when the provider rejects the route itself, with a 401, 403
+// or 404, which no retry and no later call of that route lifts.
+const RouteRejectedType = "RouteRejected"
 
 // Refusal is the details of a Refusal error; Category is empty when the response names none.
 type Refusal struct {

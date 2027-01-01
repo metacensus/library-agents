@@ -53,7 +53,7 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			name:  "success - a reply under OpenRouter's model id",
 			model: "anthropic/claude-opus-5.5",
 			reply: `{"usage": {"input_tokens": 10, "output_tokens": 3}, ` + served + `, "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{InputTokens: 10, OutputTokens: 3}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "anthropic/claude-opus-5.5"}, Usage: &pb.Usage{InputTokens: 10, OutputTokens: 3}},
 		},
 		{
 			name:  "success - a reply under Anthropic's id for the model",
@@ -61,14 +61,14 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			reply: `{"model": "claude-opus-5-5-20261015", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_9", "name": "run", "input": {"command": "ls"}}]}`,
 			want: &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", ToolCalls: []*pb.ToolCall{
 				{Id: "toolu_9", Name: "run", Input: `{"command": "ls"}`},
-			}}, Usage: &pb.Usage{}},
+			}}, Served: &pb.Served{Model: "claude-opus-5-5-20261015"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:     "success - a maker's id is sent as OpenRouter spells it",
 			model:    "claude-opus-5-5",
 			wantSent: "anthropic/claude-opus-5.5",
 			reply:    `{"model": "anthropic/claude-opus-5.5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:     &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
+			want:     &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "anthropic/claude-opus-5.5"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:    "error - another model served is a mismatch",
@@ -91,11 +91,11 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			wantErr: "SpendLimit",
 		},
 		{
-			name:    "error - another 403 is rejected",
+			name:    "error - another 403 is a rejected route",
 			model:   "anthropic/claude-opus-5.5",
 			status:  http.StatusForbidden,
 			reply:   `{"error": {"code": 403, "message": "model not allowed", "metadata": {"limit_source": "guardrail"}}}`,
-			wantErr: "Rejected",
+			wantErr: RouteRejectedType,
 		},
 		{
 			name:      "error - a rate limit retries",
@@ -106,10 +106,32 @@ func TestOpenRouter_CallModel(t *testing.T) {
 			wantRetry: true,
 		},
 		{
-			name:    "error - a refused key is rejected",
+			name:    "error - a refused key is a rejected route",
 			model:   "anthropic/claude-opus-5.5",
 			status:  http.StatusUnauthorized,
 			reply:   `{"error": {"code": 401, "message": "No auth credentials found"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:    "error - an unknown model is a rejected route",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusNotFound,
+			reply:   `{"error": {"code": 404, "message": "No endpoints found"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:      "error - an upstream failure is unavailable",
+			model:     "anthropic/claude-opus-5.5",
+			status:    http.StatusBadGateway,
+			reply:     `{"error": {"code": 502, "message": "upstream"}}`,
+			wantErr:   "Unavailable",
+			wantRetry: true,
+		},
+		{
+			name:    "error - a bad request is rejected",
+			model:   "anthropic/claude-opus-5.5",
+			status:  http.StatusBadRequest,
+			reply:   `{"error": {"code": 400, "message": "bad"}}`,
 			wantErr: "Rejected",
 		},
 	}
@@ -215,9 +237,10 @@ func TestOpenRouter_CallModel_zdr(t *testing.T) {
 		reply    string
 		wantTag  string
 		wantErr  bool
+		wantAt   string // Served.endpoint, as the reply spells it
 	}{
-		{name: "success - the route's endpoint served it", endpoint: "google-vertex", reply: ok(`"provider": "Google Vertex", `), wantTag: "google-vertex"},
-		{name: "success - anthropic where the route names no endpoint", reply: ok(`"provider": "Anthropic", `), wantTag: "anthropic"},
+		{name: "success - the route's endpoint served it", endpoint: "google-vertex", reply: ok(`"provider": "Google Vertex", `), wantTag: "google-vertex", wantAt: "Google Vertex"},
+		{name: "success - anthropic where the route names no endpoint", reply: ok(`"provider": "Anthropic", `), wantTag: "anthropic", wantAt: "Anthropic"},
 		{name: "error - another endpoint served it", endpoint: "google-vertex", reply: ok(`"provider": "Amazon Bedrock", `), wantTag: "google-vertex", wantErr: true},
 		{name: "error - the reply names no endpoint", reply: ok(""), wantTag: "anthropic", wantErr: true},
 	}
@@ -236,7 +259,7 @@ func TestOpenRouter_CallModel_zdr(t *testing.T) {
 
 			req := everyRoleOn("claude-opus-5-5")
 			req.Endpoint, req.Zdr = tt.endpoint, true
-			_, err := p.CallModel(t.Context(), "or-key", req)
+			got, err := p.CallModel(t.Context(), "or-key", req)
 
 			want := map[string]any{"order": []any{tt.wantTag}, "only": []any{tt.wantTag}, "allow_fallbacks": false, "zdr": true, "data_collection": "deny"}
 			if !reflect.DeepEqual(sent["provider"], want) {
@@ -248,6 +271,8 @@ func TestOpenRouter_CallModel_zdr(t *testing.T) {
 				t.Errorf("got error %v, want non-retryable ModelMismatch", err)
 			case !tt.wantErr && err != nil:
 				t.Error(err)
+			case !tt.wantErr && got.GetServed().GetEndpoint() != tt.wantAt:
+				t.Errorf("got served endpoint %q, want %q", got.GetServed().GetEndpoint(), tt.wantAt)
 			}
 		})
 	}

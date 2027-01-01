@@ -17,6 +17,7 @@
     - [agent.v1.ModelChoice](#agent-v1-modelchoice)
     - [agent.v1.Price](#agent-v1-price)
     - [agent.v1.Route](#agent-v1-route)
+    - [agent.v1.Served](#agent-v1-served)
     - [agent.v1.State](#agent-v1-state)
     - [agent.v1.State.SessionEntry](#agent-v1-state-sessionentry)
     - [agent.v1.Tool](#agent-v1-tool)
@@ -301,6 +302,14 @@ go_name: Zdr</pre></td>
 json_name: reply
 go_name: Reply</pre></td>
 </tr><tr>
+<td>served</td>
+<td><a href="#agent-v1-served">agent.v1.Served</a></td>
+<td><pre>
+served is what the provider's reply names as having served the call.<br>
+
+json_name: served
+go_name: Served</pre></td>
+</tr><tr>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
 <td><pre>
@@ -564,6 +573,14 @@ go_name: Zdr</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>served</td>
+<td><a href="#agent-v1-served">agent.v1.Served</a></td>
+<td><pre>
+served is what the provider's reply names as having served the call.<br>
+
+json_name: served
+go_name: Served</pre></td>
 </tr><tr>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
@@ -971,6 +988,40 @@ go_name: Timeout</pre></td>
 <td><pre>
 json_name: zdr
 go_name: Zdr</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-served"></a>
+### agent.v1.Served
+
+<pre>
+Served is the model and endpoint a provider says answered a call.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the endpoint the reply names; empty where the provider names none.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model is the model the reply names, in the provider's spelling.<br>
+
+json_name: model
+go_name: Model</pre></td>
 </tr>
 </table>
 
