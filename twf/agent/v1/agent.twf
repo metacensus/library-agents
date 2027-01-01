@@ -1,22 +1,25 @@
 package agent
 
 # One request to the run's recorded provider, with the key its key file holds at the call.
+# The adapter sends the model in its provider's spelling of the maker's id, the effort where set, and maxOutput as the reply's bound, its own default where zero.
 # The output's usage is the provider's count of the call's tokens; it goes to the workflow and never into the context.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
 # Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
-activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message]) -> (CallModelOutput):
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message], effort: string, maxOutput: uint32) -> (CallModelOutput):
 	# stream? later.
 	if (transcript == null):
-		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools)}
+		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools, effort, maxOutput)}
 	prompt = transcript.read() + append
-	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools)
+	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools, effort, maxOutput)
 	return CallModelOutput{reply, transcript: transcript.write(Page{prev: transcript.head, start: transcript.length, messages: append + [reply]})}
 
 # The routes the worker's model config gives the job, kept to the providers the run's data may go to (allow, all when empty) and the worker serves, in the config's order, as a ModelChoice.
 # A worker reading no config fails non-retryable as NoModelConfig, and a job left with no route as NoRoute; a config's own error retries unless the config marks it not to.
-activity ChooseModel(operant: string, job: string, allow: [string]) -> (ModelChoice):
-	routes = modelConfig.routes(operant, job, allow)
-	return ModelChoice{job, config: modelConfig.name, revision: routes.revision, flex: routes.flex, order: [r for r in routes.order if (allow == [] or r.provider in allow) and r.provider in providers]}
+# A model pins the job to that one model, the maker's id compared exactly: only its routes are kept, the flex is SameModel, and the run starts on the first of them the worker serves and allow names.
+# Every field of a route (tier, effort, maxOutput, timeout, endpoint, zdr, price) comes from the config and is recorded with it, so replay never reads the config.
+activity ChooseModel(operant: string, job: string, allow: [string], model: string) -> (ModelChoice):
+	routes = modelConfig.routes(operant, job, allow, model)
+	return ModelChoice{job, config: modelConfig.name, revision: routes.revision, flex: SameModel if model != "" else routes.flex, order: [r for r in routes.order if (model == "" or r.model == model) and (allow == [] or r.provider in allow) and r.provider in providers]}
 
 # A tool result may carry an image beside its output: ToolOutput.image, kept in the context and sent to the model with the call's result.
 # The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as FAILED_PRECONDITION: ToolOutput.error is true and output holds the message.

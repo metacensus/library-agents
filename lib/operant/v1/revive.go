@@ -128,7 +128,7 @@ func (r *run[C, O]) revive(ctx workflow.Context, resume *operantv1.Resume) error
 	if r.chooses {
 		state.ModelChoice = nil
 		if provider == "" {
-			choice, err := chooseModel(ctx, r.op.Agent.Job)
+			choice, err := chooseModel(ctx, r.op.Agent.Job, picked.GetAgent().GetModel())
 			if err != nil {
 				return err
 			}

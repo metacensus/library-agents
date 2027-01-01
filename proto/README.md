@@ -15,6 +15,7 @@
     - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
     - [agent.v1.ModelChoice](#agent-v1-modelchoice)
+    - [agent.v1.Price](#agent-v1-price)
     - [agent.v1.Route](#agent-v1-route)
     - [agent.v1.State](#agent-v1-state)
     - [agent.v1.State.SessionEntry](#agent-v1-state-sessionentry)
@@ -219,6 +220,22 @@ transcript-v1; from it, transcript and append stand in its place.<br>
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is the route's; empty is the model's default.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the route's; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
+</tr><tr>
 <td>model</td>
 <td>string</td>
 <td><pre>
@@ -323,6 +340,14 @@ go_name: Allow</pre></td>
 json_name: job
 go_name: Job</pre></td>
 </tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model pins the job to one model, the maker's id; empty pins none.<br>
+
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
 <td>operant</td>
 <td>string</td>
 <td><pre>
@@ -421,6 +446,22 @@ transcript-v1; from it, transcript and append stand in its place.<br>
 
 json_name: context
 go_name: Context</pre></td>
+</tr><tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is the route's; empty is the model's default.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the route's; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
 </tr><tr>
 <td>model</td>
 <td>string</td>
@@ -522,6 +563,14 @@ go_name: Allow</pre></td>
 json_name: job
 go_name: Job</pre></td>
 </tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model pins the job to one model, the maker's id; empty pins none.<br>
+
+json_name: model
+go_name: Model</pre></td>
+</tr><tr>
 <td>operant</td>
 <td>string</td>
 <td><pre>
@@ -581,6 +630,11 @@ FLEX_SAME_TIER moves only to a route of the first one's tier.
 <td>FLEX_ANY_CAPABLE</td>
 <td><pre>
 FLEX_ANY_CAPABLE moves to any route of the order.
+</pre></td>
+</tr><tr>
+<td>FLEX_SAME_MODEL</td>
+<td><pre>
+FLEX_SAME_MODEL moves only to a route of the first one's model.
 </pre></td>
 </tr>
 </table>
@@ -730,6 +784,48 @@ go_name: Revision</pre></td>
 
 
 
+<a name="agent-v1-price"></a>
+### agent.v1.Price
+
+<pre>
+Price is USD per million tokens.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cache_read</td>
+<td>double</td>
+<td><pre>
+json_name: cacheRead
+go_name: CacheRead</pre></td>
+</tr><tr>
+<td>cache_write</td>
+<td>double</td>
+<td><pre>
+json_name: cacheWrite
+go_name: CacheWrite</pre></td>
+</tr><tr>
+<td>input</td>
+<td>double</td>
+<td><pre>
+json_name: input
+go_name: Input</pre></td>
+</tr><tr>
+<td>output</td>
+<td>double</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr>
+</table>
+
+
+
 <a name="agent-v1-route"></a>
 ### agent.v1.Route
 
@@ -744,17 +840,69 @@ Route is one model a provider serves.
 <th>Description</th>
 </tr>
 <tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is low, medium, high, xhigh or max.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the most tokens a reply may hold; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
+</tr><tr>
 <td>model</td>
 <td>string</td>
 <td><pre>
+model is the maker's id; the adapter sends its provider's spelling.<br>
+
 json_name: model
 go_name: Model</pre></td>
+</tr><tr>
+<td>price</td>
+<td><a href="#agent-v1-price">agent.v1.Price</a></td>
+<td><pre>
+json_name: price
+go_name: Price</pre></td>
 </tr><tr>
 <td>provider</td>
 <td>string</td>
 <td><pre>
 json_name: provider
 go_name: Provider</pre></td>
+</tr><tr>
+<td>tier</td>
+<td>string</td>
+<td><pre>
+tier is what FLEX_SAME_TIER compares for equality; empty matches none.<br>
+
+json_name: tier
+go_name: Tier</pre></td>
+</tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout bounds one attempt; unset is the adapter's.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+json_name: zdr
+go_name: Zdr</pre></td>
 </tr>
 </table>
 

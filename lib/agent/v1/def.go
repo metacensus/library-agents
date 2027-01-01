@@ -26,7 +26,7 @@ import (
 
 type Def struct {
 	Provider string // with Model, pins the run: a provider the operant worker serves
-	Model    string // with Provider; both empty, the worker's model config chooses for Job
+	Model    string // with Provider; or with Job alone, the one model the worker's model config may choose for it; both empty, it chooses any
 	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
@@ -87,8 +87,8 @@ func (d Def) Validate() error {
 	switch {
 	case d.Provider == "" && d.Model == "" && d.Job.Type == "":
 		return errors.New("agent: no provider and model, and no job")
-	case d.Provider == "" && d.Model != "":
-		return errors.New("agent: a model with no provider")
+	case d.Provider == "" && d.Model != "" && d.Job.Type == "":
+		return errors.New("agent: a model with no provider and no job")
 	case d.Model == "" && d.Provider != "":
 		return errors.New("agent: a provider with no model")
 	}
