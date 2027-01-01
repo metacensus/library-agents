@@ -42,8 +42,7 @@ jobs:
           dirty='[]'
           failed=
           for release in $releases; do
-            tag=$(curl -fsS "https://hub.docker.com/v2/namespaces/metacensus/repositories/sandbox-base/tags?name=$release-&page_size=100" \
-              | jq -r --arg r "$release" '[.results[].name | select(startswith($r + "-") and (ltrimstr($r + "-") | test("^[0-9]{8}$")))] | max // $r') \
+            tag=$(scripts/sandbox-base-newest.sh "$release") \
               || { echo "::error::could not list $release's tags"; failed=1; continue; }
             echo "### sandbox-base:$tag" >> "$GITHUB_STEP_SUMMARY"
             if scripts/image-scan.sh "docker.io/metacensus/sandbox-base:$tag" "$RUNNER_TEMP/findings.md"; then
@@ -200,3 +199,47 @@ jobs:
               echo "A forced run rebuilt it; \`sandbox-base:$SCANNED\` had no finding."
             fi
           } | gh issue create -R "$REPO" --title "sandbox-base $RELEASE rebuilt with Alpine's fixes" --body-file -
+
+  # Scans what the run leaves each latest release at, so it never reads a stale tag.
+  newest:
+    name: Newest sandbox-base
+    needs: [scan, rebuild]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: refs
+        run: |
+          set -o pipefail
+          releases=$(scripts/latest-releases.sh)
+          refs=$(for release in $releases; do
+            tag=$(scripts/sandbox-base-newest.sh "$release") || exit 1
+            echo "docker.io/metacensus/sandbox-base:$tag"
+          done | jq -Rcn '[inputs] | unique')
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+
+  newest-scan:
+    name: Scan ${{ matrix.image }}
+    needs: newest
+    if: ${{ !cancelled() && needs.newest.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.newest.outputs.refs) }}
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+      id-token: write
+    uses: metacensus/skills/.github/workflows/image-scan.yml@90c1098a6e1fc11a9b40f89e452443fedd617521 # main
+    with:
+      image: ${{ matrix.image }}
+      report-issue: true
