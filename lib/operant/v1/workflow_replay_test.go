@@ -9,6 +9,7 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
@@ -36,6 +37,9 @@ func TestOperant_Replay(t *testing.T) {
 			}
 			if strings.Contains(file, "/Staged/") {
 				checkStaged(t, h)
+			}
+			if strings.HasSuffix(file, "/large-payload.json") {
+				checkCompressed(t, h)
 			}
 			if strings.Contains(file, "/transcribed-") {
 				checkTranscribed(t, h)
@@ -572,4 +576,17 @@ func checkAsleep(t *testing.T, h *historypb.History) {
 	if !slices.Equal(types[max(len(types)-2, 0):], []enumspb.EventType{enumspb.EVENT_TYPE_TIMER_FIRED, enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW}) {
 		t.Fatalf("the history ends in %v, not a fired timer and continue-as-new", types[max(len(types)-2, 0):])
 	}
+}
+
+// checkCompressed fails unless h holds a payload the codec compressed, which the replayer then decodes.
+func checkCompressed(t *testing.T, h *historypb.History) {
+	t.Helper()
+	for _, e := range h.GetEvents() {
+		for _, p := range e.GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads() {
+			if string(p.GetMetadata()[converter.MetadataEncoding]) == codec.Encoding {
+				return
+			}
+		}
+	}
+	t.Fatalf("the history holds no %s payload", codec.Encoding)
 }
