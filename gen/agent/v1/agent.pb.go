@@ -727,7 +727,9 @@ type ModelChoice struct {
 	Revision string `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
 	// order is the routes the run may use, first the one it starts on, each
 	// inside the definition's Allow and served by the worker.
-	Order         []*Route `protobuf:"bytes,5,rep,name=order,proto3" json:"order,omitempty"`
+	Order []*Route `protobuf:"bytes,5,rep,name=order,proto3" json:"order,omitempty"`
+	// data is the data class every route of order is cleared for; empty is none.
+	Data          string `protobuf:"bytes,8,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -797,6 +799,13 @@ func (x *ModelChoice) GetOrder() []*Route {
 	return nil
 }
 
+func (x *ModelChoice) GetData() string {
+	if x != nil {
+		return x.Data
+	}
+	return ""
+}
+
 // ChooseModelInput is what the worker's model config is asked.
 type ChooseModelInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -808,7 +817,10 @@ type ChooseModelInput struct {
 	// provider the worker serves.
 	Allow []string `protobuf:"bytes,3,rep,name=allow,proto3" json:"allow,omitempty"`
 	// model pins the job to one model, the maker's id; empty pins none.
-	Model         string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Model string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	// data is the definition's data class, such as confidential; empty is
+	// none. Only routes cleared for it are kept.
+	Data          string `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -867,6 +879,13 @@ func (x *ChooseModelInput) GetAllow() []string {
 func (x *ChooseModelInput) GetModel() string {
 	if x != nil {
 		return x.Model
+	}
+	return ""
+}
+
+func (x *ChooseModelInput) GetData() string {
+	if x != nil {
+		return x.Data
 	}
 	return ""
 }
@@ -1421,7 +1440,12 @@ type CallModelInput struct {
 	// effort is the route's; empty is the model's default.
 	Effort string `protobuf:"bytes,7,opt,name=effort,proto3" json:"effort,omitempty"`
 	// max_output is the route's; zero is the adapter's default.
-	MaxOutput     uint32 `protobuf:"varint,8,opt,name=max_output,json=maxOutput,proto3" json:"max_output,omitempty"`
+	MaxOutput uint32 `protobuf:"varint,8,opt,name=max_output,json=maxOutput,proto3" json:"max_output,omitempty"`
+	// endpoint is the route's; empty is the provider's own choice.
+	Endpoint string `protobuf:"bytes,9,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	// zdr is the route's: the provider sends only to endpoints that keep no
+	// data, and the call fails as ModelMismatch if another endpoint served it.
+	Zdr           bool `protobuf:"varint,10,opt,name=zdr,proto3" json:"zdr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1510,6 +1534,20 @@ func (x *CallModelInput) GetMaxOutput() uint32 {
 		return x.MaxOutput
 	}
 	return 0
+}
+
+func (x *CallModelInput) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *CallModelInput) GetZdr() bool {
+	if x != nil {
+		return x.Zdr
+	}
+	return false
 }
 
 // Usage is the tokens one model call spent, as its provider reports them.
@@ -1705,18 +1743,20 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"cacheWrite\x12\x1d\n" +
 	"\n" +
 	"cache_read\x18\x03 \x01(\x01R\tcacheRead\x12\x16\n" +
-	"\x06output\x18\x04 \x01(\x01R\x06output\"\x9e\x01\n" +
+	"\x06output\x18\x04 \x01(\x01R\x06output\"\xb2\x01\n" +
 	"\vModelChoice\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12\"\n" +
 	"\x04flex\x18\x02 \x01(\x0e2\x0e.agent.v1.FlexR\x04flex\x12\x16\n" +
 	"\x06config\x18\x03 \x01(\tR\x06config\x12\x1a\n" +
 	"\brevision\x18\x04 \x01(\tR\brevision\x12%\n" +
-	"\x05order\x18\x05 \x03(\v2\x0f.agent.v1.RouteR\x05order\"j\n" +
+	"\x05order\x18\x05 \x03(\v2\x0f.agent.v1.RouteR\x05order\x12\x12\n" +
+	"\x04data\x18\b \x01(\tR\x04data\"~\n" +
 	"\x10ChooseModelInput\x12\x18\n" +
 	"\aoperant\x18\x01 \x01(\tR\aoperant\x12\x10\n" +
 	"\x03job\x18\x02 \x01(\tR\x03job\x12\x14\n" +
 	"\x05allow\x18\x03 \x03(\tR\x05allow\x12\x14\n" +
-	"\x05model\x18\x04 \x01(\tR\x05model\"K\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\tR\x04data\"K\n" +
 	"\rTranscriptRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06length\x18\x02 \x01(\rR\x06length\x12\x12\n" +
@@ -1756,7 +1796,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\rR\x06height\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\"\xb1\x02\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\xdf\x02\n" +
 	"\x0eCallModelInput\x12+\n" +
 	"\acontext\x18\x01 \x01(\v2\x11.agent.v1.ContextR\acontext\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12\x14\n" +
@@ -1768,7 +1808,10 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x06append\x18\x06 \x03(\v2\x11.agent.v1.MessageR\x06append\x12\x16\n" +
 	"\x06effort\x18\a \x01(\tR\x06effort\x12\x1d\n" +
 	"\n" +
-	"max_output\x18\b \x01(\rR\tmaxOutput\"\xc5\x01\n" +
+	"max_output\x18\b \x01(\rR\tmaxOutput\x12\x1a\n" +
+	"\bendpoint\x18\t \x01(\tR\bendpoint\x12\x10\n" +
+	"\x03zdr\x18\n" +
+	" \x01(\bR\x03zdr\"\xc5\x01\n" +
 	"\x05Usage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12=\n" +
 	"\x1bcache_creation_input_tokens\x18\x02 \x01(\x04R\x18cacheCreationInputTokens\x125\n" +

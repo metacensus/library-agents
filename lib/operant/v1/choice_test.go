@@ -108,6 +108,28 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
+	t.Run("success - a definition's data class is asked for, on a first run and again on a run continued as new, and the first route's endpoint and zdr ride each call", func(t *testing.T) {
+		route := routeOf("test", "claude-small")
+		route.Endpoint, route.Zdr = "anthropic", true
+		answer := chosen("author", route)
+		answer.Data = "confidential"
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Job.Data = "confidential"
+		}
+		first := subsCase{edit: edit, choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		if want := (&agentv1.ChooseModelInput{Operant: "Test", Job: "author", Data: "confidential"}); len(first.chose) != 1 || !proto.Equal(first.chose[0], want) {
+			t.Fatalf("ChooseModel took %v, want %v once", first.chose, want)
+		}
+		if h := first.heard[0]; h.GetEndpoint() != "anthropic" || !h.GetZdr() {
+			t.Errorf("the model call held endpoint %q and zdr %t, want anthropic and true", h.GetEndpoint(), h.GetZdr())
+		}
+		again := subsCase{edit: edit, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		if len(again.chose) != 1 || again.chose[0].GetData() != "confidential" {
+			t.Errorf("a continued run's ChooseModel took %v, want the running definition's data class", again.chose)
+		}
+	})
+
 	t.Run("error - a first run whose choice fails fails with its error, before any sandbox", func(t *testing.T) {
 		noRoute := temporal.NewNonRetryableApplicationError("no route", agent.NoRouteType, nil)
 		got := subsCase{edit: naming("author"), chooseErr: noRoute}.run(t)

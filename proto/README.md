@@ -228,6 +228,14 @@ effort is the route's; empty is the model's default.<br>
 json_name: effort
 go_name: Effort</pre></td>
 </tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the route's; empty is the provider's own choice.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
 <td>max_output</td>
 <td>uint32</td>
 <td><pre>
@@ -266,6 +274,15 @@ prefix then append.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+zdr is the route's: the provider sends only to endpoints that keep no
+data, and the call fails as ModelMismatch if another endpoint served it.<br>
+
+json_name: zdr
+go_name: Zdr</pre></td>
 </tr>
 </table>
 
@@ -334,6 +351,15 @@ provider the worker serves.<br>
 json_name: allow
 go_name: Allow</pre></td>
 </tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the definition's data class, such as confidential; empty is
+none. Only routes cleared for it are kept.<br>
+
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
 <td>job</td>
 <td>string</td>
 <td><pre>
@@ -375,6 +401,14 @@ config is the Name of the ModelConfig that answered.<br>
 
 json_name: config
 go_name: Config</pre></td>
+</tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the data class every route of order is cleared for; empty is none.<br>
+
+json_name: data
+go_name: Data</pre></td>
 </tr><tr>
 <td>flex</td>
 <td><a href="#agent-v1-flex">agent.v1.Flex</a></td>
@@ -455,6 +489,14 @@ effort is the route's; empty is the model's default.<br>
 json_name: effort
 go_name: Effort</pre></td>
 </tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the route's; empty is the provider's own choice.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
 <td>max_output</td>
 <td>uint32</td>
 <td><pre>
@@ -493,6 +535,15 @@ prefix then append.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+zdr is the route's: the provider sends only to endpoints that keep no
+data, and the call fails as ModelMismatch if another endpoint served it.<br>
+
+json_name: zdr
+go_name: Zdr</pre></td>
 </tr>
 </table>
 
@@ -556,6 +607,15 @@ provider the worker serves.<br>
 
 json_name: allow
 go_name: Allow</pre></td>
+</tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the definition's data class, such as confidential; empty is
+none. Only routes cleared for it are kept.<br>
+
+json_name: data
+go_name: Data</pre></td>
 </tr><tr>
 <td>job</td>
 <td>string</td>
@@ -748,6 +808,14 @@ config is the Name of the ModelConfig that answered.<br>
 
 json_name: config
 go_name: Config</pre></td>
+</tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the data class every route of order is cleared for; empty is none.<br>
+
+json_name: data
+go_name: Data</pre></td>
 </tr><tr>
 <td>flex</td>
 <td><a href="#agent-v1-flex">agent.v1.Flex</a></td>

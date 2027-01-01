@@ -143,7 +143,7 @@ func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	in := &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Tools: a.state.GetTools()}
 	// The recorded choice's first route is the run's.
 	if first := a.state.GetModelChoice().GetOrder(); len(first) > 0 {
-		in.Effort, in.MaxOutput = first[0].GetEffort(), first[0].GetMaxOutput()
+		in.Effort, in.MaxOutput, in.Endpoint, in.Zdr = first[0].GetEffort(), first[0].GetMaxOutput(), first[0].GetEndpoint(), first[0].GetZdr()
 	}
 	if !a.transcribes {
 		in.Context = a.state.GetContext()

@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +60,11 @@ func TestFileModelConfig_Routes(t *testing.T) {
 		}},
 		{job: "check", wantFlex: agentv1.Flex_FLEX_PINNED, want: []Route{{Provider: "anthropic", Model: "claude-haiku-5-5"}}},
 		{job: "plan", wantFlex: agentv1.Flex_FLEX_SAME_MODEL, want: []Route{opus, {Provider: "openrouter", Model: "claude-opus-5-5", Tier: "frontier", ZDR: true}}},
+		{job: "extract", wantFlex: agentv1.Flex_FLEX_ANY_CAPABLE, want: []Route{
+			{Provider: "anthropic", Model: "claude-sonnet-5-5", Cleared: []string{"general"}},
+			{Provider: "scripted", Model: "claude-sonnet-5-5", Cleared: []string{"general", "confidential"}},
+			{Provider: "scripted", Model: "claude-haiku-5-5"},
+		}},
 		{job: "summarize", wantEmpty: true},
 	}
 	for _, tt := range tests {
@@ -77,7 +82,7 @@ func TestFileModelConfig_Routes(t *testing.T) {
 				}
 				return
 			}
-			if got.Flex != tt.wantFlex || !slices.Equal(got.Order, tt.want) {
+			if got.Flex != tt.wantFlex || !reflect.DeepEqual(got.Order, tt.want) {
 				t.Errorf("answered %v %v, want %v %v", got.Flex, got.Order, tt.wantFlex, tt.want)
 			}
 		})
@@ -95,7 +100,8 @@ func TestFileModelConfig_RefusesAtStartAndOnRead(t *testing.T) {
 		{name: "no order", body: "jobs:\n  a:\n    flex: pinned\n", wantErr: "holds no route"},
 		{name: "route without model", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p}]\n", wantErr: "needs a provider and a model"},
 		{name: "route without provider", body: "jobs:\n  a:\n    flex: pinned\n    order: [{model: m}]\n", wantErr: "needs a provider and a model"},
-		{name: "same-tier without a tier", body: "jobs:\n  a:\n    flex: same-tier\n    order: [{provider: p, model: m, tier: t}, {provider: p, model: n}]\n", wantErr: "route 2 has no tier"},
+		{name: "same-tier without a tier", body: "jobs:\n  a:\n    flex: same-tier\n    order: [{provider: p, model: m, tier: t}, {provider: p, model: n2}]\n", wantErr: "route p n2: no tier"},
+		{name: "bad cleared class", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, cleared: [Not A Class]}]\n", wantErr: "Not A Class"},
 		{name: "bad timeout", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, timeout: soon}]\n", wantErr: "timeout"},
 		{name: "unknown price key", body: "jobs:\n  a:\n    flex: pinned\n    order: [{provider: p, model: m, price: {cost: 1}}]\n", wantErr: "cost"},
 		{name: "unknown key", body: "jobs:\n  a:\n    flex: pinned\n    effort: high\n    order: [{provider: p, model: m}]\n", wantErr: "effort"},

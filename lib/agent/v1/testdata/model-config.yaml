@@ -27,3 +27,14 @@ jobs:
     order:
       - *opus
       - {provider: openrouter, model: claude-opus-5-5, tier: frontier, zdr: true}
+  extract:
+    flex: any-capable
+    order:
+      - {provider: anthropic, model: claude-sonnet-5-5, cleared: [general]}
+      - {provider: scripted, model: claude-sonnet-5-5, cleared: [general, confidential]}
+      - {provider: scripted, model: claude-haiku-5-5}
+  pin:
+    flex: same-model
+    order:
+      - {provider: anthropic, model: claude-opus-5-5}
+      - {provider: scripted, model: claude-opus-5-5}

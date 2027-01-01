@@ -770,7 +770,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	// The recorded job, never the running definition, decides whether a run chooses.
 	var choice *agentv1.ModelChoice
 	if brief.Job != "" {
-		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}, brief.Model); err != nil {
+		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow, Data: def.Job.Data}, brief.Model); err != nil {
 			return err
 		}
 	}

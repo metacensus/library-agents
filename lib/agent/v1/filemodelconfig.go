@@ -26,7 +26,8 @@ import (
 //	      - {provider: anthropic, model: claude-opus-5-5, tier: frontier}
 //	      - {provider: anthropic, model: claude-sonnet-5-5, tier: frontier, effort: high}
 //
-// A route may also hold max_output, timeout (a Go duration), endpoint, zdr and
+// A route may also hold max_output, timeout (a Go duration), endpoint, zdr,
+// cleared (the data classes it is cleared for, as [confidential]) and
 // price (in, write, read and out, USD per million tokens). YAML anchors let
 // two jobs share a route.
 //
@@ -89,14 +90,15 @@ var flexes = map[string]agentv1.Flex{
 }
 
 type fileRoute struct {
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	Tier      string `json:"tier"`
-	Effort    string `json:"effort"`
-	MaxOutput uint32 `json:"max_output"`
-	Timeout   string `json:"timeout"`
-	Endpoint  string `json:"endpoint"`
-	ZDR       bool   `json:"zdr"`
+	Provider  string   `json:"provider"`
+	Model     string   `json:"model"`
+	Tier      string   `json:"tier"`
+	Effort    string   `json:"effort"`
+	MaxOutput uint32   `json:"max_output"`
+	Timeout   string   `json:"timeout"`
+	Endpoint  string   `json:"endpoint"`
+	ZDR       bool     `json:"zdr"`
+	Cleared   []string `json:"cleared"`
 	Price     struct {
 		In    float64 `json:"in"`
 		Write float64 `json:"write"`
@@ -116,7 +118,7 @@ func (r fileRoute) route() (Route, error) {
 	}
 	return Route{
 		Provider: r.Provider, Model: r.Model, Tier: r.Tier, Effort: r.Effort, MaxOutput: r.MaxOutput,
-		Timeout: timeout, Endpoint: r.Endpoint, ZDR: r.ZDR,
+		Timeout: timeout, Endpoint: r.Endpoint, ZDR: r.ZDR, Cleared: r.Cleared,
 		Price: Price{Input: r.Price.In, CacheWrite: r.Price.Write, CacheRead: r.Price.Read, Output: r.Price.Out},
 	}, nil
 }
@@ -152,10 +154,11 @@ func (c *FileModelConfig) read() (*modelConfigFile, string, error) {
 			if r.Provider == "" || r.Model == "" {
 				return nil, "", fmt.Errorf("%s: job %q: route %d needs a provider and a model", c.path, name, i+1)
 			}
-			if job.Flex == "same-tier" && r.Tier == "" {
-				return nil, "", fmt.Errorf("%s: job %q: route %d has no tier, which flex same-tier compares", c.path, name, i+1)
+			route, err := r.route()
+			if err == nil {
+				err = route.validate(flexes[job.Flex])
 			}
-			if _, err := r.route(); err != nil {
+			if err != nil {
 				return nil, "", fmt.Errorf("%s: job %q: route %d: %w", c.path, name, i+1, err)
 			}
 		}
