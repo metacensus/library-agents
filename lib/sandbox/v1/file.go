@@ -294,7 +294,7 @@ func answered(resp *http.Response, what string) error {
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return fmt.Errorf("the store answered %s to %s", resp.Status, what)
 	default:
-		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s; %s", resp.Status, what, handle.URLExpired)
+		return refuse("CODE_FAILED_PRECONDITION", "the store answered %s to %s", resp.Status, what)
 	}
 }
 
