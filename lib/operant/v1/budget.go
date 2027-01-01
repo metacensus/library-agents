@@ -15,6 +15,10 @@ import (
 )
 
 const (
+	// terminatedChange gates a delegator's return of the slice of a sub an operator terminates (spec Sub-Operants).
+	terminatedChange = "sub-terminated"
+	// crossingChange gates a delegator's reading of BudgetRequest.budget.
+	crossingChange = "budget-crossing"
 	// BudgetGrantSignalName takes an operantv1.BudgetGrant.
 	BudgetGrantSignalName = "BudgetGrant"
 	// BudgetRequestSignalName takes an operantv1.BudgetRequest, from a sub-Operant to its delegator.
@@ -324,7 +328,9 @@ type request struct {
 
 // readRequests holds each pending BudgetRequest from a sub this run funds and
 // has not closed, the latest of a sub's replacing its earlier; any other is
-// dropped. From limitsVersion, a request from a sub of this run's that drew
+// dropped. From crossingChange, a request from a sub holding a smaller budget
+// than the slice this run holds for it crossed a grant, which answers it, and
+// is dropped. From limitsVersion, a request from a sub of this run's that drew
 // less than the slice it holds, or holds none, is not short of tokens: the
 // sub waits at the provider's limit, and its request is held in lifts, never
 // funded from the remainder.
@@ -339,6 +345,8 @@ func (r *run[C, O]) readRequests() {
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 		r.dropLift(id)
 		switch {
+		case r.crosses && r.limits && funded && in.GetBudget() != nil && in.GetBudget().GetTokens() < held:
+			// A grant is in flight to the sub, which asks again if it still waits.
 		case r.limits && (!funded || in.GetSpent() < held):
 			r.lifts = append(r.lifts, id)
 		case funded:
@@ -365,6 +373,14 @@ func (r *run[C, O]) asking() uint64 {
 		}
 	}
 	return drawn
+}
+
+// askingBudget is the budget the BudgetRequest says the run holds, from limitsVersion.
+func (r *run[C, O]) askingBudget() *operantv1.Budget {
+	if !r.limits || r.spend.GetBudget() == nil {
+		return nil
+	}
+	return &operantv1.Budget{Tokens: r.spend.GetBudget().GetTokens()}
 }
 
 // lift answers each sub held at the provider's limit with a grant of no
@@ -427,7 +443,7 @@ func (r *run[C, O]) ask(ctx workflow.Context) error {
 	if r.origin.GetDelegator() == "" {
 		return nil
 	}
-	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.asking()})
+	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.asking(), Budget: r.askingBudget()})
 	if ended {
 		workflow.GetLogger(ctx).Warn("the delegator has ended and took no BudgetRequest", "delegator", r.origin.GetDelegator())
 	}

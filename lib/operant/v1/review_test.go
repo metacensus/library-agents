@@ -784,7 +784,7 @@ func TestOperant_ReviewBudget(t *testing.T) {
 			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014, Requested: true},
 			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
 			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
-			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: 1000000}}},
 		},
 		{
 			name:         "error - a run at budget-v1's third version fails on its reviewer's refusal, its spend unchanged",
