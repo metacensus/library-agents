@@ -348,8 +348,8 @@ func TestProviders_ChooseModel_secondKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	for data, want := range map[string][]string{
-		"":                  {"openrouter", "openrouter-restricted"},
-		"general":           {"openrouter"},
+		"":             {"openrouter", "openrouter-restricted"},
+		"general":      {"openrouter"},
 		"confidential": {"openrouter-restricted"},
 	} {
 		got, err := p.ChooseModel(t.Context(), &agentv1.ChooseModelInput{Job: "extract", Data: data})
