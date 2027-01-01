@@ -18,7 +18,12 @@ var ErrNotFound = errors.New("transcript: page not found")
 // a Put of a held key keeps the stored bytes and returns nil, and a Put that
 // returns nil is visible to every later Get and List.
 type Store interface {
+	ReadStore
 	Put(ctx context.Context, key string, data []byte) error
+}
+
+// ReadStore is the half of a Store that reads.
+type ReadStore interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 	List(ctx context.Context, prefix string) ([]string, error)
 }
