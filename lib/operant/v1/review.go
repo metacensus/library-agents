@@ -94,15 +94,29 @@ func (r *run[C, O]) review(ctx workflow.Context, g Gate[C, O], round *Round[C, O
 	}
 	in := &operantv1.ReviewInput{
 		OperantId: r.me.GetWorkflowId(), Reviewer: g.name, Conclusion: r.conclusions, SandboxId: r.sandboxID, Brief: brief.String(),
-		Standing: of(r.standing, g.name), Settled: of(r.settled, g.name),
+		Standing: of(r.standing, g.name), Settled: of(r.settled, g.name), Counted: r.reviews,
 	}
 	ctx = workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
 		WorkflowID:        fmt.Sprintf("%s/review/%s/%d", in.GetOperantId(), in.GetReviewer(), in.GetConclusion()),
 		ParentClosePolicy: enumspb.PARENT_CLOSE_POLICY_REQUEST_CANCEL,
 	})
 	var review *operantv1.Review
-	if err := workflow.ExecuteChildWorkflow(ctx, reviewWorkflow(r.op.Name, g.name), in).Get(ctx, &review); err != nil {
-		return "", err
+	for {
+		review = nil
+		if err := workflow.ExecuteChildWorkflow(ctx, reviewWorkflow(r.op.Name, g.name), in).Get(ctx, &review); err != nil {
+			return "", err
+		}
+		if !r.reviews {
+			break
+		}
+		r.spend.Spent += review.GetSpent()
+		if !review.GetLimited() {
+			break
+		}
+		// The reviewer starts cold again, as every attempt's does: its Agent's context ended with its workflow.
+		if err := r.awaitGrant(ctx); err != nil {
+			return "", err
+		}
 	}
 	standing := r.reviewed(g.name, g.review.Judge, review)
 	if len(standing) == 0 {
@@ -307,11 +321,19 @@ func (rv Reviewer[C, O]) workflow(ctx workflow.Context, in *operantv1.ReviewInpu
 
 // read runs the reviewer's Agent until it finishes, quits, or reaches
 // reviewTurns, its model chosen where chooses holds and its definition pins none.
-func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, sandbox *sandboxv1.Handle, chooses bool) (*operantv1.Review, error) {
+func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, sandbox *sandboxv1.Handle, chooses bool) (review *operantv1.Review, err error) {
 	def := rv.Agent
+	// Where the Operant counts its calls, a review reports what they spent,
+	// and one refused at the provider's spend limit ends it, limited.
+	var spent uint64
+	defer func() {
+		if review != nil && in.GetCounted() {
+			review.Spent = spent
+		}
+	}()
 	// Recorded once, as an Operant's Agent is.
 	var state *agentv1.State
-	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+	err = workflow.SideEffect(ctx, func(workflow.Context) any {
 		return &agentv1.State{
 			Provider: def.Provider,
 			Model:    def.Model,
@@ -339,17 +361,24 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 		input = append(input, s)
 	}
 	for turns := 1; ; turns++ {
-		var review *operantv1.Review
+		var found *operantv1.Review
 		reply, call, err := a.Turn(ctx, input, func(call *agentv1.ToolCall) (bool, error) {
 			got, err := decodeReview(call, in.GetStanding())
-			review = got
+			found = got
 			return got != nil, err
 		})
+		if in.GetCounted() {
+			// Counted before the refusal ends the review; a review that fails otherwise reports nothing.
+			spent += tokens(a.Used())
+			if spendLimited(err) {
+				return &operantv1.Review{Limited: true}, nil
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		if call != nil {
-			return review, nil
+			return found, nil
 		}
 		input = nil
 		if len(reply.GetToolCalls()) == 0 {

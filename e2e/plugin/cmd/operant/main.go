@@ -23,6 +23,7 @@ import (
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/workers"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	operantworker "github.com/metacensus/library-agents/lib/workers/operant"
 )
 
@@ -45,11 +46,11 @@ func main() {
 // register offers one Def on a sandbox type that serves the toolset and on one
 // that does not, each Operant named for its type, and the Def guarded by the
 // toolset's Rules as Operant guarded.
-func register(w worker.WorkflowRegistry) {
+func register(w worker.WorkflowRegistry, cfg *config.Config) {
 	for _, typ := range []string{"plugin", "container"} {
-		operant.Register(w, definition(typ, typ, nil))
+		operant.Register(w, cfg, definition(typ, typ, nil))
 	}
-	operant.Register(w, definition("guarded", "plugin", plugin.Rules))
+	operant.Register(w, cfg, definition("guarded", "plugin", plugin.Rules))
 }
 
 // definition is the Operant name on sandbox type typ, guarded by policy.
@@ -90,7 +91,7 @@ func replay(id, file string) error {
 		if err != nil {
 			return err
 		}
-		operant.Register(replayer, definition("guarded", "plugin", guard.policy))
+		operant.Register(replayer, &config.Config{}, definition("guarded", "plugin", guard.policy))
 		err = replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: id}})
 		if err != nil {
 			return fmt.Errorf("replaying under the guard that %s: %w", guard.that, err)

@@ -7,6 +7,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	pb "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const (
@@ -41,10 +42,11 @@ const (
 
 	// microVMRuntimeClass runs a microVM's sandbox pod, not its sidecar's.
 	microVMRuntimeClass = "kata-fc"
+	// healthPort is the sidecar's /ready port.
+	healthPort = 8080
 	// podExecdPort is the one port a sidecar in a pod of its own reaches its sandbox at.
 	podExecdPort = 7070
 
-	defaultType  = "container"
 	defaultChart = "sandbox"
 	sealedChart  = "sealed"
 	// sealedExecd is where chart sealed's init container copies execd.
@@ -76,8 +78,8 @@ var chartSpecs = map[string]map[string]any{
 var defaultToolsets = []string{"command", "filesystem"}
 
 var builtinTypes = map[string]sandboxType{
-	defaultType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
-	"microvm":   {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
+	config.DefaultSandboxType: {chart: defaultChart, image: BaseImage, toolsets: defaultToolsets},
+	"microvm":                 {chart: "microvm", image: BaseImage, toolsets: defaultToolsets},
 }
 
 func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error) {
@@ -93,6 +95,7 @@ func chartValues(id, typeName string, pods Pods, typ sandboxType) (string, error
 		"workspaceSizeLimit":            workspaceSizeLimit,
 		"dataSizeLimit":                 dataSizeLimit,
 		"terminationGracePeriodSeconds": terminationGraceSeconds,
+		"healthPort":                    healthPort,
 		"resources": map[string]any{"sandbox": map[string]any{
 			"requests": map[string]any{"cpu": sandboxCPURequest, "memory": sandboxMemoryRequest, "ephemeral-storage": sandboxStorageRequest},
 			"limits":   map[string]any{"cpu": sandboxCPULimit, "memory": sandboxMemoryLimit, "ephemeral-storage": sandboxStorageLimit},

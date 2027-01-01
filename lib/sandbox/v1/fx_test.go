@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
-	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 func TestNewWorkflows(t *testing.T) {
-	worker := &config.Config{TemporalAddress: "temporal:7233", TemporalNamespace: "tns"}
 	tests := []struct {
 		name      string
 		env       map[string]string
@@ -206,13 +205,7 @@ func TestNewWorkflows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"SANDBOX_SIDECAR_IMAGE", "SANDBOX_NAMESPACE", "SANDBOX_TEMPORAL_ADDRESS", "SANDBOX_TEMPORAL_PEER", "SANDBOX_TYPES", "SANDBOX_STORE_ADDRESS"} {
-				t.Setenv(key, "")
-			}
-			for key, value := range tt.env {
-				t.Setenv(key, value)
-			}
-			got, err := NewWorkflows(worker)
+			got, err := NewWorkflows(configtest.New(t, tt.env))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("want error containing %q, got %v", tt.wantErr, err)

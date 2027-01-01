@@ -48,7 +48,7 @@ func startWorker(ctx workflow.Context, key string) (testSub, error) {
 func registerWorker(env *testsuite.TestWorkflowEnvironment) {
 	op := definition()
 	op.Name = "Worker"
-	Register(env, op)
+	Register(env, unconfigured, op)
 }
 
 // fakeWorker runs, in Worker's place, a sub that signals its root a Result
@@ -67,6 +67,13 @@ func fakeWorker(env *testsuite.TestWorkflowEnvironment) {
 				return nil, err
 			}
 			switch {
+			case strings.HasSuffix(id, "-reported-terminated"):
+				// A report already sent is settled before the termination.
+				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Start: origin.GetStart(), Failed: "cancelled", Spent: 1009})
+				return nil, &temporal.TerminatedError{}
+			case strings.HasSuffix(id, "-terminated"):
+				// An operator's terminate ends a sub with no OperantResult.
+				return nil, &temporal.TerminatedError{}
 			case strings.HasSuffix(id, "-done"):
 				env.SignalWorkflow(ResultSignalName, &operantv1.OperantResult{From: id, Result: &operantv1.Result{Quit: "worked"}})
 			case strings.HasSuffix(id, "-broke"), charter.GetScope() == "broke":
@@ -438,10 +445,12 @@ type subsCase struct {
 	// refuseAt is the model call, 1 the first, the provider refuses at its spend limit.
 	refuseAt int
 	// choices answer each ChooseModel in turn, and chooseErr, where set, fails
-	// the one after them. beforeModelChoice is a run before model-choice-v1.
+	// the one after them. beforeModelChoice is a run before model-choice-v1,
+	// and beforeTranscript one before transcript-v1.
 	choices           []*agentv1.ModelChoice
 	chooseErr         error
 	beforeModelChoice bool
+	beforeTranscript  bool
 }
 
 type subsRun struct {
@@ -481,7 +490,6 @@ func (c subsCase) run(t *testing.T) subsRun {
 	agents := agentmocks.NewMockAgentsActivities(t)
 	registerModel(env, agents)
 	sandboxv1.RegisterCommandsActivities(env, sandboxmocks.NewMockCommandsActivities(t))
-	t.Setenv("MODEL_PROVIDERS", "")
 	registerWorker(env)
 	op := definition()
 	if c.check != nil {
@@ -494,7 +502,7 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.edit != nil {
 		c.edit(&op)
 	}
-	Register(env, op)
+	Register(env, unconfigured, op)
 	fakeWorker(env)
 	var out subsRun
 	archived := opmocks.NewMockArchivesActivities(t)
@@ -518,6 +526,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	}
 	if c.beforeModelChoice {
 		env.OnGetVersion(modelChoiceChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if c.beforeTranscript {
+		env.OnGetVersion("transcript-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
 	answers := append(slices.Clone(c.choices), nil)
 	if c.chooseErr == nil {
@@ -727,9 +738,19 @@ func TestOperant_Subs(t *testing.T) {
 		if s := got.status; s.GetDelegator() != delegatorID || !proto.Equal(s.GetResult(), finished("done")) || len(s.GetSubs().GetSubs()) != 3 || s.GetPhase() != operantv1.Phase_PHASE_ASLEEP {
 			t.Errorf("GetStatus %v", s)
 		}
-		held, err := transcripts.Read(t.Context(), got.status.GetTranscript())
-		if err != nil || len(held) == 0 || held[len(held)-1].GetRole() != "assistant" {
-			t.Errorf("GetStatus holds a transcript of %v (%v), want one ending in the Agent's reply", held, err)
+		final := got.resume.GetAgent().GetTranscript()
+		if final.GetLength() == 0 || !proto.Equal(got.status.GetTranscript(), final) {
+			t.Errorf("GetStatus holds the transcript %v, want the final ref %v", got.status.GetTranscript(), final)
+		}
+	})
+
+	t.Run("success - a run before transcript-v1 holds no transcript in Status", func(t *testing.T) {
+		got := subsCase{
+			beforeTranscript: true,
+			replies:          []*agentv1.CallModelOutput{quitReply("done")},
+		}.run(t)
+		if got.status.GetTranscript() != nil {
+			t.Errorf("GetStatus holds the transcript %v, want none", got.status.GetTranscript())
 		}
 	})
 

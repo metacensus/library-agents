@@ -24,6 +24,7 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	"github.com/metacensus/library-agents/lib/codec/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // recorder is a provider that records the model of each call, by workflow ID,
@@ -101,7 +102,7 @@ func TestModelChoice_AJobsRoutePicksTheModelAndReplaysWithoutTheConfig(t *testin
 		t.Fatal(err)
 	}
 	provider := &recorder{models: map[string][]string{}}
-	s.ModelConfigWorker(queue, provider, path, func(w worker.WorkflowRegistry) { operant.Register(w, choosing()) })
+	s.ModelConfigWorker(queue, provider, path, func(w worker.WorkflowRegistry, cfg *config.Config) { operant.Register(w, cfg, choosing()) })
 
 	run := func(id string) {
 		t.Helper()
@@ -152,7 +153,7 @@ func TestModelChoice_AJobsRoutePicksTheModelAndReplaysWithoutTheConfig(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		operant.Register(replayer, choosing())
+		operant.Register(replayer, &config.Config{}, choosing())
 		if err := replayer.ReplayWorkflowHistoryWithOptions(nil, firstHistory, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: firstID}}); err != nil {
 			t.Errorf("the first run's history does not replay %s: %v", when, err)
 		}

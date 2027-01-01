@@ -18,6 +18,9 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
+
+	"github.com/metacensus/library-agents/lib/workers/config"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 func TestRunTests_RefusesAnAppWithoutOperants(t *testing.T) {
@@ -30,7 +33,7 @@ func TestRunTests_RefusesAnAppWithoutOperants(t *testing.T) {
 func TestRunTests_RefusesAnUnparsableWaitLimit(t *testing.T) {
 	for _, v := range []string{"soon", "0s", "-1m"} {
 		t.Setenv("E2E_WAIT_LIMIT", v)
-		code, err := runTests(nil, App{Operants: func(worker.WorkflowRegistry) {}})
+		code, err := runTests(nil, App{Operants: func(worker.WorkflowRegistry, *config.Config) {}})
 		if code != 1 || err == nil || !strings.Contains(err.Error(), "E2E_WAIT_LIMIT") {
 			t.Errorf("E2E_WAIT_LIMIT=%q: got %d, %v; want 1 and an error naming it", v, code, err)
 		}
@@ -63,6 +66,9 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(model.key+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for name, value := range configtest.Required() {
+		t.Setenv(name, value)
+	}
 	t.Setenv("MODEL_PROVIDERS", model.Name())
 	t.Setenv("MODEL_PROVIDER_SCRIPTED_KEY_FILE", keyFile)
 	// An empty bucket, which the worker lists at start.
@@ -77,7 +83,7 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	app := App{
-		Operants: func(worker.WorkflowRegistry) {},
+		Operants: func(worker.WorkflowRegistry, *config.Config) {},
 		Activities: func(r worker.ActivityRegistry) {
 			r.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: "Lookup"})
 		},
@@ -87,6 +93,7 @@ func TestApp_RegistersItsActivitiesOnTheOperantWorker(t *testing.T) {
 	fxtest.New(t,
 		fx.Supply(fx.Annotate(w, fx.As(new(worker.Worker)), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
 		operantModule(model, app.registers(nil)...),
+		fx.Provide(config.FromEnv),
 	).RequireStart().RequireStop()
 
 	if !slices.Contains(w.names, "Lookup") {

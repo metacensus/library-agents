@@ -24,6 +24,14 @@ case $image in
     expect '/bin/execd exists' 'test -x /bin/execd'
     expect 'has no git or git-http-backend' "$no_git"
     ;;
+  service-agents-codec)
+    expect '/bin/codec exists' 'test -x /bin/codec'
+    expect 'refuses to start with no allowed origins' 'out=$(/bin/codec 2>&1) && exit 1; echo "$out" | grep -q CODEC_ALLOWED_ORIGINS'
+    # The body cap is read from the environment: 15 bytes pass a cap of 20, and 23 bytes of valid JSON, which pass without it, do not.
+    expect 'reads its body cap from CODEC_MAX_BODY' \
+      '/bin/codec & pid=$!; for i in 1 2 3 4 5 6 7 8 9 10; do wget -q -O /dev/null http://127.0.0.1:8081/healthz && break; sleep 0.5; done; wget -q -O /dev/null --post-data="{\"payloads\":[]}" http://127.0.0.1:8081/decode && ! wget -q -O /dev/null --post-data="{\"payloads\":[{},{},{}]}" http://127.0.0.1:8081/decode; status=$?; kill $pid; exit $status' \
+      -e CODEC_ALLOWED_ORIGINS=http://ui -e CODEC_MAX_BODY=20 -e CODEC_ADDR=127.0.0.1:8081
+    ;;
   sandbox-base)
     expect 'has sh and bash' 'test -x /bin/sh && command -v bash'
     expect 'has the GNU tools' 'for t in grep sed find awk ls; do "$t" --version | grep -q GNU || { echo "$t is not GNU" >&2; exit 1; }; done'

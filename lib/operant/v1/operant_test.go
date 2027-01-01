@@ -30,6 +30,7 @@ import (
 	"github.com/metacensus/library-agents/lib/data"
 	"github.com/metacensus/library-agents/lib/data/blob"
 	"github.com/metacensus/library-agents/lib/grant"
+	"github.com/metacensus/library-agents/lib/workers/config/configtest"
 )
 
 // registry records the names workflows are registered under.
@@ -50,7 +51,7 @@ func stateOperant(charter string) func(worker.WorkflowRegistry) {
 	return func(r worker.WorkflowRegistry) {
 		def := definition().Agent
 		def.Prompt.Charter = charter
-		Register(r, Operant[*agentv1.State, *agentv1.Instructions]{
+		Register(r, unconfigured, Operant[*agentv1.State, *agentv1.Instructions]{
 			Name: "Test", Agent: def,
 			Conclude: []Stage[*agentv1.State, *agentv1.Instructions]{{Gates: []Gate[*agentv1.State, *agentv1.Instructions]{
 				Command[*agentv1.State, *agentv1.Instructions]("tool", "echo {{(index .Tools.Tools 0).Name}}"),
@@ -214,14 +215,14 @@ func TestRegister(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
+			cfg := configtest.New(t, map[string]string{"MODEL_PROVIDERS": tt.modelProviders})
 			register := tt.register
 			if register == nil {
 				op := definition()
 				if tt.edit != nil {
 					tt.edit(&op)
 				}
-				register = func(r worker.WorkflowRegistry) { Register(r, op) }
+				register = func(r worker.WorkflowRegistry) { Register(r, cfg, op) }
 			}
 			r := &registry{}
 			defer func() {
@@ -275,13 +276,13 @@ func TestRegister_Replayer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MODEL_PROVIDERS", tt.modelProviders)
+			cfg := configtest.New(t, map[string]string{"MODEL_PROVIDERS": tt.modelProviders})
 			defer func() {
 				if got := recover(); got != nil {
 					t.Errorf("panicked %v, want none", got)
 				}
 			}()
-			Register(worker.NewWorkflowReplayer(), definition())
+			Register(worker.NewWorkflowReplayer(), cfg, definition())
 		})
 	}
 }

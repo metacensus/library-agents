@@ -22,6 +22,7 @@ resources:
       ephemeral-storage: ""
 workspaceSizeLimit: ""
 dataSizeLimit: ""
+healthPort: null
 temporal:
   address: ""
   namespace: ""

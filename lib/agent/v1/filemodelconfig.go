@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // FileModelConfig is the built-in model config named file. It reads the YAML
@@ -37,11 +38,11 @@ type FileModelConfig struct {
 // NewFileModelConfig reads MODEL_CONFIG_FILE where MODEL_CONFIG is file: the
 // variable is required there, and the file must parse, so a file the worker
 // cannot use stops it at start.
-func NewFileModelConfig() (*FileModelConfig, error) {
-	if os.Getenv("MODEL_CONFIG") != fileConfigName {
+func NewFileModelConfig(cfg *config.Config) (*FileModelConfig, error) {
+	if cfg.Model.Config != fileConfigName {
 		return &FileModelConfig{}, nil
 	}
-	path := os.Getenv("MODEL_CONFIG_FILE")
+	path := cfg.Model.ConfigFile
 	if path == "" {
 		return nil, errors.New("MODEL_CONFIG_FILE is required where MODEL_CONFIG is file")
 	}

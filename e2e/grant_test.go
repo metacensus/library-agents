@@ -31,6 +31,7 @@ import (
 	"github.com/metacensus/library-agents/lib/grant"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	s3grant "github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 const grantedQueue = "granted-data"
@@ -141,7 +142,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	if len(fetches) != 3 || firstCall < 0 || fetches[1] > firstCall || fetches[2] < firstCall {
 		t.Errorf("the history schedules Fetch at events %v and the first CallModel at event %d, want both assets fetched before it and the on-request fetch after", fetches, firstCall)
 	}
-	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != `read of key "schemas/s-3.json" is outside the run's grant` {
+	if refused := answered[1]; !refused.GetError() || refused.GetOutput() != "read is not permitted" {
 		t.Errorf("the fetch of a key placed but not on request was answered %v, want grant.S3's refusal alone", refused)
 	}
 	if fetched := answered[2]; fetched.GetError() || fetched.GetOutput() != "[fetched p-17 to /workspace/again.pdf, 18 bytes]" {
@@ -182,7 +183,7 @@ func TestGrant_PlacesItsSetsFilesBeforeTheFirstTurnAndReadsTheGrantBack(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	operant.Register(replayer, grantedOperant("granted", "papers-read"))
+	operant.Register(replayer, &config.Config{}, grantedOperant("granted", "papers-read"))
 	if err := replayer.ReplayWorkflowHistoryWithOptions(nil, h, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: t.Name()}}); err != nil {
 		t.Errorf("the run's history does not replay: %v", err)
 	}
