@@ -508,7 +508,10 @@ func assertNoFigure(t *testing.T, heard []*agentv1.CallModelInput, resume *opera
 	for _, in := range heard {
 		all = append(all, protojson.Format(in))
 	}
-	all = append(all, protojson.Format(resume.GetAgent()))
+	// The Ledger's model calls hold usage, and no Tool reads the Session key it rides in.
+	state := proto.CloneOf(resume.GetAgent())
+	delete(state.GetSession(), LedgerKey)
+	all = append(all, protojson.Format(state))
 	for _, e := range resume.GetEntries() {
 		all = append(all, render(e))
 	}

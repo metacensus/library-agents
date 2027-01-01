@@ -175,6 +175,8 @@ type run[C, O proto.Message] struct {
 	crosses bool
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
+	// modelCalls records each model call into the ledger, from modelCallsChange.
+	modelCalls bool
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
 	resolves bool
 	reaches  *operantv1.Grant
@@ -300,6 +302,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
 		r.ledger = &operantv1.Ledger{}
 	}
+	r.modelCalls = workflow.GetVersion(ctx, modelCallsChange, workflow.DefaultVersion, 1) == 1
 	// Read on every run, whatever the definition holds (spec Conventions).
 	r.resolves = workflow.GetVersion(ctx, grantChange, workflow.DefaultVersion, 1) == 1
 	r.scope.closes = workflow.GetVersion(ctx, closeChange, workflow.DefaultVersion, 1) == 1
@@ -909,6 +912,9 @@ func (r *run[C, O]) work(ctx workflow.Context, raw converter.RawValue) (*stop[O]
 		// Counted before any error: a reply the model returned is spent, whatever fails after it.
 		if r.budgets {
 			r.spend.Spent += tokens(r.agent.Used())
+		}
+		if merr := r.recordModelCall(); merr != nil {
+			return nil, merr
 		}
 		if r.limits && spendLimited(err) {
 			// The turn's input stays in the context, which a failed call leaves unwritten, and the call runs again once a grant lifts the wait.

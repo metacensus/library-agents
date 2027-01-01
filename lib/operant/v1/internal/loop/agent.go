@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -42,10 +43,21 @@ type Agent struct {
 	scope   func(*agent.Session) agent.Scope
 	// used is what the last turn's model call spent.
 	used *pb.Usage
+	// called is the last turn's model call as it answered: its served, usage
+	// and the workflow time it took; nil where it failed.
+	called *Called
 	// transcribes holds from transcript-v1: CallModel takes the transcript
 	// and the messages since its last call.
 	transcribes bool
 	answered    Answered
+}
+
+// Called is one model call that answered.
+type Called struct {
+	Served *pb.Served
+	Usage  *pb.Usage
+	// Took is the workflow time from the call's start to its answer.
+	Took time.Duration
 }
 
 // Answered is told of each call the Agent's turns answer, and of each
@@ -94,16 +106,18 @@ func (a *Agent) OnAnswer(answered Answered) {
 // left unanswered and returned; an error is that call's error output.
 // Calls after the stop answer "not run: a stop came first".
 func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCall) (bool, error)) (*pb.Message, *pb.ToolCall, error) {
-	a.used = nil
+	a.used, a.called = nil, nil
 	if len(input) > 0 {
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
+	began := workflow.Now(ctx)
 	out, err := a.call(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	reply := out.GetReply()
 	a.used = out.GetUsage()
+	a.called = &Called{Served: out.GetServed(), Usage: out.GetUsage(), Took: workflow.Now(ctx).Sub(began)}
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
 		if stopped != nil {
@@ -223,6 +237,12 @@ func (a *Agent) interrupt(ctx workflow.Context, calls []*pb.ToolCall, answered m
 // kept where a call it answered failed after. The Agent never reads it.
 func (a *Agent) Used() *pb.Usage {
 	return a.used
+}
+
+// Called is the last turn's model call, nil where it failed. Like Used, it is
+// kept where a call the turn answered failed after.
+func (a *Agent) Called() *Called {
+	return a.called
 }
 
 func (a *Agent) State() *pb.State {

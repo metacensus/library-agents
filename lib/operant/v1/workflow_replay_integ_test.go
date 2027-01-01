@@ -415,6 +415,19 @@ func TestOperant_Record(t *testing.T) {
 			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "answered" },
 		},
 		{
+			// From model-calls-v1: each of the two model calls is recorded in the ledger, with its usage and what served it.
+			name:     "canary-model-calls",
+			canaried: true,
+			turns: []*agentv1.CallModelOutput{
+				{
+					Reply:  &agentv1.Message{Role: "assistant", ToolCalls: []*agentv1.ToolCall{call("c1", "run", `{"command": "ls"}`)}},
+					Served: &agentv1.Served{Model: "claude-test"}, Usage: &agentv1.Usage{InputTokens: 2000, CacheReadInputTokens: 146000, OutputTokens: 2000},
+				},
+				quit("recorded"),
+			},
+			want: func(r *operantv1.Result) bool { return r.GetQuit() == "recorded" },
+		},
+		{
 			// From ledger-v1: the one call touches netrc in its arguments alone, so its output holds no mark, and the turn with no tool call waits on the escalation.
 			name:     "canary-detected-in-args",
 			canaried: true,
