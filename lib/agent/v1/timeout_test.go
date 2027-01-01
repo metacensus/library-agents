@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -248,6 +249,62 @@ func TestAttemptBound(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := attemptBound(&pb.CallModelInput{Timeout: tt.timeout}, time.Minute); got != tt.want {
 				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// OpenRouter names the endpoint that served a streamed reply on its message_start,
+// so a zdr route whose timeout is streamed holds it to the endpoint it asked for.
+func TestOpenRouter_CallModel_streamZdr(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider string
+		wantErr  string
+		want     string
+	}{
+		{name: "success - the endpoint named on message_start is the one asked for", provider: "Anthropic", want: "Anthropic"},
+		{name: "error - another endpoint is a mismatch", provider: "Other", wantErr: "ModelMismatch"},
+		{name: "error - none named is a mismatch", wantErr: "ModelMismatch"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body) //nolint:errcheck // the request is read so its connection's close is seen
+				w.Header().Set("Content-Type", "text/event-stream")
+				for i, event := range streamed {
+					if i == 0 && tt.provider != "" {
+						event = strings.Replace(event, `"type":"message","role"`, `"type":"message","provider":"`+tt.provider+`","role"`, 1)
+					}
+					var head struct {
+						Type string `json:"type"`
+					}
+					if err := json.Unmarshal([]byte(event), &head); err != nil {
+						t.Errorf("decode an event: %v", err)
+					}
+					_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", head.Type, event) //nolint:errcheck // a client that cannot read the reply fails on its side
+					w.(http.Flusher).Flush()
+				}
+			}))
+			defer api.Close()
+			p := newOpenRouter(time.Second, option.WithBaseURL(api.URL+"/api"))
+			p.beat = func(context.Context) {}
+			req := withTimeout(everyRole(), 10*time.Minute)
+			req.Zdr = true
+
+			got, err := p.CallModel(t.Context(), "or-key", req)
+			if tt.wantErr != "" {
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) || appErr.Type() != tt.wantErr {
+					t.Fatalf("got error %v, want one of type %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.GetServed().GetEndpoint() != tt.want {
+				t.Errorf("got endpoint %q, want %q", got.GetServed().GetEndpoint(), tt.want)
 			}
 		})
 	}

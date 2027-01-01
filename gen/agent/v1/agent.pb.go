@@ -543,7 +543,8 @@ type Route struct {
 	// max_output is the most tokens a reply may hold; zero is the adapter's default.
 	MaxOutput uint32 `protobuf:"varint,5,opt,name=max_output,json=maxOutput,proto3" json:"max_output,omitempty"`
 	// timeout bounds one attempt and sets the window of a call, so a stalled call
-	// moves sooner and a long read fits; unset is the adapter's, nine minutes.
+	// moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+	// at the longest.
 	Timeout       *durationpb.Duration `protobuf:"bytes,6,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	Endpoint      string               `protobuf:"bytes,7,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	Zdr           bool                 `protobuf:"varint,8,opt,name=zdr,proto3" json:"zdr,omitempty"`
@@ -1449,7 +1450,7 @@ type CallModelInput struct {
 	Zdr bool `protobuf:"varint,10,opt,name=zdr,proto3" json:"zdr,omitempty"`
 	// timeout is the route's: what bounds one attempt at this call. Unset is the
 	// adapter's own bound. A timeout past nine minutes is served by a streaming
-	// call.
+	// call, and an adapter cuts an attempt at one hour at the longest.
 	Timeout       *durationpb.Duration `protobuf:"bytes,11,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

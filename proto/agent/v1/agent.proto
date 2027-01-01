@@ -118,7 +118,8 @@ message Route {
   // max_output is the most tokens a reply may hold; zero is the adapter's default.
   uint32 max_output = 5;
   // timeout bounds one attempt and sets the window of a call, so a stalled call
-  // moves sooner and a long read fits; unset is the adapter's, nine minutes.
+  // moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+  // at the longest.
   google.protobuf.Duration timeout = 6;
   string endpoint = 7;
   bool zdr = 8;
@@ -260,7 +261,7 @@ message CallModelInput {
   bool zdr = 10;
   // timeout is the route's: what bounds one attempt at this call. Unset is the
   // adapter's own bound. A timeout past nine minutes is served by a streaming
-  // call.
+  // call, and an adapter cuts an attempt at one hour at the longest.
   google.protobuf.Duration timeout = 11;
 }
 
