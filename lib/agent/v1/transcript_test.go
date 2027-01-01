@@ -51,6 +51,7 @@ func TestTranscribed_CallModel(t *testing.T) {
 	}
 
 	second, err := models.CallModel(ctx, &agentv1.CallModelInput{Provider: "p", Model: "m", Tools: tools,
+		Effort: "high", MaxOutput: 100, Endpoint: "e", Zdr: true,
 		Transcript: first.GetTranscript(), Append: []*agentv1.Message{msg("tool", "t")}})
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,9 @@ func TestTranscribed_CallModel(t *testing.T) {
 	whole := provider.sent[1]
 	if whole.GetTranscript() != nil || whole.GetAppend() != nil || whole.GetProvider() != "p" || whole.GetModel() != "m" || !proto.Equal(whole.GetTools(), tools) {
 		t.Errorf("the provider was sent %v, want the call whole", whole)
+	}
+	if whole.GetEffort() != "high" || whole.GetMaxOutput() != 100 || whole.GetEndpoint() != "e" || !whole.GetZdr() {
+		t.Errorf("the provider was sent effort %q, max_output %d, endpoint %q, zdr %t, want the route's", whole.GetEffort(), whole.GetMaxOutput(), whole.GetEndpoint(), whole.GetZdr())
 	}
 	want := []*agentv1.Message{msg("system", "s"), msg("user", "u"), first.GetReply(), msg("tool", "t")}
 	if got := whole.GetContext().GetMessages(); len(got) != len(want) {

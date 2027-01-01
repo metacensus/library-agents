@@ -5,21 +5,23 @@ package agent
 # The output's usage is the provider's count of the call's tokens; it goes to the workflow and never into the context.
 # A provider recorded empty, before the field, is anthropic; one not served fails non-retryable as ProviderNotServed.
 # Without a transcript, as in a run recorded before transcript-v1, context is the whole prompt.
-activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message], effort: string, maxOutput: uint32) -> (CallModelOutput):
+# A zdr call holds the request to strict zero data retention on its endpoint, or the provider's own where endpoint is empty, with no fallback, and fails non-retryable as ModelMismatch where another endpoint served it; a call without zdr sends what it sends.
+activity CallModel(provider: Provider, model: Model, context: Context, tools: Tools, transcript: TranscriptRef, append: [Message], effort: string, maxOutput: uint32, endpoint: string, zdr: bool) -> (CallModelOutput):
 	# stream? later.
 	if (transcript == null):
-		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools, effort, maxOutput)}
+		return CallModelOutput{reply: providers[provider].call(read(keyFiles[provider]), model, context, tools, effort, maxOutput, endpoint, zdr)}
 	prompt = transcript.read() + append
-	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools, effort, maxOutput)
+	reply = providers[provider].call(read(keyFiles[provider]), model, prompt, tools, effort, maxOutput, endpoint, zdr)
 	return CallModelOutput{reply, transcript: transcript.write(Page{prev: transcript.head, start: transcript.length, messages: append + [reply]})}
 
 # The routes the worker's model config gives the job, kept to the providers the run's data may go to (allow, all when empty) and the worker serves, in the config's order, as a ModelChoice.
 # A worker reading no config fails non-retryable as NoModelConfig, and a job left with no route as NoRoute; a config's own error retries unless the config marks it not to.
 # A model pins the job to that one model, the maker's id compared exactly: only its routes are kept, the flex is SameModel, and the run starts on the first of them the worker serves and allow names.
-# Every field of a route (tier, effort, maxOutput, timeout, endpoint, zdr, price) comes from the config and is recorded with it, so replay never reads the config.
-activity ChooseModel(operant: string, job: string, allow: [string], model: string) -> (ModelChoice):
-	routes = modelConfig.routes(operant, job, allow, model)
-	return ModelChoice{job, config: modelConfig.name, revision: routes.revision, flex: SameModel if model != "" else routes.flex, order: [r for r in routes.order if (model == "" or r.model == model) and (allow == [] or r.provider in allow) and r.provider in providers]}
+# A route enters the order only if the worker serves it, allow names its provider, and, where data is not empty, its config clears it for that data class; a route's cleared classes are the config's and never leave it, and no config edit widens allow. A job left with no route fails as NoRoute before any call.
+# Every field of a route (tier, effort, maxOutput, timeout, endpoint, zdr, price) comes from the config and is recorded with it, so replay never reads the config; the choice records data, the class every route of its order is cleared for.
+activity ChooseModel(operant: string, job: string, allow: [string], model: string, data: string) -> (ModelChoice):
+	routes = modelConfig.routes(operant, job, allow, model, data)
+	return ModelChoice{job, data, config: modelConfig.name, revision: routes.revision, flex: SameModel if model != "" else routes.flex, order: [r for r in routes.order if (model == "" or r.model == model) and (allow == [] or r.provider in allow) and (data == "" or data in r.cleared) and r.provider in providers]}
 
 # A tool result may carry an image beside its output: ToolOutput.image, kept in the context and sent to the model with the call's result.
 # The Agent refuses one that takes the context's images past imageBudget, 480 KiB of base64, in its place, as FAILED_PRECONDITION: ToolOutput.error is true and output holds the message.

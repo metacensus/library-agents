@@ -39,14 +39,24 @@ type Def struct {
 type Job struct {
 	Type  string   // "review", "extract", "summarize", "author", "check"
 	Allow []string // providers the run's data may go to; empty is every provider served
+	Data  string   // the class of the run's data, as confidential; empty is none: only routes the config clears for it are used
 }
 
 // jobType is what a Job's Type may hold.
 var jobType = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// dataClass is what a Job's Data, and a route's cleared class, may hold.
+var dataClass = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
 func (j Job) validate(provider string) error {
 	if j.Type != "" && !jobType.MatchString(j.Type) {
 		return fmt.Errorf("job type %q is not %s", j.Type, jobType)
+	}
+	if j.Data != "" && !dataClass.MatchString(j.Data) {
+		return fmt.Errorf("job data %q is not %s", j.Data, dataClass)
+	}
+	if j.Data != "" && provider != "" {
+		return fmt.Errorf("job data %q with the pinned provider %s: a pinned provider is no cleared route", j.Data, provider)
 	}
 	for i, p := range j.Allow {
 		if !providerName.MatchString(p) {

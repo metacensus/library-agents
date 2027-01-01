@@ -146,6 +146,8 @@ message ModelChoice {
   // order is the routes the run may use, first the one it starts on, each
   // inside the definition's Allow and served by the worker.
   repeated Route order = 5;
+  // data is the data class every route of order is cleared for; empty is none.
+  string data = 8;
 }
 
 // ChooseModelInput is what the worker's model config is asked.
@@ -159,6 +161,9 @@ message ChooseModelInput {
   repeated string allow = 3;
   // model pins the job to one model, the maker's id; empty pins none.
   string model = 4;
+  // data is the definition's data class, such as confidential; empty is
+  // none. Only routes cleared for it are kept.
+  string data = 5;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,
@@ -247,6 +252,11 @@ message CallModelInput {
   string effort = 7;
   // max_output is the route's; zero is the adapter's default.
   uint32 max_output = 8;
+  // endpoint is the route's; empty is the provider's own choice.
+  string endpoint = 9;
+  // zdr is the route's: the provider sends only to endpoints that keep no
+  // data, and the call fails as ModelMismatch if another endpoint served it.
+  bool zdr = 10;
 }
 
 // Usage is the tokens one model call spent, as its provider reports them.

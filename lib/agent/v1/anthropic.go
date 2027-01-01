@@ -32,7 +32,8 @@ type Anthropic struct {
 // route is what a provider serving Anthropic's Messages API differs in: its
 // name, how it sends the key, what it adds to each request, which of its
 // refusals are a spent key limit, how it spells a model it serves, and how it
-// spells the maker's id in a request.
+// spells the maker's id in a request. Where strict is set, a zdr call adds
+// its option, and the call fails unless servedBy names the endpoint it asked for.
 type route struct {
 	name       string
 	auth       func(key string) option.RequestOption
@@ -40,6 +41,8 @@ type route struct {
 	spent      func(status int, body apiErrorBody) bool
 	modelNamed func(string) string
 	wireModel  func(string) string
+	strict     func(endpoint string) option.RequestOption
+	servedBy   func(*anthropic.Message) string
 }
 
 func anthropicRoute() route {
@@ -111,6 +114,10 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(req.GetEffort())}
 	}
 	opts := append([]option.RequestOption{a.via.auth(key), option.WithMaxRetries(0)}, a.via.request...)
+	strict := req.GetZdr() && a.via.strict != nil
+	if strict {
+		opts = append(opts, a.via.strict(req.GetEndpoint()))
+	}
 	if req.GetMaxOutput() > 0 {
 		// A route's own bound may pass what the SDK sends non-streaming; callTimeout is the bound on the call.
 		opts = append(opts, option.WithRequestTimeout(callTimeout))
@@ -122,6 +129,13 @@ func (a *Anthropic) CallModel(ctx context.Context, key string, req *pb.CallModel
 	if suffix, ok := strings.CutPrefix(a.via.modelNamed(resp.Model), a.via.modelNamed(req.GetModel())); !ok || !snapshotSuffix.MatchString(suffix) {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("model served: %s, not %s", resp.Model, req.GetModel()), "ModelMismatch", nil)
+	}
+
+	if strict {
+		if got, want := endpointTag(a.via.servedBy(resp)), endpointTag(cmp.Or(req.GetEndpoint(), upstream)); got != want {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("endpoint served: %q, not %s", got, want), "ModelMismatch", nil)
+		}
 	}
 
 	reply := &pb.Message{Role: "assistant"}

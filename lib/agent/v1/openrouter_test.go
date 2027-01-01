@@ -204,3 +204,88 @@ func TestOpenRouterModel(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenRouter_CallModel_zdr(t *testing.T) {
+	ok := func(provider string) string {
+		return `{"model": "anthropic/claude-opus-5.5", ` + provider + `"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`
+	}
+	tests := []struct {
+		name     string
+		endpoint string
+		reply    string
+		wantTag  string
+		wantErr  bool
+	}{
+		{name: "success - the route's endpoint served it", endpoint: "google-vertex", reply: ok(`"provider": "Google Vertex", `), wantTag: "google-vertex"},
+		{name: "success - anthropic where the route names no endpoint", reply: ok(`"provider": "Anthropic", `), wantTag: "anthropic"},
+		{name: "error - another endpoint served it", endpoint: "google-vertex", reply: ok(`"provider": "Amazon Bedrock", `), wantTag: "google-vertex", wantErr: true},
+		{name: "error - the reply names no endpoint", reply: ok(""), wantTag: "anthropic", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent map[string]any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					t.Errorf("decode the request: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tt.reply) //nolint:errcheck // a client that cannot read the reply fails on its side
+			}))
+			defer api.Close()
+			p := newOpenRouter(time.Second, option.WithBaseURL(api.URL+"/api"))
+
+			req := everyRoleOn("claude-opus-5-5")
+			req.Endpoint, req.Zdr = tt.endpoint, true
+			_, err := p.CallModel(t.Context(), "or-key", req)
+
+			want := map[string]any{"order": []any{tt.wantTag}, "only": []any{tt.wantTag}, "allow_fallbacks": false, "zdr": true, "data_collection": "deny"}
+			if !reflect.DeepEqual(sent["provider"], want) {
+				t.Errorf("got provider %v, want %v", sent["provider"], want)
+			}
+			var appErr *temporal.ApplicationError
+			switch {
+			case tt.wantErr && (!errors.As(err, &appErr) || appErr.Type() != "ModelMismatch" || !appErr.NonRetryable()):
+				t.Errorf("got error %v, want non-retryable ModelMismatch", err)
+			case !tt.wantErr && err != nil:
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// A call of a route with no zdr sends the pin it always has, whatever endpoint the route names.
+func TestOpenRouter_CallModel_noZdr(t *testing.T) {
+	var sent map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&sent) //nolint:errcheck // the assertion below fails on a missing body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model": "anthropic/claude-opus-5.5", "stop_reason": "end_turn", "content": []}`) //nolint:errcheck // a client that cannot read the reply fails on its side
+	}))
+	defer api.Close()
+	req := everyRoleOn("claude-opus-5-5")
+	req.Endpoint = "google-vertex"
+	if _, err := newOpenRouter(time.Second, option.WithBaseURL(api.URL+"/api")).CallModel(t.Context(), "or-key", req); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"order": []any{"anthropic"}, "allow_fallbacks": false}; !reflect.DeepEqual(sent["provider"], want) {
+		t.Errorf("got provider %v, want %v", sent["provider"], want)
+	}
+}
+
+func TestNewOpenRouterAs(t *testing.T) {
+	p, err := NewOpenRouterAs("openrouter-restricted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name() != "openrouter-restricted" {
+		t.Errorf("got name %q", p.Name())
+	}
+	for _, name := range []string{"openrouter", "openrouterx", "openrouter-", "other", "openrouter-a b"} {
+		if _, err := NewOpenRouterAs(name); err == nil {
+			t.Errorf("NewOpenRouterAs(%q) succeeded", name)
+		}
+	}
+	if got := imageLimits("openrouter-restricted", "anthropic/claude-opus-5.5"); got.GetLongEdge() != 2576 {
+		t.Errorf("a second key's image limits are %v, want the high tier", got)
+	}
+}
