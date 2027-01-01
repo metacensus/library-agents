@@ -334,6 +334,7 @@ func (r *run[C, O]) archiveRecord(ctx workflow.Context, raw converter.RawValue) 
 		// A slice not reported back is charged whole, as reserve charges one.
 		r.spend.Spent += r.spend.Reserved
 		r.spend.Reserved, r.spend.Slices, r.spend.Requested = 0, nil, false
+		r.pending, r.lifts, r.ends = nil, nil, nil
 	}
 	resume := r.resume()
 	resume.Phase, resume.Waiting, resume.Lease, resume.AsleepSince = operantv1.Phase_PHASE_ASLEEP, false, nil, nil
@@ -352,7 +353,7 @@ func (r *run[C, O]) resume() *operantv1.Resume {
 	resume := &operantv1.Resume{
 		Agent: r.agent.State(), Entries: r.inbox.entries, Held: r.inbox.held, Phase: r.phase, Lease: r.lease, Result: r.result, OneShot: r.oneShot,
 		Concluding: &operantv1.Concluding{Attempt: r.attempt, Conclusions: r.conclusions, Standing: r.standing, Settled: r.settled, LeftOut: r.leftOut, Next: r.next},
-		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting, Spend: r.recordedSpend(), Close: r.closeNotice,
+		ReadWrite:  r.readWrite, Escalation: r.escalation, Waiting: r.waiting, Spend: r.carriedSpend(), Close: r.closeNotice,
 	}
 	if r.idle > 0 {
 		resume.Idle = durationpb.New(r.idle)

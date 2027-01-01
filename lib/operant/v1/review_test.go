@@ -806,7 +806,7 @@ func TestOperant_ReviewBudget(t *testing.T) {
 			registerModel(env, agents)
 			Register(env, unconfigured, reviewed())
 			if tt.version != 0 {
-				env.OnGetVersion(budgetChange, workflow.DefaultVersion, reviewsVersion).Return(tt.version)
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, carriedVersion).Return(tt.version)
 			}
 			var asked []*operantv1.BudgetRequest
 			if tt.delegated {

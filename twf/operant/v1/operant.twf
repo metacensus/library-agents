@@ -46,8 +46,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			asked = false
 			set funding
 
-	# From a sub this run funds and has not closed, each time a wait on a grant begins. Held in run memory alone:
-	# a sub asks again at each run's first wait, so a request held through a continue-as-new is asked again.
+	# From a sub this run funds and has not closed, each time a wait on a grant begins. From budget-v1's version 5 a
+	# held request rides continue-as-new in Spend.pending, which the next run answers as it would one just heard; before it the
+	# request is held in run memory alone, and the sub asks again at its next run's first wait.
 	# From budget-v1's version 3, a request under the slice held for the sub, or from a sub given none, is not short of tokens:
 	# the sub waits at the provider's limit, and its request is held in atLimit, never funded from the remainder.
 	# A request carrying a budget under the slice held for the sub crossed a grant in flight, which answers it: from the budget-crossing version, it is dropped.
@@ -168,10 +169,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# run holding a modelChoice whose flex is not Pinned records the running definition's allow and chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
 	# job and holds no modelChoice adds no command beyond the marker.
 	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 4, read once per run, at its start. Before it, spend is null: no call is checked or counted.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 5, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
 	# provider's spend limit, and a delegator's hold on a request not short of tokens. Version 4 counts a reviewer's calls and
-	# waits on a grant when a reviewer is refused at the spend limit.
+	# waits on a grant when a reviewer is refused at the spend limit. Version 5 carries a delegator's held requests, lifts and one-shot flags
+	# across continue-as-new.
 	budgetVersion = workflow.getVersion("budget-v1")
 	budgets = budgetVersion >= 1
 	funds = budgetVersion >= 2 and subsV1
@@ -182,10 +184,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
 	drawn = {}
-	# ends is whether each funded sub is one-shot, which its Result ends; a resumed run records it again for each slice it holds.
+	# ends is whether each funded sub is one-shot, which its Result ends.
 	ends = {}
-	if (funds and resume != null and spend.slices != {}):
-		ends = workflow.sideEffect(definition.oneShots(subs, spend.slices))
 	atZero = false
 	asked = false
 	# limited holds from a call the provider refused at its spend limit until the next grant; atLimit is each sub held at
@@ -193,6 +193,20 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	limited = false
 	atLimit = []
 	lifted = false
+	# From budget-v1's version 5, pending, atLimit and ends ride continue-as-new in Spend.pending, Spend.lifts and Spend.oneShots,
+	# and a resumed run takes them back, answering each request held as it would one just heard. A resumed run records the one-shot flag
+	# again only for a slice whose flag the resume does not carry, and before version 5 for each slice it holds.
+	# A run that continues as new answers the lifts a grant has reached first, then carries the rest.
+	if (funds and resume != null):
+		# pseudo-twf: pending is each SubRequest's id, in order, and drawn each one's drawn.
+		pending = resume.spend.pending.ids()
+		drawn = resume.spend.pending.drawn()
+		atLimit = resume.spend.lifts
+		ends = resume.spend.oneShots
+		if (pending != [] or atLimit != []):
+			set funding
+		if (spend.slices.without(ends) != {}):
+			ends = ends + workflow.sideEffect(definition.oneShots(subs, spend.slices.without(ends)))
 	transcript = null
 	# The latest reply, held in the transcript.
 	reply = null

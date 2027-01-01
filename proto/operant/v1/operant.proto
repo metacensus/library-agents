@@ -107,6 +107,25 @@ message Spend {
   // requested is set while the run waits on a grant: its own, no model
   // call made, or one a sub-Operant asked for that its remainder cannot fund.
   bool requested = 5;
+  // pending is each sub-Operant's BudgetRequest this run holds for a grant its
+  // remainder cannot yet fund, in the order it asked. It is written from
+  // budget-v1's version 5, and read where a run resumes.
+  repeated SubRequest pending = 6;
+  // lifts is each sub-Operant whose BudgetRequest this run holds as not short
+  // of tokens, answered with a grant of no tokens once any grant reaches it. It
+  // is written from budget-v1's version 5.
+  repeated string lifts = 7;
+  // one_shots is whether each sub-Operant in slices is one-shot, so its Result
+  // ends it. It is written from budget-v1's version 5.
+  map<string, bool> one_shots = 8;
+}
+
+// SubRequest is a sub-Operant's BudgetRequest, held by its delegator.
+message SubRequest {
+  // id is the sub's workflow ID.
+  string id = 1;
+  // drawn is the `BudgetRequest.spent` it reported.
+  uint64 drawn = 2;
 }
 
 // BudgetRequest is the signal a sub-Operant sends its delegator each time a
