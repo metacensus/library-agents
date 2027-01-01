@@ -145,15 +145,19 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 
 // awaitGrant holds the run until its budget allows a call and no grant is
 // owed for the provider's spend limit, as fund does, Spend.requested set; it
-// never continues as new, which no run does while Concluding.
+// never continues as new, which no run does while Concluding. A Close ends
+// the wait as errClose, as it ends fund's.
 func (r *run[C, O]) awaitGrant(ctx workflow.Context) error {
 	r.limited = true
 	r.waitsAtZero(true)
 	err := workflow.Await(ctx, func() bool {
 		r.readGrants(ctx)
-		return r.ready()
+		return r.ready() || r.closeAsked()
 	})
 	r.waitsAtZero(false)
+	if err == nil && !r.ready() {
+		return errClose
+	}
 	return err
 }
 

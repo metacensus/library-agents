@@ -755,6 +755,12 @@ func TestOperant_ReviewBudget(t *testing.T) {
 		// wantAt is Status.spend at an hour, wantSpend at the end.
 		wantAt, wantSpend *operantv1.Spend
 		wantCalledAt      []time.Duration
+		// version, where set, is the budget-v1 version the run reads, and wantFailed that the run fails.
+		version    workflow.Version
+		wantFailed bool
+		// delegated starts the run as a sub, and wantAsked is the BudgetRequests it first sends its delegator.
+		delegated bool
+		wantAsked []*operantv1.BudgetRequest
 	}{
 		{
 			name:         "success - the reviewer's calls are counted with the Agent's",
@@ -770,6 +776,24 @@ func TestOperant_ReviewBudget(t *testing.T) {
 			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
 			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
 		},
+		{
+			name:         "success - a sub waiting on a grant for its reviewer asks its delegator",
+			reviewer:     []any{atLimit(), spending(verdict(), spentAgain)},
+			delegated:    true,
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
+			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014}},
+		},
+		{
+			name:         "error - a run at budget-v1's third version fails on its reviewer's refusal, its spend unchanged",
+			version:      limitsVersion,
+			reviewer:     []any{atLimit()},
+			wantFailed:   true,
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014},
+			wantCalledAt: []time.Duration{0, 0},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -781,6 +805,19 @@ func TestOperant_ReviewBudget(t *testing.T) {
 			agents := agentmocks.NewMockAgentsActivities(t)
 			registerModel(env, agents)
 			Register(env, unconfigured, reviewed())
+			if tt.version != 0 {
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, reviewsVersion).Return(tt.version)
+			}
+			var asked []*operantv1.BudgetRequest
+			if tt.delegated {
+				signals.on(env, delegatorID, BudgetRequestSignalName, func(arg any) error {
+					asked = append(asked, arg.(*operantv1.BudgetRequest))
+					return nil
+				}).Maybe()
+				for _, name := range []string{MessageSignalName, ResultSignalName} {
+					signals.on(env, delegatorID, name, func(any) error { return nil }).Maybe()
+				}
+			}
 
 			var calledAt []time.Duration
 			reviews := 0
@@ -810,12 +847,29 @@ func TestOperant_ReviewBudget(t *testing.T) {
 			var at *operantv1.Status
 			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, time.Hour)
 
-			env.ExecuteWorkflow("Test", charter(charterJSON), nil, &operantv1.Origin{Budget: &operantv1.Budget{Tokens: 1000000}})
+			origin := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: 1000000}}
+			if tt.delegated {
+				origin = &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: origin.GetBudget()}
+			}
+			env.ExecuteWorkflow("Test", charter(charterJSON), nil, origin)
 			signals.Wait()
 
 			var can *workflow.ContinueAsNewError
-			if err := env.GetWorkflowError(); !errors.As(err, &can) {
+			if err := env.GetWorkflowError(); tt.wantFailed {
+				if err == nil || errors.As(err, &can) {
+					t.Fatalf("want the run to fail, got %v", err)
+				}
+			} else if !errors.As(err, &can) {
 				t.Fatalf("want continue-as-new after a day asleep, got %v", err)
+			}
+			// A grant that leaves the run waiting asks again, so later requests repeat the first.
+			if len(asked) < len(tt.wantAsked) {
+				t.Fatalf("asked %v, want %v first", asked, tt.wantAsked)
+			}
+			for i := range tt.wantAsked {
+				if !proto.Equal(asked[i], tt.wantAsked[i]) {
+					t.Errorf("request %d is %v, want %v", i, asked[i], tt.wantAsked[i])
+				}
 			}
 			if st := queryStatus(t, env); !proto.Equal(st.GetSpend(), tt.wantSpend) {
 				t.Errorf("Status.spend is %v, want %v", st.GetSpend(), tt.wantSpend)

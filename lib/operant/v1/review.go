@@ -113,6 +113,7 @@ func (r *run[C, O]) review(ctx workflow.Context, g Gate[C, O], round *Round[C, O
 		if !review.GetLimited() {
 			break
 		}
+		// The reviewer starts cold again, as every attempt's does: its Agent's context ended with its workflow.
 		if err := r.awaitGrant(ctx); err != nil {
 			return "", err
 		}
@@ -367,7 +368,7 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 			return got != nil, err
 		})
 		if in.GetCounted() {
-			// Counted before any error, as the Operant's own calls are.
+			// Counted before the refusal ends the review; a review that fails otherwise reports nothing.
 			spent += tokens(a.Used())
 			if spendLimited(err) {
 				return &operantv1.Review{Limited: true}, nil
