@@ -47,6 +47,9 @@ func (j Job) validate(provider string) error {
 	if j.Data != "" && !dataClass.MatchString(j.Data) {
 		return fmt.Errorf("job data %q is not %s", j.Data, dataClass)
 	}
+	if j.Data != "" && provider != "" {
+		return fmt.Errorf("job data %q with the pinned provider %s: a pinned provider is no cleared route", j.Data, provider)
+	}
 	for i, p := range j.Allow {
 		if !providerName.MatchString(p) {
 			return fmt.Errorf("job allows %q, which is not a provider name", p)

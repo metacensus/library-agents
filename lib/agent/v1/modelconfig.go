@@ -68,7 +68,8 @@ type Route struct {
 	// Timeout bounds one attempt; zero is the adapter's.
 	Timeout  time.Duration
 	Endpoint string
-	// ZDR holds a call to strict zero data retention on Endpoint.
+	// ZDR: the OpenRouter adapter holds the call to strict zero data
+	// retention on Endpoint; other providers receive it in CallModelInput.zdr.
 	ZDR bool
 	// Cleared is the data classes the config clears this route for, and the
 	// only ones it is kept under: a route of none carries no classed data.

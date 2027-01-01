@@ -161,13 +161,13 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
-	t.Run("success - a pinned run continued as new asks nothing, records nothing, and keeps its recorded choice and route", func(t *testing.T) {
+	t.Run("success - a pinned run continued as new asks nothing, records only the ask that checks its data class, and keeps its recorded choice and route", func(t *testing.T) {
 		pinned := proto.CloneOf(author)
 		pinned.Flex = agentv1.Flex_FLEX_PINNED
 		got := subsCase{edit: allowing, resume: resumedWith(t, pinned), replies: quit}.run(t)
 		unchosen := subsCase{edit: allowing, resume: resumedWith(t, nil), replies: quit}.run(t)
-		if len(got.chose) != 0 || got.sideEffects != unchosen.sideEffects {
-			t.Errorf("chose %v and recorded %d SideEffects, want nothing chosen and %d", got.chose, got.sideEffects, unchosen.sideEffects)
+		if len(got.chose) != 0 || got.sideEffects != unchosen.sideEffects+1 {
+			t.Errorf("chose %v and recorded %d SideEffects, want nothing chosen and %d", got.chose, got.sideEffects, unchosen.sideEffects+1)
 		}
 		if got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), pinned) {
 			t.Errorf("called %s and carried %v, want claude-old and the recorded choice", got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
@@ -189,6 +189,27 @@ func TestOperant_ModelChoice(t *testing.T) {
 		got := subsCase{resume: resumedWith(t, author), replies: quit}.run(t)
 		if len(got.chose) != 0 || got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), author) {
 			t.Errorf("chose %v, called %s and carried %v, want nothing chosen, claude-old and the recorded choice", got.chose, got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
+		}
+	})
+
+	t.Run("error - a run continued as new whose data class changes to one with no cleared route fails as NoRoute, whether the ask fails, answers another provider first, or the recorded choice is pinned", func(t *testing.T) {
+		classed := func(op *testOperant) {
+			allowing(op)
+			op.Agent.Job.Data = "confidential"
+		}
+		noRoute := temporal.NewNonRetryableApplicationError("no route", agent.NoRouteType, nil)
+		pinned := proto.CloneOf(author)
+		pinned.Flex = agentv1.Flex_FLEX_PINNED
+		for name, c := range map[string]subsCase{
+			"the ask fails":        {edit: classed, resume: resumedWith(t, author), chooseErr: noRoute},
+			"another provider":     {edit: classed, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{chosen("author", routeOf("other", "open-large"))}},
+			"the choice is pinned": {edit: classed, resume: resumedWith(t, pinned)},
+		} {
+			got := c.run(t)
+			var app *temporal.ApplicationError
+			if !errors.As(got.err, &app) || app.Type() != agent.NoRouteType || len(got.heard) != 0 {
+				t.Errorf("%s: got %v after %d calls, want NoRoute and none", name, got.err, len(got.heard))
+			}
 		}
 	})
 

@@ -30,15 +30,29 @@ func chooseModel(ctx workflow.Context, job agent.Job, model string) (*agentv1.Mo
 	return choice, nil
 }
 
-// rechoose keeps a choice whose flex is pinned, asking nothing, and asks again
-// for any other's job, with the running definition's Allow, Data and model pin. It takes the
+// clearanceChange gates the data class check of a run continued as new whose
+// recorded choice is pinned; a run before it keeps its recorded choice unasked.
+const clearanceChange = "model-clearance-v1"
+
+// uncleared fails a run whose asked data class the recorded choice was not
+// cleared for, and which takes no new choice.
+func uncleared(job, data string) error {
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf("no cleared route for job %q and data %q: the run's recorded choice is not cleared for it", job, data), agent.NoRouteType, nil)
+}
+
+// rechoose asks again for the job of a recorded choice that is not pinned,
+// with the running definition's Allow, Data and model pin. It takes the
 // answer only where its first route is on the provider the run holds, as a
 // change of provider fails a revived run, so the recorded choice's first route
 // is always the run's. A definition that now pins a provider asks nothing, so an
 // empty Allow never widens a run, and a choice that fails other than by a
-// cancel leaves the recorded one.
+// cancel leaves the recorded one. Where the definition's data class is not
+// empty and differs from the recorded choice's, the recorded choice is not
+// cleared for it, so a run that cannot take a new choice, by a failed ask, a
+// first route on another provider or a pinned flex, fails as NoRoute.
 func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
-	if state.GetModelChoice().GetFlex() == agentv1.Flex_FLEX_PINNED {
+	pinned := state.GetModelChoice().GetFlex() == agentv1.Flex_FLEX_PINNED
+	if pinned && workflow.GetVersion(ctx, clearanceChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return nil
 	}
 	job := state.GetModelChoice().GetJob()
@@ -55,16 +69,28 @@ func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
 	if ask.GetJob() == "" {
 		return nil
 	}
+	changed := ask.GetData() != "" && ask.GetData() != state.GetModelChoice().GetData()
+	if pinned {
+		if changed {
+			return uncleared(job, ask.GetData())
+		}
+		return nil
+	}
 	choice, err := chooseModel(ctx, agent.Job{Type: ask.GetJob(), Allow: ask.GetAllow(), Data: ask.GetData()}, ask.GetModel())
 	if err != nil {
 		if temporal.IsCanceledError(err) || ctx.Err() != nil {
 			return err
+		}
+		if changed {
+			return uncleared(job, ask.GetData())
 		}
 		workflow.GetLogger(ctx).Warn("no model choice: the run keeps its recorded one", "job", job, "error", err)
 		return nil
 	}
 	if first := choice.GetOrder()[0]; first.GetProvider() == state.GetProvider() {
 		state.Model, state.ModelChoice = first.GetModel(), choice
+	} else if changed {
+		return uncleared(job, ask.GetData())
 	}
 	return nil
 }
