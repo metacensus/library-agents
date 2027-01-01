@@ -15,6 +15,10 @@ import (
 )
 
 const (
+	// terminatedChange gates a delegator's return of the slice of a sub an operator terminates (spec Sub-Operants).
+	terminatedChange = "sub-terminated"
+	// crossingChange gates a delegator's reading of BudgetRequest.budget.
+	crossingChange = "budget-crossing"
 	// BudgetGrantSignalName takes an operantv1.BudgetGrant.
 	BudgetGrantSignalName = "BudgetGrant"
 	// BudgetRequestSignalName takes an operantv1.BudgetRequest, from a sub-Operant to its delegator.
@@ -27,6 +31,9 @@ const (
 	// waits on a grant, as at zero, and a delegator holds a request not short
 	// of tokens until a grant reaches it.
 	limitsVersion = 3
+	// reviewsVersion is where a reviewer's calls count against the Operant's
+	// budget, and a reviewer refused at the provider's spend limit waits on a grant.
+	reviewsVersion = 4
 )
 
 func tokens(u *agentv1.Usage) uint64 {
@@ -127,6 +134,24 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 		return r.continueAsNew(ctx, raw)
 	}
 	r.waitsAtZero(false)
+	return err
+}
+
+// awaitGrant holds the run until its budget allows a call and no grant is
+// owed for the provider's spend limit, as fund does, Spend.requested set; it
+// never continues as new, which no run does while Concluding. A Close ends
+// the wait as errClose, as it ends fund's.
+func (r *run[C, O]) awaitGrant(ctx workflow.Context) error {
+	r.limited = true
+	r.waitsAtZero(true)
+	err := workflow.Await(ctx, func() bool {
+		r.readGrants(ctx)
+		return r.ready() || r.closeAsked()
+	})
+	r.waitsAtZero(false)
+	if err == nil && !r.ready() {
+		return errClose
+	}
 	return err
 }
 
@@ -286,7 +311,9 @@ type request struct {
 
 // readRequests holds each pending BudgetRequest from a sub this run funds and
 // has not closed, the latest of a sub's replacing its earlier; any other is
-// dropped. From limitsVersion, one not short of tokens is held in lifts.
+// dropped. From crossingChange, a request from a sub holding a smaller budget
+// than the slice this run holds for it crossed a grant, and is dropped. From
+// limitsVersion, one not short of tokens is held in lifts.
 func (r *run[C, O]) readRequests() {
 	var in *operantv1.BudgetRequest
 	for r.requests.ReceiveAsync(&in) {
@@ -298,6 +325,8 @@ func (r *run[C, O]) readRequests() {
 		r.pending = slices.DeleteFunc(r.pending, func(p request) bool { return p.id == id })
 		r.dropLift(id)
 		switch {
+		case r.crosses && r.limits && funded && in.GetBudget() != nil && in.GetBudget().GetTokens() < held:
+			// A grant is in flight to the sub, which asks again if it still waits.
 		case r.limits && (!funded || in.GetSpent() < held):
 			r.lifts = append(r.lifts, id)
 		case funded:
@@ -320,6 +349,14 @@ func (r *run[C, O]) asking() uint64 {
 		}
 	}
 	return drawn
+}
+
+// askingBudget is the budget the BudgetRequest says the run holds, from limitsVersion.
+func (r *run[C, O]) askingBudget() *operantv1.Budget {
+	if !r.limits || r.spend.GetBudget() == nil {
+		return nil
+	}
+	return &operantv1.Budget{Tokens: r.spend.GetBudget().GetTokens()}
 }
 
 // lift answers each sub held at the provider's limit with a grant of no
@@ -381,7 +418,7 @@ func (r *run[C, O]) ask(ctx workflow.Context) error {
 	if r.origin.GetDelegator() == "" {
 		return nil
 	}
-	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.asking()})
+	ended, err := signal(ctx, r.origin.GetDelegator(), BudgetRequestSignalName, &operantv1.BudgetRequest{From: r.me.GetWorkflowId(), Spent: r.asking(), Budget: r.askingBudget()})
 	if ended {
 		workflow.GetLogger(ctx).Warn("the delegator has ended and took no BudgetRequest", "delegator", r.origin.GetDelegator())
 	}

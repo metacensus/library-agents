@@ -195,6 +195,12 @@ func TestOperant_Record(t *testing.T) {
 			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "blocked" },
 		},
 		{
+			// The model's reply is past the codec's threshold, so its activity result is recorded compressed.
+			name:  "large-payload",
+			turns: []*agentv1.CallModelOutput{reply(strings.Repeat("a reply long enough to compress ", 2*codec.Threshold/32), call("q-large", "quit", `{"reason": "large"}`))},
+			want:  func(r *operantv1.Result) bool { return r.GetQuit() == "large" },
+		},
+		{
 			name:    "woken-by-message",
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
 			message: "once more",

@@ -741,3 +741,145 @@ func TestStopTools(t *testing.T) {
 		})
 	}
 }
+
+// A reviewer's calls count against the budget that funds its Operant, and one
+// the provider refuses at its spend limit waits on a grant, as any Operant does.
+func TestOperant_ReviewBudget(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		// reviewer is the reviewer's script, an error for a call refused at the limit.
+		reviewer []any
+		// grantAt sends a grant of granted tokens at that time.
+		grantAt time.Duration
+		// wantAt is Status.spend at an hour, wantSpend at the end.
+		wantAt, wantSpend *operantv1.Spend
+		wantCalledAt      []time.Duration
+		// version, where set, is the budget-v1 version the run reads, and wantFailed that the run fails.
+		version    workflow.Version
+		wantFailed bool
+		// delegated starts the run as a sub, and wantAsked is the BudgetRequests it first sends its delegator.
+		delegated bool
+		wantAsked []*operantv1.BudgetRequest
+	}{
+		{
+			name:         "success - the reviewer's calls are counted with the Agent's",
+			reviewer:     []any{spending(verdict(sayBeta), spentAgain), spending(verdict(), overspent)},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 2*8014 + 7312 + 8014},
+			wantCalledAt: []time.Duration{0, 0, 0, 0},
+		},
+		{
+			name:         "success - a reviewer refused at the provider's limit waits on a grant, then reviews again",
+			reviewer:     []any{atLimit(), spending(verdict(), spentAgain)},
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
+			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
+		},
+		{
+			name:         "success - a sub waiting on a grant for its reviewer asks its delegator",
+			reviewer:     []any{atLimit(), spending(verdict(), spentAgain)},
+			delegated:    true,
+			grantAt:      2 * time.Hour,
+			wantAt:       &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014, Requested: true},
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000 + granted}, Spent: 8014 + 7312},
+			wantCalledAt: []time.Duration{0, 0, 2 * time.Hour},
+			wantAsked:    []*operantv1.BudgetRequest{{From: workflowID, Spent: 8014, Budget: &operantv1.Budget{Tokens: 1000000}}},
+		},
+		{
+			name:         "error - a run at budget-v1's third version fails on its reviewer's refusal, its spend unchanged",
+			version:      limitsVersion,
+			reviewer:     []any{atLimit()},
+			wantFailed:   true,
+			wantSpend:    &operantv1.Spend{Budget: &operantv1.Budget{Tokens: 1000000}, Spent: 8014},
+			wantCalledAt: []time.Duration{0, 0},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.SetStartTime(start)
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+			signals := &signalsSent{}
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{signals}})
+			agents := agentmocks.NewMockAgentsActivities(t)
+			registerModel(env, agents)
+			Register(env, unconfigured, reviewed())
+			if tt.version != 0 {
+				env.OnGetVersion(budgetChange, workflow.DefaultVersion, reviewsVersion).Return(tt.version)
+			}
+			var asked []*operantv1.BudgetRequest
+			if tt.delegated {
+				signals.on(env, delegatorID, BudgetRequestSignalName, func(arg any) error {
+					asked = append(asked, arg.(*operantv1.BudgetRequest))
+					return nil
+				}).Maybe()
+				for _, name := range []string{MessageSignalName, ResultSignalName} {
+					signals.on(env, delegatorID, name, func(any) error { return nil }).Maybe()
+				}
+			}
+
+			var calledAt []time.Duration
+			reviews := 0
+			agents.EXPECT().CallModel(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+				calledAt = append(calledAt, env.Now().Sub(start))
+				if !strings.Contains(activity.GetInfo(ctx).WorkflowExecution.ID, "/review/") {
+					// Work and its first finish, then the finish after the reviewer's finding.
+					if len(calledAt) == 1 {
+						return spending(reply("", finish("first")), overspent), nil
+					}
+					return spending(reply("", finish("done")), overspent), nil
+				}
+				reviews++
+				switch got := tt.reviewer[reviews-1].(type) {
+				case error:
+					return nil, got
+				default:
+					return got.(*agentv1.CallModelOutput), nil
+				}
+			}).Maybe()
+			serveSandbox(t, env, signals, new([]*sandboxv1.RequestInput))
+			if tt.grantAt > 0 {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(BudgetGrantSignalName, &operantv1.BudgetGrant{From: "alice", Tokens: granted})
+				}, tt.grantAt)
+			}
+			var at *operantv1.Status
+			env.RegisterDelayedCallback(func() { at = queryStatus(t, env) }, time.Hour)
+
+			origin := &operantv1.Origin{Budget: &operantv1.Budget{Tokens: 1000000}}
+			if tt.delegated {
+				origin = &operantv1.Origin{Delegator: delegatorID, Depth: 1, Budget: origin.GetBudget()}
+			}
+			env.ExecuteWorkflow("Test", charter(charterJSON), nil, origin)
+			signals.Wait()
+
+			var can *workflow.ContinueAsNewError
+			if err := env.GetWorkflowError(); tt.wantFailed {
+				if err == nil || errors.As(err, &can) {
+					t.Fatalf("want the run to fail, got %v", err)
+				}
+			} else if !errors.As(err, &can) {
+				t.Fatalf("want continue-as-new after a day asleep, got %v", err)
+			}
+			// A grant that leaves the run waiting asks again, so later requests repeat the first.
+			if len(asked) < len(tt.wantAsked) {
+				t.Fatalf("asked %v, want %v first", asked, tt.wantAsked)
+			}
+			for i := range tt.wantAsked {
+				if !proto.Equal(asked[i], tt.wantAsked[i]) {
+					t.Errorf("request %d is %v, want %v", i, asked[i], tt.wantAsked[i])
+				}
+			}
+			if st := queryStatus(t, env); !proto.Equal(st.GetSpend(), tt.wantSpend) {
+				t.Errorf("Status.spend is %v, want %v", st.GetSpend(), tt.wantSpend)
+			}
+			if tt.wantAt != nil && !proto.Equal(at.GetSpend(), tt.wantAt) {
+				t.Errorf("Status.spend at an hour is %v, want %v", at.GetSpend(), tt.wantAt)
+			}
+			if !slices.Equal(calledAt, tt.wantCalledAt) {
+				t.Errorf("called the model at %v, want %v", calledAt, tt.wantCalledAt)
+			}
+		})
+	}
+}
