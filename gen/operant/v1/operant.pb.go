@@ -1953,8 +1953,12 @@ func (x *Finding) GetText() string {
 
 // Review is a reviewer's finish, and its workflow's result.
 type Review struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Findings      []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Findings []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	// spent is the tokens the reviewer's model calls used, set where its input is counted.
+	Spent uint64 `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	// limited is set where the provider refused a call at its spend limit: the Operant waits on a grant and reviews again, and findings is empty.
+	Limited       bool `protobuf:"varint,3,opt,name=limited,proto3" json:"limited,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1994,6 +1998,20 @@ func (x *Review) GetFindings() []*Finding {
 		return x.Findings
 	}
 	return nil
+}
+
+func (x *Review) GetSpent() uint64 {
+	if x != nil {
+		return x.Spent
+	}
+	return 0
+}
+
+func (x *Review) GetLimited() bool {
+	if x != nil {
+		return x.Limited
+	}
+	return false
 }
 
 // Decline is the Agent's answer to a finding it will not apply.
@@ -2142,7 +2160,9 @@ type ReviewInput struct {
 	// standing is this reviewer's findings from the last attempt.
 	Standing []*Standing `protobuf:"bytes,6,rep,name=standing,proto3" json:"standing,omitempty"`
 	// settled is this reviewer's findings that left the gate: not raised again.
-	Settled       []*Standing `protobuf:"bytes,7,rep,name=settled,proto3" json:"settled,omitempty"`
+	Settled []*Standing `protobuf:"bytes,7,rep,name=settled,proto3" json:"settled,omitempty"`
+	// counted is set where the Operant counts the reviewer's calls against its budget and reviews again after a spend limit.
+	Counted       bool `protobuf:"varint,8,opt,name=counted,proto3" json:"counted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2224,6 +2244,13 @@ func (x *ReviewInput) GetSettled() []*Standing {
 		return x.Settled
 	}
 	return nil
+}
+
+func (x *ReviewInput) GetCounted() bool {
+	if x != nil {
+		return x.Counted
+	}
+	return false
 }
 
 // Concluding is what a conclusion keeps between attempts.
@@ -2784,9 +2811,11 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05where\x18\x02 \x01(\tR\x05where\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"9\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"i\n" +
 	"\x06Review\x12/\n" +
-	"\bfindings\x18\x01 \x03(\v2\x13.operant.v1.FindingR\bfindings\"@\n" +
+	"\bfindings\x18\x01 \x03(\v2\x13.operant.v1.FindingR\bfindings\x12\x14\n" +
+	"\x05spent\x18\x02 \x01(\x04R\x05spent\x12\x18\n" +
+	"\alimited\x18\x03 \x01(\bR\alimited\"@\n" +
 	"\aDecline\x12\x1d\n" +
 	"\n" +
 	"finding_id\x18\x01 \x01(\tR\tfindingId\x12\x16\n" +
@@ -2796,7 +2825,7 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"\breviewer\x18\x02 \x01(\tR\breviewer\x12\x1a\n" +
 	"\bdeclined\x18\x03 \x01(\bR\bdeclined\x12\x18\n" +
 	"\areasons\x18\x04 \x03(\tR\areasons\x12\x12\n" +
-	"\x04held\x18\x05 \x01(\rR\x04held\"\xff\x01\n" +
+	"\x04held\x18\x05 \x01(\rR\x04held\"\x99\x02\n" +
 	"\vReviewInput\x12\x1d\n" +
 	"\n" +
 	"operant_id\x18\x01 \x01(\tR\toperantId\x12\x1a\n" +
@@ -2808,7 +2837,8 @@ const file_operant_v1_operant_proto_rawDesc = "" +
 	"sandbox_id\x18\x04 \x01(\tR\tsandboxId\x12\x14\n" +
 	"\x05brief\x18\x05 \x01(\tR\x05brief\x120\n" +
 	"\bstanding\x18\x06 \x03(\v2\x14.operant.v1.StandingR\bstanding\x12.\n" +
-	"\asettled\x18\a \x03(\v2\x14.operant.v1.StandingR\asettled\"\xb4\x02\n" +
+	"\asettled\x18\a \x03(\v2\x14.operant.v1.StandingR\asettled\x12\x18\n" +
+	"\acounted\x18\b \x01(\bR\acounted\"\xb4\x02\n" +
 	"\n" +
 	"Concluding\x12\x18\n" +
 	"\aattempt\x18\x01 \x01(\rR\aattempt\x12 \n" +

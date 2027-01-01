@@ -31,6 +31,9 @@ const (
 	// waits on a grant, as at zero, and a delegator holds a request not short
 	// of tokens until a grant reaches it.
 	limitsVersion = 3
+	// reviewsVersion is where a reviewer's calls count against the Operant's
+	// budget, and a reviewer refused at the provider's spend limit waits on a grant.
+	reviewsVersion = 4
 )
 
 // tokens is what one model call spent: its four counts summed, unweighted.
@@ -141,6 +144,24 @@ func (r *run[C, O]) fund(ctx workflow.Context, raw converter.RawValue) error {
 		return r.continueAsNew(ctx, raw)
 	}
 	r.waitsAtZero(false)
+	return err
+}
+
+// awaitGrant holds the run until its budget allows a call and no grant is
+// owed for the provider's spend limit, as fund does, Spend.requested set; it
+// never continues as new, which no run does while Concluding. A Close ends
+// the wait as errClose, as it ends fund's.
+func (r *run[C, O]) awaitGrant(ctx workflow.Context) error {
+	r.limited = true
+	r.waitsAtZero(true)
+	err := workflow.Await(ctx, func() bool {
+		r.readGrants(ctx)
+		return r.ready() || r.closeAsked()
+	})
+	r.waitsAtZero(false)
+	if err == nil && !r.ready() {
+		return errClose
+	}
 	return err
 }
 
