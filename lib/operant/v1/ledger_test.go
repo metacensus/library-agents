@@ -101,7 +101,9 @@ func TestMicroUSD(t *testing.T) {
 		name  string
 		usage *agentv1.Usage
 		order []*agentv1.Route
-		want  uint64
+		// current is the route that called.
+		current uint32
+		want    uint64
 	}{
 		{
 			name:  "success - each token count times its price per million, summed",
@@ -116,10 +118,17 @@ func TestMicroUSD(t *testing.T) {
 			want:  34,
 		},
 		{
-			name:  "success - only the first route prices the call",
+			name:  "success - only the first route prices a call that has not moved",
 			usage: &agentv1.Usage{InputTokens: 10},
 			order: []*agentv1.Route{{Price: price}, {Price: &agentv1.Price{Input: 100}}},
 			want:  40,
+		},
+		{
+			name:    "success - the current route prices a call after a move",
+			usage:   &agentv1.Usage{InputTokens: 10},
+			order:   []*agentv1.Route{{Price: price}, {Price: &agentv1.Price{Input: 100}}},
+			current: 1,
+			want:    1000,
 		},
 		{
 			name:  "success - a route with no price costs zero",
@@ -133,7 +142,7 @@ func TestMicroUSD(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := microUSD(tt.usage, tt.order); got != tt.want {
+			if got := microUSD(tt.usage, &agentv1.ModelChoice{Order: tt.order, Current: tt.current}); got != tt.want {
 				t.Errorf("microUSD = %d, want %d", got, tt.want)
 			}
 		})

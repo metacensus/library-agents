@@ -19,6 +19,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
@@ -126,7 +127,14 @@ func (r *run[C, O]) revive(ctx workflow.Context, resume *operantv1.Resume) error
 	provider, model := picked.GetAgent().GetProvider(), picked.GetAgent().GetModel()
 	// A pick that holds no provider, as recorded, chooses as a first run does; a pinned one leaves the run no choice.
 	if r.chooses {
-		state.ModelChoice = nil
+		keeps := r.moves && provider == "" && keepsChoice(state.GetModelChoice(), r.op.Agent, picked.GetAgent().GetModel())
+		if keeps {
+			// From route-move-v1 the run revives on the route it ended on, asking the config nothing.
+			route := agent.CurrentRoute(state.GetModelChoice())
+			provider, model = route.GetProvider(), route.GetModel()
+		} else {
+			state.ModelChoice = nil
+		}
 		if provider == "" {
 			choice, err := chooseModel(ctx, r.op.Agent.Job, picked.GetAgent().GetModel())
 			if err != nil {
@@ -166,4 +174,22 @@ func ago(d time.Duration) string {
 		unit += "s"
 	}
 	return fmt.Sprintf("%d %s ago", n, unit)
+}
+
+// keepsChoice reports whether a revived run may keep its recorded choice: it
+// holds one, and the running definition's Job.Data, Allow and model pin still
+// fit it. The route it ended on was cleared, allowed and served when it was
+// recorded, so a definition that asks for more than the choice holds chooses
+// again.
+func keepsChoice(choice *agentv1.ModelChoice, def agent.Def, model string) bool {
+	route := agent.CurrentRoute(choice)
+	switch {
+	case route == nil:
+		return false
+	case def.Job.Data != "" && def.Job.Data != choice.GetData():
+		return false
+	case len(def.Job.Allow) > 0 && !slices.Contains(def.Job.Allow, route.GetProvider()):
+		return false
+	}
+	return model == "" || !slices.ContainsFunc(choice.GetOrder(), func(r *agentv1.Route) bool { return r.GetModel() != model })
 }

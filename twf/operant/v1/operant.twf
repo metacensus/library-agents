@@ -145,6 +145,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent, and adding no command beyond its marker. From it, each CallModel carries the recorded
 	# choice's first route's timeout, and its window is that timeout and one minute where the route sets one, ten minutes where not; a timeout above one hour is cut at one hour by the adapter (spec Conventions).
 	routeTimeoutV1 = workflow.getVersion("route-timeout-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent, and once per run, at its start, and adding no command beyond its marker. From it, a
+	# CallModel that fails as Unavailable, a timeout of its window included, or as SpendLimit moves the run to the next route of modelChoice.order that modelChoice.flex allows from
+	# order[0], on a provider other than order[current]'s where it failed as SpendLimit: modelChoice.current becomes its index, a Move{from, to, cause} joins modelChoice.moves, provider
+	# and model become that route's, and the same turn's CallModel runs again on it with its effort, maxOutput, endpoint, zdr and timeout. Routes move forward only, so a choice makes at most
+	# len(order)-1 moves. Any other failure, and one with no route left, ends the turn as before, a SpendLimit then waiting on a grant (spec Conventions). A revive keeps a recorded choice, and a
+	# re-choice at continue-as-new takes a new first route under the recorded flex on any provider and starts current at 0.
+	routeMoveV1 = workflow.getVersion("route-move-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run records its
 	# canaries, and the loop appends a LedgerEntry for each call it answers but finish and quit, with its detections.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
@@ -336,6 +343,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			revived = workflow.sideEffect(definition.agent.provider, definition.agent.model, definition.agent.offered + (definition.provided(grant) if deliverV1 else []) + [Finish, Quit], definition.close, definition.idle)
 			# A definition that pins no model, as recorded, chooses as a first run does; a pinned one leaves the run no modelChoice.
 			if (modelChoiceV1):
+				# pseudo-twf: from route-move-v1, a run holding a modelChoice that the running definition's provider, model, allow and data class still fit keeps it and asks nothing: its provider and model are order[current]'s.
 				modelChoice = null
 				if (revived.provider == null):
 					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow, revived.model, definition.agent.job.data) -> modelChoice
@@ -367,6 +375,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s
+					# pseudo-twf: from route-move-v1, the answer is taken where modelChoice.flex allows chosen.order[0] from modelChoice.order[0], on any provider; it carries no moves, and current is 0.
 					if (chosen.order[0].provider == provider):
 						model = chosen.order[0].model
 						modelChoice = chosen
@@ -555,8 +564,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
-								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
+								window = modelChoice.order[modelChoice.current].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[modelChoice.current].timeout != null else 10m
+								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[modelChoice.current].effort if modelChoice != null else "", modelChoice.order[modelChoice.current].maxOutput if modelChoice != null else 0, modelChoice.order[modelChoice.current].endpoint if modelChoice != null else "", modelChoice.order[modelChoice.current].zdr if modelChoice != null else false, modelChoice.order[modelChoice.current].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 									options:
 										schedule_to_close_timeout: window
 										heartbeat_timeout: 30s
@@ -575,7 +584,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (budgets):
 								spend.spent = spend.spent + tokens(called.usage)
 							if (ledgerV1 and modelCallsV1 and called != null):
-								ledger.modelCalls = ledger.modelCalls + ModelCall{0, called.served, called.usage, microUsd(called.usage, modelChoice.order[0].price), took}
+								ledger.modelCalls = ledger.modelCalls + ModelCall{modelChoice.current if modelChoice != null else 0, called.served, called.usage, microUsd(called.usage, modelChoice.order[modelChoice.current].price), took}
 
 							if (reply.toolCalls == []):
 								if (waits and (owed(subs) != [] or escalation != null)):
@@ -986,8 +995,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
 		context = context + inbox
 		inbox = []
-		window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
-		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
+		window = modelChoice.order[modelChoice.current].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[modelChoice.current].timeout != null else 10m
+		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[modelChoice.current].effort if modelChoice != null else "", modelChoice.order[modelChoice.current].maxOutput if modelChoice != null else 0, modelChoice.order[modelChoice.current].endpoint if modelChoice != null else "", modelChoice.order[modelChoice.current].zdr if modelChoice != null else false, modelChoice.order[modelChoice.current].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 			options:
 				schedule_to_close_timeout: window
 				heartbeat_timeout: 30s
@@ -997,7 +1006,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		if (budgets):
 			spend.spent = spend.spent + tokens(called.usage)
 		if (ledgerV1 and modelCallsV1):
-			ledger.modelCalls = ledger.modelCalls + ModelCall{0, called.served, called.usage, microUsd(called.usage, modelChoice.order[0].price), took}
+			ledger.modelCalls = ledger.modelCalls + ModelCall{modelChoice.current if modelChoice != null else 0, called.served, called.usage, microUsd(called.usage, modelChoice.order[modelChoice.current].price), took}
 		# pseudo-twf: each call of the reply answered as in Working; a finish or quit among them is answered Stopped{}, and the calls after it not run.
 		# A quit is dropped, and the Result before stands. A finish the checks of Working refuse is refused, and the Result before stands. One they allow runs the
 		# stages and After as in Concluding; where they pass, its Result is the one archived and is set as any Result is, though signalled to the delegator
@@ -1119,6 +1128,8 @@ workflow Review(input: ReviewInput) -> (Review):
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
 	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
 	routeTimeoutV1 = workflow.getVersion("route-timeout-v1") == 1
+	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent; a CallModel below that fails as Unavailable or SpendLimit moves as the Operant's does.
+	routeMoveV1 = workflow.getVersion("route-move-v1") == 1
 	transcript = null
 	context = [workflow.sideEffect(definition.agent.prompt.fixed), Brief{input.brief, input.standing, input.settled}]
 	review = null
@@ -1129,8 +1140,8 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
-					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
+					window = modelChoice.order[modelChoice.current].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[modelChoice.current].timeout != null else 10m
+					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[modelChoice.current].effort if modelChoice != null else "", modelChoice.order[modelChoice.current].maxOutput if modelChoice != null else 0, modelChoice.order[modelChoice.current].endpoint if modelChoice != null else "", modelChoice.order[modelChoice.current].zdr if modelChoice != null else false, modelChoice.order[modelChoice.current].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 						options:
 							schedule_to_close_timeout: window
 							heartbeat_timeout: 30s

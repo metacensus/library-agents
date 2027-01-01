@@ -128,8 +128,12 @@ func TestOperant_ReplayChosen(t *testing.T) {
 	}
 }
 
-// chosenFiles are the histories of a first run and a continued one that chose.
-var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json", "testdata/replay-1.53/Chosen/route-timeout.json"}
+// chosenFiles are the histories of a first run and a continued one that chose,
+// route-timeout.json one recorded before route-move-v1, and route-moved.json
+// one of a run whose first call failed as Unavailable and moved to the next
+// route: it replays with no config and under any provider, since the move is
+// read from the recorded failure.
+var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json", "testdata/replay-1.53/Chosen/route-timeout.json", "testdata/replay-1.53/Chosen/route-moved.json"}
 
 // A recorded verdict is never derived again: guarded's history replays under
 // any change to the definition's Policy.

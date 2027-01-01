@@ -16,6 +16,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 const (
@@ -58,31 +59,31 @@ func (r *run[C, O]) loadLedger() error {
 
 // recordModelCall appends the last turn's model call to the Ledger (spec
 // Ledger), where the run records them and the call answered, and writes the
-// Ledger to the Session. Its route is the first of the recorded choice, which
-// the run calls.
+// Ledger to the Session. Its route is the recorded choice's current one, which
+// the run called: the first until the run moves.
 func (r *run[C, O]) recordModelCall() error {
 	called := r.agent.Called()
 	if r.ledger == nil || !r.modelCalls || called == nil {
 		return nil
 	}
 	r.ledger.ModelCalls = append(r.ledger.ModelCalls, &operantv1.ModelCall{
-		Route:    0,
+		Route:    r.agent.State().GetModelChoice().GetCurrent(),
 		Served:   called.Served,
 		Usage:    called.Usage,
-		MicroUsd: microUSD(called.Usage, r.agent.State().GetModelChoice().GetOrder()),
+		MicroUsd: microUSD(called.Usage, r.agent.State().GetModelChoice()),
 		Took:     durationpb.New(called.Took),
 	})
 	return r.saveLedger()
 }
 
-// microUSD is usage's cost at the price of the first of order, in millionths
+// microUSD is usage's cost at the price of choice's current route, in millionths
 // of a dollar: each token count times its price per million, summed and
 // rounded. A route with no price, or none, costs zero.
-func microUSD(usage *agentv1.Usage, order []*agentv1.Route) uint64 {
-	if len(order) == 0 || order[0].GetPrice() == nil {
+func microUSD(usage *agentv1.Usage, choice *agentv1.ModelChoice) uint64 {
+	price := agent.CurrentRoute(choice).GetPrice()
+	if price == nil {
 		return 0
 	}
-	price := order[0].GetPrice()
 	cost := float64(usage.GetInputTokens())*price.GetInput() +
 		float64(usage.GetCacheCreationInputTokens())*price.GetCacheWrite() +
 		float64(usage.GetCacheReadInputTokens())*price.GetCacheRead() +

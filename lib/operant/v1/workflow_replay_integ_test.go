@@ -136,6 +136,8 @@ func TestOperant_Record(t *testing.T) {
 		// chosen makes the definition chosenRecorded(); resumed, the run holds
 		// a choice of claude-test, which ChooseModel answers with claude-chosen.
 		chosen bool
+		// moved, with chosen, has the provider test fail the run's first call as Unavailable, so the run moves to the other provider.
+		moved bool
 	}{
 		{
 			name:    "continued-as-new-with-message",
@@ -527,6 +529,14 @@ func TestOperant_Record(t *testing.T) {
 			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "timed" },
 		},
 		{
+			// From route-move-v1: the first call fails as Unavailable on provider test, so the run moves to the next route of its order, on provider other, and calls again.
+			name:   "route-moved",
+			chosen: true,
+			moved:  true,
+			turns:  []*agentv1.CallModelOutput{quit("moved")},
+			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "moved" },
+		},
+		{
 			// From model-choice-v1: a run continued as new holding a choice chooses again, and takes the new first route on its provider.
 			name:    "model-rechosen",
 			chosen:  true,
@@ -706,6 +716,9 @@ func TestOperant_Record(t *testing.T) {
 			agentv1.RegisterAgentsActivities(operants, agent.Transcribed(callModel(func(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 				if tt.limited && count(activity.GetInfo(ctx).WorkflowExecution.ID+"/limited") == 1 {
 					return nil, atLimit()
+				}
+				if tt.moved && in.GetProvider() == "test" {
+					return nil, temporal.NewNonRetryableApplicationError("model unavailable", agent.UnavailableType, nil)
 				}
 				turns := tt.turns
 				if id := activity.GetInfo(ctx).WorkflowExecution.ID; strings.Contains(id, "/review/") {
@@ -1206,11 +1219,15 @@ func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.H
 }
 
 // ChooseModel answers every job with claude-chosen, then another provider's model, as a model config would.
-// The run recorded as route-timeout gets a first route that sets a timeout of 30 minutes.
+// The run recorded as route-timeout gets a first route that sets a timeout of 30 minutes, and the one recorded as route-moved a flex that lets it move to any route.
 func (callModel) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
 	first := routeOf("test", "claude-chosen")
 	if activity.GetInfo(ctx).WorkflowExecution.ID == "route-timeout" {
 		first.Timeout = durationpb.New(30 * time.Minute)
 	}
-	return chosen(in.GetJob(), first, routeOf("other", "open-large")), nil
+	choice := chosen(in.GetJob(), first, routeOf("other", "open-large"))
+	if activity.GetInfo(ctx).WorkflowExecution.ID == "route-moved" {
+		choice.Flex = agentv1.Flex_FLEX_ANY_CAPABLE
+	}
+	return choice, nil
 }

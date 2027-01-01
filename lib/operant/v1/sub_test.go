@@ -452,8 +452,10 @@ type subsCase struct {
 	chooseErr         error
 	beforeModelChoice bool
 	beforeTranscript  bool
-	// beforeRouteTimeout is a run before route-timeout-v1.
-	beforeRouteTimeout bool
+	// beforeRouteTimeout is a run before route-timeout-v1, and beforeRouteMove one before route-move-v1.
+	beforeRouteTimeout, beforeRouteMove bool
+	// failing is the error each model call, 1 the first, fails with; its reply is still consumed.
+	failing map[int]error
 }
 
 type subsRun struct {
@@ -537,6 +539,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.beforeRouteTimeout {
 		env.OnGetVersion("route-timeout-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
+	if c.beforeRouteMove {
+		env.OnGetVersion("route-move-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
 	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		if info.ActivityType.Name == agentv1.CallModelActivityName {
 			out.windows = append(out.windows, info.ScheduleToCloseTimeout)
@@ -575,6 +580,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 			}
 			if len(out.heard) == c.refuseAt {
 				return nil, atLimit()
+			}
+			if err := c.failing[len(out.heard)]; err != nil {
+				return nil, err
 			}
 			return r, nil
 		}).Once()

@@ -15,6 +15,8 @@
     - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
     - [agent.v1.ModelChoice](#agent-v1-modelchoice)
+    - [agent.v1.Move](#agent-v1-move)
+    - [agent.v1.MoveCause](#agent-v1-movecause)
     - [agent.v1.Price](#agent-v1-price)
     - [agent.v1.Route](#agent-v1-route)
     - [agent.v1.Served](#agent-v1-served)
@@ -421,6 +423,16 @@ config is the Name of the ModelConfig that answered.<br>
 json_name: config
 go_name: Config</pre></td>
 </tr><tr>
+<td>current</td>
+<td>uint32</td>
+<td><pre>
+current is the index in order of the route the run calls, and of State.provider
+and State.model; unset is the first route. It only grows, so a choice makes at
+most len(order)-1 moves.<br>
+
+json_name: current
+go_name: Current</pre></td>
+</tr><tr>
 <td>data</td>
 <td>string</td>
 <td><pre>
@@ -442,6 +454,14 @@ job is the definition's Job.Type.<br>
 
 json_name: job
 go_name: Job</pre></td>
+</tr><tr>
+<td>moves</td>
+<td><a href="#agent-v1-move">agent.v1.Move</a></td>
+<td><pre>
+moves are the moves the run has made within this choice, in order.<br>
+
+json_name: moves
+go_name: Moves</pre></td>
 </tr><tr>
 <td>order</td>
 <td><a href="#agent-v1-route">agent.v1.Route</a></td>
@@ -846,6 +866,16 @@ config is the Name of the ModelConfig that answered.<br>
 json_name: config
 go_name: Config</pre></td>
 </tr><tr>
+<td>current</td>
+<td>uint32</td>
+<td><pre>
+current is the index in order of the route the run calls, and of State.provider
+and State.model; unset is the first route. It only grows, so a choice makes at
+most len(order)-1 moves.<br>
+
+json_name: current
+go_name: Current</pre></td>
+</tr><tr>
 <td>data</td>
 <td>string</td>
 <td><pre>
@@ -868,6 +898,14 @@ job is the definition's Job.Type.<br>
 json_name: job
 go_name: Job</pre></td>
 </tr><tr>
+<td>moves</td>
+<td><a href="#agent-v1-move">agent.v1.Move</a></td>
+<td><pre>
+moves are the moves the run has made within this choice, in order.<br>
+
+json_name: moves
+go_name: Moves</pre></td>
+</tr><tr>
 <td>order</td>
 <td><a href="#agent-v1-route">agent.v1.Route</a></td>
 <td><pre>
@@ -888,6 +926,75 @@ go_name: Revision</pre></td>
 </table>
 
 
+
+<a name="agent-v1-move"></a>
+### agent.v1.Move
+
+<pre>
+Move is one step of a run from a route of its order to another.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cause</td>
+<td><a href="#agent-v1-movecause">agent.v1.MoveCause</a></td>
+<td><pre>
+json_name: cause
+go_name: Cause</pre></td>
+</tr><tr>
+<td>from</td>
+<td>uint32</td>
+<td><pre>
+from and to index ModelChoice.order.<br>
+
+json_name: from
+go_name: From</pre></td>
+</tr><tr>
+<td>to</td>
+<td>uint32</td>
+<td><pre>
+json_name: to
+go_name: To</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-movecause"></a>
+### agent.v1.MoveCause
+
+<pre>
+MoveCause is why a run left one route for another.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>MOVE_CAUSE_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>MOVE_CAUSE_UNAVAILABLE</td>
+<td><pre>
+MOVE_CAUSE_UNAVAILABLE is a call that failed as Unavailable, a timeout of the
+call's window included.
+</pre></td>
+</tr><tr>
+<td>MOVE_CAUSE_SPEND_LIMIT</td>
+<td><pre>
+MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
+</pre></td>
+</tr><tr>
+<td>MOVE_CAUSE_COST</td>
+<td><pre>
+MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+</pre></td>
+</tr>
+</table>
 
 <a name="agent-v1-price"></a>
 ### agent.v1.Price

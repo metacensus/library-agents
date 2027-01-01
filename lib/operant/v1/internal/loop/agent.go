@@ -29,6 +29,9 @@ const (
 	// routeTimeoutChange sends CallModel the first route's timeout and sets
 	// the call's window from it.
 	routeTimeoutChange = "route-timeout-v1"
+	// RouteMoveChange moves the run to its next recorded route when a model
+	// call fails as Unavailable or SpendLimit.
+	RouteMoveChange = "route-move-v1"
 	// windowMargin is what the window holds beyond a route's timeout, so the
 	// adapter's own cut, which fails as Unavailable, comes first.
 	windowMargin = time.Minute
@@ -57,7 +60,9 @@ type Agent struct {
 	transcribes bool
 	// routeTimeouts holds from route-timeout-v1.
 	routeTimeouts bool
-	answered      Answered
+	// routeMoves holds from route-move-v1.
+	routeMoves bool
+	answered   Answered
 }
 
 // Called is one model call that answered.
@@ -102,7 +107,8 @@ func NewAgent(ctx workflow.Context, def agent.Def, state *pb.State, sandbox *san
 	session.Transcribed = int(images.GetValue())
 	transcribes := workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == 1
 	routeTimeouts := workflow.GetVersion(ctx, routeTimeoutChange, workflow.DefaultVersion, 1) == 1
-	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes, routeTimeouts: routeTimeouts}, nil
+	routeMoves := workflow.GetVersion(ctx, RouteMoveChange, workflow.DefaultVersion, 1) == 1
+	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes, routeTimeouts: routeTimeouts, routeMoves: routeMoves}, nil
 }
 
 // OnAnswer tells answered of each call answered from now on.
@@ -156,19 +162,55 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	return reply, stopped, nil
 }
 
-// call calls the model once. From transcript-v1 it sends the transcript and
+// call calls the model on the run's current route. From route-move-v1 a call
+// that fails as Unavailable or SpendLimit moves the run to its next route and
+// calls again on it, until one answers or no route is left, when the failure
+// is the turn's. A failed call leaves the transcript and the context as they
+// were, so the next one sends the same prompt.
+func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
+	for {
+		out, err := a.callOnce(ctx)
+		if err == nil || !a.routeMoves || ctx.Err() != nil || !a.move(ctx, err) {
+			return out, err
+		}
+	}
+}
+
+// move takes the run to the next route of its recorded choice that err, a
+// failed call's, allows, recording the move, and reports whether it did. It
+// reads the recorded choice and err and nothing else.
+func (a *Agent) move(ctx workflow.Context, err error) bool {
+	choice := a.state.GetModelChoice()
+	cause := agent.MoveCauseOf(err)
+	if cause == pb.MoveCause_MOVE_CAUSE_UNSPECIFIED {
+		return false
+	}
+	to, ok := agent.NextRoute(choice, cause)
+	if !ok {
+		return false
+	}
+	route := choice.GetOrder()[to]
+	choice.Moves = append(choice.Moves, &pb.Move{From: choice.GetCurrent(), To: uint32(to), Cause: cause})
+	choice.Current = uint32(to)
+	a.state.Provider, a.state.Model = route.GetProvider(), route.GetModel()
+	a.session.Provider, a.session.Model = route.GetProvider(), route.GetModel()
+	workflow.GetLogger(ctx).Warn("model call failed: the run moves to its next route", "job", choice.GetJob(), "from", choice.GetMoves()[len(choice.GetMoves())-1].GetFrom(), "to", to, "provider", route.GetProvider(), "model", route.GetModel(), "cause", cause.String())
+	return true
+}
+
+// callOnce calls the model once. From transcript-v1 it sends the transcript and
 // the context, the messages since the last call, then holds the reply apart
 // and empties the context; before, it sends the whole context, and the reply
 // joins it.
-func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
+func (a *Agent) callOnce(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
 	options := pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
 	in := &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Tools: a.state.GetTools()}
-	// The recorded choice's first route is the run's.
-	if first := a.state.GetModelChoice().GetOrder(); len(first) > 0 {
-		in.Effort, in.MaxOutput, in.Endpoint, in.Zdr = first[0].GetEffort(), first[0].GetMaxOutput(), first[0].GetEndpoint(), first[0].GetZdr()
+	// The recorded choice's current route is the run's, the first until it moves.
+	if route := agent.CurrentRoute(a.state.GetModelChoice()); route != nil {
+		in.Effort, in.MaxOutput, in.Endpoint, in.Zdr = route.GetEffort(), route.GetMaxOutput(), route.GetEndpoint(), route.GetZdr()
 		// From route-timeout-v1 the route's timeout bounds the call, and its window holds it with a margin.
-		if timeout := first[0].GetTimeout(); a.routeTimeouts && timeout.IsValid() && timeout.AsDuration() > 0 {
+		if timeout := route.GetTimeout(); a.routeTimeouts && timeout.IsValid() && timeout.AsDuration() > 0 {
 			in.Timeout = timeout
 			options = options.WithScheduleToCloseTimeout(timeout.AsDuration() + windowMargin)
 		}
