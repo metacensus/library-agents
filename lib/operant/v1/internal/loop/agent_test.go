@@ -115,7 +115,7 @@ func TestAgent_Turn_resolverFailure(t *testing.T) {
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
-	want := &pb.ToolOutput{ToolCallId: "c1", Error: true, Output: "store unreachable"}
+	want := &pb.ToolOutput{ToolCallId: "c1", Error: true, Output: "the fetch call was refused"}
 	if len(first) != 1 || !proto.Equal(first[0].GetToolOutputs()[0], want) {
 		t.Errorf("the model read %v, want %v", first, want)
 	}

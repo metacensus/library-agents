@@ -14,7 +14,7 @@ A Go library for running AI agents on Temporal. An Operant is one Agent harnesse
 | Kubernetes field manager | `library-agents` |
 | Default Temporal namespace (`cmd/operant`) and `SANDBOX_NAMESPACE` | `default`; an application sets its own |
 | Command output marker | `\0agents:cwd=` |
-| Images | `metacensus/worker-agents-sandboxes`, `metacensus/worker-agents-infra`, `metacensus/worker-agents-sidecar`, `metacensus/sandbox-base` |
+| Images | `metacensus/worker-agents-sandboxes`, `metacensus/worker-agents-infra`, `metacensus/worker-agents-sidecar`, `metacensus/service-agents-codec`, `metacensus/sandbox-base` |
 | Test-only images, never published | `metacensus/e2e-node`, `metacensus/e2e-plugin` |
 
 Image names put the kind first, and name no application.
@@ -50,11 +50,11 @@ Every worker reads its environment once at start, through `lib/workers/config`. 
 
 ## Model providers
 
-A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record; the operant worker calls them.
+A Def names its provider and model, or names its job and leaves both empty, for the worker's model config to choose once per run and record, or names its job and a model alone, to run that model on whichever provider the config lists for it; the operant worker calls them.
 
 - `MODEL_PROVIDERS` lists, comma-separated, the providers the worker serves. It is required.
 - `MODEL_PROVIDER_<NAME>_KEY_FILE` names each one's key file, `<NAME>` upper-cased with `-` as `_`. It is required, checked readable and non-empty at startup, and read again on each call, so a rotated key takes effect without a restart. No key is read from an environment variable.
-- `anthropic` and `openrouter` are built in. `openrouter` serves Anthropic's models through OpenRouter's Messages endpoint, with its key sent as a bearer token and each request held on Anthropic as the upstream, and a model is named as OpenRouter names it, as `anthropic/claude-opus-5.5`. A key at its OpenRouter limit fails, unretried, as `SpendLimit`. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
+- `anthropic` and `openrouter` are built in. `openrouter` serves Anthropic's models through OpenRouter's Messages endpoint, with its key sent as a bearer token and each request held on Anthropic as the upstream, and a model is named by its maker's id, as `claude-opus-5-5`, which is sent as `anthropic/claude-opus-5.5`, or as OpenRouter names it, which is sent as it is. A key at its OpenRouter limit fails, unretried, as `SpendLimit`. An application adds a provider by implementing `agent.Provider` and providing it to the fx group `providers`:
 
   ```go
   fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
@@ -66,7 +66,9 @@ A Def names its provider and model, or names its job and leaves both empty, for 
   fx.Provide(fx.Annotate(newConfig, fx.As(new(agent.ModelConfig)), fx.ResultTags(`group:"model-configs"`)))
   ```
 
-  `ChooseModel` records the config's routes for the job, kept to the providers the run allows and the worker serves; a job left with none fails, unretried, as `NoRoute`.
+  `ChooseModel` records the config's routes for the job, kept to the providers the run allows and the worker serves; a job left with none fails, unretried, as `NoRoute`. Where the Def pins a model, only that model's routes are kept, by exact id, and the choice's flex is `same-model`.
+
+  A config answers `Routes(ctx, RouteQuery)` with `Routes`, each `Route` holding `Provider`, `Model` (the maker's id, as in `claude-opus-5-5`; each adapter sends its provider's spelling), `Tier`, `Effort`, `MaxOutput`, `Timeout`, `Endpoint`, `ZDR` and `Price`. `ChooseModel` records every field, so a config backed by a database or a service drives choice exactly as the file does. The worker selects it with `MODEL_CONFIG=<its Name>`.
 - A run keeps the provider it started with; one recorded before providers is `anthropic`, so `anthropic` stays in `MODEL_PROVIDERS` while any such run lives. A call to a provider the worker does not serve fails, unretried, as `ProviderNotServed`.
 - The worker heartbeats for a provider while its call runs. A call in progress when its worker stops, at a redeploy or a crash, is made again on a live worker within about 30 seconds, and so is billed again. A call and its retries share 10 minutes.
 
@@ -74,15 +76,15 @@ A Def names its provider and model, or names its job and leaves both empty, for 
 
 `MODEL_CONFIG=file` selects the built-in config, which reads the YAML file `MODEL_CONFIG_FILE` names. The variable is required there, and a file that does not parse refuses startup. The file is read again on each `ChooseModel`, so an edit reaches the next run without a restart, and the choice records `sha256:` and the hex digest of the bytes read as its revision. A file edited into a refused shape fails the call, retried, until it is fixed.
 
-`jobs` is keyed by the job type a Def names. Each job has a `flex`, one of `pinned`, `same-tier` or `any-capable`, and an `order` of routes, each with a `provider` and a `model`. Any other flex, a route missing a field, an empty order or an unknown key is refused. A job the file does not hold has no routes, so its run fails, unretried, as `NoRoute`.
+`jobs` is keyed by the job type a Def names. Each job has a `flex`, one of `pinned`, `same-tier`, `same-model` or `any-capable`, and an `order` of routes, each with a `provider` and a `model`, and optionally a `tier`, `effort` (`low`, `medium`, `high`, `xhigh` or `max`), `max_output`, `timeout` (a Go duration), `endpoint`, `zdr` and a `price` of `in`, `write`, `read` and `out`, USD per million tokens. YAML anchors let two jobs share a route. A job of flex `same-tier` needs a tier on every route, which a file written before tiers lacks. A route's effort is checked at `ChooseModel` for every config, and a bad one fails the choice, unretried, as `BadRoute`. A Def's model pin overrides the config's flex with `same-model`. Any other flex, a route missing a field, an empty order or an unknown key is refused. A job the file does not hold has no routes, so its run fails, unretried, as `NoRoute`.
 
 ```yaml
 jobs:
   author:
     flex: same-tier
     order:
-      - {provider: anthropic, model: claude-opus-5-5}
-      - {provider: anthropic, model: claude-sonnet-5-5}
+      - {provider: anthropic, model: claude-opus-5-5, tier: frontier, effort: high}
+      - {provider: anthropic, model: claude-sonnet-5-5, tier: frontier}
   check:
     flex: pinned
     order:
@@ -274,7 +276,12 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 
 - In chart `sandbox`, the sidecar's `data` volume outlasts the sidecar's restart.
 - The sidecar image has `/bin/worker` and `/bin/execd`, whose `-seal-probe` chart `sealed` runs, and no `git` or `git-http-backend`. The library's charts run it as uid 1001: a chart's `runAsUser` wins over the image's `USER`.
-- Every image runs as a user other than root: the three workers as 65532:65532, the base image as `sandbox`. The sidecar writes nothing to its image's filesystem, and its `/data` volume is unused.
+- Every image runs as a user other than root: the three workers and the codec server as 65532:65532, the base image as `sandbox`. The sidecar writes nothing to its image's filesystem, and its `/data` volume is unused.
+- The codec image has `/bin/codec`, the server `cmd/codec` builds, which listens on 8081 as 65532:65532. It refuses to start with `CODEC_ALLOWED_ORIGINS` empty. These limits are read from the environment, each with its default:
+  - `CODEC_MAX_BODY`: bytes one request body may hold, 16777216 (16 MiB); a larger body is refused.
+  - `CODEC_MAX_INFLATED`: bytes one request's compressed payloads may inflate to, together, 33554432 (32 MiB); `/decode` refuses a request that inflates to more.
+  - `CODEC_READ_TIMEOUT` and `CODEC_WRITE_TIMEOUT`: Go durations, 30s each, for reading a whole request and writing its response.
+  A limit that is not positive, or does not parse, stops the server at startup. `CODEC_ADDR`, default `:8081`, is the listen address.
 - The base image's tools: a shell, the GNU tools, perl, python3, curl, jq, make, archivers and Poppler (`pdfinfo` and `pdftoppm`, which read a PDF page). It has no `git` and no `gh`.
 - The base image runs as uid and gid 1000 (`sandbox`), with `HOME` at `/home/sandbox`, and holds nothing a command writes, so it runs on a read-only root. A pod running it, or an image built on it, mounts `HOME`, `/tmp` and `/workspace` writable; the library's charts mount each as an `emptyDir` and set `readOnlyRootFilesystem`. `/home/sandbox` starts empty: the `emptyDir` hides whatever an image put there at build time, so an image built on the base installs what it adds into a root-owned prefix.
 
@@ -282,7 +289,7 @@ A guard is a checker and not a boundary; [the threat model](#threat-model) says 
 
 ## Using a release
 
-A semver tag is the module's release, and publishes the four images at that version. `latest` of the three worker images moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` has no `latest`: every tag it serves is one a scan reads. It is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
+A semver tag is the module's release, and publishes the five images at that version. `latest` of the three worker images and the codec image moves only to the highest release, so neither a prerelease nor a patch to an older line moves it. `sandbox-base` has no `latest`: every tag it serves is one a scan reads. It is also pushed, once, under the content tag the built-in `container` and `microvm` sandbox types pull.
 
 - Module: `go get github.com/metacensus/library-agents@<tag>`.
 - Images, from the names table, for `linux/amd64` and `linux/arm64`: `docker pull metacensus/<image>:<tag>`. Pin the digest the tag's run prints in its summary.

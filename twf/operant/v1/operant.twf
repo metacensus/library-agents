@@ -32,40 +32,39 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		set closing
 
 	# Raises the budget, on the workflow and never through the inbox: the Agent reads no figure of it.
-	# A run with no budget is unlimited, and drops the grant. From budget-v1's version 3, any grant, of no tokens or to a run
+	# A run with no budget drops the grant. From budget-v1's version 3, any grant, of no tokens or to a run
 	# with no budget too, lifts a wait at the provider's spend limit, and each sub held at its own.
 	signal BudgetGrant(grant: BudgetGrant):
-		if (limited or atLimit != []):
-			limited = false
-			lifting = lifting + atLimit
-			atLimit = []
-			set granted
-			asked = false
-			set funding
+		lifts = limited or atLimit != []
+		limited = false
+		lifted = lifted or atLimit != []
 		if (spend.budget != null):
 			spend.budget.tokens = spend.budget.tokens + grant.tokens
+		if (spend.budget != null or lifts):
 			set granted
 			# A grant that leaves the run waiting asks again.
 			asked = false
 			set funding
 
-	# From a sub this run funds and has not closed, each time a wait on a grant begins. From budget-v1's version 4 a
+	# From a sub this run funds and has not closed, each time a wait on a grant begins. From budget-v1's version 5 a
 	# held request rides continue-as-new in Spend.pending, which the next run answers as it would one just heard; before it the
 	# request is held in run memory alone, and the sub asks again at its next run's first wait.
 	# From budget-v1's version 3, a request under the slice held for the sub, or from a sub given none, is not short of tokens:
 	# the sub waits at the provider's limit, and its request is held in atLimit, never funded from the remainder.
+	# A request carrying a budget under the slice held for the sub crossed a grant in flight, which answers it: from the budget-crossing version, it is dropped.
 	signal BudgetRequest(request: BudgetRequest):
 		if (funds and request.from in subs and not subs[request.from].closed):
 			pending = pending.without(request.from)
 			atLimit = atLimit.without(request.from)
-			if (limits and (request.from not in spend.slices or request.spent < spend.slices[request.from])):
-				atLimit = atLimit + [request.from]
-				set funding
-			else:
-				if (request.from in spend.slices):
-					pending = pending + [request.from]
-					drawn[request.from] = request.spent
+			if (not (crosses and limits and request.from in spend.slices and request.budget != null and request.budget.tokens < spend.slices[request.from])):
+				if (limits and (request.from not in spend.slices or request.spent < spend.slices[request.from])):
+					atLimit = atLimit + [request.from]
 					set funding
+				else:
+					if (request.from in spend.slices):
+						pending = pending + [request.from]
+						drawn[request.from] = request.spent
+						set funding
 
 	# From a sub-Operant, at every Result it sets, and once more with failed set if it ends without one, or with closed set when it
 	# archives (spec Closing).
@@ -170,13 +169,17 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# run holding a modelChoice whose flex is not Pinned records the running definition's allow and chooses again; a revived run whose definition pins no model chooses in place of reading it. A run that records no
 	# job and holds no modelChoice adds no command beyond the marker.
 	modelChoiceV1 = workflow.getVersion("model-choice-v1") == 1
-	# pseudo-twf: workflow.GetVersion, DefaultVersion to 3, read once per run, at its start. Before it, spend is null: no call is checked or counted.
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 5, read once per run, at its start. Before it, spend is null: no call is checked or counted.
 	# Version 2 adds a delegator's funding of its subs, and a run's BudgetRequest to its delegator. Version 3 adds the wait at the
-	# provider's spend limit, and a delegator's hold on a request not short of tokens.
+	# provider's spend limit, and a delegator's hold on a request not short of tokens. Version 4 counts a reviewer's calls and
+	# waits on a grant when a reviewer is refused at the spend limit. Version 5 carries a delegator's held requests, lifts and one-shot flags
+	# across continue-as-new.
 	budgetVersion = workflow.getVersion("budget-v1")
 	budgets = budgetVersion >= 1
 	funds = budgetVersion >= 2 and subsV1
 	limits = budgetVersion >= 3
+	reviews = budgetVersion >= 4
+	crosses = workflow.getVersion("budget-crossing") == 1
 	# pending is each sub whose request waits, in the order it asked; atZero holds while the run itself waits on a grant,
 	# and asked once its BudgetRequest for the wait went up.
 	pending = []
@@ -186,13 +189,13 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	atZero = false
 	asked = false
 	# limited holds from a call the provider refused at its spend limit until the next grant; atLimit is each sub held at
-	# its own, and lifting each the next grant lifts.
+	# its own, and lifted holds once a grant has reached a sub held at its own, so the next lift answers each.
 	limited = false
 	atLimit = []
-	lifting = []
-	# From budget-v1's version 4, pending, atLimit and ends ride continue-as-new in Spend.pending, Spend.lifts and Spend.oneShots,
+	lifted = false
+	# From budget-v1's version 5, pending, atLimit and ends ride continue-as-new in Spend.pending, Spend.lifts and Spend.oneShots,
 	# and a resumed run takes them back, answering each request held as it would one just heard. A resumed run records the one-shot flag
-	# again only for a slice whose flag the resume does not carry, and before version 4 for each slice it holds.
+	# again only for a slice whose flag the resume does not carry, and before version 5 for each slice it holds.
 	# A run that continues as new answers the lifts a grant has reached first, then carries the rest.
 	if (funds and resume != null):
 		# pseudo-twf: pending is each SubRequest's id, in order, and drawn each one's drawn.
@@ -212,7 +215,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# Rendered and resolved before any sandbox, so a Charter its template rejects, a narrowing outside Grants, or a Place
 		# pick outside what the run holds, costs none. One SideEffect, as spec Conventions grant-v1, close-v1 and model-choice-v1
 		# say; Narrow and Place each read a copy of the Charter of their own.
-		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null, definition.agent.job.type if (modelChoiceV1 and definition.agent.provider == null) else null)
+		brief = workflow.sideEffect(definition.agent.prompt.render(charter), definition.resolve(charter) if (grantV1 and definition.grants != []) else null, definition.close, definition.idle if closeV1 else null, definition.agent.job.type if (modelChoiceV1 and definition.agent.provider == null) else null, definition.agent.model if (modelChoiceV1 and definition.agent.provider == null) else null)
 		if (brief.error != null):
 			close fail(brief.error)
 		if (brief.refused != null):
@@ -220,7 +223,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		# The recorded job, never the running definition, decides whether a run chooses; a choice that fails fails the run, before any sandbox.
 		modelChoice = null
 		if (brief.job != null):
-			activity agent.ChooseModel(workflow.getInfo().workflowType, brief.job, definition.agent.job.allow) -> modelChoice
+			activity agent.ChooseModel(workflow.getInfo().workflowType, brief.job, definition.agent.job.allow, brief.model) -> modelChoice
 				options:
 					schedule_to_close_timeout: 60s
 					start_to_close_timeout: 20s
@@ -341,7 +344,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			if (modelChoiceV1):
 				modelChoice = null
 				if (revived.provider == null):
-					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+					activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow, revived.model) -> modelChoice
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s
@@ -358,15 +361,15 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 			inbox = inbox[:-1] + [Entry{Revived, "", "You were archived {workflow.now() - resume.revivedFrom} ago" + ("; the files placed for you are back." if grant.assets != [] else ".")}] + inbox[-1:]
 		else:
 			# A run continued as new whose recorded flex is Pinned keeps its modelChoice and route, asking nothing. Any other
-			# chooses again for its recorded job, under the running definition's allow, recorded so a
-			# definition that changes in flight never reaches replay; one that now pins a model asks nothing, so an empty allow
+			# chooses again for its recorded job, under the running definition's allow and model, recorded together so a
+			# definition that changes in flight never reaches replay; one that now pins a provider asks nothing, so an empty allow
 			# never widens the run. The run takes the answer only where its first route is on its own provider, since a change
 			# of provider fails a revived run, so modelChoice.order[0] is always its route. pseudo-twf: a ChooseModel that fails
 			# past its retries, other than by a cancel, is logged, and the run keeps its recorded modelChoice and route.
 			if (modelChoiceV1 and modelChoice != null and modelChoice.flex != Pinned):
-				allow = workflow.sideEffect(definition.agent.job.allow if definition.agent.provider == null else null)
-				if (allow != null):
-					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, allow) -> chosen
+				ask = workflow.sideEffect(AskPin{definition.agent.job.allow, definition.agent.model} if definition.agent.provider == null else null)
+				if (ask != null):
+					activity agent.ChooseModel(workflow.getInfo().workflowType, modelChoice.job, ask.allow, ask.model) -> chosen
 						options:
 							schedule_to_close_timeout: 60s
 							start_to_close_timeout: 20s
@@ -534,7 +537,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 										close continue_as_new(charter, Resume{Agent{provider, model, tools, context, session, verdicts, transcript, reply, modelChoice}, entries: inbox, lease, result, phase, held, oneShot, concluding: Concluding{attempt, conclusions, standing, settled, leftOut, next}, readWrite, waiting, escalation, spend, close: closeNotice, idle, asleepSince}, origin)
 								waiting = false
 							# At zero a run makes no model call until a grant lifts the budget past spent and reserved, the lease kept;
-							# a call in flight finishes, so a run overshoots by at most one call. A resume carries spend, requested included.
+							# a call in flight finishes. A resume carries spend, requested included.
 							# At the provider's limit the run waits as at zero, for any grant; a run resumed from it calls again at once.
 							if (budgets and (limited or spend.budget != null)):
 								for (limited or (spend.budget != null and spend.spent + spend.reserved >= spend.budget.tokens)):
@@ -558,7 +561,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 									options:
 										schedule_to_close_timeout: 10m
 										heartbeat_timeout: 30s
@@ -574,7 +577,6 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 								context = context + reply
 							# pseudo-twf: from budget-v1's version 3, a CallModel that fails as SpendLimit sets limited and starts the
 							# next turn, which waits on a grant; the turn's input stays in the context, and nothing of the failure enters it.
-							# Tokens: the four counts of called.usage, summed unweighted.
 							if (budgets):
 								spend.spent = spend.spent + tokens(called.usage)
 
@@ -661,7 +663,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 												out = ToolOutput{"<the fields the Agent fills>: outside what this sub may reach", error: true}
 											else:
 												# A delegator with a budget funds the sub with a slice of its remainder, sized by the definition's
-												# Slice over the subs not closed, the new one included; nil divides the remainder by them plus one.
+												# Slice over the subs not closed, the new one included.
 												# pseudo-twf: Start does the same; a slice still held under id, its end not yet reported, is charged whole.
 												slice = null
 												if (funds and spend.budget != null):
@@ -674,6 +676,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 													options:
 														parent_close_policy: ABANDON
 												subs[id] = Sub{name, filled, null, false, "", false, true, false}
+												# pseudo-twf: from the sub-terminated version, a funded sub whose child close is a termination, which reports
+												# nothing, settles as OperantResult{id, failed: "terminated"}: its slice returns to the remainder, none of it charged.
 												out = Started{id}
 										else:
 											# pseudo-twf: the Tool's Call, workflow code. A non-retryable failure becomes the
@@ -814,9 +818,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 													findings = findings + Feedback{gate, verdict.finding}
 											case "review":
 												# Cold: the brief, and what became of its last findings, is all its Agent starts from.
-												workflow Review(ReviewInput{workflow.id, gate.name, conclusions, lease.sandboxId, gate.brief.render(round), standing.of(gate), settled.of(gate)}) -> review
+												workflow Review(ReviewInput{workflow.id, gate.name, conclusions, lease.sandboxId, gate.brief.render(round), standing.of(gate), settled.of(gate), counted: reviews}) -> review
 													options:
 														parent_close_policy: REQUEST_CANCEL
+												# pseudo-twf: from budget-v1's version 4, spend.spent adds review.spent; a limited review sets limited, the run
+												# waits on a grant as it does for its own call, without continuing as new, and the reviewer starts again.
 												# pseudo-twf: a finding returned with a standing id is held; one without is new and
 												# takes the reviewer's next id; a standing finding not returned is dropped. A judge's
 												# finding held against a decline joins leftOut and settled, and is no feedback.
@@ -906,23 +912,24 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 						pending = pending.without(id)
 						signal Operant.BudgetGrant(BudgetGrant{workflow.id, slice})
 							id: id
-				# Each sub held at the provider's limit when a grant arrived is lifted with a grant of no tokens.
-				for (id in lifting):
-					if (not subs[id].closed):
-						signal Operant.BudgetGrant(BudgetGrant{workflow.id, 0})
-							id: id
-				lifting = []
+				# Each sub held at the provider's limit, once a grant has arrived, is lifted with a grant of no tokens.
+				if (lifted):
+					lifted = false
+					for (id in atLimit):
+						if (not subs[id].closed):
+							signal Operant.BudgetGrant(BudgetGrant{workflow.id, 0})
+								id: id
+					atLimit = []
 				spend.requested = atZero or pending != [] or atLimit != []
 				# A wait on a grant asks the delegator as it begins, and again after each grant that leaves it waiting;
 				# a root waits for a person, who reads Status.spend.requested.
 				if (spend.requested and not asked and delegator != null):
-					# From budget-v1's version 3, a run short of tokens, at zero or holding a sub's request it cannot fund, asks with
-					# at least its whole budget plus each pending sub's draw past its slice; one held only by the provider's limit, with
-					# what it has drawn.
+					# BudgetRequest.spent: from budget-v1's version 3, a run short of tokens asks with at least its whole budget plus
+					# each pending sub's draw past its slice, any other with what it has drawn.
 					asking = spend.spent + spend.reserved
 					if (limits and spend.budget != null and (asking >= spend.budget.tokens or pending != [])):
 						asking = max(asking, spend.budget.tokens) + deficits(pending, drawn, spend.slices)
-					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking})
+					signal Operant.BudgetRequest(BudgetRequest{workflow.id, asking, budget: spend.budget if limits else null})
 						id: delegator
 				asked = spend.requested
 		await all:
@@ -982,7 +989,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
 		context = context + inbox
 		inbox = []
-		activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 			options:
 				schedule_to_close_timeout: 10m
 				heartbeat_timeout: 30s
@@ -1101,7 +1108,7 @@ workflow Review(input: ReviewInput) -> (Review):
 	# A definition that pins no model, as recorded, chooses as an Operant's first run does, before its Agent's first call.
 	modelChoice = null
 	if (modelChoiceV1 and provider == null):
-		activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow) -> modelChoice
+		activity agent.ChooseModel(workflow.getInfo().workflowType, definition.agent.job.type, definition.agent.job.allow, model) -> modelChoice
 			options:
 				schedule_to_close_timeout: 60s
 				start_to_close_timeout: 20s
@@ -1120,7 +1127,7 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					activity agent.CallModel(provider, model, null, tools, transcript, context) -> called
+					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0) -> called
 						options:
 							schedule_to_close_timeout: 10m
 							heartbeat_timeout: 30s
@@ -1140,6 +1147,8 @@ workflow Review(input: ReviewInput) -> (Review):
 						review = decode(call)
 					if (call.name == "quit"):
 						review = Review{[Finding{text: "could not review: {decode(call).reason}"}]}
+				# pseudo-twf: where input.counted, spent adds the tokens of called.usage, summed unweighted, and the review completes
+				# with it; a CallModel that fails as SpendLimit completes it as Review{limited: true, spent}.
 				turns = turns + 1
 				if (review == null and turns >= 50):
 					review = Review{[Finding{text: "could not review: no verdict in 50 turns"}]}

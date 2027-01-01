@@ -110,6 +110,9 @@ type scope struct {
 	// and ended closes a one-shot sub its Result ends.
 	fund   func(ctx workflow.Context, id, name string) (budget *operantv1.Budget, undo func(), err error)
 	settle func(*operantv1.OperantResult) (ended bool)
+	// watches is terminatedChange: each funded sub's close is read where it
+	// is a termination, which reports nothing, and settled as a failure.
+	watches bool
 }
 
 func newScope(id string, depth int32, subs map[string]*operantv1.Sub) *scope {
@@ -309,7 +312,25 @@ func Start[C, O proto.Message](ctx workflow.Context, name string, charter C, opt
 		}
 		return Sub[O]{}, err
 	}
+	if s.watches && budget != nil {
+		start := s.starts[id]
+		workflow.Go(ctx, func(ctx workflow.Context) {
+			var terminated *temporal.TerminatedError
+			if errors.As(started.Get(ctx, nil), &terminated) {
+				s.terminated(id, start)
+			}
+		})
+	}
 	return Sub[O]{id: id, scope: s, taken: new(int)}, s.save()
+}
+
+// terminated settles the start of sub id an operator terminated, which sends
+// no OperantResult, as a failure reporting nothing spent.
+func (s *scope) terminated(id string, start int32) {
+	s.drain()
+	if sub := s.subs[id]; sub != nil && sub.GetStart() == start && !sub.GetClosed() {
+		s.take(&operantv1.OperantResult{From: id, Start: start, Failed: "terminated"})
+	}
 }
 
 // Sub is a handle on a sub-Operant this workflow started.

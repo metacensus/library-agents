@@ -45,7 +45,8 @@ const (
 // A Read with an empty cache, as a worker's first after a restart or a viewer's
 // every one, lists and fetches every page of a 1,000-message transcript from
 // the harness's object store, a call's two messages of about 1 KiB each to a
-// page. It must finish within coldReadBudget; the time is logged. Run against
+// page. It must finish within coldReadBudget; the time is logged. Its pages are
+// removed when it ends. Run against
 // a local object-store container of the harness's image, three runs took 72 ms,
 // 121 ms and 388 ms, about 0.1 s against the 5 s.
 func TestS3Store_ColdRead(t *testing.T) {
@@ -60,6 +61,15 @@ func TestS3Store_ColdRead(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 	ref := transcript.FirstRef(t.Name(), "run-1")
+	// The pages stay in the shared bucket, so the test removes every one it
+	// wrote and a rerun starts from an empty prefix.
+	prefix := ref.GetId() + "/"
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := objects.MC(ctx, "rm", "--recursive", "--force", "local/transcripts/"+prefix)
+		require.NoError(t, err)
+	})
 	writer := transcript.New(store)
 	body := strings.Repeat("x", 1<<10)
 	for i := 0; i < coldReadMessages; i += 2 {

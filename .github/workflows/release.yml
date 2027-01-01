@@ -76,6 +76,9 @@ jobs:
           - image: worker-agents-sidecar
             dockerfile: cmd/workers/sidecar/Dockerfile
             context: .
+          - image: service-agents-codec
+            dockerfile: cmd/codec/Dockerfile
+            context: .
           - image: sandbox-base
             dockerfile: lib/sandbox/v1/Dockerfile
             context: lib/sandbox/v1

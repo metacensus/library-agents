@@ -3,6 +3,7 @@ syntax = "proto3";
 package agent.v1;
 
 import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
 import "temporal/v1/temporal.proto";
 
 option go_package = "github.com/metacensus/library-agents/gen/agent/v1;agentv1";
@@ -101,12 +102,34 @@ enum Flex {
   FLEX_SAME_TIER = 2;
   // FLEX_ANY_CAPABLE moves to any route of the order.
   FLEX_ANY_CAPABLE = 3;
+  // FLEX_SAME_MODEL moves only to a route of the first one's model.
+  FLEX_SAME_MODEL = 4;
 }
 
 // Route is one model a provider serves.
 message Route {
   string provider = 1;
+  // model is the maker's id; the adapter sends its provider's spelling.
   string model = 2;
+  // tier is what FLEX_SAME_TIER compares for equality; empty matches none.
+  string tier = 3;
+  // effort is low, medium, high, xhigh or max.
+  string effort = 4;
+  // max_output is the most tokens a reply may hold; zero is the adapter's default.
+  uint32 max_output = 5;
+  // timeout bounds one attempt; unset is the adapter's.
+  google.protobuf.Duration timeout = 6;
+  string endpoint = 7;
+  bool zdr = 8;
+  Price price = 9;
+}
+
+// Price is USD per million tokens.
+message Price {
+  double input = 1;
+  double cache_write = 2;
+  double cache_read = 3;
+  double output = 4;
 }
 
 // ModelChoice is a model config's answer for a run's job, recorded at the
@@ -134,6 +157,8 @@ message ChooseModelInput {
   // allow is the providers the run's data may go to; empty allows every
   // provider the worker serves.
   repeated string allow = 3;
+  // model pins the job to one model, the maker's id; empty pins none.
+  string model = 4;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,
@@ -218,6 +243,10 @@ message CallModelInput {
   TranscriptRef transcript = 5;
   // append is the messages added since the ref's last message.
   repeated Message append = 6;
+  // effort is the route's; empty is the model's default.
+  string effort = 7;
+  // max_output is the route's; zero is the adapter's default.
+  uint32 max_output = 8;
 }
 
 // Usage is the tokens one model call spent, as its provider reports them.

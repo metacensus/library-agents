@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
@@ -109,6 +111,25 @@ func (s Scope) clone() Scope {
 // with its message as the error output, and the Operant goes on.
 func Refuse(format string, a ...any) error {
 	return temporal.NewNonRetryableApplicationError(fmt.Sprintf(format, a...), "Refused", nil)
+}
+
+// providerRefusals are the types of a provider's refusal the Agent may read.
+var providerRefusals = []string{"CODE_PERMISSION_DENIED", "CODE_NOT_FOUND", "CODE_INVALID_ARGUMENT", "CODE_FAILED_PRECONDITION"}
+
+// ProviderRefusal is the message of err's first ApplicationError, where it is
+// non-retryable, of a type in providerRefusals, and holds neither a URL nor
+// any of scopes, verbatim: the refusal of a data call an Agent may read, in a
+// staging note or a tool's output alike. Any other error stays with operators.
+func ProviderRefusal(err error, scopes []string) (string, bool) {
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || !app.NonRetryable() || !slices.Contains(providerRefusals, app.Type()) {
+		return "", false
+	}
+	why := app.Message()
+	if why == "" || strings.Contains(why, "://") || slices.ContainsFunc(scopes, func(s string) bool { return s != "" && strings.Contains(why, s) }) {
+		return "", false
+	}
+	return why, true
 }
 
 // Check runs every rule of policy that names tool, each over its own copy of

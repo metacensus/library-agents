@@ -51,7 +51,7 @@ func (p provider) Stage(ctx workflow.Context, sb *sandboxv1.Handle, g []grant.Ac
 	}
 	read := scopes(g, grant.Read)
 	if !slices.ContainsFunc(read, func(s string) bool { return s3grant.Match(s, object.GetKey()) }) {
-		return data.Placed{}, temporal.NewNonRetryableApplicationError(fmt.Sprintf("key %q is outside its set's scope", object.GetKey()), "CODE_PERMISSION_DENIED", nil)
+		return data.Placed{}, temporal.NewNonRetryableApplicationError(fmt.Sprintf("read of %q is not permitted", a.Ref), "CODE_PERMISSION_DENIED", nil)
 	}
 	url, err := agent.GrantWithin(ctx, p.queue, object.GetKey(), sandboxv1.GrantAccess_GRANT_ACCESS_READ, read)
 	if err != nil {

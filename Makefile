@@ -115,14 +115,16 @@ kata-fc:
 	@zstd -dc $(KATA_TARBALL) | sudo tar -x -C /
 	@sudo install -D -m 644 e2e/harness/kata.toml /opt/kata/share/defaults/kata-containers/config.d/50-user-overrides.toml
 
-## docker-build — build the worker images for this machine
+## docker-build — build the worker and codec images for this machine
 docker-build:
 	@for w in $(WORKERS); do docker build -f cmd/workers/$$w/Dockerfile -t metacensus/worker-agents-$$w:local . || exit 1; done
+	@docker build -f cmd/codec/Dockerfile -t metacensus/service-agents-codec:local .
 
 ## image-check — build the images and check what each promises
 image-check: sandbox-image docker-build
 	@./scripts/image-check.sh sandbox-base $(BASE_IMAGE)
 	@for w in $(WORKERS); do ./scripts/image-check.sh worker-agents-$$w metacensus/worker-agents-$$w:local || exit 1; done
+	@./scripts/image-check.sh service-agents-codec metacensus/service-agents-codec:local
 
 ## tidy-check — go mod tidy leaves go.mod and tools/go.mod unchanged
 tidy-check:

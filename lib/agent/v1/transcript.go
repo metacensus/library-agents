@@ -38,6 +38,7 @@ func (x transcribed) CallModel(ctx context.Context, in *pb.CallModelInput) (*pb.
 		Tools:    in.GetTools(),
 		Model:    in.GetModel(),
 		Provider: in.GetProvider(),
+		Effort:   in.GetEffort(), MaxOutput: in.GetMaxOutput(),
 	}
 	out, err := x.AgentsActivities.CallModel(ctx, whole)
 	if err != nil {

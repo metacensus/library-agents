@@ -146,8 +146,7 @@ type run[C, O proto.Message] struct {
 	waiting bool
 	// broke is why a Message could not be read or a call not recorded, which ends the run at its next step.
 	broke error
-	// budgets gates the spend counted and the wait at zero; spend is what the
-	// run holds of its budget, and grants its BudgetGrant signals.
+	// budgets gates the spend counted and the wait at zero.
 	budgets bool
 	spend   *operantv1.Spend
 	grants  workflow.ReceiveChannel
@@ -172,6 +171,10 @@ type run[C, O proto.Message] struct {
 	lifts                   []string
 	// carries gates, from carriedVersion, the requests, lifts and one-shot flags a continue-as-new carries in Spend.
 	carries bool
+	// reviews gates, from reviewsVersion, counting a reviewer's calls and its wait at the limit.
+	reviews bool
+	// crosses is crossingChange.
+	crosses bool
 	// ledger is the Agent's calls the run answered, from ledgerChange; nil before it.
 	ledger *operantv1.Ledger
 	// resolves is grantChange; reaches is the recorded grant, nil where none.
@@ -295,6 +298,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	budgets := workflow.GetVersion(ctx, budgetChange, workflow.DefaultVersion, carriedVersion)
 	r.budgets, r.funds, r.limits = budgets >= 1, budgets >= slicesVersion && r.subsV1, budgets >= limitsVersion
 	r.carries = r.funds && budgets >= carriedVersion
+	r.reviews = budgets >= reviewsVersion
 	if workflow.GetVersion(ctx, ledgerChange, workflow.DefaultVersion, 1) == 1 {
 		r.ledger = &operantv1.Ledger{}
 	}
@@ -373,6 +377,8 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		r.scope.fund, r.scope.settle = r.reserve, r.settle
+		r.scope.watches = workflow.GetVersion(ctx, terminatedChange, workflow.DefaultVersion, 1) == 1
+		r.crosses = workflow.GetVersion(ctx, crossingChange, workflow.DefaultVersion, 1) == 1
 		workflow.Go(ctx, r.serve)
 	}
 
@@ -727,6 +733,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		Close     string        `json:"Close,omitempty"`
 		Idle      time.Duration `json:"Idle,omitempty"`
 		Job       string        `json:"Job,omitempty"`
+		Model     string        `json:"Model,omitempty"`
 	}
 	var brief rendered
 	err := workflow.SideEffect(ctx, func(workflow.Context) any {
@@ -736,7 +743,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 		}
 		out := rendered{Text: text}
 		if r.chooses && def.Provider == "" {
-			out.Job = def.Job.Type
+			out.Job, out.Model = def.Job.Type, def.Model
 		}
 		if r.scope.closes {
 			out.Close, out.Idle = r.op.Close, r.op.Idle
@@ -767,7 +774,7 @@ func (r *run[C, O]) start(ctx workflow.Context) error {
 	// The recorded job, never the running definition, decides whether a run chooses.
 	var choice *agentv1.ModelChoice
 	if brief.Job != "" {
-		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}); err != nil {
+		if choice, err = chooseModel(ctx, agent.Job{Type: brief.Job, Allow: def.Job.Allow}, brief.Model); err != nil {
 			return err
 		}
 	}

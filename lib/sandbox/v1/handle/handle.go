@@ -5,7 +5,7 @@ package handle
 import (
 	"errors"
 	"fmt"
-	"strings"
+	"regexp"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -24,15 +24,15 @@ const MaxFileBytes = 1 << 20
 // TimeoutType is the type of the ApplicationError Run returns past its timeout.
 const TimeoutType = "Timeout"
 
-// URLExpired is the advice that ends Fetch's and Deposit's refusal of a URL the
-// store answered with a 4xx but 429, which it does to one past its life: the one
+// expiredAnswer is the start of Fetch's and Deposit's refusal of a URL the store
+// answered with a 4xx but 429, which it does to one past its life: the one
 // discriminator both sides spell, so a store's other 4xx reads as expiry too.
-const URLExpired = "grant a new URL"
+var expiredAnswer = regexp.MustCompile(`^the store answered 4\d\d `)
 
 // Expired is whether err is Fetch's or Deposit's refusal of an expired URL.
 func Expired(err error) bool {
 	var app *temporal.ApplicationError
-	return errors.As(err, &app) && app.NonRetryable() && app.Type() == "CODE_FAILED_PRECONDITION" && strings.HasSuffix(app.Message(), URLExpired)
+	return errors.As(err, &app) && app.NonRetryable() && app.Type() == "CODE_FAILED_PRECONDITION" && expiredAnswer.MatchString(app.Message())
 }
 
 // outputWait is each Output call's wait in seconds, cut to the timeout left.
