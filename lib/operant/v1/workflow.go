@@ -371,6 +371,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 			}
 		}
 		r.scope.fund, r.scope.settle = r.reserve, r.settle
+		r.scope.watches = workflow.GetVersion(ctx, terminatedChange, workflow.DefaultVersion, 1) == 1
 		r.crosses = workflow.GetVersion(ctx, crossingChange, workflow.DefaultVersion, 1) == 1
 		workflow.Go(ctx, r.serve)
 	}

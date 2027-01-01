@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// terminatedChange gates a delegator's return of the slice of a sub an operator terminates (spec Sub-Operants).
+	terminatedChange = "sub-terminated"
 	// crossingChange gates a delegator's reading of BudgetRequest.budget.
 	crossingChange = "budget-crossing"
 	// BudgetGrantSignalName takes an operantv1.BudgetGrant.
