@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/client"
@@ -14,6 +15,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -127,6 +129,36 @@ func TestOperant_ModelChoice(t *testing.T) {
 		again := subsCase{edit: edit, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if len(again.chose) != 1 || again.chose[0].GetData() != "confidential" {
 			t.Errorf("a continued run's ChooseModel took %v, want the running definition's data class", again.chose)
+		}
+	})
+
+	t.Run("success - a first route's timeout rides each call and sets its window, with a minute beyond it; a route with none leaves the fixed 10 minutes", func(t *testing.T) {
+		long := routeOf("test", "claude-small")
+		long.Timeout = durationpb.New(30 * time.Minute)
+		tests := []struct {
+			name       string
+			route      *agentv1.Route
+			before     bool
+			wantWindow time.Duration
+			want       *durationpb.Duration
+		}{
+			{name: "a timeout of 30 minutes", route: long, wantWindow: 31 * time.Minute, want: durationpb.New(30 * time.Minute)},
+			{name: "a timeout under the fixed window", route: &agentv1.Route{Provider: "test", Model: "claude-small", Timeout: durationpb.New(2 * time.Minute)}, wantWindow: 3 * time.Minute, want: durationpb.New(2 * time.Minute)},
+			{name: "no timeout", route: routeOf("test", "claude-small"), wantWindow: 10 * time.Minute},
+			{name: "a run before route-timeout-v1", route: long, before: true, wantWindow: 10 * time.Minute},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got := subsCase{
+					edit: naming("author"), choices: []*agentv1.ModelChoice{chosen("author", tt.route)}, replies: quit, beforeRouteTimeout: tt.before,
+				}.run(t)
+				if len(got.windows) != 1 || got.windows[0] != tt.wantWindow {
+					t.Errorf("the call's window was %v, want %s", got.windows, tt.wantWindow)
+				}
+				if h := got.heard[0]; !proto.Equal(h.GetTimeout(), tt.want) {
+					t.Errorf("the model call held timeout %v, want %v", h.GetTimeout(), tt.want)
+				}
+			})
 		}
 	})
 

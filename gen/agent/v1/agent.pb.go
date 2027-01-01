@@ -542,7 +542,9 @@ type Route struct {
 	Effort string `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
 	// max_output is the most tokens a reply may hold; zero is the adapter's default.
 	MaxOutput uint32 `protobuf:"varint,5,opt,name=max_output,json=maxOutput,proto3" json:"max_output,omitempty"`
-	// timeout bounds one attempt; unset is the adapter's.
+	// timeout bounds one attempt and sets the window of a call, so a stalled call
+	// moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+	// at the longest.
 	Timeout       *durationpb.Duration `protobuf:"bytes,6,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	Endpoint      string               `protobuf:"bytes,7,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	Zdr           bool                 `protobuf:"varint,8,opt,name=zdr,proto3" json:"zdr,omitempty"`
@@ -1445,7 +1447,11 @@ type CallModelInput struct {
 	Endpoint string `protobuf:"bytes,9,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	// zdr is the route's: the provider sends only to endpoints that keep no
 	// data, and the call fails as ModelMismatch if another endpoint served it.
-	Zdr           bool `protobuf:"varint,10,opt,name=zdr,proto3" json:"zdr,omitempty"`
+	Zdr bool `protobuf:"varint,10,opt,name=zdr,proto3" json:"zdr,omitempty"`
+	// timeout is the route's: what bounds one attempt at this call. Unset is the
+	// adapter's own bound. A timeout past nine minutes is served by a streaming
+	// call, and an adapter cuts an attempt at one hour at the longest.
+	Timeout       *durationpb.Duration `protobuf:"bytes,11,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1548,6 +1554,13 @@ func (x *CallModelInput) GetZdr() bool {
 		return x.Zdr
 	}
 	return false
+}
+
+func (x *CallModelInput) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.Timeout
+	}
+	return nil
 }
 
 // Usage is the tokens one model call spent, as its provider reports them.
@@ -1860,7 +1873,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\rR\x06height\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\"\xdf\x02\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\x94\x03\n" +
 	"\x0eCallModelInput\x12+\n" +
 	"\acontext\x18\x01 \x01(\v2\x11.agent.v1.ContextR\acontext\x12%\n" +
 	"\x05tools\x18\x02 \x01(\v2\x0f.agent.v1.ToolsR\x05tools\x12\x14\n" +
@@ -1875,7 +1888,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"max_output\x18\b \x01(\rR\tmaxOutput\x12\x1a\n" +
 	"\bendpoint\x18\t \x01(\tR\bendpoint\x12\x10\n" +
 	"\x03zdr\x18\n" +
-	" \x01(\bR\x03zdr\"\xc5\x01\n" +
+	" \x01(\bR\x03zdr\x123\n" +
+	"\atimeout\x18\v \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xc5\x01\n" +
 	"\x05Usage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12=\n" +
 	"\x1bcache_creation_input_tokens\x18\x02 \x01(\x04R\x18cacheCreationInputTokens\x125\n" +
@@ -1973,20 +1987,21 @@ var file_agent_v1_agent_proto_depIdxs = []int32{
 	3,  // 20: agent.v1.CallModelInput.tools:type_name -> agent.v1.Tools
 	12, // 21: agent.v1.CallModelInput.transcript:type_name -> agent.v1.TranscriptRef
 	17, // 22: agent.v1.CallModelInput.append:type_name -> agent.v1.Message
-	17, // 23: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
-	12, // 24: agent.v1.CallModelOutput.transcript:type_name -> agent.v1.TranscriptRef
-	22, // 25: agent.v1.CallModelOutput.usage:type_name -> agent.v1.Usage
-	24, // 26: agent.v1.CallModelOutput.served:type_name -> agent.v1.Served
-	28, // 27: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
-	21, // 28: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
-	11, // 29: agent.v1.Agents.ChooseModel:input_type -> agent.v1.ChooseModelInput
-	23, // 30: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
-	10, // 31: agent.v1.Agents.ChooseModel:output_type -> agent.v1.ModelChoice
-	30, // [30:32] is the sub-list for method output_type
-	28, // [28:30] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	27, // 23: agent.v1.CallModelInput.timeout:type_name -> google.protobuf.Duration
+	17, // 24: agent.v1.CallModelOutput.reply:type_name -> agent.v1.Message
+	12, // 25: agent.v1.CallModelOutput.transcript:type_name -> agent.v1.TranscriptRef
+	22, // 26: agent.v1.CallModelOutput.usage:type_name -> agent.v1.Usage
+	24, // 27: agent.v1.CallModelOutput.served:type_name -> agent.v1.Served
+	28, // 28: agent.v1.State.SessionEntry.value:type_name -> google.protobuf.Any
+	21, // 29: agent.v1.Agents.CallModel:input_type -> agent.v1.CallModelInput
+	11, // 30: agent.v1.Agents.ChooseModel:input_type -> agent.v1.ChooseModelInput
+	23, // 31: agent.v1.Agents.CallModel:output_type -> agent.v1.CallModelOutput
+	10, // 32: agent.v1.Agents.ChooseModel:output_type -> agent.v1.ModelChoice
+	31, // [31:33] is the sub-list for method output_type
+	29, // [29:31] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }

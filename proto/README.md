@@ -261,6 +261,16 @@ provider names who serves model; empty is anthropic.<br>
 json_name: provider
 go_name: Provider</pre></td>
 </tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout is the route's: what bounds one attempt at this call. Unset is the
+adapter's own bound. A timeout past nine minutes is served by a streaming
+call, and an adapter cuts an attempt at one hour at the longest.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
 <td><pre>
@@ -529,6 +539,16 @@ provider names who serves model; empty is anthropic.<br>
 
 json_name: provider
 go_name: Provider</pre></td>
+</tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout is the route's: what bounds one attempt at this call. Unset is the
+adapter's own bound. A timeout past nine minutes is served by a streaming
+call, and an adapter cuts an attempt at one hour at the longest.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
 </tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
@@ -978,7 +998,9 @@ go_name: Tier</pre></td>
 <td>timeout</td>
 <td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
 <td><pre>
-timeout bounds one attempt; unset is the adapter's.<br>
+timeout bounds one attempt and sets the window of a call, so a stalled call
+moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+at the longest.<br>
 
 json_name: timeout
 go_name: Timeout</pre></td>

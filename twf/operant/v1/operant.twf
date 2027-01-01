@@ -142,6 +142,9 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	waits = subsVersion >= 2
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent; version 1 sends CallModel the transcript (spec Conventions).
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per Agent, in loop.NewAgent, and adding no command beyond its marker. From it, each CallModel carries the recorded
+	# choice's first route's timeout, and its window is that timeout and one minute where the route sets one, ten minutes where not; a timeout above one hour is cut at one hour by the adapter (spec Conventions).
+	routeTimeoutV1 = workflow.getVersion("route-timeout-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run records its
 	# canaries, and the loop appends a LedgerEntry for each call it answers but finish and quit, with its detections.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
@@ -552,9 +555,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (transcriptV1):
 								if (transcript == null):
 									transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+								window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+								activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 									options:
-										schedule_to_close_timeout: 10m
+										schedule_to_close_timeout: window
 										heartbeat_timeout: 30s
 								reply = called.reply
 								transcript = called.transcript
@@ -982,9 +986,10 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		inbox = inbox + Entry{Closing, workflow.id, closeNotice}
 		context = context + inbox
 		inbox = []
-		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+		window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+		activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 			options:
-				schedule_to_close_timeout: 10m
+				schedule_to_close_timeout: window
 				heartbeat_timeout: 30s
 		reply = called.reply
 		transcript = called.transcript
@@ -1112,6 +1117,8 @@ workflow Review(input: ReviewInput) -> (Review):
 	# pseudo-twf: one user message, the brief and, where standing or settled holds any, the library's section on them.
 	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
 	transcriptV1 = workflow.getVersion("transcript-v1") == 1
+	# pseudo-twf: read as the Operant reads it, once for this Agent, in loop.NewAgent.
+	routeTimeoutV1 = workflow.getVersion("route-timeout-v1") == 1
 	transcript = null
 	context = [workflow.sideEffect(definition.agent.prompt.fixed), Brief{input.brief, input.standing, input.settled}]
 	review = null
@@ -1122,9 +1129,10 @@ workflow Review(input: ReviewInput) -> (Review):
 				if (transcriptV1):
 					if (transcript == null):
 						transcript = TranscriptRef{id: escape(workflow.id) + "/" + workflow.getInfo().firstRunId, length: 0, head: ""}
-					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false) -> called
+					window = modelChoice.order[0].timeout + 1m if routeTimeoutV1 and modelChoice != null and modelChoice.order[0].timeout != null else 10m
+					activity agent.CallModel(provider, model, null, tools, transcript, context, modelChoice.order[0].effort if modelChoice != null else "", modelChoice.order[0].maxOutput if modelChoice != null else 0, modelChoice.order[0].endpoint if modelChoice != null else "", modelChoice.order[0].zdr if modelChoice != null else false, modelChoice.order[0].timeout if routeTimeoutV1 and modelChoice != null else null) -> called
 						options:
-							schedule_to_close_timeout: 10m
+							schedule_to_close_timeout: window
 							heartbeat_timeout: 30s
 					reply = called.reply
 					transcript = called.transcript

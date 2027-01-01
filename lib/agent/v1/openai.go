@@ -39,6 +39,8 @@ const openAIMaxRead = 32 << 20
 type OpenAI struct {
 	client  *http.Client
 	baseURL string
+	// timeout bounds a call whose route sets none.
+	timeout time.Duration
 }
 
 // NewOpenAI is the provider named openai. A model is named by its maker's id,
@@ -49,7 +51,7 @@ func NewOpenAI() *OpenAI {
 }
 
 func newOpenAI(timeout time.Duration, baseURL string) *OpenAI {
-	return &OpenAI{client: kit.NewClient(timeout), baseURL: baseURL}
+	return &OpenAI{client: kit.NewClient(maxCallTimeout), baseURL: baseURL, timeout: timeout}
 }
 
 func (o *OpenAI) Name() string { return openAIProvider }
@@ -139,7 +141,9 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad request", "BadContext", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, o.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	bounded, cancel := context.WithTimeout(ctx, attemptBound(req, o.timeout))
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(bounded, http.MethodPost, o.baseURL+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad request", "BadContext", err)
 	}

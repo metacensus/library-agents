@@ -190,8 +190,11 @@ func TestNewAnthropic(t *testing.T) {
 		}
 	}
 	client := cfg.Elem().FieldByName("HTTPClient").Interface().(*http.Client)
-	if client.Timeout != callTimeout {
-		t.Errorf("got a client bounded at %s, want %s", client.Timeout, callTimeout)
+	if client.Timeout != maxCallTimeout {
+		t.Errorf("got a client bounded at %s, want %s", client.Timeout, maxCallTimeout)
+	}
+	if got := NewAnthropic().timeout; got != callTimeout {
+		t.Errorf("got a call bounded at %s, want %s", got, callTimeout)
 	}
 }
 
