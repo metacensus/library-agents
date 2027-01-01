@@ -157,6 +157,9 @@ func (r *run[C, O]) closingTurn(ctx workflow.Context, cancel workflow.CancelFunc
 	if r.budgets {
 		r.spend.Spent += tokens(r.agent.Used())
 	}
+	if merr := r.recordModelCall(); merr != nil {
+		return merr
+	}
 	if r.lostDuring(ctx, "") {
 		return errors.New("the sandbox closed")
 	}

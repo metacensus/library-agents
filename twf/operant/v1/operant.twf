@@ -116,7 +116,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	query GetVerdicts() -> (Verdicts):
 		return verdicts
 
-	# The Operant's canaries and the calls the workflow answered, through continue-as-new; empty in a run recorded before ledger-v1.
+	# The Operant's canaries, the calls the workflow answered and the model calls it made, through continue-as-new; empty in a run recorded before ledger-v1, its modelCalls in one recorded before model-calls-v1.
 	query GetLedger() -> (Ledger):
 		return ledger
 
@@ -145,6 +145,11 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run records its
 	# canaries, and the loop appends a LedgerEntry for each call it answers but finish and quit, with its detections.
 	ledgerV1 = workflow.getVersion("ledger-v1") == 1
+	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start, and adding no command beyond its marker. From it, with ledger-v1, each
+	# turn whose CallModel answers appends a ModelCall to ledger.modelCalls: route 0, the recorded choice's first route, which the run calls; served and usage as
+	# the call returned them; microUsd from usage and that route's price, each token count times its price per million, summed and rounded, zero where the route has no price;
+	# took the workflow time from the call's start to its answer (spec Ledger).
+	modelCallsV1 = workflow.getVersion("model-calls-v1") == 1
 	# pseudo-twf: workflow.GetVersion, DefaultVersion to 1, read once per run, at its start. From it, a first run's brief
 	# SideEffect also resolves Grants and Place.
 	grantV1 = workflow.getVersion("grant-v1") == 1
@@ -565,6 +570,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							# next turn, which waits on a grant; the turn's input stays in the context, and nothing of the failure enters it.
 							if (budgets):
 								spend.spent = spend.spent + tokens(called.usage)
+							if (ledgerV1 and modelCallsV1 and called != null):
+								ledger.modelCalls = ledger.modelCalls + ModelCall{0, called.served, called.usage, microUsd(called.usage, modelChoice.order[0].price), took}
 
 							if (reply.toolCalls == []):
 								if (waits and (owed(subs) != [] or escalation != null)):
@@ -984,6 +991,8 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 		context = []
 		if (budgets):
 			spend.spent = spend.spent + tokens(called.usage)
+		if (ledgerV1 and modelCallsV1):
+			ledger.modelCalls = ledger.modelCalls + ModelCall{0, called.served, called.usage, microUsd(called.usage, modelChoice.order[0].price), took}
 		# pseudo-twf: each call of the reply answered as in Working; a finish or quit among them is answered Stopped{}, and the calls after it not run.
 		# A quit is dropped, and the Result before stands. A finish the checks of Working refuse is refused, and the Result before stands. One they allow runs the
 		# stages and After as in Concluding; where they pass, its Result is the one archived and is set as any Result is, though signalled to the delegator

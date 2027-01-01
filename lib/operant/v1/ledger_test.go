@@ -94,3 +94,48 @@ func TestTouched(t *testing.T) {
 		})
 	}
 }
+
+func TestMicroUSD(t *testing.T) {
+	price := &agentv1.Price{Input: 4, CacheWrite: 5, CacheRead: 0.2, Output: 20}
+	tests := []struct {
+		name  string
+		usage *agentv1.Usage
+		order []*agentv1.Route
+		want  uint64
+	}{
+		{
+			name:  "success - each token count times its price per million, summed",
+			usage: &agentv1.Usage{InputTokens: 2000, CacheReadInputTokens: 146000, OutputTokens: 2000},
+			order: []*agentv1.Route{{Price: price}},
+			want:  77200,
+		},
+		{
+			name:  "success - cache writes are priced apart, and the sum rounds to the nearest whole",
+			usage: &agentv1.Usage{InputTokens: 1, CacheCreationInputTokens: 2, CacheReadInputTokens: 2, OutputTokens: 1},
+			order: []*agentv1.Route{{Price: price}},
+			want:  34,
+		},
+		{
+			name:  "success - only the first route prices the call",
+			usage: &agentv1.Usage{InputTokens: 10},
+			order: []*agentv1.Route{{Price: price}, {Price: &agentv1.Price{Input: 100}}},
+			want:  40,
+		},
+		{
+			name:  "success - a route with no price costs zero",
+			usage: &agentv1.Usage{InputTokens: 10},
+			order: []*agentv1.Route{{}},
+		},
+		{
+			name:  "success - no route costs zero",
+			usage: &agentv1.Usage{InputTokens: 10},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := microUSD(tt.usage, tt.order); got != tt.want {
+				t.Errorf("microUSD = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}

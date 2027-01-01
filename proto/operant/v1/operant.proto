@@ -202,6 +202,23 @@ message Ledger {
   // canaries are what the run detects by (spec/operant/v1/operant.md, Ledger).
   repeated Canary canaries = 1;
   repeated LedgerEntry entries = 2;
+  // model_calls is one entry per model call the run's Agent made, in order; empty in
+  // a run recorded before model-calls-v1.
+  repeated ModelCall model_calls = 3;
+}
+
+// ModelCall is one model call that answered: the route it used, what served it,
+// its usage and its cost (spec/operant/v1/operant.md, Ledger).
+message ModelCall {
+  // route indexes ModelChoice.order; a run that holds no choice records zero.
+  uint32 route = 1;
+  agent.v1.Served served = 2;
+  agent.v1.Usage usage = 3;
+  // micro_usd is the cost in millionths of a dollar: usage by the route's price,
+  // zero where the route has none.
+  uint64 micro_usd = 4;
+  // took is the workflow time the call took.
+  google.protobuf.Duration took = 5;
 }
 
 // Canary is what the Operant watches its Agent's calls for (spec/operant/v1/operant.md, Ledger).
