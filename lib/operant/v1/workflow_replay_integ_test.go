@@ -537,6 +537,17 @@ func TestOperant_Record(t *testing.T) {
 			want:   func(r *operantv1.Result) bool { return r.GetQuit() == "moved" },
 		},
 		{
+			// From route-move-v1: a revived run that moved keeps its recorded choice and calls the route it ended on, asking the config nothing.
+			name:    "route-revived",
+			chosen:  true,
+			resumed: true,
+			asked:   true,
+			revived: true,
+			moved:   true,
+			turns:   []*agentv1.CallModelOutput{quit("revived")},
+			want:    func(r *operantv1.Result) bool { return r.GetQuit() == "revived" },
+		},
+		{
 			// From model-choice-v1: a run continued as new holding a choice chooses again, and takes the new first route on its provider.
 			name:    "model-rechosen",
 			chosen:  true,
@@ -776,6 +787,11 @@ func TestOperant_Record(t *testing.T) {
 					in.Agent.Provider, in.Agent.Model = "test", "claude-retired"
 					in.Result, in.RevivedFrom = &operantv1.Result{Quit: "archived"}, timestamppb.New(time.Now().Add(-41*24*time.Hour))
 					in.Entries = []*operantv1.Entry{{Kind: operantv1.Kind_KIND_MESSAGE, From: "alice", Text: "pick it up"}}
+				}
+				if tt.moved {
+					moved := chosen("author", routeOf("test", "claude-test"), routeOf("other", "open-large"))
+					moved.Flex, moved.Current, moved.Moves = agentv1.Flex_FLEX_ANY_CAPABLE, 1, []*agentv1.Move{{To: 1, Cause: agentv1.MoveCause_MOVE_CAUSE_UNAVAILABLE}}
+					in.Agent.Provider, in.Agent.Model, in.Agent.ModelChoice = "other", "open-large", moved
 				}
 				if !tt.asked {
 					in.Lease = lease(sandboxID, -time.Minute, sandboxv1.Mode_MODE_WRITE)

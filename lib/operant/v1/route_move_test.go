@@ -240,7 +240,7 @@ func TestOperant_RouteMoveRechoose(t *testing.T) {
 		}
 	})
 
-	t.Run("error - a revived run whose definition now allows only the first route's provider chooses again, and fails as ProviderChanged where that is not the route it ended on", func(t *testing.T) {
+	t.Run("success - a revived run keeps its choice and route whatever the running definition's Allow now says", func(t *testing.T) {
 		record := func(a *operantv1.Archive) {
 			a.Resume.Agent.Provider, a.Resume.Agent.Model, a.Resume.Agent.ModelChoice = "other", "claude-opus", moved(agentv1.Flex_FLEX_SAME_MODEL)
 		}
@@ -248,10 +248,9 @@ func TestOperant_RouteMoveRechoose(t *testing.T) {
 			placingThen(naming("author"))(op)
 			op.Agent.Job.Allow = []string{"test"}
 		}
-		got := revivedChoosing(t, narrow, record, nil, chosen("author", tiered("test", "claude-opus", "frontier")))
-		var app *temporal.ApplicationError
-		if len(got.chose) != 1 || !errors.As(got.err, &app) || app.Type() != ProviderChangedType || len(got.heard) != 0 {
-			t.Errorf("chose %v and ended %v after %d calls, want one choice and ProviderChanged", got.chose, got.err, len(got.heard))
+		got := revivedChoosing(t, narrow, record, []*agentv1.CallModelOutput{quit})
+		if len(got.chose) != 0 || !slices.Equal(calledOn(got.heard), []string{"other/claude-opus"}) {
+			t.Errorf("chose %v and called %v, want nothing chosen and other/claude-opus", got.chose, calledOn(got.heard))
 		}
 	})
 }

@@ -594,3 +594,24 @@ func checkCompressed(t *testing.T, h *historypb.History) {
 	}
 	t.Fatalf("the history holds no %s payload", codec.Encoding)
 }
+
+// A revived run records its pick and keeps its recorded choice, asking nothing,
+// so its history replays under a definition whose Allow or data class differs
+// from the one that recorded it.
+func TestOperant_ReplayRouteRevived(t *testing.T) {
+	const file = "testdata/replay-1.53/Chosen/route-revived.json"
+	narrow := chosenRecorded()
+	narrow.Agent.Job.Allow = []string{"third"}
+	classed := chosenRecorded()
+	classed.Agent.Job.Data = "confidential"
+	for name, op := range map[string]testOperant{"the definition that recorded it": chosenRecorded(), "a narrower Allow": narrow, "a data class": classed} {
+		t.Run(name, func(t *testing.T) {
+			histories.Read(t, file)
+			replayer := histories.Replayer(t)
+			Register(replayer, unconfigured, op)
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

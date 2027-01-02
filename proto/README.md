@@ -992,6 +992,7 @@ MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
 <td>MOVE_CAUSE_COST</td>
 <td><pre>
 MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+The re-choice is recorded as the new ModelChoice, so no Move carries this cause.
 </pre></td>
 </tr>
 </table>

@@ -95,6 +95,7 @@ const (
 	// MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
 	MoveCause_MOVE_CAUSE_SPEND_LIMIT MoveCause = 2
 	// MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+	// The re-choice is recorded as the new ModelChoice, so no Move carries this cause.
 	MoveCause_MOVE_CAUSE_COST MoveCause = 3
 )
 
