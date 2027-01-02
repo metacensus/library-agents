@@ -63,7 +63,8 @@ func newOpenAI(timeout time.Duration, baseURL string) *OpenAI {
 // such as OpenRouter at https://openrouter.ai/api/v1, under its own name and
 // so its own key file. The call posts to baseURL and /chat/completions, and
 // sends the key as a bearer token. The name is letters, digits, - and _, and
-// is none of anthropic, openai, openrouter or openrouter- and a suffix;
+// is none of anthropic, openai, openrouter or openrouter- and a suffix, in any
+// case, with - and _ alike, as its key file variable spells them;
 // baseURL is https with a host and no userinfo, query or fragment.
 //
 // A reply is never followed to another URL, since the key would go with it: a
@@ -75,11 +76,12 @@ func NewOpenAICompatibleAs(name, baseURL string) (*OpenAI, error) {
 }
 
 func newOpenAICompatible(name, baseURL string, timeout time.Duration, client *http.Client) (*OpenAI, error) {
-	if !providerName.MatchString(name) || name == builtinProvider || name == openAIProvider || isOpenRouter(name) {
+	key := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	if !providerName.MatchString(name) || key == "ANTHROPIC" || key == "OPENAI" || key == "OPENROUTER" || strings.HasPrefix(key, "OPENROUTER_") {
 		return nil, fmt.Errorf("openai-compatible provider %q: a name is letters, digits, - and _, and none of anthropic, openai, openrouter or openrouter-<suffix>", name)
 	}
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(baseURL, "#") {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(baseURL, "#") {
 		return nil, fmt.Errorf("openai-compatible provider %q: the base URL is https with a host and no userinfo, query or fragment", name)
 	}
 	c := *client
@@ -206,7 +208,7 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 			fmt.Sprintf("%s redirected the call: %s", o.name, resp.Status), "Rejected", nil)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, oaiStatusError(resp, raw)
+		return nil, oaiStatusError(o.name, resp, raw)
 	}
 	var out oaiResponse
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
@@ -243,7 +245,7 @@ var openAISnapshot = regexp.MustCompile(`^(-\d{4}-\d{2}-\d{2})?$`)
 
 // oaiStatusError decides by status, as requestError does: a spent quota
 // fails at once, a 429 or 5xx is retryable, a 401, 403 or 404 rejects the route.
-func oaiStatusError(resp *http.Response, raw []byte) error {
+func oaiStatusError(name string, resp *http.Response, raw []byte) error {
 	var body struct {
 		Error struct {
 			Code    any    `json:"code"`
@@ -251,7 +253,7 @@ func oaiStatusError(resp *http.Response, raw []byte) error {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &body) //nolint:errcheck // a body not of this shape holds no code
-	err := fmt.Errorf("openai: %s: %s", resp.Status, body.Error.Message)
+	err := fmt.Errorf("%s: %s: %s", name, resp.Status, body.Error.Message)
 	status := resp.StatusCode
 	switch {
 	case status == http.StatusTooManyRequests && body.Error.Code == insufficientQuota:
