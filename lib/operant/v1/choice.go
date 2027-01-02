@@ -44,7 +44,11 @@ func uncleared(job, data string) error {
 // with the running definition's Allow, Data and model pin. It takes the
 // answer only where its first route is on the provider the run holds, as a
 // change of provider fails a revived run, so the recorded choice's first route
-// is always the run's. A definition that now pins a provider asks nothing, so an
+// is always the run's. From route-move-v1 it takes the answer where the
+// recorded flex allows its first route from the recorded first route, on any
+// provider, and the run starts it at its first route, as a choice is new
+// (MOVE_CAUSE_COST); otherwise it keeps the recorded choice, its current route
+// and its moves. A definition that now pins a provider asks nothing, so an
 // empty Allow never widens a run, and a choice that fails other than by a
 // cancel leaves the recorded one. Where the definition's data class is not
 // empty and differs from the recorded choice's, the recorded choice is not
@@ -87,8 +91,14 @@ func (r *run[C, O]) rechoose(ctx workflow.Context, state *agentv1.State) error {
 		workflow.GetLogger(ctx).Warn("no model choice: the run keeps its recorded one", "job", job, "error", err)
 		return nil
 	}
-	if first := choice.GetOrder()[0]; first.GetProvider() == state.GetProvider() {
-		state.Model, state.ModelChoice = first.GetModel(), choice
+	first := choice.GetOrder()[0]
+	takes := first.GetProvider() == state.GetProvider()
+	if r.moves {
+		recorded := state.GetModelChoice().GetOrder()
+		takes = len(recorded) > 0 && agent.FlexAllows(state.GetModelChoice().GetFlex(), recorded[0], first)
+	}
+	if takes {
+		state.Provider, state.Model, state.ModelChoice = first.GetProvider(), first.GetModel(), choice
 	} else if changed {
 		return uncleared(job, ask.GetData())
 	}

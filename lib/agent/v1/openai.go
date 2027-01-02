@@ -154,7 +154,7 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		return nil, temporal.NewApplicationErrorWithOptions("model unreachable", "Unavailable", temporal.ApplicationErrorOptions{Cause: err})
+		return nil, temporal.NewApplicationErrorWithOptions("model unreachable", UnavailableType, temporal.ApplicationErrorOptions{Cause: err})
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read
 	raw, err := kit.ReadAll(resp.Body, openAIMaxRead)
@@ -162,7 +162,7 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		return nil, temporal.NewApplicationErrorWithOptions("model unreachable", "Unavailable", temporal.ApplicationErrorOptions{Cause: err})
+		return nil, temporal.NewApplicationErrorWithOptions("model unreachable", UnavailableType, temporal.ApplicationErrorOptions{Cause: err})
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, oaiStatusError(resp, raw)
@@ -217,7 +217,7 @@ func oaiStatusError(resp *http.Response, raw []byte) error {
 		return temporal.NewNonRetryableApplicationError("spend limit reached", SpendLimitType, err)
 	case status == http.StatusTooManyRequests || status >= http.StatusInternalServerError:
 		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After")) //nolint:errcheck // a Retry-After that is absent or not seconds gives no hint, zero
-		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
+		return temporal.NewApplicationErrorWithOptions("model unavailable", UnavailableType, temporal.ApplicationErrorOptions{
 			Cause: err, NextRetryDelay: time.Duration(seconds) * time.Second,
 		})
 	case status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound:

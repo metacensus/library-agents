@@ -150,6 +150,33 @@ message ModelChoice {
   repeated Route order = 5;
   // data is the data class every route of order is cleared for; empty is none.
   string data = 8;
+  // current is the index in order of the route the run calls, and of State.provider
+  // and State.model; unset is the first route. It only grows, so a choice makes at
+  // most len(order)-1 moves.
+  uint32 current = 6;
+  // moves are the moves the run has made within this choice, in order.
+  repeated Move moves = 7;
+}
+
+// MoveCause is why a run left one route for another.
+enum MoveCause {
+  MOVE_CAUSE_UNSPECIFIED = 0;
+  // MOVE_CAUSE_UNAVAILABLE is a call that failed as Unavailable, a timeout of the
+  // call's window included.
+  MOVE_CAUSE_UNAVAILABLE = 1;
+  // MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
+  MOVE_CAUSE_SPEND_LIMIT = 2;
+  // MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+  // The re-choice is recorded as the new ModelChoice, so no Move carries this cause.
+  MOVE_CAUSE_COST = 3;
+}
+
+// Move is one step of a run from a route of its order to another.
+message Move {
+  // from and to index ModelChoice.order.
+  uint32 from = 1;
+  uint32 to = 2;
+  MoveCause cause = 3;
 }
 
 // ChooseModelInput is what the worker's model config is asked.

@@ -199,8 +199,8 @@ type run[C, O proto.Message] struct {
 	// grant's kinds where it holds, in the order the grant first names them.
 	deliverV1 bool
 	kinds     []data.Kind
-	// chooses is modelChoiceChange.
-	chooses bool
+	// chooses is modelChoiceChange, and moves loop.RouteMoveChange.
+	chooses, moves bool
 }
 
 func (op Operant[C, O]) newRun(ctx workflow.Context, origin *operantv1.Origin) *run[C, O] {
@@ -310,6 +310,7 @@ func (r *run[C, O]) run(ctx workflow.Context, raw converter.RawValue, resume *op
 	r.revives = workflow.GetVersion(ctx, reviveChange, workflow.DefaultVersion, 1) == 1
 	r.deliverV1 = workflow.GetVersion(ctx, deliverChange, workflow.DefaultVersion, 1) == 1
 	r.chooses = workflow.GetVersion(ctx, modelChoiceChange, workflow.DefaultVersion, 1) == 1
+	r.moves = workflow.GetVersion(ctx, loop.RouteMoveChange, workflow.DefaultVersion, 1) == 1
 	// A copy, so grants never reach the Origin the next run starts under.
 	r.spend = &operantv1.Spend{Budget: proto.CloneOf(r.origin.GetBudget())}
 	if resume == nil {

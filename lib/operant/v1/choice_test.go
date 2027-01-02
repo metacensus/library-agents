@@ -33,6 +33,11 @@ func routeOf(provider, model string) *agentv1.Route {
 	return &agentv1.Route{Provider: provider, Model: model}
 }
 
+// tiered is a route of tier, which flex same-tier compares.
+func tiered(provider, model, tier string) *agentv1.Route {
+	return &agentv1.Route{Provider: provider, Model: model, Tier: tier}
+}
+
 // resumedWith is a run continued as new on provider test and claude-old, holding choice.
 func resumedWith(t *testing.T, choice *agentv1.ModelChoice) *operantv1.Resume {
 	t.Helper()
@@ -44,7 +49,7 @@ func resumedWith(t *testing.T, choice *agentv1.ModelChoice) *operantv1.Resume {
 
 func TestOperant_ModelChoice(t *testing.T) {
 	quit := []*agentv1.CallModelOutput{quitReply("done")}
-	author := chosen("author", routeOf("test", "claude-small"), routeOf("other", "open-large"))
+	author := chosen("author", tiered("test", "claude-small", "frontier"), tiered("other", "open-large", "frontier"))
 	allowing := func(op *testOperant) {
 		naming("author")(op)
 		op.Agent.Job.Allow = []string{"test", "other"}
@@ -111,7 +116,7 @@ func TestOperant_ModelChoice(t *testing.T) {
 	})
 
 	t.Run("success - a definition's data class is asked for, on a first run and again on a run continued as new, and the first route's endpoint and zdr ride each call", func(t *testing.T) {
-		route := routeOf("test", "claude-small")
+		route := tiered("test", "claude-small", "frontier")
 		route.Endpoint, route.Zdr = "anthropic", true
 		answer := chosen("author", route)
 		answer.Data = "confidential"
@@ -183,7 +188,7 @@ func TestOperant_ModelChoice(t *testing.T) {
 	})
 
 	t.Run("success - a same-tier run continued as new chooses again for its recorded job, takes the new first route on its own provider and records the answer", func(t *testing.T) {
-		answer := chosen("author", routeOf("test", "claude-new"))
+		answer := chosen("author", tiered("test", "claude-new", "frontier"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if len(got.chose) != 1 || got.chose[0].GetJob() != "author" || !slices.Equal(got.chose[0].GetAllow(), []string{"test", "other"}) {
 			t.Fatalf("ChooseModel took %v, want the recorded job and the running definition's Allow once", got.chose)
@@ -206,8 +211,8 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
-	t.Run("success - a run continued as new whose new first route is another provider's keeps its route and its recorded choice", func(t *testing.T) {
-		answer := chosen("author", routeOf("other", "open-large"), routeOf("test", "claude-new"))
+	t.Run("success - a run continued as new whose new first route its flex does not allow keeps its route and its recorded choice", func(t *testing.T) {
+		answer := chosen("author", tiered("other", "open-large", "cheap"), tiered("test", "claude-new", "frontier"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if p, m := got.heard[0].GetProvider(), got.heard[0].GetModel(); p != "test" || m != "claude-old" {
 			t.Errorf("the model call went to %s %s, want the recorded test claude-old", p, m)

@@ -29,6 +29,10 @@ type Provider interface {
 	CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
 }
 
+// UnavailableType is the type of the retryable error a Provider's CallModel
+// returns for a transport error, its own timeout, a 429 or a 5xx.
+const UnavailableType = "Unavailable"
+
 // SpendLimitType is the type of the non-retryable error a Provider's
 // CallModel returns when the provider refuses a call at a spend limit, which
 // no retry lifts.

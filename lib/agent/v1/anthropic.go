@@ -229,7 +229,7 @@ func (a *Anthropic) requestError(ctx context.Context, err error) error {
 			return err
 		}
 		// A dropped connection or the call's own timeout: another attempt may answer.
-		return temporal.NewApplicationErrorWithOptions("model unreachable", "Unavailable", temporal.ApplicationErrorOptions{Cause: err})
+		return temporal.NewApplicationErrorWithOptions("model unreachable", UnavailableType, temporal.ApplicationErrorOptions{Cause: err})
 	}
 	body := errorBody(apiErr)
 	switch {
@@ -237,7 +237,7 @@ func (a *Anthropic) requestError(ctx context.Context, err error) error {
 		return temporal.NewNonRetryableApplicationError("spend limit reached", SpendLimitType, err)
 	case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError:
 		seconds, _ := strconv.Atoi(apiErr.Response.Header.Get("Retry-After")) //nolint:errcheck // a Retry-After that is absent or not seconds gives no hint, zero
-		return temporal.NewApplicationErrorWithOptions("model unavailable", "Unavailable", temporal.ApplicationErrorOptions{
+		return temporal.NewApplicationErrorWithOptions("model unavailable", UnavailableType, temporal.ApplicationErrorOptions{
 			Cause: err, NextRetryDelay: time.Duration(seconds) * time.Second,
 		})
 	case apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden || apiErr.StatusCode == http.StatusNotFound:
