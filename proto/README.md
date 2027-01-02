@@ -15,7 +15,11 @@
     - [agent.v1.Image](#agent-v1-image)
     - [agent.v1.Message](#agent-v1-message)
     - [agent.v1.ModelChoice](#agent-v1-modelchoice)
+    - [agent.v1.Move](#agent-v1-move)
+    - [agent.v1.MoveCause](#agent-v1-movecause)
+    - [agent.v1.Price](#agent-v1-price)
     - [agent.v1.Route](#agent-v1-route)
+    - [agent.v1.Served](#agent-v1-served)
     - [agent.v1.State](#agent-v1-state)
     - [agent.v1.State.SessionEntry](#agent-v1-state-sessionentry)
     - [agent.v1.Tool](#agent-v1-tool)
@@ -219,6 +223,30 @@ transcript-v1; from it, transcript and append stand in its place.<br>
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is the route's; empty is the model's default.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the route's; empty is the provider's own choice.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the route's; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
+</tr><tr>
 <td>model</td>
 <td>string</td>
 <td><pre>
@@ -235,6 +263,16 @@ provider names who serves model; empty is anthropic.<br>
 json_name: provider
 go_name: Provider</pre></td>
 </tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout is the route's: what bounds one attempt at this call. Unset is the
+adapter's own bound. A timeout past nine minutes is served by a streaming
+call, and an adapter cuts an attempt at one hour at the longest.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
 <td><pre>
@@ -249,6 +287,15 @@ prefix then append.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+zdr is the route's: the provider sends only to endpoints that keep no
+data, and the call fails as ModelMismatch if another endpoint served it.<br>
+
+json_name: zdr
+go_name: Zdr</pre></td>
 </tr>
 </table>
 
@@ -266,6 +313,14 @@ go_name: Transcript</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>served</td>
+<td><a href="#agent-v1-served">agent.v1.Served</a></td>
+<td><pre>
+served is what the provider's reply names as having served the call.<br>
+
+json_name: served
+go_name: Served</pre></td>
 </tr><tr>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
@@ -317,11 +372,28 @@ provider the worker serves.<br>
 json_name: allow
 go_name: Allow</pre></td>
 </tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the definition's data class, such as confidential; empty is
+none. Only routes cleared for it are kept.<br>
+
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
 <td>job</td>
 <td>string</td>
 <td><pre>
 json_name: job
 go_name: Job</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model pins the job to one model, the maker's id; empty pins none.<br>
+
+json_name: model
+go_name: Model</pre></td>
 </tr><tr>
 <td>operant</td>
 <td>string</td>
@@ -351,6 +423,24 @@ config is the Name of the ModelConfig that answered.<br>
 json_name: config
 go_name: Config</pre></td>
 </tr><tr>
+<td>current</td>
+<td>uint32</td>
+<td><pre>
+current is the index in order of the route the run calls, and of State.provider
+and State.model; unset is the first route. It only grows, so a choice makes at
+most len(order)-1 moves.<br>
+
+json_name: current
+go_name: Current</pre></td>
+</tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the data class every route of order is cleared for; empty is none.<br>
+
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
 <td>flex</td>
 <td><a href="#agent-v1-flex">agent.v1.Flex</a></td>
 <td><pre>
@@ -364,6 +454,14 @@ job is the definition's Job.Type.<br>
 
 json_name: job
 go_name: Job</pre></td>
+</tr><tr>
+<td>moves</td>
+<td><a href="#agent-v1-move">agent.v1.Move</a></td>
+<td><pre>
+moves are the moves the run has made within this choice, in order.<br>
+
+json_name: moves
+go_name: Moves</pre></td>
 </tr><tr>
 <td>order</td>
 <td><a href="#agent-v1-route">agent.v1.Route</a></td>
@@ -422,6 +520,30 @@ transcript-v1; from it, transcript and append stand in its place.<br>
 json_name: context
 go_name: Context</pre></td>
 </tr><tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is the route's; empty is the model's default.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the route's; empty is the provider's own choice.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the route's; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
+</tr><tr>
 <td>model</td>
 <td>string</td>
 <td><pre>
@@ -438,6 +560,16 @@ provider names who serves model; empty is anthropic.<br>
 json_name: provider
 go_name: Provider</pre></td>
 </tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout is the route's: what bounds one attempt at this call. Unset is the
+adapter's own bound. A timeout past nine minutes is served by a streaming
+call, and an adapter cuts an attempt at one hour at the longest.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
 <td>tools</td>
 <td><a href="#agent-v1-tools">agent.v1.Tools</a></td>
 <td><pre>
@@ -452,6 +584,15 @@ prefix then append.<br>
 
 json_name: transcript
 go_name: Transcript</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+zdr is the route's: the provider sends only to endpoints that keep no
+data, and the call fails as ModelMismatch if another endpoint served it.<br>
+
+json_name: zdr
+go_name: Zdr</pre></td>
 </tr>
 </table>
 
@@ -472,6 +613,14 @@ go_name: Transcript</pre></td>
 <td><pre>
 json_name: reply
 go_name: Reply</pre></td>
+</tr><tr>
+<td>served</td>
+<td><a href="#agent-v1-served">agent.v1.Served</a></td>
+<td><pre>
+served is what the provider's reply names as having served the call.<br>
+
+json_name: served
+go_name: Served</pre></td>
 </tr><tr>
 <td>transcript</td>
 <td><a href="#agent-v1-transcriptref">agent.v1.TranscriptRef</a></td>
@@ -516,11 +665,28 @@ provider the worker serves.<br>
 json_name: allow
 go_name: Allow</pre></td>
 </tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the definition's data class, such as confidential; empty is
+none. Only routes cleared for it are kept.<br>
+
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
 <td>job</td>
 <td>string</td>
 <td><pre>
 json_name: job
 go_name: Job</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model pins the job to one model, the maker's id; empty pins none.<br>
+
+json_name: model
+go_name: Model</pre></td>
 </tr><tr>
 <td>operant</td>
 <td>string</td>
@@ -581,6 +747,11 @@ FLEX_SAME_TIER moves only to a route of the first one's tier.
 <td>FLEX_ANY_CAPABLE</td>
 <td><pre>
 FLEX_ANY_CAPABLE moves to any route of the order.
+</pre></td>
+</tr><tr>
+<td>FLEX_SAME_MODEL</td>
+<td><pre>
+FLEX_SAME_MODEL moves only to a route of the first one's model.
 </pre></td>
 </tr>
 </table>
@@ -695,6 +866,24 @@ config is the Name of the ModelConfig that answered.<br>
 json_name: config
 go_name: Config</pre></td>
 </tr><tr>
+<td>current</td>
+<td>uint32</td>
+<td><pre>
+current is the index in order of the route the run calls, and of State.provider
+and State.model; unset is the first route. It only grows, so a choice makes at
+most len(order)-1 moves.<br>
+
+json_name: current
+go_name: Current</pre></td>
+</tr><tr>
+<td>data</td>
+<td>string</td>
+<td><pre>
+data is the data class every route of order is cleared for; empty is none.<br>
+
+json_name: data
+go_name: Data</pre></td>
+</tr><tr>
 <td>flex</td>
 <td><a href="#agent-v1-flex">agent.v1.Flex</a></td>
 <td><pre>
@@ -708,6 +897,14 @@ job is the definition's Job.Type.<br>
 
 json_name: job
 go_name: Job</pre></td>
+</tr><tr>
+<td>moves</td>
+<td><a href="#agent-v1-move">agent.v1.Move</a></td>
+<td><pre>
+moves are the moves the run has made within this choice, in order.<br>
+
+json_name: moves
+go_name: Moves</pre></td>
 </tr><tr>
 <td>order</td>
 <td><a href="#agent-v1-route">agent.v1.Route</a></td>
@@ -730,6 +927,118 @@ go_name: Revision</pre></td>
 
 
 
+<a name="agent-v1-move"></a>
+### agent.v1.Move
+
+<pre>
+Move is one step of a run from a route of its order to another.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cause</td>
+<td><a href="#agent-v1-movecause">agent.v1.MoveCause</a></td>
+<td><pre>
+json_name: cause
+go_name: Cause</pre></td>
+</tr><tr>
+<td>from</td>
+<td>uint32</td>
+<td><pre>
+from and to index ModelChoice.order.<br>
+
+json_name: from
+go_name: From</pre></td>
+</tr><tr>
+<td>to</td>
+<td>uint32</td>
+<td><pre>
+json_name: to
+go_name: To</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-movecause"></a>
+### agent.v1.MoveCause
+
+<pre>
+MoveCause is why a run left one route for another.
+</pre>
+
+<table>
+<tr><th>Value</th><th>Description</th></tr>
+<tr>
+<td>MOVE_CAUSE_UNSPECIFIED</td>
+<td></td>
+</tr><tr>
+<td>MOVE_CAUSE_UNAVAILABLE</td>
+<td><pre>
+MOVE_CAUSE_UNAVAILABLE is a call that failed as Unavailable, a timeout of the
+call's window included.
+</pre></td>
+</tr><tr>
+<td>MOVE_CAUSE_SPEND_LIMIT</td>
+<td><pre>
+MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
+</pre></td>
+</tr><tr>
+<td>MOVE_CAUSE_COST</td>
+<td><pre>
+MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+The re-choice is recorded as the new ModelChoice, so no Move carries this cause.
+</pre></td>
+</tr>
+</table>
+
+<a name="agent-v1-price"></a>
+### agent.v1.Price
+
+<pre>
+Price is USD per million tokens.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>cache_read</td>
+<td>double</td>
+<td><pre>
+json_name: cacheRead
+go_name: CacheRead</pre></td>
+</tr><tr>
+<td>cache_write</td>
+<td>double</td>
+<td><pre>
+json_name: cacheWrite
+go_name: CacheWrite</pre></td>
+</tr><tr>
+<td>input</td>
+<td>double</td>
+<td><pre>
+json_name: input
+go_name: Input</pre></td>
+</tr><tr>
+<td>output</td>
+<td>double</td>
+<td><pre>
+json_name: output
+go_name: Output</pre></td>
+</tr>
+</table>
+
+
+
 <a name="agent-v1-route"></a>
 ### agent.v1.Route
 
@@ -744,17 +1053,105 @@ Route is one model a provider serves.
 <th>Description</th>
 </tr>
 <tr>
+<td>effort</td>
+<td>string</td>
+<td><pre>
+effort is low, medium, high, xhigh or max.<br>
+
+json_name: effort
+go_name: Effort</pre></td>
+</tr><tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>max_output</td>
+<td>uint32</td>
+<td><pre>
+max_output is the most tokens a reply may hold; zero is the adapter's default.<br>
+
+json_name: maxOutput
+go_name: MaxOutput</pre></td>
+</tr><tr>
 <td>model</td>
 <td>string</td>
 <td><pre>
+model is the maker's id; the adapter sends its provider's spelling.<br>
+
 json_name: model
 go_name: Model</pre></td>
+</tr><tr>
+<td>price</td>
+<td><a href="#agent-v1-price">agent.v1.Price</a></td>
+<td><pre>
+json_name: price
+go_name: Price</pre></td>
 </tr><tr>
 <td>provider</td>
 <td>string</td>
 <td><pre>
 json_name: provider
 go_name: Provider</pre></td>
+</tr><tr>
+<td>tier</td>
+<td>string</td>
+<td><pre>
+tier is what FLEX_SAME_TIER compares for equality; empty matches none.<br>
+
+json_name: tier
+go_name: Tier</pre></td>
+</tr><tr>
+<td>timeout</td>
+<td><a href="#google-protobuf-duration">google.protobuf.Duration</a></td>
+<td><pre>
+timeout bounds one attempt and sets the window of a call, so a stalled call
+moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+at the longest.<br>
+
+json_name: timeout
+go_name: Timeout</pre></td>
+</tr><tr>
+<td>zdr</td>
+<td>bool</td>
+<td><pre>
+json_name: zdr
+go_name: Zdr</pre></td>
+</tr>
+</table>
+
+
+
+<a name="agent-v1-served"></a>
+### agent.v1.Served
+
+<pre>
+Served is the model and endpoint a provider says answered a call.
+</pre>
+
+<table>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+<tr>
+<td>endpoint</td>
+<td>string</td>
+<td><pre>
+endpoint is the endpoint the reply names; empty where the provider names none.<br>
+
+json_name: endpoint
+go_name: Endpoint</pre></td>
+</tr><tr>
+<td>model</td>
+<td>string</td>
+<td><pre>
+model is the model the reply names, in the provider's spelling.<br>
+
+json_name: model
+go_name: Model</pre></td>
 </tr>
 </table>
 

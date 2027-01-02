@@ -13,6 +13,7 @@ on:
 
 permissions: {}
 
+# A run rescans each release's newest image, so it covers what an earlier run would rebuild: one fixed group, where a run in flight finishes and of the runs waiting the latest wins.
 concurrency:
   group: sandbox-base-rebuild
   cancel-in-progress: false

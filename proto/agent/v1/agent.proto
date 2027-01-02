@@ -3,6 +3,7 @@ syntax = "proto3";
 package agent.v1;
 
 import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
 import "temporal/v1/temporal.proto";
 
 option go_package = "github.com/metacensus/library-agents/gen/agent/v1;agentv1";
@@ -101,12 +102,36 @@ enum Flex {
   FLEX_SAME_TIER = 2;
   // FLEX_ANY_CAPABLE moves to any route of the order.
   FLEX_ANY_CAPABLE = 3;
+  // FLEX_SAME_MODEL moves only to a route of the first one's model.
+  FLEX_SAME_MODEL = 4;
 }
 
 // Route is one model a provider serves.
 message Route {
   string provider = 1;
+  // model is the maker's id; the adapter sends its provider's spelling.
   string model = 2;
+  // tier is what FLEX_SAME_TIER compares for equality; empty matches none.
+  string tier = 3;
+  // effort is low, medium, high, xhigh or max.
+  string effort = 4;
+  // max_output is the most tokens a reply may hold; zero is the adapter's default.
+  uint32 max_output = 5;
+  // timeout bounds one attempt and sets the window of a call, so a stalled call
+  // moves sooner and a long read fits; unset is the adapter's, nine minutes; an adapter cuts an attempt at one hour
+  // at the longest.
+  google.protobuf.Duration timeout = 6;
+  string endpoint = 7;
+  bool zdr = 8;
+  Price price = 9;
+}
+
+// Price is USD per million tokens.
+message Price {
+  double input = 1;
+  double cache_write = 2;
+  double cache_read = 3;
+  double output = 4;
 }
 
 // ModelChoice is a model config's answer for a run's job, recorded at the
@@ -123,6 +148,35 @@ message ModelChoice {
   // order is the routes the run may use, first the one it starts on, each
   // inside the definition's Allow and served by the worker.
   repeated Route order = 5;
+  // data is the data class every route of order is cleared for; empty is none.
+  string data = 8;
+  // current is the index in order of the route the run calls, and of State.provider
+  // and State.model; unset is the first route. It only grows, so a choice makes at
+  // most len(order)-1 moves.
+  uint32 current = 6;
+  // moves are the moves the run has made within this choice, in order.
+  repeated Move moves = 7;
+}
+
+// MoveCause is why a run left one route for another.
+enum MoveCause {
+  MOVE_CAUSE_UNSPECIFIED = 0;
+  // MOVE_CAUSE_UNAVAILABLE is a call that failed as Unavailable, a timeout of the
+  // call's window included.
+  MOVE_CAUSE_UNAVAILABLE = 1;
+  // MOVE_CAUSE_SPEND_LIMIT is a call the provider refused at its spend limit.
+  MOVE_CAUSE_SPEND_LIMIT = 2;
+  // MOVE_CAUSE_COST is the re-choice at continue-as-new taking a new first route.
+  // The re-choice is recorded as the new ModelChoice, so no Move carries this cause.
+  MOVE_CAUSE_COST = 3;
+}
+
+// Move is one step of a run from a route of its order to another.
+message Move {
+  // from and to index ModelChoice.order.
+  uint32 from = 1;
+  uint32 to = 2;
+  MoveCause cause = 3;
 }
 
 // ChooseModelInput is what the worker's model config is asked.
@@ -134,6 +188,11 @@ message ChooseModelInput {
   // allow is the providers the run's data may go to; empty allows every
   // provider the worker serves.
   repeated string allow = 3;
+  // model pins the job to one model, the maker's id; empty pins none.
+  string model = 4;
+  // data is the definition's data class, such as confidential; empty is
+  // none. Only routes cleared for it are kept.
+  string data = 5;
 }
 
 // TranscriptRef names the first length messages of one Agent's conversation,
@@ -218,6 +277,19 @@ message CallModelInput {
   TranscriptRef transcript = 5;
   // append is the messages added since the ref's last message.
   repeated Message append = 6;
+  // effort is the route's; empty is the model's default.
+  string effort = 7;
+  // max_output is the route's; zero is the adapter's default.
+  uint32 max_output = 8;
+  // endpoint is the route's; empty is the provider's own choice.
+  string endpoint = 9;
+  // zdr is the route's: the provider sends only to endpoints that keep no
+  // data, and the call fails as ModelMismatch if another endpoint served it.
+  bool zdr = 10;
+  // timeout is the route's: what bounds one attempt at this call. Unset is the
+  // adapter's own bound. A timeout past nine minutes is served by a streaming
+  // call, and an adapter cuts an attempt at one hour at the longest.
+  google.protobuf.Duration timeout = 11;
 }
 
 // Usage is the tokens one model call spent, as its provider reports them.
@@ -241,4 +313,14 @@ message CallModelOutput {
   TranscriptRef transcript = 3;
   // usage is what the call spent.
   Usage usage = 4;
+  // served is what the provider's reply names as having served the call.
+  Served served = 5;
+}
+
+// Served is the model and endpoint a provider says answered a call.
+message Served {
+  // model is the model the reply names, in the provider's spelling.
+  string model = 1;
+  // endpoint is the endpoint the reply names; empty where the provider names none.
+  string endpoint = 2;
 }

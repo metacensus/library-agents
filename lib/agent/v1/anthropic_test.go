@@ -190,8 +190,11 @@ func TestNewAnthropic(t *testing.T) {
 		}
 	}
 	client := cfg.Elem().FieldByName("HTTPClient").Interface().(*http.Client)
-	if client.Timeout != callTimeout {
-		t.Errorf("got a client bounded at %s, want %s", client.Timeout, callTimeout)
+	if client.Timeout != maxCallTimeout {
+		t.Errorf("got a client bounded at %s, want %s", client.Timeout, maxCallTimeout)
+	}
+	if got := NewAnthropic().timeout; got != callTimeout {
+		t.Errorf("got a call bounded at %s, want %s", got, callTimeout)
 	}
 }
 
@@ -243,29 +246,33 @@ func TestAnthropic_CallModel(t *testing.T) {
 			want: &pb.CallModelOutput{Reply: &pb.Message{
 				Role: "assistant", Content: "listing again",
 				ToolCalls: []*pb.ToolCall{{Id: "toolu_2", Name: "run", Input: `{"command":"ls -a"}`}},
-			}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
+			}, Served: &pb.Served{Model: "claude-sonnet-5-5"}, Usage: &pb.Usage{InputTokens: 1840, CacheCreationInputTokens: 512, CacheReadInputTokens: 12288, OutputTokens: 212}},
 		},
 		{
 			name:  "success - an end_turn reply carries its text",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "claude-sonnet-5-5"}, Usage: &pb.Usage{}},
 		},
 		{
 			name:  "success - a snapshot of the requested model is a match",
 			req:   everyRole(),
 			reply: `{"model": "claude-sonnet-5-5-20261015", "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}`,
-			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Usage: &pb.Usage{}},
+			want:  &pb.CallModelOutput{Reply: &pb.Message{Role: "assistant", Content: "done"}, Served: &pb.Served{Model: "claude-sonnet-5-5-20261015"}, Usage: &pb.Usage{}},
 		},
 		{
-			name:  "error - a dropped connection retries as it is",
-			req:   everyRole(),
-			fault: dropped,
+			name:      "error - a dropped connection is unavailable",
+			req:       everyRole(),
+			fault:     dropped,
+			wantErr:   "Unavailable",
+			wantRetry: true,
 		},
 		{
-			name:  "error - a call without response headers times out and retries as it is",
-			req:   everyRole(),
-			fault: hung,
+			name:      "error - a call without response headers times out as unavailable",
+			req:       everyRole(),
+			fault:     hung,
+			wantErr:   "Unavailable",
+			wantRetry: true,
 		},
 		{
 			name:       "error - a rate limit retries after the API's retry-after",
@@ -323,6 +330,27 @@ func TestAnthropic_CallModel(t *testing.T) {
 			status:  http.StatusBadRequest,
 			reply:   `{"type": "error", "error": {"type": "invalid_request_error", "message": "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`,
 			wantErr: "SpendLimit",
+		},
+		{
+			name:    "error - a refused key is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusUnauthorized,
+			reply:   `{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:    "error - a key without access is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusForbidden,
+			reply:   `{"type": "error", "error": {"type": "permission_error", "message": "not allowed"}}`,
+			wantErr: RouteRejectedType,
+		},
+		{
+			name:    "error - an unknown model is a rejected route",
+			req:     everyRole(),
+			status:  http.StatusNotFound,
+			reply:   `{"type": "error", "error": {"type": "not_found_error", "message": "model: nope"}}`,
+			wantErr: RouteRejectedType,
 		},
 		{
 			name:    "error - a bad request fails at once",
@@ -414,16 +442,11 @@ func TestAnthropic_CallModel(t *testing.T) {
 			if !reflect.DeepEqual(sent, wantSent) {
 				t.Errorf("the API was sent %v, want %v", sent, wantSent)
 			}
-			if tt.fault != none {
-				var appErr *temporal.ApplicationError
-				if err == nil || errors.As(err, &appErr) {
-					t.Fatalf("got error %v, want one Temporal retries as it is", err)
-				}
+			if tt.fault == hung {
 				var netErr net.Error
-				if tt.fault == hung && (!errors.As(err, &netErr) || !netErr.Timeout()) {
-					t.Fatalf("got error %v, want the call's timeout", err)
+				if !errors.As(err, &netErr) || !netErr.Timeout() {
+					t.Fatalf("got error %v, want the call's timeout as its cause", err)
 				}
-				return
 			}
 			if tt.wantErr != "" {
 				var appErr *temporal.ApplicationError
@@ -540,5 +563,43 @@ func TestToMessages_image(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, wantJSON) {
 		t.Errorf("sent %s, want %s", sent, want)
+	}
+}
+
+func TestAnthropic_CallModel_effortAndMaxOutput(t *testing.T) {
+	tests := []struct {
+		name       string
+		effort     string
+		maxOutput  uint32
+		wantEffort any
+		wantMax    float64
+	}{
+		{name: "success - a route sets neither", wantMax: 16000},
+		{name: "success - a route sets both", effort: "xhigh", maxOutput: 32000, wantEffort: "xhigh", wantMax: 32000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent map[string]any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					t.Errorf("decode the request: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": []}`) //nolint:errcheck // a client that cannot read the reply fails on its side
+			}))
+			defer api.Close()
+			req := everyRole()
+			req.Effort, req.MaxOutput = tt.effort, tt.maxOutput
+			if _, err := newAnthropic(time.Second, option.WithBaseURL(api.URL)).CallModel(t.Context(), "k", req); err != nil {
+				t.Fatal(err)
+			}
+			var gotEffort any
+			if oc, ok := sent["output_config"].(map[string]any); ok {
+				gotEffort = oc["effort"]
+			}
+			if gotEffort != tt.wantEffort || sent["max_tokens"] != tt.wantMax {
+				t.Errorf("sent effort %v and max_tokens %v, want %v and %v", gotEffort, sent["max_tokens"], tt.wantEffort, tt.wantMax)
+			}
+		})
 	}
 }

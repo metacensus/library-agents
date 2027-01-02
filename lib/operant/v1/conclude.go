@@ -12,6 +12,7 @@ import (
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 // conclude judges a stop: it returns true having called setResult, once a
@@ -51,7 +52,8 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	if artifacts == nil {
 		artifacts = r.result.GetArtifacts()
 	}
-	round := Round[C, O]{Charter: r.charter, Output: stop.output, Artifacts: artifacts, Sandbox: r.handle(), Provider: r.agent.State().GetProvider(), Model: r.agent.State().GetModel(), N: int(r.attempt), Notes: map[string]string{}}
+	provider, model := r.route()
+	round := Round[C, O]{Charter: r.charter, Output: stop.output, Artifacts: artifacts, Sandbox: r.handle(), Provider: provider, Model: model, N: int(r.attempt), Notes: map[string]string{}}
 	var findings []string
 	for _, stage := range r.op.Conclude {
 		if findings, err = stage.run(ctx, r, &round); err != nil || len(findings) > 0 {
@@ -157,8 +159,17 @@ func (r *run[C, O]) giveUp(ctx workflow.Context) error {
 	return nil
 }
 
+// route is the provider and model the run calls: its recorded choice's route at
+// current, which a move advances, or the run's own where it holds no choice.
+func (r *run[C, O]) route() (provider, model string) {
+	if cur := agent.CurrentRoute(r.agent.State().GetModelChoice()); cur != nil {
+		return cur.GetProvider(), cur.GetModel()
+	}
+	return r.agent.State().GetProvider(), r.agent.State().GetModel()
+}
+
 // routed sets the route the run holds on a Result After reads.
 func (r *run[C, O]) routed(res *Result[O]) *Result[O] {
-	res.Provider, res.Model = r.agent.State().GetProvider(), r.agent.State().GetModel()
+	res.Provider, res.Model = r.route()
 	return res
 }

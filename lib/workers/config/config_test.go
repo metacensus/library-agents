@@ -45,13 +45,14 @@ func TestNew_RequiredNames(t *testing.T) {
 func TestNew_Sections(t *testing.T) {
 	vars := required()
 	for name, value := range map[string]string{
-		"EXECD_ADDRESS":                  "unix:/execd.sock",
-		"SANDBOX_TYPES":                  "container, my-app",
-		"SANDBOX_TYPE_MY_APP_IMAGE":      "app:1",
-		"SANDBOX_TYPE_MY_APP_TOOLSETS":   "command",
-		"MODEL_PROVIDERS":                "anthropic, my-llm,",
-		"MODEL_PROVIDER_MY_LLM_KEY_FILE": "/keys/my-llm",
-		"TRANSCRIPT_BUCKET":              "transcripts",
+		"EXECD_ADDRESS":                     "unix:/execd.sock",
+		"SANDBOX_TYPES":                     "container, my-app",
+		"SANDBOX_TYPE_MY_APP_IMAGE":         "app:1",
+		"SANDBOX_TYPE_MY_APP_TOOLSETS":      "command",
+		"MODEL_PROVIDERS":                   "anthropic, my-llm,",
+		"MODEL_PROVIDER_MY_LLM_KEY_FILE":    "/keys/my-llm",
+		"MODEL_PROVIDER_MY_LLM_CONCURRENCY": "4",
+		"TRANSCRIPT_BUCKET":                 "transcripts",
 	} {
 		vars[name] = value
 	}
@@ -64,8 +65,8 @@ func TestNew_Sections(t *testing.T) {
 		{Name: "my-app", Key: "SANDBOX_TYPE_MY_APP", Image: "app:1", Toolsets: "command"},
 	}
 	wantProviders := []ModelProvider{
-		{Name: "anthropic", KeyVar: "MODEL_PROVIDER_ANTHROPIC_KEY_FILE"},
-		{Name: "my-llm", KeyVar: "MODEL_PROVIDER_MY_LLM_KEY_FILE", KeyFile: "/keys/my-llm"},
+		{Name: "anthropic", KeyVar: "MODEL_PROVIDER_ANTHROPIC_KEY_FILE", ConcurrencyVar: "MODEL_PROVIDER_ANTHROPIC_CONCURRENCY"},
+		{Name: "my-llm", KeyVar: "MODEL_PROVIDER_MY_LLM_KEY_FILE", KeyFile: "/keys/my-llm", ConcurrencyVar: "MODEL_PROVIDER_MY_LLM_CONCURRENCY", Concurrency: "4"},
 	}
 	if !reflect.DeepEqual(c.Sandbox.Types, wantTypes) || !reflect.DeepEqual(c.Model.Providers, wantProviders) {
 		t.Errorf("read types %+v and providers %+v, want %+v and %+v", c.Sandbox.Types, c.Model.Providers, wantTypes, wantProviders)

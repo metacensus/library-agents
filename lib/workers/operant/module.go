@@ -16,13 +16,15 @@ import (
 // Module is the operant worker: CallModel and WriteArchive, on queue operant
 // (twf/deploy), beside the Operants its application registers, over their
 // transcripts and archive records.
-// anthropic, openrouter and the file model config are built in; an application adds a provider with
+// anthropic, openrouter, openai and the file model config are built in; an application adds a provider, such as
+// agent.NewOpenAICompatibleAs under its own name and base URL, with
 //
 //	fx.Provide(fx.Annotate(newProvider, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)))
 var Module = fx.Module("operant-worker",
 	fx.Provide(
 		fx.Annotate(agent.NewAnthropic, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)),
 		fx.Annotate(agent.NewOpenRouter, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)),
+		fx.Annotate(agent.NewOpenAI, fx.As(new(agent.Provider)), fx.ResultTags(`group:"providers"`)),
 		fx.Annotate(agent.NewFileModelConfig, fx.As(new(agent.ModelConfig)), fx.ResultTags(`group:"model-configs"`)),
 		agent.NewProviders,
 		newStore,

@@ -4,14 +4,37 @@ jobs:
   author:
     flex: same-tier
     order:
-      - {provider: anthropic, model: claude-opus-5-5}
-      - {provider: anthropic, model: claude-sonnet-5-5}
+      - &opus
+        provider: anthropic
+        model: claude-opus-5-5
+        tier: frontier
+        effort: high
+        max_output: 32000
+        timeout: 5m
+        price: {in: 4, write: 5, read: 0.2, out: 20}
+      - {provider: anthropic, model: claude-sonnet-5-5, tier: frontier}
   review:
     flex: any-capable
     order:
       - {provider: anthropic, model: claude-sonnet-5-5}
-      - {provider: openai, model: gpt-5-mini}
+      - {provider: openai, model: gpt-5-mini, endpoint: "https://llm.example.com/v1", zdr: true}
   check:
     flex: pinned
     order:
       - {provider: anthropic, model: claude-haiku-5-5}
+  plan:
+    flex: same-model
+    order:
+      - *opus
+      - {provider: openrouter, model: claude-opus-5-5, tier: frontier, zdr: true}
+  extract:
+    flex: any-capable
+    order:
+      - {provider: anthropic, model: claude-sonnet-5-5, cleared: [general]}
+      - {provider: scripted, model: claude-sonnet-5-5, cleared: [general, confidential]}
+      - {provider: scripted, model: claude-haiku-5-5}
+  pin:
+    flex: same-model
+    order:
+      - {provider: anthropic, model: claude-opus-5-5}
+      - {provider: scripted, model: claude-opus-5-5}

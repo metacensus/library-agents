@@ -1,5 +1,13 @@
 // Package agent is an Operant's Agent: its definition and the model it calls.
 // Def, Tool, Toolset, Session and Skill are pinned by spec/operant/v1/operant.md.
+//
+// Each CallModel the operant worker serves adds to two counters, beside the
+// activity's own tags, workflow_type among them, which names the calling
+// Operant's role. ModelCallsMetric counts calls, tagged model, provider and
+// outcome, success or failure. ModelTokensMetric counts the tokens of the calls
+// that answered, tagged model, provider and kind: input, cache_creation,
+// cache_read or output. The worker serves them at /metrics as
+// temporal_agent_model_calls_total and temporal_agent_model_tokens_total.
 package agent
 
 import (
@@ -18,7 +26,7 @@ import (
 
 type Def struct {
 	Provider string // with Model, pins the run: a provider the operant worker serves
-	Model    string // with Provider; both empty, the worker's model config chooses for Job
+	Model    string // with Provider; or with Job alone, the one model the worker's model config may choose for it; both empty, it chooses any
 	Job      Job
 	Sandbox  string // required: a type the sandboxes worker serves
 	Tools    []Toolset
@@ -31,14 +39,24 @@ type Def struct {
 type Job struct {
 	Type  string   // "review", "extract", "summarize", "author", "check"
 	Allow []string // providers the run's data may go to; empty is every provider served
+	Data  string   // the class of the run's data, as confidential; empty is none: only routes the config clears for it are used
 }
 
 // jobType is what a Job's Type may hold.
 var jobType = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// dataClass is what a Job's Data, and a route's cleared class, may hold.
+var dataClass = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
 func (j Job) validate(provider string) error {
 	if j.Type != "" && !jobType.MatchString(j.Type) {
 		return fmt.Errorf("job type %q is not %s", j.Type, jobType)
+	}
+	if j.Data != "" && !dataClass.MatchString(j.Data) {
+		return fmt.Errorf("job data %q is not %s", j.Data, dataClass)
+	}
+	if j.Data != "" && provider != "" {
+		return fmt.Errorf("job data %q with the pinned provider %s: a pinned provider is no cleared route", j.Data, provider)
 	}
 	for i, p := range j.Allow {
 		if !providerName.MatchString(p) {
@@ -79,8 +97,8 @@ func (d Def) Validate() error {
 	switch {
 	case d.Provider == "" && d.Model == "" && d.Job.Type == "":
 		return errors.New("agent: no provider and model, and no job")
-	case d.Provider == "" && d.Model != "":
-		return errors.New("agent: a model with no provider")
+	case d.Provider == "" && d.Model != "" && d.Job.Type == "":
+		return errors.New("agent: a model with no provider and no job")
 	case d.Model == "" && d.Provider != "":
 		return errors.New("agent: a provider with no model")
 	}

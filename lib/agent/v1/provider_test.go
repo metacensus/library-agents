@@ -6,8 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/proto"
@@ -193,6 +197,127 @@ func TestImageLimits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := imageLimits(tt.provider, tt.model); !proto.Equal(got, tt.want) {
 				t.Errorf("imageLimits(%q, %q) = %v, want %v", tt.provider, tt.model, got, tt.want)
+			}
+		})
+	}
+}
+
+// gate holds each call until released, counting those in flight.
+type gate struct {
+	fake
+	inflight, peak atomic.Int32
+	release        chan struct{}
+}
+
+func (g *gate) CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	n := g.inflight.Add(1)
+	defer g.inflight.Add(-1)
+	for {
+		p := g.peak.Load()
+		if n <= p || g.peak.CompareAndSwap(p, n) {
+			break
+		}
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return g.fake.CallModel(ctx, key, in)
+}
+
+func TestProviders_Concurrency(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newProviders := func(t *testing.T, g *gate, limit string) agentv1.AgentsActivities {
+		env := map[string]string{"MODEL_PROVIDERS": "gated", "MODEL_PROVIDER_GATED_KEY_FILE": keyFile}
+		if limit != "" {
+			env["MODEL_PROVIDER_GATED_CONCURRENCY"] = limit
+		}
+		p, err := NewProviders(ProvidersIn{Providers: []Provider{g}, Config: configtest.New(t, env)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	in := &agentv1.CallModelInput{Provider: "gated", Model: "m"}
+
+	t.Run("success - more calls than slots, the cap holds and every call completes", func(t *testing.T) {
+		const slots, calls = 2, 7
+		g := &gate{fake: "gated", release: make(chan struct{})}
+		p := newProviders(t, g, "2")
+		var wg sync.WaitGroup
+		errs := make(chan error, calls)
+		for range calls {
+			wg.Go(func() {
+				_, err := p.CallModel(t.Context(), in)
+				errs <- err
+			})
+		}
+		for g.inflight.Load() < slots {
+			runtime.Gosched()
+		}
+		time.Sleep(20 * time.Millisecond) // a call past the cap would have entered by now
+		if got := g.inflight.Load(); got != slots {
+			t.Errorf("%d calls in flight while held, want %d", got, slots)
+		}
+		close(g.release)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Errorf("a call failed: %v", err)
+			}
+		}
+		if got := g.peak.Load(); got > slots {
+			t.Errorf("peak %d calls in flight, want at most %d", got, slots)
+		}
+	})
+
+	t.Run("success - unset is no cap", func(t *testing.T) {
+		const calls = 5
+		g := &gate{fake: "gated", release: make(chan struct{})}
+		p := newProviders(t, g, "")
+		var wg sync.WaitGroup
+		for range calls {
+			wg.Go(func() { _, _ = p.CallModel(t.Context(), in) }) //nolint:errcheck // only the count in flight matters
+		}
+		for g.inflight.Load() < calls {
+			runtime.Gosched()
+		}
+		close(g.release)
+		wg.Wait()
+	})
+
+	t.Run("error - a wait past the call's window fails as the context's error", func(t *testing.T) {
+		g := &gate{fake: "gated", release: make(chan struct{})}
+		p := newProviders(t, g, "1")
+		held := make(chan struct{})
+		go func() {
+			close(held)
+			_, _ = p.CallModel(t.Context(), in) //nolint:errcheck // holds the only slot
+		}()
+		<-held
+		for g.inflight.Load() < 1 {
+			runtime.Gosched()
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := p.CallModel(ctx, in); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got error %v, want the context's deadline", err)
+		}
+		close(g.release)
+	})
+
+	for _, limit := range []string{"0", "-1", "many"} {
+		t.Run("error - "+limit+" is not a positive integer", func(t *testing.T) {
+			_, err := NewProviders(ProvidersIn{Providers: []Provider{fake("gated")}, Config: configtest.New(t, map[string]string{
+				"MODEL_PROVIDERS": "gated", "MODEL_PROVIDER_GATED_KEY_FILE": keyFile, "MODEL_PROVIDER_GATED_CONCURRENCY": limit,
+			})})
+			if err == nil || !strings.Contains(err.Error(), "MODEL_PROVIDER_GATED_CONCURRENCY") {
+				t.Errorf("got error %v, want one naming MODEL_PROVIDER_GATED_CONCURRENCY", err)
 			}
 		})
 	}

@@ -45,9 +45,9 @@ func TestDef_Validate(t *testing.T) {
 		wantErr string
 	}
 	tests := []testCase{
-		{name: "error - a model with no provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "a model with no provider"},
+		{name: "error - a model with no provider", def: valid(func(d *Def) { d.Provider = "" }), wantErr: "a model with no provider and no job"},
 		{name: "error - a provider with no model", def: valid(func(d *Def) { d.Model = "" }), wantErr: "a provider with no model"},
-		{name: "error - a model with no provider, beside a job", def: valid(func(d *Def) { d.Provider, d.Job.Type = "", "author" }), wantErr: "a model with no provider"},
+		{name: "success - a model with no provider, beside a job", def: valid(func(d *Def) { d.Provider, d.Job.Type = "", "author" })},
 		{name: "error - neither provider nor model, and no job", def: valid(func(d *Def) { d.Provider, d.Model = "", "" }), wantErr: "no provider and model, and no job"},
 		{name: "error - an empty sandbox", def: valid(func(d *Def) { d.Sandbox = "" }), wantErr: "no sandbox type"},
 		{name: "error - an empty fixed prompt", def: valid(func(d *Def) { d.Prompt.Fixed = "" }), wantErr: "no fixed prompt"},
@@ -65,6 +65,9 @@ func TestDef_Validate(t *testing.T) {
 		{name: "error - a toolset listed twice", def: valid(func(d *Def) { d.Tools = []Toolset{Command, Command} }), wantErr: "toolset command listed twice"},
 		{name: "error - a job type outside its pattern", def: valid(func(d *Def) { d.Job.Type = "Review" }), wantErr: `job type "Review" is not`},
 		{name: "error - a job allowing what is not a provider name", def: valid(func(d *Def) { d.Job.Allow = []string{"p", "a b"} }), wantErr: `job allows "a b", which is not a provider name`},
+		{name: "error - a job data class that is no class name", def: valid(func(d *Def) { d.Job.Data = "Not A Class" }), wantErr: `job data "Not A Class"`},
+		{name: "error - a job data class with a pinned provider", def: valid(func(d *Def) { d.Job.Data = "confidential" }), wantErr: "a pinned provider is no cleared route"},
+		{name: "success - a job data class on a job", def: valid(func(d *Def) { d.Provider, d.Model, d.Job.Type, d.Job.Data = "", "", "review", "confidential" })},
 		{name: "error - a job allowing a provider twice", def: valid(func(d *Def) { d.Job.Allow = []string{"p", "q", "p"} }), wantErr: "job allows p twice"},
 		{name: "error - a job allowing other providers than the pinned one", def: valid(func(d *Def) { d.Job.Allow = []string{"q"} }), wantErr: "job's allow leaves out p, the pinned provider"},
 		{name: "success - the required parts", def: valid(nil)},

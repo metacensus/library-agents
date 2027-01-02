@@ -19,6 +19,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
@@ -126,9 +127,14 @@ func (r *run[C, O]) revive(ctx workflow.Context, resume *operantv1.Resume) error
 	provider, model := picked.GetAgent().GetProvider(), picked.GetAgent().GetModel()
 	// A pick that holds no provider, as recorded, chooses as a first run does; a pinned one leaves the run no choice.
 	if r.chooses {
-		state.ModelChoice = nil
+		// From route-move-v1 a run whose pick holds no provider keeps its recorded choice and revives on the route it ended on, asking the config nothing; a narrower Allow or a new data class takes effect at the next continue-as-new re-choice.
+		if route := agent.CurrentRoute(state.GetModelChoice()); r.moves && provider == "" && route != nil {
+			provider, model = route.GetProvider(), route.GetModel()
+		} else {
+			state.ModelChoice = nil
+		}
 		if provider == "" {
-			choice, err := chooseModel(ctx, r.op.Agent.Job)
+			choice, err := chooseModel(ctx, r.op.Agent.Job, picked.GetAgent().GetModel())
 			if err != nil {
 				return err
 			}

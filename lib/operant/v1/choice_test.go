@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/client"
@@ -14,6 +15,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
@@ -31,6 +33,11 @@ func routeOf(provider, model string) *agentv1.Route {
 	return &agentv1.Route{Provider: provider, Model: model}
 }
 
+// tiered is a route of tier, which flex same-tier compares.
+func tiered(provider, model, tier string) *agentv1.Route {
+	return &agentv1.Route{Provider: provider, Model: model, Tier: tier}
+}
+
 // resumedWith is a run continued as new on provider test and claude-old, holding choice.
 func resumedWith(t *testing.T, choice *agentv1.ModelChoice) *operantv1.Resume {
 	t.Helper()
@@ -42,7 +49,7 @@ func resumedWith(t *testing.T, choice *agentv1.ModelChoice) *operantv1.Resume {
 
 func TestOperant_ModelChoice(t *testing.T) {
 	quit := []*agentv1.CallModelOutput{quitReply("done")}
-	author := chosen("author", routeOf("test", "claude-small"), routeOf("other", "open-large"))
+	author := chosen("author", tiered("test", "claude-small", "frontier"), tiered("other", "open-large", "frontier"))
 	allowing := func(op *testOperant) {
 		naming("author")(op)
 		op.Agent.Job.Allow = []string{"test", "other"}
@@ -76,6 +83,90 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
+	t.Run("success - a definition that pins only a model asks for it, on its job, and the first route's effort and max_output ride each call", func(t *testing.T) {
+		route := routeOf("test", "claude-small")
+		route.Effort, route.MaxOutput = "high", 32000
+		answer := chosen("author", route)
+		answer.Flex = agentv1.Flex_FLEX_SAME_MODEL
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Model = "claude-small"
+		}
+		got := subsCase{edit: edit, choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		want := &agentv1.ChooseModelInput{Operant: "Test", Job: "author", Model: "claude-small"}
+		if len(got.chose) != 1 || !proto.Equal(got.chose[0], want) {
+			t.Fatalf("ChooseModel took %v, want %v once", got.chose, want)
+		}
+		if h := got.heard[0]; h.GetModel() != "claude-small" || h.GetEffort() != "high" || h.GetMaxOutput() != 32000 {
+			t.Errorf("the model call held %s, effort %q and max_output %d, want claude-small, high and 32000", h.GetModel(), h.GetEffort(), h.GetMaxOutput())
+		}
+	})
+
+	t.Run("success - a same-model run continued as new chooses again under the running definition's model", func(t *testing.T) {
+		recorded := chosen("author", routeOf("test", "claude-old"))
+		recorded.Flex = agentv1.Flex_FLEX_SAME_MODEL
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Model = "claude-old"
+		}
+		got := subsCase{edit: edit, resume: resumedWith(t, recorded), choices: []*agentv1.ModelChoice{recorded}, replies: quit}.run(t)
+		if len(got.chose) != 1 || got.chose[0].GetModel() != "claude-old" {
+			t.Errorf("ChooseModel took %v, want one asking for claude-old", got.chose)
+		}
+	})
+
+	t.Run("success - a definition's data class is asked for, on a first run and again on a run continued as new, and the first route's endpoint and zdr ride each call", func(t *testing.T) {
+		route := tiered("test", "claude-small", "frontier")
+		route.Endpoint, route.Zdr = "anthropic", true
+		answer := chosen("author", route)
+		answer.Data = "confidential"
+		edit := func(op *testOperant) {
+			naming("author")(op)
+			op.Agent.Job.Data = "confidential"
+		}
+		first := subsCase{edit: edit, choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		if want := (&agentv1.ChooseModelInput{Operant: "Test", Job: "author", Data: "confidential"}); len(first.chose) != 1 || !proto.Equal(first.chose[0], want) {
+			t.Fatalf("ChooseModel took %v, want %v once", first.chose, want)
+		}
+		if h := first.heard[0]; h.GetEndpoint() != "anthropic" || !h.GetZdr() {
+			t.Errorf("the model call held endpoint %q and zdr %t, want anthropic and true", h.GetEndpoint(), h.GetZdr())
+		}
+		again := subsCase{edit: edit, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
+		if len(again.chose) != 1 || again.chose[0].GetData() != "confidential" {
+			t.Errorf("a continued run's ChooseModel took %v, want the running definition's data class", again.chose)
+		}
+	})
+
+	t.Run("success - a first route's timeout rides each call and sets its window, with a minute beyond it; a route with none leaves the fixed 10 minutes", func(t *testing.T) {
+		long := routeOf("test", "claude-small")
+		long.Timeout = durationpb.New(30 * time.Minute)
+		tests := []struct {
+			name       string
+			route      *agentv1.Route
+			before     bool
+			wantWindow time.Duration
+			want       *durationpb.Duration
+		}{
+			{name: "a timeout of 30 minutes", route: long, wantWindow: 31 * time.Minute, want: durationpb.New(30 * time.Minute)},
+			{name: "a timeout under the fixed window", route: &agentv1.Route{Provider: "test", Model: "claude-small", Timeout: durationpb.New(2 * time.Minute)}, wantWindow: 3 * time.Minute, want: durationpb.New(2 * time.Minute)},
+			{name: "no timeout", route: routeOf("test", "claude-small"), wantWindow: 10 * time.Minute},
+			{name: "a run before route-timeout-v1", route: long, before: true, wantWindow: 10 * time.Minute},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got := subsCase{
+					edit: naming("author"), choices: []*agentv1.ModelChoice{chosen("author", tt.route)}, replies: quit, beforeRouteTimeout: tt.before,
+				}.run(t)
+				if len(got.windows) != 1 || got.windows[0] != tt.wantWindow {
+					t.Errorf("the call's window was %v, want %s", got.windows, tt.wantWindow)
+				}
+				if h := got.heard[0]; !proto.Equal(h.GetTimeout(), tt.want) {
+					t.Errorf("the model call held timeout %v, want %v", h.GetTimeout(), tt.want)
+				}
+			})
+		}
+	})
+
 	t.Run("error - a first run whose choice fails fails with its error, before any sandbox", func(t *testing.T) {
 		noRoute := temporal.NewNonRetryableApplicationError("no route", agent.NoRouteType, nil)
 		got := subsCase{edit: naming("author"), chooseErr: noRoute}.run(t)
@@ -97,7 +188,7 @@ func TestOperant_ModelChoice(t *testing.T) {
 	})
 
 	t.Run("success - a same-tier run continued as new chooses again for its recorded job, takes the new first route on its own provider and records the answer", func(t *testing.T) {
-		answer := chosen("author", routeOf("test", "claude-new"))
+		answer := chosen("author", tiered("test", "claude-new", "frontier"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if len(got.chose) != 1 || got.chose[0].GetJob() != "author" || !slices.Equal(got.chose[0].GetAllow(), []string{"test", "other"}) {
 			t.Fatalf("ChooseModel took %v, want the recorded job and the running definition's Allow once", got.chose)
@@ -107,21 +198,21 @@ func TestOperant_ModelChoice(t *testing.T) {
 		}
 	})
 
-	t.Run("success - a pinned run continued as new asks nothing, records nothing, and keeps its recorded choice and route", func(t *testing.T) {
+	t.Run("success - a pinned run continued as new asks nothing, records only the ask that checks its data class, and keeps its recorded choice and route", func(t *testing.T) {
 		pinned := proto.CloneOf(author)
 		pinned.Flex = agentv1.Flex_FLEX_PINNED
 		got := subsCase{edit: allowing, resume: resumedWith(t, pinned), replies: quit}.run(t)
 		unchosen := subsCase{edit: allowing, resume: resumedWith(t, nil), replies: quit}.run(t)
-		if len(got.chose) != 0 || got.sideEffects != unchosen.sideEffects {
-			t.Errorf("chose %v and recorded %d SideEffects, want nothing chosen and %d", got.chose, got.sideEffects, unchosen.sideEffects)
+		if len(got.chose) != 0 || got.sideEffects != unchosen.sideEffects+1 {
+			t.Errorf("chose %v and recorded %d SideEffects, want nothing chosen and %d", got.chose, got.sideEffects, unchosen.sideEffects+1)
 		}
 		if got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), pinned) {
 			t.Errorf("called %s and carried %v, want claude-old and the recorded choice", got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
 		}
 	})
 
-	t.Run("success - a run continued as new whose new first route is another provider's keeps its route and its recorded choice", func(t *testing.T) {
-		answer := chosen("author", routeOf("other", "open-large"), routeOf("test", "claude-new"))
+	t.Run("success - a run continued as new whose new first route its flex does not allow keeps its route and its recorded choice", func(t *testing.T) {
+		answer := chosen("author", tiered("other", "open-large", "cheap"), tiered("test", "claude-new", "frontier"))
 		got := subsCase{edit: allowing, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{answer}, replies: quit}.run(t)
 		if p, m := got.heard[0].GetProvider(), got.heard[0].GetModel(); p != "test" || m != "claude-old" {
 			t.Errorf("the model call went to %s %s, want the recorded test claude-old", p, m)
@@ -135,6 +226,27 @@ func TestOperant_ModelChoice(t *testing.T) {
 		got := subsCase{resume: resumedWith(t, author), replies: quit}.run(t)
 		if len(got.chose) != 0 || got.heard[0].GetModel() != "claude-old" || !proto.Equal(got.resume.GetAgent().GetModelChoice(), author) {
 			t.Errorf("chose %v, called %s and carried %v, want nothing chosen, claude-old and the recorded choice", got.chose, got.heard[0].GetModel(), got.resume.GetAgent().GetModelChoice())
+		}
+	})
+
+	t.Run("error - a run continued as new whose data class changes to one with no cleared route fails as NoRoute, whether the ask fails, answers another provider first, or the recorded choice is pinned", func(t *testing.T) {
+		classed := func(op *testOperant) {
+			allowing(op)
+			op.Agent.Job.Data = "confidential"
+		}
+		noRoute := temporal.NewNonRetryableApplicationError("no route", agent.NoRouteType, nil)
+		pinned := proto.CloneOf(author)
+		pinned.Flex = agentv1.Flex_FLEX_PINNED
+		for name, c := range map[string]subsCase{
+			"the ask fails":        {edit: classed, resume: resumedWith(t, author), chooseErr: noRoute},
+			"another provider":     {edit: classed, resume: resumedWith(t, author), choices: []*agentv1.ModelChoice{chosen("author", routeOf("other", "open-large"))}},
+			"the choice is pinned": {edit: classed, resume: resumedWith(t, pinned)},
+		} {
+			got := c.run(t)
+			var app *temporal.ApplicationError
+			if !errors.As(got.err, &app) || app.Type() != agent.NoRouteType || len(got.heard) != 0 {
+				t.Errorf("%s: got %v after %d calls, want NoRoute and none", name, got.err, len(got.heard))
+			}
 		}
 	})
 

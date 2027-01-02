@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
@@ -451,6 +452,10 @@ type subsCase struct {
 	chooseErr         error
 	beforeModelChoice bool
 	beforeTranscript  bool
+	// beforeRouteTimeout is a run before route-timeout-v1, and beforeRouteMove one before route-move-v1.
+	beforeRouteTimeout, beforeRouteMove bool
+	// failing is the error each model call, 1 the first, fails with; its reply is still consumed.
+	failing map[int]error
 }
 
 type subsRun struct {
@@ -466,8 +471,9 @@ type subsRun struct {
 	told map[string][]*operantv1.MessageInput
 	// archives is each Archive the run wrote.
 	archives []*operantv1.Archive
-	// heard is each model call's input.
-	heard []*agentv1.CallModelInput
+	// heard is each model call's input, and windows the schedule-to-close of each.
+	heard   []*agentv1.CallModelInput
+	windows []time.Duration
 	// fetched is the path of each asset a sandbox was staged, and sideEffects
 	// counts the SideEffects the run recorded.
 	fetched     []string
@@ -530,6 +536,17 @@ func (c subsCase) run(t *testing.T) subsRun {
 	if c.beforeTranscript {
 		env.OnGetVersion("transcript-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
+	if c.beforeRouteTimeout {
+		env.OnGetVersion("route-timeout-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if c.beforeRouteMove {
+		env.OnGetVersion("route-move-v1", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		if info.ActivityType.Name == agentv1.CallModelActivityName {
+			out.windows = append(out.windows, info.ScheduleToCloseTimeout)
+		}
+	})
 	answers := append(slices.Clone(c.choices), nil)
 	if c.chooseErr == nil {
 		answers = answers[:len(c.choices)]
@@ -563,6 +580,9 @@ func (c subsCase) run(t *testing.T) subsRun {
 			}
 			if len(out.heard) == c.refuseAt {
 				return nil, atLimit()
+			}
+			if err := c.failing[len(out.heard)]; err != nil {
+				return nil, err
 			}
 			return r, nil
 		}).Once()

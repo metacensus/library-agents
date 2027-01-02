@@ -1,3 +1,9 @@
+// Package workers is what every worker binary shares. Each serves Prometheus
+// metrics at /metrics on its health address: the Temporal SDK's worker,
+// workflow and activity series, and the library's, each named with the SDK's
+// temporal_ prefix: temporal_agent_model_calls_total and
+// temporal_agent_model_tokens_total (package agent), and temporal_operant_phase
+// (package operant).
 package workers
 
 import (
@@ -11,7 +17,11 @@ import (
 
 	"github.com/metacensus/library-api/go/kit"
 	"github.com/metacensus/library-api/go/kit/propagate"
+	prom "github.com/prometheus/client_golang/prometheus"
+	"github.com/uber-go/tally/v4"
+	"github.com/uber-go/tally/v4/prometheus"
 	"go.temporal.io/sdk/client"
+	sdktally "go.temporal.io/sdk/contrib/tally"
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -25,7 +35,7 @@ import (
 // Module is what every worker binary shares; each worker adds its own
 // registrations. It provides the *slog.Logger the worker logs through.
 var Module = fx.Options(
-	fx.Provide(config.FromEnv, newLogger, newClient, fx.Annotate(newWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
+	fx.Provide(config.FromEnv, newLogger, newMetrics, newClient, fx.Annotate(newWorker, fx.As(fx.Self()), fx.As(new(worker.ActivityRegistry)), fx.As(new(worker.WorkflowRegistry)))),
 	fx.Invoke(startHealthcheck, run),
 )
 
@@ -34,6 +44,7 @@ var dial = client.Dial
 const (
 	healthReadHeaderTimeout = 5 * time.Second
 	healthIdleTimeout       = time.Minute
+	metricsEvery            = time.Second
 )
 
 // A pod's network can come up seconds after its process starts, so newClient
@@ -47,10 +58,33 @@ var (
 
 func newLogger() *slog.Logger { return kit.NewLogger(os.Stderr) }
 
+// Metrics is what the worker measures: the SDK's series and the library's, by
+// its client's handler, and the Prometheus text they are served as.
+type Metrics struct {
+	Handler client.MetricsHandler
+	HTTP    http.Handler
+}
+
+// newMetrics makes the handler the client reports to, over a registry of its
+// own, flushed to it every metricsEvery and closed on stop. The SDK's naming
+// scope and the "temporal" prefix are the SDK's documented Prometheus setup.
+func newMetrics(lc fx.Lifecycle) *Metrics {
+	registry := prom.NewRegistry()
+	reporter := prometheus.NewReporter(prometheus.Options{Registerer: registry})
+	scope, closer := tally.NewRootScope(tally.ScopeOptions{
+		CachedReporter:  reporter,
+		Separator:       prometheus.DefaultSeparator,
+		SanitizeOptions: &sdktally.PrometheusSanitizeOptions,
+		Prefix:          "temporal",
+	}, metricsEvery)
+	lc.Append(fx.StopHook(closer.Close))
+	return &Metrics{Handler: sdktally.NewMetricsHandler(sdktally.NewPrometheusNamingScope(scope)), HTTP: reporter.HTTPHandler()}
+}
+
 // newClient closes the client on stop, after every hook that uses it. It
 // carries the request id from the context a workflow starts with into every
-// activity and child workflow, and the SDK logs through log.
-func newClient(lc fx.Lifecycle, cfg *config.Config, log *slog.Logger) (client.Client, error) {
+// activity and child workflow, reports to m, and the SDK logs through log.
+func newClient(lc fx.Lifecycle, cfg *config.Config, log *slog.Logger, m *Metrics) (client.Client, error) {
 	c, err := dialUntilBound(client.Options{
 		HostPort:           cfg.Temporal.Address,
 		Namespace:          cfg.Temporal.Namespace,
@@ -58,6 +92,7 @@ func newClient(lc fx.Lifecycle, cfg *config.Config, log *slog.Logger) (client.Cl
 		DataConverter:      codec.Converter(),
 		ContextPropagators: []workflow.ContextPropagator{propagate.RequestID()},
 		Logger:             temporallog.NewStructuredLogger(log),
+		MetricsHandler:     m.Handler,
 	}, log)
 	if err != nil {
 		return nil, err
@@ -93,12 +128,12 @@ func fatal(s fx.Shutdowner, log *slog.Logger) func(error) {
 	}
 }
 
-func newHealthServer(c client.Client) *http.Server {
-	return &http.Server{Handler: healthcheck.Handler(c), ReadHeaderTimeout: healthReadHeaderTimeout, IdleTimeout: healthIdleTimeout}
+func newHealthServer(c client.Client, m *Metrics) *http.Server {
+	return &http.Server{Handler: healthcheck.Handler(c, m.HTTP), ReadHeaderTimeout: healthReadHeaderTimeout, IdleTimeout: healthIdleTimeout}
 }
 
-func startHealthcheck(lc fx.Lifecycle, c client.Client, cfg *config.Config, s fx.Shutdowner, log *slog.Logger) {
-	server := newHealthServer(c)
+func startHealthcheck(lc fx.Lifecycle, c client.Client, m *Metrics, cfg *config.Config, s fx.Shutdowner, log *slog.Logger) {
+	server := newHealthServer(c, m)
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HealthAddress)

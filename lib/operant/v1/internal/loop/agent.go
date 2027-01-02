@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -25,6 +26,15 @@ const (
 	// transcriptChange sends CallModel the transcript and the turn's increment
 	// in place of the whole context.
 	transcriptChange = "transcript-v1"
+	// routeTimeoutChange sends CallModel the first route's timeout and sets
+	// the call's window from it.
+	routeTimeoutChange = "route-timeout-v1"
+	// RouteMoveChange moves the run to its next recorded route when a model
+	// call fails as Unavailable or SpendLimit.
+	RouteMoveChange = "route-move-v1"
+	// windowMargin is what the window holds beyond a route's timeout, so the
+	// adapter's own cut, which fails as Unavailable, comes first.
+	windowMargin = time.Minute
 	// imagesKey is the Session key of the base64 bytes of the images the
 	// transcript holds. Under operant/, it survives a new sandbox, as the
 	// context does.
@@ -42,10 +52,25 @@ type Agent struct {
 	scope   func(*agent.Session) agent.Scope
 	// used is what the last turn's model call spent.
 	used *pb.Usage
+	// called is the last turn's model call as it answered: its served, usage
+	// and the workflow time it took; nil where it failed.
+	called *Called
 	// transcribes holds from transcript-v1: CallModel takes the transcript
 	// and the messages since its last call.
 	transcribes bool
-	answered    Answered
+	// routeTimeouts holds from route-timeout-v1.
+	routeTimeouts bool
+	// routeMoves holds from route-move-v1.
+	routeMoves bool
+	answered   Answered
+}
+
+// Called is one model call that answered.
+type Called struct {
+	Served *pb.Served
+	Usage  *pb.Usage
+	// Took is the workflow time from the call's start to its answer.
+	Took time.Duration
 }
 
 // Answered is told of each call the Agent's turns answer, and of each
@@ -81,7 +106,9 @@ func NewAgent(ctx workflow.Context, def agent.Def, state *pb.State, sandbox *san
 	}
 	session.Transcribed = int(images.GetValue())
 	transcribes := workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == 1
-	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes}, nil
+	routeTimeouts := workflow.GetVersion(ctx, routeTimeoutChange, workflow.DefaultVersion, 1) == 1
+	routeMoves := workflow.GetVersion(ctx, RouteMoveChange, workflow.DefaultVersion, 1) == 1
+	return &Agent{state: state, def: def, tools: tools, session: session, scope: scope, transcribes: transcribes, routeTimeouts: routeTimeouts, routeMoves: routeMoves}, nil
 }
 
 // OnAnswer tells answered of each call answered from now on.
@@ -94,16 +121,18 @@ func (a *Agent) OnAnswer(answered Answered) {
 // left unanswered and returned; an error is that call's error output.
 // Calls after the stop answer "not run: a stop came first".
 func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCall) (bool, error)) (*pb.Message, *pb.ToolCall, error) {
-	a.used = nil
+	a.used, a.called = nil, nil
 	if len(input) > 0 {
 		a.add(&pb.Message{Role: "user", Content: strings.Join(input, "\n\n")})
 	}
+	began := workflow.Now(ctx)
 	out, err := a.call(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	reply := out.GetReply()
 	a.used = out.GetUsage()
+	a.called = &Called{Served: out.GetServed(), Usage: out.GetUsage(), Took: workflow.Now(ctx).Sub(began)}
 	var stopped *pb.ToolCall
 	for _, call := range reply.GetToolCalls() {
 		if stopped != nil {
@@ -133,14 +162,59 @@ func (a *Agent) Turn(ctx workflow.Context, input []string, stop func(*pb.ToolCal
 	return reply, stopped, nil
 }
 
-// call calls the model once. From transcript-v1 it sends the transcript and
+// call calls the model on the run's current route. From route-move-v1 a call
+// that fails as Unavailable or SpendLimit moves the run to its next route and
+// calls again on it, until one answers or no route is left, when the failure
+// is the turn's. A failed call leaves the transcript and the context as they
+// were, so the next one sends the same prompt.
+func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
+	for {
+		out, err := a.callOnce(ctx)
+		if err == nil || !a.routeMoves || ctx.Err() != nil || !a.move(ctx, err) {
+			return out, err
+		}
+	}
+}
+
+// move takes the run to the next route of its recorded choice that err, a
+// failed call's, allows, recording the move, and reports whether it did. It
+// reads the recorded choice and err and nothing else.
+func (a *Agent) move(ctx workflow.Context, err error) bool {
+	choice := a.state.GetModelChoice()
+	cause := agent.MoveCauseOf(err)
+	if cause == pb.MoveCause_MOVE_CAUSE_UNSPECIFIED {
+		return false
+	}
+	to, ok := agent.NextRoute(choice, cause)
+	if !ok {
+		return false
+	}
+	route := choice.GetOrder()[to]
+	choice.Moves = append(choice.Moves, &pb.Move{From: choice.GetCurrent(), To: uint32(to), Cause: cause})
+	choice.Current = uint32(to)
+	a.state.Provider, a.state.Model = route.GetProvider(), route.GetModel()
+	a.session.Provider, a.session.Model = route.GetProvider(), route.GetModel()
+	workflow.GetLogger(ctx).Warn("model call failed: the run moves to its next route", "job", choice.GetJob(), "from", choice.GetMoves()[len(choice.GetMoves())-1].GetFrom(), "to", to, "provider", route.GetProvider(), "model", route.GetModel(), "cause", cause.String())
+	return true
+}
+
+// callOnce calls the model once. From transcript-v1 it sends the transcript and
 // the context, the messages since the last call, then holds the reply apart
 // and empties the context; before, it sends the whole context, and the reply
 // joins it.
-func (a *Agent) call(ctx workflow.Context) (*pb.CallModelOutput, error) {
+func (a *Agent) callOnce(ctx workflow.Context) (*pb.CallModelOutput, error) {
 	// On its Operant's own queue, whose worker serves CallModel (twf/deploy).
 	options := pb.NewCallModelActivityOptions().WithTaskQueue(workflow.GetInfo(ctx).TaskQueueName)
 	in := &pb.CallModelInput{Provider: a.state.GetProvider(), Model: a.state.GetModel(), Tools: a.state.GetTools()}
+	// The recorded choice's current route is the run's, the first until it moves.
+	if route := agent.CurrentRoute(a.state.GetModelChoice()); route != nil {
+		in.Effort, in.MaxOutput, in.Endpoint, in.Zdr = route.GetEffort(), route.GetMaxOutput(), route.GetEndpoint(), route.GetZdr()
+		// From route-timeout-v1 the route's timeout bounds the call, and its window holds it with a margin.
+		if timeout := route.GetTimeout(); a.routeTimeouts && timeout.IsValid() && timeout.AsDuration() > 0 {
+			in.Timeout = timeout
+			options = options.WithScheduleToCloseTimeout(timeout.AsDuration() + windowMargin)
+		}
+	}
 	if !a.transcribes {
 		in.Context = a.state.GetContext()
 		out, err := pb.CallModel(ctx, in, options)
@@ -219,6 +293,12 @@ func (a *Agent) interrupt(ctx workflow.Context, calls []*pb.ToolCall, answered m
 // kept where a call it answered failed after. The Agent never reads it.
 func (a *Agent) Used() *pb.Usage {
 	return a.used
+}
+
+// Called is the last turn's model call, nil where it failed. Like Used, it is
+// kept where a call the turn answered failed after.
+func (a *Agent) Called() *Called {
+	return a.called
 }
 
 func (a *Agent) State() *pb.State {

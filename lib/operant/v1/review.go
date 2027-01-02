@@ -346,7 +346,7 @@ func (rv Reviewer[C, O]) read(ctx workflow.Context, in *operantv1.ReviewInput, s
 	}
 	// A recorded State with no provider, never the running definition, decides whether the reviewer chooses.
 	if chooses && state.GetProvider() == "" {
-		choice, err := chooseModel(ctx, def.Job)
+		choice, err := chooseModel(ctx, def.Job, state.GetModel())
 		if err != nil {
 			return nil, err
 		}

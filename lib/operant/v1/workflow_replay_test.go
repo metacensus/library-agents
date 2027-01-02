@@ -130,8 +130,12 @@ func TestOperant_ReplayChosen(t *testing.T) {
 	}
 }
 
-// chosenFiles are the histories of a first run and a continued one that chose.
-var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json"}
+// chosenFiles are the histories of a first run and a continued one that chose,
+// route-timeout.json one recorded before route-move-v1, and route-moved.json
+// one of a run whose first call failed as Unavailable and moved to the next
+// route: it replays with no config and under any provider, since the move is
+// read from the recorded failure.
+var chosenFiles = []string{"testdata/replay-1.53/Chosen/model-chosen.json", "testdata/replay-1.53/Chosen/model-rechosen.json", "testdata/replay-1.53/Chosen/route-timeout.json", "testdata/replay-1.53/Chosen/route-moved.json"}
 
 // A gate and After read the provider and model of the run's chosen route from
 // the recorded choice, so the history replays as recorded, and replay fails
@@ -645,4 +649,25 @@ func checkCompressed(t *testing.T, h *historypb.History) {
 		}
 	}
 	t.Fatalf("the history holds no %s payload", codec.Encoding)
+}
+
+// A revived run records its pick and keeps its recorded choice, asking nothing,
+// so its history replays under a definition whose Allow or data class differs
+// from the one that recorded it.
+func TestOperant_ReplayRouteRevived(t *testing.T) {
+	const file = "testdata/replay-1.53/Chosen/route-revived.json"
+	narrow := chosenRecorded()
+	narrow.Agent.Job.Allow = []string{"third"}
+	classed := chosenRecorded()
+	classed.Agent.Job.Data = "confidential"
+	for name, op := range map[string]testOperant{"the definition that recorded it": chosenRecorded(), "a narrower Allow": narrow, "a data class": classed} {
+		t.Run(name, func(t *testing.T) {
+			histories.Read(t, file)
+			replayer := histories.Replayer(t)
+			Register(replayer, unconfigured, op)
+			if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

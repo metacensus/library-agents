@@ -136,6 +136,12 @@ func reply(content string, calls ...*agentv1.ToolCall) *agentv1.CallModelOutput 
 	return &agentv1.CallModelOutput{Reply: &agentv1.Message{Role: "assistant", Content: content, ToolCalls: calls}}
 }
 
+// withCall is out holding what served the call and its usage.
+func withCall(out *agentv1.CallModelOutput, served *agentv1.Served, usage *agentv1.Usage) *agentv1.CallModelOutput {
+	out.Served, out.Usage = served, usage
+	return out
+}
+
 func call(id, name, input string) *agentv1.ToolCall {
 	return &agentv1.ToolCall{Id: id, Name: name, Input: input}
 }
@@ -460,6 +466,8 @@ func TestOperant_Workflow(t *testing.T) {
 		beforePrepareWarm bool
 		// beforeLedger runs as a run started before ledger-v1.
 		beforeLedger bool
+		// beforeModelCalls runs as a run started before model-calls-v1.
+		beforeModelCalls bool
 		// beforeGrant runs as a run started before grant-v1.
 		beforeGrant bool
 		// beforeDeliver runs as a run started before deliver-v1.
@@ -545,6 +553,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantComplete bool
 		// wantLedger, when set, is what GetLedger answers at the end.
 		wantLedger *operantv1.Ledger
+		// wantModelCalls, when set, is the Ledger's model calls at the end; a run before model-calls-v1 wants none.
+		wantModelCalls []*operantv1.ModelCall
 		// wantGrant, when set, is what GetGrant answers at the end.
 		wantGrant *operantv1.Grant
 		// unheard is what no model call's input holds, marshalled whole.
@@ -556,6 +566,8 @@ func TestOperant_Workflow(t *testing.T) {
 		wantErrText, wantErrCause string
 		// wantBrief, when set, is the brief's SideEffect as recorded.
 		wantBrief string
+		// wantPhases, when set, is each phase the gauge reports 1 for, in order.
+		wantPhases []string
 	}
 	// long is a command past headBytes, a two-byte character straddling the cut.
 	long := "echo " + strings.Repeat("é", 600)
@@ -580,8 +592,9 @@ func TestOperant_Workflow(t *testing.T) {
 	}
 	tests := []testCase{
 		{
-			name: "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
-			edit: func(op *testOperant) { op.Agent.Policy = guarded("rm -rf /").Agent.Policy },
+			name:       "success - the ledger holds each call answered but the stop's: a guard's refusal, an unknown tool, input that does not decode, a skill, a cut command and a call after the stop",
+			wantPhases: []string{"asleep", "working", "asleep"},
+			edit:       func(op *testOperant) { op.Agent.Policy = guarded("rm -rf /").Agent.Policy },
 			replies: []*agentv1.CallModelOutput{
 				reply("",
 					call("c1", "run", `{"command": "rm -rf /"}`),
@@ -620,6 +633,50 @@ func TestOperant_Workflow(t *testing.T) {
 					t.Error("a run before ledger-v1 left a ledger in its Session")
 				}
 			},
+		},
+		{
+			name: "success - the ledger holds one model call per call that answered, in order, its cost from the route's price, and none for a call that failed",
+			resume: func() *operantv1.Resume {
+				r := resumed(agent.Command)
+				r.Agent.ModelChoice = &agentv1.ModelChoice{Job: "work", Flex: agentv1.Flex_FLEX_PINNED, Order: []*agentv1.Route{
+					{Provider: "test", Model: "claude-small", Price: &agentv1.Price{Input: 4, CacheWrite: 5, CacheRead: 0.2, Output: 20}},
+				}}
+				return r
+			}(),
+			replies: []*agentv1.CallModelOutput{
+				withCall(reply("", call("c1", "fetch", `{}`)), &agentv1.Served{Model: "claude-opus-5-5-20261101"},
+					&agentv1.Usage{InputTokens: 2000, CacheReadInputTokens: 146000, OutputTokens: 2000}),
+				withCall(reply("", call("q", "quit", `{"reason": "done"}`)), &agentv1.Served{Model: "claude-opus-5-5-20261101", Endpoint: "e"},
+					&agentv1.Usage{InputTokens: 1, CacheCreationInputTokens: 2, CacheReadInputTokens: 5, OutputTokens: 1}),
+			},
+			wantResult:        &operantv1.Result{Quit: "done"},
+			wantLeaseRequests: 1,
+			wantModelCalls: []*operantv1.ModelCall{
+				{
+					Served: &agentv1.Served{Model: "claude-opus-5-5-20261101"}, MicroUsd: 77200, Took: durationpb.New(0),
+					Usage: &agentv1.Usage{InputTokens: 2000, CacheReadInputTokens: 146000, OutputTokens: 2000},
+				},
+				{
+					Served: &agentv1.Served{Model: "claude-opus-5-5-20261101", Endpoint: "e"}, MicroUsd: 35, Took: durationpb.New(0),
+					Usage: &agentv1.Usage{InputTokens: 1, CacheCreationInputTokens: 2, CacheReadInputTokens: 5, OutputTokens: 1},
+				},
+			},
+		},
+		{
+			name: "success - a route with no price, and a run with no choice, record a cost of zero",
+			replies: []*agentv1.CallModelOutput{
+				withCall(reply("", call("q", "quit", `{"reason": "done"}`)), nil, &agentv1.Usage{InputTokens: 9}),
+			},
+			wantResult:     &operantv1.Result{Quit: "done"},
+			wantModelCalls: []*operantv1.ModelCall{{Usage: &agentv1.Usage{InputTokens: 9}, Took: durationpb.New(0)}},
+		},
+		{
+			name:             "success - a run started before model-calls-v1 records none",
+			beforeModelCalls: true,
+			replies: []*agentv1.CallModelOutput{
+				withCall(reply("", call("q", "quit", `{"reason": "done"}`)), nil, &agentv1.Usage{InputTokens: 9}),
+			},
+			wantResult: &operantv1.Result{Quit: "done"},
 		},
 		{
 			name: "success - a resumed run appends to the ledger its last run left",
@@ -1383,7 +1440,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:     []string{"release sb-1"},
 		},
 		{
-			name: "success - a Message after the release leases a new sandbox, prepares it again, and clears the Session but the ledger, which continues as new holding both sandboxes' calls",
+			name:             "success - a Message after the release leases a new sandbox, prepares it again, and clears the Session but the ledger, which continues as new holding both sandboxes' calls",
+			beforeModelCalls: true,
 			edit: func(op *testOperant) {
 				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
 					steps = append(steps, "prepare "+sandbox.GetSandboxId())
@@ -1422,8 +1480,9 @@ func TestOperant_Workflow(t *testing.T) {
 			},
 		},
 		{
-			name: "success - a Message after the release leases the released sandbox again: no new sandbox, no Prepare, the Session kept, told it is the same sandbox",
-			warm: true,
+			name:             "success - a Message after the release leases the released sandbox again: no new sandbox, no Prepare, the Session kept, told it is the same sandbox",
+			beforeModelCalls: true,
+			warm:             true,
 			edit: func(op *testOperant) {
 				op.Prepare = func(_ workflow.Context, _ *agentv1.Task, sandbox *sandboxv1.Handle) error {
 					steps = append(steps, "prepare "+sandbox.GetSandboxId())
@@ -1916,7 +1975,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wantSteps:  []string{"after", "after", "release sb-1"},
 		},
 		{
-			name: "success - a run resumed asleep without a lease leases a new sandbox for its inbox",
+			name:             "success - a run resumed asleep without a lease leases a new sandbox for its inbox",
+			beforeModelCalls: true,
 			resume: &operantv1.Resume{
 				Agent: &agentv1.State{Provider: "test", Model: "claude-test", Tools: definition().Agent.Offered(), Session: left,
 					Context: &agentv1.Context{Messages: []*agentv1.Message{{Role: "system", Content: "You are an author."}}}},
@@ -2988,6 +3048,8 @@ func TestOperant_Workflow(t *testing.T) {
 			wakes := &wakeLog{}
 			suite := &testsuite.WorkflowTestSuite{}
 			suite.SetLogger(wakes)
+			gauge := newPhaseGauge()
+			suite.SetMetricsHandler(gauge)
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetDataConverter(codec.Converter())
 			env.SetStartTime(start)
@@ -3055,6 +3117,9 @@ func TestOperant_Workflow(t *testing.T) {
 			}
 			if tt.beforeLedger {
 				env.OnGetVersion(ledgerChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.beforeModelCalls {
+				env.OnGetVersion(modelCallsChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.beforeGrant {
 				env.OnGetVersion(grantChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
@@ -3206,6 +3271,12 @@ func TestOperant_Workflow(t *testing.T) {
 			env.ExecuteWorkflow("Test", args...)
 			signals.Wait()
 			err := env.GetWorkflowError()
+			if tt.wantPhases != nil && !slices.Equal(gauge.rec.in, tt.wantPhases) {
+				t.Errorf("the gauge reports phases %q, want %q", gauge.rec.in, tt.wantPhases)
+			}
+			if !gauge.ended() {
+				t.Errorf("the gauge holds %v after the run, want every phase 0", gauge.rec.last)
+			}
 			if ofRead != 0 {
 				t.Errorf("a provider's Stage or Admit read a grant through grant.Of %d times, want none", ofRead)
 			}
@@ -3427,9 +3498,22 @@ func TestOperant_Workflow(t *testing.T) {
 			if !proto.Equal(got, tt.wantResult) {
 				t.Errorf("result %v, want %v", got, tt.wantResult)
 			}
-			if tt.wantLedger != nil {
-				if got := queryLedger(t, env); !proto.Equal(got, tt.wantLedger) {
+			if tt.wantLedger != nil || tt.wantModelCalls != nil || tt.beforeModelCalls {
+				got := queryLedger(t, env)
+				calls := got.ModelCalls
+				got.ModelCalls = nil
+				if tt.wantLedger != nil && !proto.Equal(got, tt.wantLedger) {
 					t.Errorf("GetLedger %v, want %v", got, tt.wantLedger)
+				}
+				if tt.wantModelCalls != nil || tt.beforeModelCalls {
+					if len(calls) != len(tt.wantModelCalls) {
+						t.Fatalf("GetLedger model calls %v, want %v", calls, tt.wantModelCalls)
+					}
+					for i, want := range tt.wantModelCalls {
+						if !proto.Equal(calls[i], want) {
+							t.Errorf("GetLedger model call %d %v, want %v", i+1, calls[i], want)
+						}
+					}
 				}
 			}
 		})

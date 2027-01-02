@@ -55,9 +55,10 @@ type Model struct {
 	Config, ConfigFile string
 }
 
-// ModelProvider is a name in MODEL_PROVIDERS and the variable that names its key file.
+// ModelProvider is a name in MODEL_PROVIDERS, the variable that names its key file, and the
+// variable that caps its calls in flight, empty where unset.
 type ModelProvider struct {
-	Name, KeyVar, KeyFile string
+	Name, KeyVar, KeyFile, ConcurrencyVar, Concurrency string
 }
 
 // Transcript is the TRANSCRIPT_* variables of the operant worker, which writes the transcripts.
@@ -126,7 +127,10 @@ func New(getenv func(string) string) (*Config, error) {
 	for name := range strings.SplitSeq(r.Optional("MODEL_PROVIDERS"), ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			keyVar := "MODEL_PROVIDER_" + upper(name) + "_KEY_FILE"
-			c.Model.Providers = append(c.Model.Providers, ModelProvider{Name: name, KeyVar: keyVar, KeyFile: r.Optional(keyVar)})
+			capVar := "MODEL_PROVIDER_" + upper(name) + "_CONCURRENCY"
+			c.Model.Providers = append(c.Model.Providers, ModelProvider{
+				Name: name, KeyVar: keyVar, KeyFile: r.Optional(keyVar), ConcurrencyVar: capVar, Concurrency: r.Optional(capVar),
+			})
 		}
 	}
 	if err := r.Err(); err != nil {

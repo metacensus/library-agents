@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
@@ -19,16 +20,28 @@ import (
 )
 
 // A Provider sends one request to its models, with the key read from its
-// key file for that call.
+// key file for that call. A failure past which another model would answer
+// carries one of two types: Unavailable, retryable, for a transport error, the
+// call's own timeout, a 429 or a 5xx; RouteRejected, non-retryable, for a 401,
+// 403 or 404. A spent limit is SpendLimit, and any other failure is neither.
 type Provider interface {
 	Name() string
 	CallModel(ctx context.Context, key string, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
 }
 
+// UnavailableType is the type of the retryable error a Provider's CallModel
+// returns for a transport error, its own timeout, a 429 or a 5xx.
+const UnavailableType = "Unavailable"
+
 // SpendLimitType is the type of the non-retryable error a Provider's
 // CallModel returns when the provider refuses a call at a spend limit, which
 // no retry lifts.
 const SpendLimitType = "SpendLimit"
+
+// RouteRejectedType is the type of the non-retryable error a Provider's
+// CallModel returns when the provider rejects the route itself, with a 401, 403
+// or 404, which no retry and no later call of that route lifts.
+const RouteRejectedType = "RouteRejected"
 
 // Refusal is the details of a Refusal error; Category is empty when the response names none.
 type Refusal struct {
@@ -54,7 +67,7 @@ var snapshotDate = regexp.MustCompile(`-\d{8}$`)
 
 // imageLimits is the image tier of provider's model.
 func imageLimits(provider, model string) *sandboxv1.ImageLimits {
-	if provider == openRouterProvider {
+	if isOpenRouter(provider) {
 		provider, model = builtinProvider, anthropicModel(model)
 	}
 	if slices.Contains(highResolution[cmp.Or(provider, builtinProvider)], snapshotDate.ReplaceAllString(model, "")) {
@@ -73,6 +86,7 @@ type providers struct {
 type served struct {
 	provider Provider
 	keyFile  string
+	slots    chan struct{} // nil where the provider is uncapped
 }
 
 // providerName is what a provider's Name may hold, so its key file variable
@@ -89,7 +103,9 @@ type ProvidersIn struct {
 
 // NewProviders is the operant worker's CallModel and ChooseModel. It serves the providers
 // MODEL_PROVIDERS lists, each keyed by the file MODEL_PROVIDER_<NAME>_KEY_FILE
-// names, <NAME> upper-cased with - as _. It refuses at startup what it cannot
+// names, <NAME> upper-cased with - as _, and caps the calls in flight on each
+// key at the positive integer MODEL_PROVIDER_<NAME>_CONCURRENCY names, none
+// where it is unset. It refuses at startup what it cannot
 // serve as listed, and any group member, listed or not, that is given twice
 // or whose name cannot be such a <NAME>. It reads the model config MODEL_CONFIG
 // names from the group model-configs, none when unset, and refuses a name the
@@ -128,7 +144,15 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 		if _, err := readKey(file); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-		serving[name] = served{provider: p, keyFile: file}
+		var slots chan struct{}
+		if mp.Concurrency != "" {
+			n, err := strconv.Atoi(mp.Concurrency)
+			if err != nil || n < 1 {
+				return nil, fmt.Errorf("%s: %q is not a positive integer", mp.ConcurrencyVar, mp.Concurrency)
+			}
+			slots = make(chan struct{}, n)
+		}
+		serving[name] = served{provider: p, keyFile: file, slots: slots}
 	}
 	if len(serving) == 0 {
 		return nil, errors.New("MODEL_PROVIDERS lists no provider")
@@ -142,13 +166,23 @@ func NewProviders(in ProvidersIn) (agentv1.AgentsActivities, error) {
 
 // CallModel reads the key at each call, so a rotated file takes effect
 // without a restart. A key it cannot read retries, as a rotation does not
-// last.
+// last. A capped provider's call waits for a slot inside its context, and a
+// wait the context ends fails as the context's error, as an adapter's call
+// it ends does.
 func (p *providers) CallModel(ctx context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
 	name := cmp.Or(in.GetProvider(), builtinProvider)
 	s, ok := p.served[name]
 	if !ok {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("provider not served: %s", name), "ProviderNotServed", nil)
+	}
+	if s.slots != nil {
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	key, err := readKey(s.keyFile)
 	if err != nil {

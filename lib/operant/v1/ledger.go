@@ -3,6 +3,7 @@ package operant
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -11,9 +12,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 const (
@@ -24,6 +27,8 @@ const (
 	GetLedgerQueryName = "GetLedger"
 	// ledgerChange gates the ledger (spec Conventions).
 	ledgerChange = "ledger-v1"
+	// modelCallsChange gates the ledger's model calls (spec Conventions).
+	modelCallsChange = "model-calls-v1"
 	// headBytes is the most of each string field of its arguments an entry keeps.
 	headBytes = 1 << 10
 )
@@ -50,6 +55,40 @@ func (r *run[C, O]) loadLedger() error {
 		return held.UnmarshalTo(r.ledger)
 	}
 	return nil
+}
+
+// recordModelCall appends the last turn's model call to the Ledger (spec
+// Ledger), where the run records them and the call answered, and writes the
+// Ledger to the Session. Its route is the recorded choice's current one, which
+// the run called: the first until the run moves.
+func (r *run[C, O]) recordModelCall() error {
+	called := r.agent.Called()
+	if r.ledger == nil || !r.modelCalls || called == nil {
+		return nil
+	}
+	r.ledger.ModelCalls = append(r.ledger.ModelCalls, &operantv1.ModelCall{
+		Route:    r.agent.State().GetModelChoice().GetCurrent(),
+		Served:   called.Served,
+		Usage:    called.Usage,
+		MicroUsd: microUSD(called.Usage, r.agent.State().GetModelChoice()),
+		Took:     durationpb.New(called.Took),
+	})
+	return r.saveLedger()
+}
+
+// microUSD is usage's cost at the price of choice's current route, in millionths
+// of a dollar: each token count times its price per million, summed and
+// rounded. A route with no price, or none, costs zero.
+func microUSD(usage *agentv1.Usage, choice *agentv1.ModelChoice) uint64 {
+	price := agent.CurrentRoute(choice).GetPrice()
+	if price == nil {
+		return 0
+	}
+	cost := float64(usage.GetInputTokens())*price.GetInput() +
+		float64(usage.GetCacheCreationInputTokens())*price.GetCacheWrite() +
+		float64(usage.GetCacheReadInputTokens())*price.GetCacheRead() +
+		float64(usage.GetOutputTokens())*price.GetOutput()
+	return uint64(math.Round(max(cost, 0)))
 }
 
 // validateCanaries refuses a canary without a name, a tag or a mark, a name
