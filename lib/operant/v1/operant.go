@@ -102,6 +102,10 @@ type Result[O proto.Message] struct {
 	LeftOut   []string
 	Quit      string
 	Artifacts []string
+	// Provider and Model are the route the run held where After read the
+	// Result, as its recorded model choice holds it at current; empty on a Result read
+	// from a Sub.
+	Provider, Model string
 }
 
 // LeaseDeniedType is the type of the ApplicationError an Operant denied a sandbox fails with.

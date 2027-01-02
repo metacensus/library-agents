@@ -462,7 +462,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 									signal Delegator.OperantResult(OperantResult{workflow.id, result, "", spent: spend.spent + spend.reserved})
 										id: delegator
 								if (definition.after != null):
-									definition.after(charter, result, Handle{})
+									definition.after(charter, Result{quit: result.quit, provider: provider, model: model}, Handle{})
 								close complete(result)
 							await one:
 								unread:
@@ -753,7 +753,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							stages = workflow.getVersion("stages-v1")
 						# Only a one-shot Operant's quit comes here: it skips the stages, and stands though After refuses it.
 						if (stopCall.name == "quit"):
-							stopped = Result{quit: stop.reason}
+							stopped = Result{quit: stop.reason, provider: provider, model: model}
 							if (releases and definition.after != null):
 								definition.after(charter, stopped, Handle{lease.sandboxId, lease.taskQueue})
 						else:
@@ -799,7 +799,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 												close fail(LeaseTimeout{"no answer to the lease request"})
 
 							# Stages run in order, the gates of one together; the first stage with a finding ends the attempt.
-							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, attempt, Notes{}}
+							round = Round{charter, stop.output, artifacts, Handle{lease.sandboxId, lease.taskQueue}, provider, model, attempt, Notes{}}
 							findings = []
 							for (stage in definition.conclude):
 								await all:
@@ -841,7 +841,7 @@ workflow Operant(charter: Charter, resume: Resume, origin: Origin) -> (Result):
 							if (findings == [] and releases and definition.after != null):
 								# pseudo-twf: the definition's Go, under the lease the stages ended in. A non-retryable
 								# failure is its finding, and any other fails the Operant.
-								refusal = definition.after(charter, Result{output: round.output, leftOut: leftOut, artifacts: artifacts}, Handle{lease.sandboxId, lease.taskQueue})
+								refusal = definition.after(charter, Result{output: round.output, leftOut: leftOut, artifacts: artifacts, provider: provider, model: model}, Handle{lease.sandboxId, lease.taskQueue})
 								if (refusal != null):
 									findings = findings + Feedback{"after", refusal}
 

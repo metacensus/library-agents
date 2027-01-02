@@ -12,6 +12,7 @@ import (
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 )
 
 // conclude judges a stop: it returns true having called setResult, once a
@@ -27,7 +28,7 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	if stop.quit != "" {
 		// A quit stands even when refused: the Agent could only quit again.
 		if r.releases && r.op.After != nil {
-			err := r.op.After(ctx, r.charter, &Result[O]{Quit: stop.quit}, r.handle())
+			err := r.op.After(ctx, r.charter, r.routed(&Result[O]{Quit: stop.quit}), r.handle())
 			if _, ok := refusal(err); err != nil && !ok {
 				return false, err
 			}
@@ -51,7 +52,8 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 	if artifacts == nil {
 		artifacts = r.result.GetArtifacts()
 	}
-	round := Round[C, O]{Charter: r.charter, Output: stop.output, Artifacts: artifacts, Sandbox: r.handle(), N: int(r.attempt), Notes: map[string]string{}}
+	provider, model := r.route()
+	round := Round[C, O]{Charter: r.charter, Output: stop.output, Artifacts: artifacts, Sandbox: r.handle(), Provider: provider, Model: model, N: int(r.attempt), Notes: map[string]string{}}
 	var findings []string
 	for _, stage := range r.op.Conclude {
 		if findings, err = stage.run(ctx, r, &round); err != nil || len(findings) > 0 {
@@ -62,7 +64,7 @@ func (r *run[C, O]) conclude(ctx workflow.Context, stop *stop[O]) (concluded boo
 		return false, err
 	}
 	if len(findings) == 0 && r.releases && r.op.After != nil {
-		err := r.op.After(ctx, r.charter, &Result[O]{Output: round.Output, LeftOut: r.leftOut, Artifacts: artifacts}, r.handle())
+		err := r.op.After(ctx, r.charter, r.routed(&Result[O]{Output: round.Output, LeftOut: r.leftOut, Artifacts: artifacts}), r.handle())
 		why, ok := refusal(err)
 		if err != nil && !ok {
 			return false, err
@@ -151,8 +153,23 @@ func (r *run[C, O]) giveUp(ctx workflow.Context) error {
 	if r.op.After == nil {
 		return nil
 	}
-	if err := r.op.After(ctx, r.charter, &Result[O]{Quit: r.result.GetQuit()}, r.handle()); err != nil {
+	if err := r.op.After(ctx, r.charter, r.routed(&Result[O]{Quit: r.result.GetQuit()}), r.handle()); err != nil {
 		workflow.GetLogger(ctx).Error("After failed on a quit with no sandbox", "error", err)
 	}
 	return nil
+}
+
+// route is the provider and model the run calls: its recorded choice's route at
+// current, which a move advances, or the run's own where it holds no choice.
+func (r *run[C, O]) route() (provider, model string) {
+	if cur := agent.CurrentRoute(r.agent.State().GetModelChoice()); cur != nil {
+		return cur.GetProvider(), cur.GetModel()
+	}
+	return r.agent.State().GetProvider(), r.agent.State().GetModel()
+}
+
+// routed sets the route the run holds on a Result After reads.
+func (r *run[C, O]) routed(res *Result[O]) *Result[O] {
+	res.Provider, res.Model = r.route()
+	return res
 }
