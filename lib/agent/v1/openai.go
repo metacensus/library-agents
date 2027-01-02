@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,8 +38,12 @@ const openAIMaxRead = 32 << 20
 // request per call with the key it is given sent as a bearer token. It reads
 // nothing from the environment.
 type OpenAI struct {
-	client  *http.Client
-	baseURL string
+	client *http.Client
+	name   string
+	// baseURL and path make the endpoint a call posts to.
+	baseURL, path string
+	// refuseZdr fails a zdr route, where the host's retention is unknown.
+	refuseZdr bool
 	// timeout bounds a call whose route sets none.
 	timeout time.Duration
 }
@@ -51,10 +56,38 @@ func NewOpenAI() *OpenAI {
 }
 
 func newOpenAI(timeout time.Duration, baseURL string) *OpenAI {
-	return &OpenAI{client: kit.NewClient(maxCallTimeout), baseURL: baseURL, timeout: timeout}
+	return &OpenAI{client: kit.NewClient(maxCallTimeout), name: openAIProvider, baseURL: baseURL, path: "/v1/chat/completions", timeout: timeout}
 }
 
-func (o *OpenAI) Name() string { return openAIProvider }
+// NewOpenAICompatibleAs is a provider of any host serving Chat Completions,
+// such as OpenRouter at https://openrouter.ai/api/v1, under its own name and
+// so its own key file. The call posts to baseURL and /chat/completions, and
+// sends the key as a bearer token. The name is letters, digits, - and _, and
+// is none of anthropic, openai, openrouter or openrouter- and a suffix;
+// baseURL is https with a host and no userinfo, query or fragment.
+//
+// A reply is never followed to another URL, since the key would go with it: a
+// redirect fails, unretried, as Rejected. A route marked zdr is refused, as
+// BadRoute, since the adapter cannot know what the host retains. Its reply
+// names a model and no endpoint, so served.endpoint is empty.
+func NewOpenAICompatibleAs(name, baseURL string) (*OpenAI, error) {
+	return newOpenAICompatible(name, baseURL, callTimeout, kit.NewClient(maxCallTimeout))
+}
+
+func newOpenAICompatible(name, baseURL string, timeout time.Duration, client *http.Client) (*OpenAI, error) {
+	if !providerName.MatchString(name) || name == builtinProvider || name == openAIProvider || isOpenRouter(name) {
+		return nil, fmt.Errorf("openai-compatible provider %q: a name is letters, digits, - and _, and none of anthropic, openai, openrouter or openrouter-<suffix>", name)
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("openai-compatible provider %q: the base URL is https with a host and no userinfo, query or fragment", name)
+	}
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &OpenAI{client: &c, name: name, baseURL: strings.TrimRight(baseURL, "/"), path: "/chat/completions", refuseZdr: true, timeout: timeout}, nil
+}
+
+func (o *OpenAI) Name() string { return o.name }
 
 type oaiRequest struct {
 	Model               string       `json:"model"`
@@ -141,9 +174,13 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad request", "BadContext", err)
 	}
+	if o.refuseZdr && req.GetZdr() {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("%s cannot enforce zero data retention", o.name), "BadRoute", nil)
+	}
 	bounded, cancel := context.WithTimeout(ctx, attemptBound(req, o.timeout))
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(bounded, http.MethodPost, o.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(bounded, http.MethodPost, o.baseURL+o.path, bytes.NewReader(body))
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("bad request", "BadContext", err)
 	}
@@ -163,6 +200,10 @@ func (o *OpenAI) CallModel(ctx context.Context, key string, req *pb.CallModelInp
 			return nil, err
 		}
 		return nil, temporal.NewApplicationErrorWithOptions("model unreachable", UnavailableType, temporal.ApplicationErrorOptions{Cause: err})
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("%s redirected the call: %s", o.name, resp.Status), "Rejected", nil)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, oaiStatusError(resp, raw)
