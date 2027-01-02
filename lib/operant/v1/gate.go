@@ -63,7 +63,7 @@ type Round[C, O proto.Message] struct {
 	Artifacts []string // as the Result would carry them
 	Sandbox   *sandboxv1.Handle
 	// Provider and Model are the route the run holds at this attempt, as its
-	// recorded model choice picked it; replay reads the same.
+	// recorded model choice holds it at current; replay reads the same.
 	Provider, Model string
 	// N counts attempts since the Result was last set, from 1.
 	N int

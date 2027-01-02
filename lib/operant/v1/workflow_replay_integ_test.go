@@ -136,7 +136,7 @@ func TestOperant_Record(t *testing.T) {
 		// chosen makes the definition chosenRecorded(); resumed, the run holds
 		// a choice of claude-test, which ChooseModel answers with claude-chosen.
 		chosen bool
-		// routeRead makes the definition routeRead(nil).
+		// routeRead makes the definition routeRead(nil, moved).
 		routeRead bool
 		// moved, with chosen, has the provider test fail the run's first call as Unavailable, so the run moves to the other provider.
 		moved bool
@@ -565,6 +565,15 @@ func TestOperant_Record(t *testing.T) {
 			want:      func(r *operantv1.Result) bool { return r.GetOutput() != nil },
 		},
 		{
+			// A gate and After read the route the run moved to.
+			name:      "route-read-moved",
+			routeRead: true,
+			chosen:    true,
+			moved:     true,
+			turns:     []*agentv1.CallModelOutput{reply("", finish("done"))},
+			want:      func(r *operantv1.Result) bool { return r.GetOutput() != nil },
+		},
+		{
 			name:    "toolsets-renamed",
 			renamed: true,
 			turns:   []*agentv1.CallModelOutput{quit("first"), quit("second")},
@@ -709,7 +718,7 @@ func TestOperant_Record(t *testing.T) {
 				op = chosenRecorded()
 			}
 			if tt.routeRead {
-				op = routeRead(nil)
+				op = routeRead(nil, tt.moved)
 			}
 			if tt.asleep {
 				op.asleep = 5 * time.Second // the dev server skips no time
@@ -1254,7 +1263,7 @@ func (callModel) ChooseModel(ctx context.Context, in *agentv1.ChooseModelInput) 
 		first.Timeout = durationpb.New(30 * time.Minute)
 	}
 	choice := chosen(in.GetJob(), first, routeOf("other", "open-large"))
-	if activity.GetInfo(ctx).WorkflowExecution.ID == "route-moved" {
+	if id := activity.GetInfo(ctx).WorkflowExecution.ID; id == "route-moved" || id == "route-read-moved" {
 		choice.Flex = agentv1.Flex_FLEX_ANY_CAPABLE
 	}
 	return choice, nil
